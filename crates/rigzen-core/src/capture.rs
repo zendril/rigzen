@@ -1,5 +1,8 @@
 //! Decode the exact bytes checked by the archive loader. Never treat session
 //! metadata as independent proof of the saved QC file or a physical device.
+mod scene;
+pub use scene::SceneCheck;
+
 use crate::{
     Rig, digest,
     h90::{self, sysex},
@@ -55,6 +58,7 @@ pub struct Qc {
     state: QcState,
     fingerprint: String,
     grid_sha256: String,
+    directory_sha256: Option<String>,
 }
 
 // Compare the same JSON representation written by the capture command,
@@ -78,6 +82,7 @@ impl Qc {
             },
             snapshot,
             grid_sha256: fingerprint.clone(),
+            directory_sha256: None,
             fingerprint,
         })
     }
@@ -135,6 +140,7 @@ impl Qc {
             state,
             fingerprint: manifest,
             grid_sha256: digest(grid),
+            directory_sha256: Some(digest(&serde_json::to_vec(&s.directory)?)),
         })
     }
 }
@@ -152,6 +158,7 @@ pub struct H90State {
 
 pub struct H90 {
     report: sysex::Report,
+    snapshot_sha256: String,
     program: Option<h90::Program>,
     state: H90State,
     manifest: String,
@@ -216,6 +223,7 @@ impl H90 {
         };
         Ok(Self {
             report,
+            snapshot_sha256: digest(&files["snapshot.syx"]),
             program,
             state,
             manifest,
@@ -239,6 +247,8 @@ pub struct Evidence {
     pub h90: Option<H90State>,
     pub links: Option<links::Report>,
     pub warnings: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene_check: Option<SceneCheck>,
 }
 
 impl Rig {
@@ -413,6 +423,7 @@ impl Rig {
                 h90: selected,
                 links,
                 warnings,
+                scene_check: None,
             }),
         })
     }

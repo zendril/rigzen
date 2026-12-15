@@ -7,6 +7,8 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] Open QC and H90 capture folders in the CLI and MCP. Check each saved H90 program against its playlist ID and title, including same-name programs and aliases.
 - [x] Show predicted preset-load links, captured QC scene, dirty state, H90 working controls and saved selection separately. Flag missing or unresolved evidence.
 - [x] Pin capture manifests, device aliases, MIDI mapping, protected positions and the selected saved slot in [private profiles](profiles.md). Bind recipe previews to the inputs.
+- [x] Compare [paired QC and H90 captures](profiles.md#check-a-manual-scene-change) with optional MIDI PC/CC evidence. Distinguish playlist aliases, missing logs and silent inputs in synthetic tests.
+- [ ] Test the input-only monitor on a verified MIDI path with a known control event and check for missed or duplicate messages.
 - [ ] Establish which QC scene changes actually send MIDI and verify the resulting H90 selection. The scene at capture time alone cannot establish a link.
 - [x] Compare verified working and saved H90 controls in Room, Spring and Rotary + Spring v3 layouts. Report coverage, exact float differences and unresolved controls separately.
 - [ ] Establish the working encodings for Spring Type and Tremolo Position before comparing those switches.

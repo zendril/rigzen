@@ -3,6 +3,7 @@ pub mod capture;
 pub mod diff;
 pub mod h90;
 pub mod links;
+pub mod monitor;
 pub mod qc;
 pub mod recipe;
 

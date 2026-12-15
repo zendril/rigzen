@@ -17,12 +17,12 @@ pub struct Report {
     pub saved: Option<Program>,
 }
 
-#[derive(Serialize)]
+#[derive(PartialEq, Serialize)]
 pub struct Playlist {
     pub name: String,
     pub slots: Vec<Slot>,
 }
-#[derive(Serialize)]
+#[derive(PartialEq, Serialize)]
 pub struct Slot {
     pub slot: u32,
     pub name: String,

@@ -78,7 +78,7 @@ Try asking “Compare A and B. Draft a change to the final Gain on B only, targe
 
 ## Experimental live inspection
 
-**Only `devices` and `read` use hardware.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
+**Only `devices`, `read` and `monitor` use hardware.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
 
 ```sh
 rigzen devices
@@ -91,6 +91,16 @@ rigzen verify h90-playlist
 Omit `--out` to print the working report without an archive. Each archive requires a new folder under an existing parent. It includes `report.json` and either `working.pb` or `snapshot.syx`. The optional H90 playlist export also requests the 99 saved positions by program ID. Rigzen rereads the files and writes `manifest.json` last. `verify` checks expected filenames, hashes, report consistency and saved identities offline. Discard incomplete captures. Hashes do not prove authenticity, saved state, or restore compatibility.
 
 Keep raw files, reports and backups private. Use separate version control for your own recipes. Retain manufacturer backups.
+
+## Check a manual scene change
+
+With 0.2 development builds, compare two pairs of working captures offline. The optional [MIDI monitor](docs/profiles.md#check-a-manual-scene-change) records program and control changes from one explicitly selected input on Windows or macOS.
+
+```sh
+rigzen summary --before-qc qc-before --before-h90 h90-before --qc qc-after --h90 h90-after
+```
+
+Read `captures.scene_check` for the two scenes, working H90 positions and whether the program identity changed. Two matching endpoints cannot rule out an intervening recall.
 
 ## Development
 

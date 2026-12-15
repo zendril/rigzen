@@ -13,6 +13,59 @@ use std::{
 
 const PORT: &str = "H90 Pedal";
 
+// This operation uses an input only. In particular it never creates the
+// paired H90 query ports or forwards anything to an output.
+pub(super) fn monitor(name: Option<&str>, seconds: u8) -> Result<serde_json::Value> {
+    use rigzen_core::monitor::Recorder;
+    use std::sync::OnceLock;
+    let mut input = MidiInput::new("Rigzen monitor")?;
+    let ports = input.ports();
+    let names = ports
+        .iter()
+        .map(|p| input.port_name(p))
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some(name) = name else {
+        return Ok(serde_json::json!({"inputs":names}));
+    };
+    let index = unique_input(&names, name)?;
+    let source = &ports[index];
+    let recorder = Recorder::new(seconds)?;
+    let start = Arc::new(OnceLock::<Instant>::new());
+    let window = Arc::clone(&start);
+    input.ignore(Ignore::All);
+    let connection = input
+        .connect(
+            source,
+            "Rigzen PC and CC",
+            move |_, bytes, recorder| {
+                if let Some(since) = window.get() {
+                    recorder.receive(since.elapsed().as_millis() as u64, bytes);
+                }
+            },
+            recorder,
+        )
+        .map_err(|err| anyhow::anyhow!("cannot open MIDI input: {err}"))?;
+    start.get_or_init(Instant::now);
+    eprintln!("Listening for {seconds} seconds. Make one manual scene change now.");
+    std::thread::sleep(Duration::from_secs(u64::from(seconds)));
+    let (input, recorder) = connection.close();
+    ensure!(
+        input.port_name(source)? == name,
+        "MIDI input changed during recording"
+    );
+    Ok(serde_json::to_value(recorder.finish()?)?)
+}
+
+fn unique_input(names: &[String], name: &str) -> Result<usize> {
+    let mut matches = names.iter().enumerate().filter(|(_, s)| s.as_str() == name);
+    let (index, _) = matches.next().context("no exact MIDI input name match")?;
+    ensure!(
+        matches.next().is_none(),
+        "multiple MIDI inputs have that name"
+    );
+    Ok(index)
+}
+
 struct Ports {
     input: MidiInput,
     output: MidiOutput,
@@ -168,6 +221,14 @@ pub(super) fn read(playlist: bool) -> Result<(Collection, Vec<u8>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn monitor_requires_one_exact_port_name() {
+        let names = vec!["Tap".into(), "Tap 1".into(), "Tap".into()];
+        assert!(unique_input(&names, "Tap").is_err());
+        assert!(unique_input(&names, "tap 1").is_err());
+        assert_eq!(unique_input(&names, "Tap 1").unwrap(), 1);
+    }
+
     #[test]
     fn whole_and_fragmented_sysex_share_a_bounded_queue() {
         let mut frame = vec![0xf0, 0x1c, 0x77, 0];

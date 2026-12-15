@@ -8,6 +8,9 @@ mod live {
     pub fn devices() -> Result<serde_json::Value> {
         anyhow::bail!("live support requires Windows or macOS")
     }
+    pub fn monitor(_: Option<&str>, _: u8) -> Result<serde_json::Value> {
+        devices()
+    }
     pub fn read(_: Device, _: Option<&Path>, _: bool) -> Result<serde_json::Value> {
         devices()
     }
@@ -87,6 +90,21 @@ enum Command {
     },
     /// Discover QC and H90 candidates on this machine (live).
     Devices,
+    /// List MIDI input names or record a short input-only PC/CC window (live).
+    Monitor {
+        /// List input names without opening any input.
+        #[arg(long, conflicts_with_all=["input","seconds","out"])]
+        list: bool,
+        /// Exact name of a unique MIDI input. No MIDI output is opened.
+        #[arg(long, required_unless_present = "list", requires = "out")]
+        input: Option<String>,
+        /// Observation time, 1 through 60 seconds. Defaults to 10.
+        #[arg(long, value_parser=clap::value_parser!(u8).range(1..=60))]
+        seconds: Option<u8>,
+        /// New private JSON log. Only PC and CC events are retained.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Query a connected device without changing presets (experimental).
     Read {
         device: Device,
@@ -165,7 +183,7 @@ enum ConfigFormat {
 #[derive(Args, Default)]
 struct Inputs {
     /// Private JSON profile with pinned QC and H90 captures.
-    #[arg(long,conflicts_with_all=["qc","h90","sysex","hid","demo","slot"])]
+    #[arg(long,conflicts_with_all=["qc","h90","sysex","hid","demo","slot","before_qc","before_h90","midi_log"])]
     profile: Option<PathBuf>,
     /// QC capture folder, diagnostic JSON or raw CorOS 4.1 BinaryPreset (.pb).
     #[arg(long)]
@@ -176,6 +194,15 @@ struct Inputs {
     /// H90 capture folder or native .pgm90 program export.
     #[arg(long)]
     h90: Option<PathBuf>,
+    /// Earlier QC capture for a manual scene check. Use --qc for the later capture.
+    #[arg(long, requires_all=["before_h90","qc","h90"])]
+    before_qc: Option<PathBuf>,
+    /// Earlier H90 capture. Use --h90 for the later capture.
+    #[arg(long, requires = "before_qc")]
+    before_h90: Option<PathBuf>,
+    /// Optional input-only JSON log for the interval between the two captures.
+    #[arg(long, requires = "before_qc")]
+    midi_log: Option<PathBuf>,
     /// Captured H90 replies (.syx), distinct from a native program export.
     #[arg(long)]
     sysex: Option<PathBuf>,
@@ -183,7 +210,7 @@ struct Inputs {
     #[arg(long)]
     hid: Option<PathBuf>,
     /// Use a synthetic QC example without reading files.
-    #[arg(long,conflicts_with_all=["qc","h90","sysex","hid"])]
+    #[arg(long,conflicts_with_all=["qc","h90","sysex","hid","before_qc","before_h90","midi_log"])]
     demo: bool,
 }
 
@@ -218,6 +245,9 @@ impl Inputs {
             ("--profile", &self.profile),
             ("--qc", &self.qc),
             ("--h90", &self.h90),
+            ("--before-qc", &self.before_qc),
+            ("--before-h90", &self.before_h90),
+            ("--midi-log", &self.midi_log),
             ("--sysex", &self.sysex),
             ("--hid", &self.hid),
         ] {
@@ -267,6 +297,23 @@ impl Inputs {
             self.slot.is_none() || h90_dir,
             "--slot requires an H90 playlist folder"
         );
+        if let (Some(before_qc), Some(before_h90)) = (&self.before_qc, &self.before_h90) {
+            ensure!(
+                qc_dir
+                    && h90_dir
+                    && self.sysex.is_none()
+                    && self.hid.is_none()
+                    && self.slot.is_none(),
+                "scene check requires four capture folders and no slot override or loose exports"
+            );
+            return Rig::scene_check(
+                archive::checked(before_qc)?.qc()?,
+                archive::checked(before_h90)?.h90(None)?,
+                archive::checked(self.qc.as_deref().context("missing QC capture")?)?.qc()?,
+                archive::checked(self.h90.as_deref().context("missing H90 capture")?)?.h90(None)?,
+                self.midi_log.as_deref().map(read).transpose()?.as_deref(),
+            );
+        }
         if qc_dir || h90_dir {
             ensure!(
                 self.sysex.is_none()
@@ -341,6 +388,39 @@ async fn main() -> Result<()> {
             println!("{}", serde_json::json!({"extracted_bytes":bytes.len()}));
         }
         Command::Devices => println!("{}", serde_json::to_string_pretty(&live::devices()?)?),
+        Command::Monitor {
+            list,
+            input,
+            seconds,
+            out,
+        } => {
+            if list {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&live::monitor(None, 0)?)?
+                );
+            } else {
+                let name = input.context("missing input")?;
+                let path = out.context("missing log file")?;
+                ensure!(
+                    !name.trim().is_empty()
+                        && !path.try_exists()?
+                        && path
+                            .parent()
+                            .is_some_and(|p| p.as_os_str().is_empty() || p.is_dir()),
+                    "use an exact MIDI input name and a new file in an existing directory"
+                );
+                let log = live::monitor(Some(&name), seconds.unwrap_or(10))?;
+                let bytes = serde_json::to_vec_pretty(&log)?;
+                let checked = rigzen_core::monitor::Log::parse(&bytes)?;
+                write_new(&path, &bytes)?;
+                ensure!(read(&path)? == bytes, "MIDI log readback mismatch");
+                println!(
+                    "{}",
+                    serde_json::json!({"pc_and_cc_events":checked.len(),"source_verified":false})
+                );
+            }
+        }
         Command::Read {
             device,
             out,

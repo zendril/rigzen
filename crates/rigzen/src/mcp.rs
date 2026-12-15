@@ -118,7 +118,7 @@ impl Server {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Inspect supplied QC and H90 exports or protocol captures. Start with compact=true for block addresses and scenes. Use only reported conversions. These files may be unrelated and cannot establish live state."
+        description = "Inspect supplied QC and H90 exports or protocol captures. Start with compact=true for block addresses and scenes. When present, captures.scene_check compares supplied endpoints. A MIDI log cannot prove the source or cause. Use only reported conversions. These files may be unrelated and cannot establish live state."
     )]
     fn inspect_rig(
         &self,

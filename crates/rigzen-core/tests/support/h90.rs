@@ -89,8 +89,12 @@ pub fn list_rows(ids: &[&str]) -> Vec<u8> {
 }
 
 pub fn current_body(marker: u8, id: &str) -> Vec<u8> {
+    current_body_at(marker, id, 1)
+}
+
+pub fn current_body_at(marker: u8, id: &str, index: u32) -> Vec<u8> {
     let (mut b, p) = Builder::new(0x15, 2);
-    b.put(p + 8, 1);
+    b.put(p + 8, index);
     let current = b.sub(p + 4, 5);
     b.put(current + 20, marker as u32);
     b.metadata(current, id);

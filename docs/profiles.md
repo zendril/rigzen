@@ -65,6 +65,51 @@ Use a scene with supported controls. Edit only `value` fields in the [recipe](re
 
 For an AI assistant, generate local settings with `rigzen mcp-config --profile stage.json`. The read-only server loads the profile once at startup. Ask it to inspect the rig, call `inspect_links` with an empty argument object, and review unresolved routes before planning. Restart the server to see a new capture. Preset labels and control data can reach the AI provider.
 
+## Check a manual scene change
+
+This procedure compares two pairs of working captures. It works without a profile. Plan for any scene switch to affect the audio and potentially recall another H90 program. Protect unsaved work first. If either device shows pending changes or the selection is uncertain, stop before switching. Close other clients and work in a private directory.
+
+1. With both devices steady, run the two reads below. Keep the same preset, setlist, playlist, devices and connections for the whole check.
+
+```sh
+rigzen read qc --out qc-before
+rigzen read h90 --out h90-before
+rigzen summary --qc qc-before --h90 h90-before
+```
+
+2. Check the starting scene, QC dirty flag, H90 position and edit marker. A missing marker cannot establish a clean state. Make **one** manual QC scene change, leaving the H90 alone. If you have an independent input observing the MIDI path, use the optional monitor below **during this step**.
+
+3. Allow the rig to settle. Read each device again into a fresh folder. Run the comparison offline.
+
+```sh
+rigzen read qc --out qc-after
+rigzen read h90 --out h90-after
+rigzen summary --before-qc qc-before --before-h90 h90-before --qc qc-after --h90 h90-after
+```
+
+The comparison requires different active scenes, the same QC position, matching directory summaries, identical working grid bytes and a matching H90 playlist including program IDs. A failed check leaves the captures available for separate inspection. Read `captures.scene_check` for both scenes, dirty flags, edit markers and working slots. A slot change can select an alias of the same program. A byte difference in the H90 snapshot may reflect controls or other state. Identical replies cannot exclude a recall of the same program.
+
+The second pair supplies the ordinary inspection and recipe target. All four manifests and any supplied log are bound to the recipe. Use the same flags with `inspect`, `mcp-config`, `recipe` and `plan`. MCP exposes the evidence through `inspect_rig` and `plan_changes`. It cannot operate the monitor. Profiles, loose exports and slot overrides cannot be mixed with a scene check.
+
+### Optional input-only MIDI monitor
+
+The experimental monitor requires Windows or macOS. First establish that an input actually observes the path you want to test. A USB connection to a pedal alone cannot establish what travels over a separate MIDI cable. List the available input names and substitute an exact, unique name for the example below. Input names can be private.
+
+```sh
+rigzen monitor --list
+rigzen monitor --input "Example MIDI Tap" --seconds 10 --out events.json
+```
+
+Wait for the listening prompt, switch the scene once and let the window finish before the second pair of reads. Supply the log when reviewing the two capture pairs.
+
+```sh
+rigzen summary --before-qc qc-before --before-h90 h90-before --qc qc-after --h90 h90-after --midi-log events.json
+```
+
+The monitor opens one input and no output. It keeps up to 512 program change and control change messages in a 1–60 second window, default 10 seconds. It discards notes, SysEx and other traffic. An overflow or malformed PC/CC message invalidates the window. The new JSON file contains relative arrival times in milliseconds, channels numbered 1–16 and raw data numbered 0–127. The monitor omits the port name.
+
+A missing log and a log with zero events have different meanings. An empty log could come from the wrong input, dropped events, or a disconnected path. The tool cannot verify the order or timing of user-supplied files, physical device identity, the source of an event, or what caused a recall. Keep the endpoint observations separate from any preset-load prediction.
+
 ## When evidence changes
 
 Rigzen verifies file checksums, redecodes the captured bytes and checks the report against them. Full H90 captures require matching native IDs and titles at all 99 positions. Aliases must contain identical bytes. The manifest is a consistency check and cannot authenticate the original source.

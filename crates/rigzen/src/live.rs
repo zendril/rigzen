@@ -1,4 +1,4 @@
-//! Only the explicit devices and read CLI commands enter this module.
+//! Only the explicit devices, monitor and read CLI commands enter this module.
 mod midi;
 mod quad;
 use crate::{
@@ -8,6 +8,10 @@ use crate::{
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
+
+pub fn monitor(name: Option<&str>, seconds: u8) -> Result<Value> {
+    midi::monitor(name, seconds)
+}
 
 pub fn devices() -> Result<Value> {
     let (inputs, outputs) = midi::counts()?;

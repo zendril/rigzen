@@ -58,6 +58,10 @@ fn manifest(folder: &Path, kind: &str) {
 }
 
 fn qc_capture(path: &Path, position: u32, pc: u32) {
+    qc_at(path, position, pc, 2)
+}
+
+fn qc_at(path: &Path, position: u32, pc: u32, scene: u8) {
     use qc::{bytes, value};
     fs::create_dir(path).unwrap();
     let mut grid = qc::grid(0.6, 8);
@@ -77,9 +81,9 @@ fn qc_capture(path: &Path, position: u32, pc: u32) {
     }
     let mut snapshot = parse_binary(&grid).unwrap();
     snapshot.firmware = Some("4.1.0".into());
-    snapshot.active_scene = Some('C');
+    snapshot.active_scene = Some(char::from(b'A' + scene));
     let slots:Vec<_>=(0..256).map(|i|json!({"position":i,"name":if i==position{"Example"}else{""},"has_key":i==position,"has_cloud_id":false,"is_readonly":false})).collect();
-    let session = json!({"device":"Quad Cortex","firmware":"4.1.0","dirty":true,"position":position,"active_scene":2,
+    let session = json!({"device":"Quad Cortex","firmware":"4.1.0","dirty":true,"position":position,"active_scene":scene,
         "directory":{"name":"Test","slots":slots}});
     save(
         &path.join("report.json"),
@@ -90,13 +94,28 @@ fn qc_capture(path: &Path, position: u32, pc: u32) {
 }
 
 fn playlist(path: &Path, saved: bool) {
+    playlist_at(path, saved, 1, false)
+}
+
+fn playlist_at(path: &Path, saved: bool, index: usize, drift: bool) {
     fs::create_dir(path).unwrap();
     let mut ids = [FIRST; 99];
     ids[1] = SECOND;
     ids[2] = SECOND;
+    if drift {
+        ids[98] = SECOND;
+    }
     let raw = [
         h90::list_rows(&ids),
-        h90::envelope(0x15, 1, &h90::current_body(1, SECOND)),
+        h90::envelope(
+            0x15,
+            1,
+            &if index == 1 {
+                h90::current_body(1, SECOND)
+            } else {
+                h90::current_body_at(1, ids[index], index as u32)
+            },
+        ),
     ]
     .concat();
     let report = sysex::inspect(&raw).unwrap();
@@ -601,5 +620,138 @@ fn historical_inputs_are_pinned_dependencies_only() {
     f.fail(
         &["summary", "--profile", "local.json"],
         "requires a QC capture",
+    );
+}
+
+const PAIR: &[&str] = &[
+    "--before-qc",
+    "earlier",
+    "--before-h90",
+    "before-list",
+    "--qc",
+    "primary",
+    "--h90",
+    "list",
+];
+
+#[test]
+fn scene_check_separates_program_identity_from_alias_position_and_midi() {
+    let f = Fixture::new();
+    qc_at(&f.0.join("earlier"), 4, 1, 6);
+    playlist_at(&f.0.join("before-list"), false, 2, false);
+    let summary = f.json(&[&["summary"][..], PAIR].concat());
+    let check = &summary["captures"]["scene_check"];
+    assert_eq!(check["before"]["scene"], "G");
+    assert_eq!(check["after"]["scene"], "C");
+    assert_eq!(check["before"]["working_slot"], 3);
+    assert_eq!(check["after"]["working_slot"], 2);
+    assert_eq!(check["h90_slot_changed"], true);
+    assert_eq!(check["h90_program_changed"], false);
+    assert_eq!(check["h90_snapshot_bytes_changed"], true);
+    assert_eq!(check["recall_cause_verified"], false);
+    assert!(check["midi_log"].is_null());
+    assert_eq!(summary["qc"]["active_scene"], "C");
+    let mut args = PAIR.to_vec();
+    args[3] = "list";
+    let same = f.json(&[&["summary"][..], &args].concat());
+    assert_eq!(
+        same["captures"]["scene_check"]["h90_snapshot_bytes_changed"],
+        false
+    );
+    playlist_at(&f.0.join("distinct"), false, 0, false);
+    args[3] = "distinct";
+    let other = f.json(&[&["summary"][..], &args].concat());
+    assert_eq!(
+        other["captures"]["scene_check"]["h90_program_changed"],
+        true
+    );
+    let path = f.0.join("events.json");
+    let mut log = json!({"schema":1,"duration_ms":4000,"events":[{"kind":"program_change","at_ms":11,"channel":4,"program":1}]});
+    save(&path, log.clone());
+    args.extend(["--midi-log", "events.json"]);
+    let observed = f.json(&[&["summary"][..], &args].concat());
+    let scene = &observed["captures"]["scene_check"];
+    assert_eq!(scene["midi_log"], log);
+    assert_eq!(scene["midi_source_verified"], false);
+    assert_eq!(scene["recall_cause_verified"], false);
+    let config = f.json(&[&["mcp-config"][..], &args].concat());
+    let configured = config["mcpServers"]["rigzen"]["args"].as_array().unwrap();
+    let mut replay = vec!["summary"];
+    replay.extend(configured.iter().skip(1).map(|v| v.as_str().unwrap()));
+    assert_eq!(f.json(&replay), observed);
+    let recipe = f.ok(&[&["recipe", "--scene", "C"][..], &args].concat());
+    fs::write(f.0.join("draft.yaml"), recipe).unwrap();
+    let plan = [&["plan", "draft.yaml"][..], &args].concat();
+    assert_eq!(f.json(&plan)["captures"]["scene_check"], *scene);
+    log["events"] = json!([]);
+    save(&path, log);
+    f.fail(&plan, "binding");
+    let empty = f.json(&[&["summary"][..], &args].concat());
+    assert!(
+        empty["captures"]["warnings"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("no_pc_or_cc_observed_on_input"))
+    );
+    assert!(
+        empty["captures"]["scene_check"]["midi_log"]["events"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    fs::write(path, b"{}").unwrap();
+    f.fail(&plan, "missing field");
+}
+
+#[test]
+fn scene_checks_reject_confounded_or_incomplete_pairs() {
+    let f = Fixture::new();
+    qc_at(&f.0.join("earlier"), 4, 1, 6);
+    qc_at(&f.0.join("changed-grid"), 4, 5, 6);
+    playlist_at(&f.0.join("before-list"), false, 2, true);
+    let mut args = [&["summary"][..], PAIR].concat();
+    f.fail(&args, "playlist changed");
+    args[2] = "primary";
+    f.fail(&args, "same QC scene");
+    args[2] = "other";
+    f.fail(&args, "position or directory changed");
+    args[2] = "changed-grid";
+    f.fail(&args, "working bytes changed");
+    args[2] = "earlier";
+    args[4] = "list";
+    args.extend(["--slot", "1"]);
+    f.fail(&args, "no slot override");
+    f.fail(
+        &[
+            "summary",
+            "--qc",
+            "primary",
+            "--h90",
+            "list",
+            "--before-qc",
+            "earlier",
+        ],
+        "--before-h90",
+    );
+    f.fail(
+        &["summary", "--midi-log", "events.json", "--demo"],
+        "cannot be used",
+    );
+    f.fail(&["summary", "--midi-log", "events.json"], "--before-qc");
+    f.fail(
+        &["summary", "--before-h90", "list", "--demo"],
+        "cannot be used",
+    );
+    f.fail(
+        &[
+            "summary",
+            "--before-qc",
+            "earlier",
+            "--before-h90",
+            "list",
+            "--profile",
+            "x.json",
+        ],
+        "cannot be used",
     );
 }
