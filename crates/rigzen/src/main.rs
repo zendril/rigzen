@@ -1,6 +1,7 @@
 mod archive;
 #[cfg(any(windows, target_os = "macos"))]
 mod live;
+mod profile;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod live {
     use super::*;
@@ -70,6 +71,8 @@ enum Command {
     Compare {
         from: String,
         to: String,
+        #[arg(long, conflicts_with_all=["qc","demo"])]
+        profile: Option<PathBuf>,
         #[arg(long, conflicts_with = "demo")]
         qc: Option<PathBuf>,
         #[arg(long)]
@@ -94,8 +97,10 @@ enum Command {
         #[arg(long, requires = "out")]
         playlist: bool,
     },
-    /// Check all expected files in a Rigzen capture against its SHA-256 manifest.
+    /// Verify capture checksums, report consistency and saved program identities.
     Verify { folder: PathBuf },
+    /// Pin verified captures, MIDI mapping and protected slots in a private profile.
+    Profile(profile::Create),
     /// Write an editable version 1 YAML recipe to stdout or a new file.
     Recipe {
         #[command(flatten)]
@@ -128,15 +133,17 @@ enum Command {
     },
     /// Find possible shared H90 programs from QC on-load MIDI messages.
     Links {
-        #[arg(long, required = true)]
+        #[arg(long,conflicts_with_all=["qc","sysex","channel","first_pc"])]
+        profile: Option<PathBuf>,
+        #[arg(long, required_unless_present = "profile")]
         qc: Vec<PathBuf>,
-        #[arg(long)]
-        sysex: PathBuf,
-        #[arg(long)]
-        channel: u8,
+        #[arg(long, required_unless_present = "profile")]
+        sysex: Option<PathBuf>,
+        #[arg(long, required_unless_present = "profile")]
+        channel: Option<u8>,
         /// Raw MIDI program number that selects displayed slot 1.
-        #[arg(long)]
-        first_pc: u8,
+        #[arg(long, required_unless_present = "profile")]
+        first_pc: Option<u8>,
     },
     /// Serve immutable snapshots over local MCP stdio.
     Mcp(Inputs),
@@ -157,10 +164,16 @@ enum ConfigFormat {
 
 #[derive(Args, Default)]
 struct Inputs {
-    /// QC diagnostic JSON or raw CorOS 4.1 BinaryPreset (.pb).
+    /// Private JSON profile with pinned QC and H90 captures.
+    #[arg(long,conflicts_with_all=["qc","h90","sysex","hid","demo","slot"])]
+    profile: Option<PathBuf>,
+    /// QC capture folder, diagnostic JSON or raw CorOS 4.1 BinaryPreset (.pb).
     #[arg(long)]
     qc: Option<PathBuf>,
-    /// Native H90 .pgm90 program export.
+    /// Saved slot from a playlist capture. Defaults to the working slot's saved file.
+    #[arg(long, requires = "h90")]
+    slot: Option<u32>,
+    /// H90 capture folder or native .pgm90 program export.
     #[arg(long)]
     h90: Option<PathBuf>,
     /// Captured H90 replies (.syx), distinct from a native program export.
@@ -198,7 +211,11 @@ impl Inputs {
         if self.demo {
             args.push("--demo".to_owned());
         }
+        if let Some(slot) = self.slot {
+            args.extend(["--slot".to_owned(), slot.to_string()]);
+        }
         for (flag, path) in [
+            ("--profile", &self.profile),
             ("--qc", &self.qc),
             ("--h90", &self.h90),
             ("--sysex", &self.sysex),
@@ -241,6 +258,34 @@ impl Inputs {
         if self.demo {
             return Ok(Rig::demo());
         }
+        if let Some(path) = &self.profile {
+            return profile::load(path);
+        }
+        let qc_dir = self.qc.as_deref().is_some_and(Path::is_dir);
+        let h90_dir = self.h90.as_deref().is_some_and(Path::is_dir);
+        ensure!(
+            self.slot.is_none() || h90_dir,
+            "--slot requires an H90 playlist folder"
+        );
+        if qc_dir || h90_dir {
+            ensure!(
+                self.sysex.is_none()
+                    && self.hid.is_none()
+                    && (self.qc.is_none() || qc_dir)
+                    && (self.h90.is_none() || h90_dir),
+                "capture folders cannot be combined with loose files"
+            );
+            let qc = self
+                .qc
+                .iter()
+                .map(|p| archive::checked(p)?.qc())
+                .collect::<Result<_>>()?;
+            let h90 = self
+                .h90
+                .map(|p| archive::checked(&p)?.h90(self.slot))
+                .transpose()?;
+            return Rig::from_captures(qc, h90, None);
+        }
         let qc = self.qc.as_deref().map(read).transpose()?;
         let h90 = self.h90.as_deref().map(read).transpose()?;
         let sysex = self.sysex.as_deref().map(read).transpose()?;
@@ -270,8 +315,15 @@ async fn main() -> Result<()> {
             let report = rigzen_core::diff::compare(&kind.load(&before)?, &kind.load(&after)?)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
-        Command::Compare { from, to, qc, demo } => {
+        Command::Compare {
+            from,
+            to,
+            qc,
+            demo,
+            profile,
+        } => {
             let rig = Inputs {
+                profile,
                 qc,
                 demo,
                 ..Default::default()
@@ -297,6 +349,9 @@ async fn main() -> Result<()> {
             "{}",
             serde_json::to_string_pretty(&live::read(device, out.as_deref(), playlist)?)?
         ),
+        Command::Profile(options) => {
+            println!("{}", serde_json::to_string_pretty(&options.save()?)?)
+        }
         Command::Verify { folder } => println!(
             "{}",
             serde_json::to_string_pretty(&archive::verify(&folder)?)?
@@ -337,11 +392,22 @@ async fn main() -> Result<()> {
             );
         }
         Command::Links {
+            profile,
             qc,
             sysex,
             channel,
             first_pc,
         } => {
+            if let Some(path) = profile {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&profile::load(&path)?.links(None, None)?)?
+                );
+                return Ok(());
+            }
+            let sysex = sysex.context("missing --sysex")?;
+            let channel = channel.context("missing --channel")?;
+            let first_pc = first_pc.context("missing --first-pc")?;
             ensure!(qc.len() <= 256, "at most 256 QC snapshots");
             let playlist = rigzen_core::h90::sysex::inspect(&read(&sysex)?)?
                 .playlist

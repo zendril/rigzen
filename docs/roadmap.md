@@ -2,13 +2,14 @@
 
 The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) supports offline tone planning and experimental device reads. It cannot write to a device.
 
-## Next up
+## Private profiles and verified captures (0.2 development)
 
-Make it possible to draft a tone from a verified pair of captures without accidentally editing a shared H90 program. Keep the same checks in the CLI and MCP.
-
-- [ ] Load verified QC and H90 capture folders directly. Check each saved H90 program's internal ID against its playlist entry, even if two programs have the same name.
-- [ ] Show which QC scenes and H90 slots share a program. Distinguish unsaved working settings from saved settings and flag missing evidence.
-- [ ] Add private rig profiles for device references, MIDI mappings and protected destinations. Check all shared dependencies before proposing live edits. Bind each plan to the exact inputs and flag changes since capture.
+- [x] Open QC and H90 capture folders in the CLI and MCP. Check each saved H90 program against its playlist ID and title, including same-name programs and aliases.
+- [x] Show predicted preset-load links, captured QC scene, dirty state, H90 working controls and saved selection separately. Flag missing or unresolved evidence.
+- [x] Pin capture manifests, device aliases, MIDI mapping, protected positions and the selected saved slot in [private profiles](profiles.md). Bind recipe previews to the inputs.
+- [ ] Establish which QC scene changes actually send MIDI and verify the resulting H90 selection. The scene at capture time alone cannot establish a link.
+- [ ] Compare working H90 controls to saved values only where side, control identity and units have been established.
+- [ ] Establish stable physical device identities and check complete dependency coverage before live edits.
 
 ## Device changes and recovery
 

@@ -17,6 +17,19 @@ rigzen plan lead.yaml --demo
 
 The synthetic preset has a single Gain block. A fresh recipe should show one unchanged setting. Change only `value` in the file to `3.0`, then repeat the last command to preview the new dB setting. No device or account is required.
 
+## Plan from verified captures
+
+**New in 0.2 development builds.** Open existing capture folders directly or keep their paths and MIDI settings in a [private rig profile](docs/profiles.md). The example uses a QC working capture and a full H90 playlist. Choose your own slot, MIDI channel and program offset.
+
+```sh
+rigzen summary --qc qc-main --h90 h90-list --slot 6
+rigzen profile --qc qc-main --h90 h90-list --slot 6 --channel 4 --first-pc 0 --out stage.json
+rigzen links --profile stage.json
+rigzen mcp-config --profile stage.json
+```
+
+Repeat `--qc` when creating a profile to check other presets for shared programs. Capture-bound recipes carry the verified input fingerprint. Keep the profile and captures private. These commands are offline. The v0.1.0 download supports loose files and capture creation.
+
 ## Work with exports
 
 ```sh
@@ -57,7 +70,7 @@ For personal material, replace `--demo` with one or more input flags above and a
 | --- | --- |
 | `inspect_rig` | Start with `compact: true` to find scenes, block addresses and effects. Omit it for all fields. |
 | `compare_scenes` | Supply `from` and `to` as letters A–H. |
-| `inspect_links` | Supply `channel` and `first_pc` with a QC snapshot and H90 playlist loaded at startup. |
+| `inspect_links` | Use an empty argument object with a profile. Otherwise supply `channel` and `first_pc` with a QC snapshot and H90 playlist. |
 | `draft_recipe` | Optionally select an exact `block` or a QC `scene`. Returns editable YAML. |
 | `plan_changes` | Supply the YAML as a `recipe` string. Review differences and conflicts. |
 
@@ -75,7 +88,7 @@ rigzen read h90 --playlist --out h90-playlist
 rigzen verify h90-playlist
 ```
 
-Omit `--out` to print the working report without an archive. Each archive requires a new folder under an existing parent. It includes `report.json` and either `working.pb` or `snapshot.syx`. The optional H90 playlist export also requests the 99 saved positions by program ID. Rigzen rereads the files and writes `manifest.json` last. `verify` checks expected filenames and hashes offline. Discard incomplete captures. Hashes do not prove authenticity, saved state, or restore compatibility.
+Omit `--out` to print the working report without an archive. Each archive requires a new folder under an existing parent. It includes `report.json` and either `working.pb` or `snapshot.syx`. The optional H90 playlist export also requests the 99 saved positions by program ID. Rigzen rereads the files and writes `manifest.json` last. `verify` checks expected filenames, hashes, report consistency and saved identities offline. Discard incomplete captures. Hashes do not prove authenticity, saved state, or restore compatibility.
 
 Keep raw files, reports and backups private. Use separate version control for your own recipes. Retain manufacturer backups.
 

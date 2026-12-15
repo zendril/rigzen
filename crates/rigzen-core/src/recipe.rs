@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Recipe {
     pub schema: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qc: Option<Section>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub h90: Option<Section>,
@@ -62,6 +64,8 @@ pub struct Difference {
 pub struct Plan {
     pub plan_id: String,
     pub offline_only: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub captures: Option<serde_json::Value>,
     pub conflicts: usize,
     pub unchanged: usize,
     pub differences: Vec<Difference>,
@@ -215,7 +219,12 @@ impl Recipe {
             qc.is_some() || h90.is_some(),
             "recipes require --qc, --h90 or --demo"
         );
-        let draft = Self { schema: 1, qc, h90 };
+        let draft = Self {
+            schema: 1,
+            qc,
+            h90,
+            capture_id: rig.captures.as_ref().map(|c| c.capture_id.clone()),
+        };
         for section in [draft.qc.as_ref(), draft.h90.as_ref()]
             .into_iter()
             .flatten()
@@ -234,6 +243,10 @@ impl Recipe {
             self.schema == 1 && (self.qc.is_some() || self.h90.is_some()),
             "invalid recipe schema or missing controls"
         );
+        ensure!(
+            self.capture_id.as_ref() == rig.captures.as_ref().map(|c| &c.capture_id),
+            "capture or profile changed, or missing recipe binding. Review the source and draft again"
+        );
         let observed = Self::draft_selected(rig, self.qc.is_some(), self.h90.is_some())?;
         let specs: BTreeMap<_, _> = match rig.h90.as_ref().filter(|_| self.h90.is_some()) {
             Some(program) => effects(program)?
@@ -246,6 +259,11 @@ impl Recipe {
         let mut plan = Plan {
             plan_id: String::new(),
             offline_only: true,
+            captures: rig
+                .captures
+                .as_ref()
+                .map(serde_json::to_value)
+                .transpose()?,
             conflicts: 0,
             unchanged: 0,
             differences: vec![],

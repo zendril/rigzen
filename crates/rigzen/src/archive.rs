@@ -1,7 +1,10 @@
 //! Only fixed file names may be written or verified. The manifest goes last.
 use crate::read;
 use anyhow::{Context, Result, ensure};
-use rigzen_core::digest;
+use rigzen_core::{
+    capture::{H90, Qc},
+    digest,
+};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
@@ -18,7 +21,34 @@ pub enum Kind {
 pub struct Manifest {
     schema: u8,
     kind: Kind,
+    #[serde(deserialize_with = "unique_digests")]
     sha256: BTreeMap<String, String>,
+}
+
+fn unique_digests<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<BTreeMap<String, String>, D::Error> {
+    use serde::de::{Error, MapAccess, Visitor};
+    struct Digests;
+    impl<'de> Visitor<'de> for Digests {
+        type Value = BTreeMap<String, String>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("one digest per capture file")
+        }
+        fn visit_map<M: MapAccess<'de>>(
+            self,
+            mut map: M,
+        ) -> std::result::Result<Self::Value, M::Error> {
+            let mut hashes = BTreeMap::new();
+            while let Some((name, hash)) = map.next_entry()? {
+                if hashes.len() >= 101 || hashes.insert(name, hash).is_some() {
+                    return Err(M::Error::custom("duplicate or excessive capture entries"));
+                }
+            }
+            Ok(hashes)
+        }
+    }
+    d.deserialize_map(Digests)
 }
 
 impl Kind {
@@ -68,41 +98,120 @@ pub fn save(folder: &Path, kind: Kind, files: &BTreeMap<String, &[u8]>) -> Resul
         &folder.join(MANIFEST),
         &serde_json::to_vec_pretty(&manifest)?,
     )?;
-    verify(folder)?;
+    checked(folder)?;
     Ok(())
 }
 
-pub fn verify(folder: &Path) -> Result<Manifest> {
-    let manifest: Manifest = serde_json::from_slice(&read(&folder.join(MANIFEST))?)?;
+pub struct Checked {
+    manifest: Manifest,
+    pub fingerprint: String,
+    files: BTreeMap<String, Vec<u8>>,
+}
+
+impl Checked {
+    pub fn qc(self) -> Result<Qc> {
+        ensure!(self.manifest.kind == Kind::Qc, "expected a QC capture");
+        Qc::decode(
+            self.fingerprint,
+            &self.files["report.json"],
+            &self.files["working.pb"],
+        )
+    }
+    pub fn h90(self, slot: Option<u32>) -> Result<H90> {
+        ensure!(self.manifest.kind != Kind::Qc, "expected an H90 capture");
+        H90::decode(
+            self.fingerprint,
+            &self.files,
+            self.manifest.kind == Kind::H90Playlist,
+            slot,
+        )
+    }
+}
+
+fn member(folder: &Path, name: &str) -> Result<Vec<u8>> {
+    let path = folder.join(name);
+    ensure!(
+        path.symlink_metadata()?.is_file(),
+        "unexpected file type: {name}"
+    );
+    read(&path)
+}
+
+pub fn fingerprint(folder: &Path) -> Result<String> {
+    Ok(digest(&member(folder, MANIFEST)?))
+}
+
+pub fn checked(folder: &Path) -> Result<Checked> {
+    // The same buffers are used for the hash check and for decoding.
+    let bytes = member(folder, MANIFEST)?;
+    let manifest: Manifest = serde_json::from_slice(&bytes)?;
     ensure!(manifest.schema == 1, "unsupported manifest version");
     let names = manifest.kind.files();
     ensure!(
         manifest.sha256.len() == names.len(),
         "unexpected manifest entries"
     );
+    let mut files = BTreeMap::new();
+    let mut saved_bytes = 0;
     // Never follow filenames supplied by the manifest.
     for name in names {
         let expected = manifest
             .sha256
             .get(&name)
             .context("missing manifest entry")?;
-        let path = folder.join(&name);
+        let data = member(folder, &name)?;
+        if name.ends_with(".pgm90") {
+            saved_bytes += data.len();
+            ensure!(
+                saved_bytes <= 32 * 1024 * 1024,
+                "H90 playlist exceeds export limit"
+            );
+        }
         ensure!(
-            path.symlink_metadata()?.is_file(),
-            "unexpected file type: {name}"
-        );
-        let bytes = read(&path)?;
-        ensure!(
-            !bytes.is_empty() && &digest(&bytes) == expected,
+            !data.is_empty() && &digest(&data) == expected,
             "checksum mismatch: {name}"
         );
+        files.insert(name, data);
     }
-    Ok(manifest)
+    Ok(Checked {
+        manifest,
+        fingerprint: digest(&bytes),
+        files,
+    })
+}
+
+pub fn verify(folder: &Path) -> Result<Manifest> {
+    let capture = checked(folder)?;
+    let kind = capture.manifest.kind;
+    match kind {
+        Kind::Qc => {
+            Qc::decode(
+                capture.fingerprint,
+                &capture.files["report.json"],
+                &capture.files["working.pb"],
+            )?;
+        }
+        Kind::H90 | Kind::H90Playlist => {
+            H90::decode(
+                capture.fingerprint,
+                &capture.files,
+                kind == Kind::H90Playlist,
+                None,
+            )?;
+        }
+    }
+    Ok(capture.manifest)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repeated_manifest_keys_are_ambiguous() {
+        let input = br#"{"schema":1,"kind":"qc","sha256":{"working.pb":"one","working.pb":"two"}}"#;
+        assert!(serde_json::from_slice::<Manifest>(input).is_err());
+    }
+
     #[test]
     fn refuses_overwrite_and_detects_damage() -> Result<()> {
         let folder = std::env::temp_dir().join(format!(
@@ -118,9 +227,11 @@ mod tests {
         ]);
         save(&folder, Kind::Qc, &files)?;
         assert!(save(&folder, Kind::Qc, &files).is_err());
-        verify(&folder)?;
-        std::fs::write(folder.join("working.pb"), b"changed")?;
+        checked(&folder)?;
+        // Matching file digests are insufficient to verify invalid device data.
         assert!(verify(&folder).is_err());
+        std::fs::write(folder.join("working.pb"), b"changed")?;
+        assert!(checked(&folder).is_err());
         for name in ["working.pb", "report.json", MANIFEST] {
             std::fs::remove_file(folder.join(name))?;
         }

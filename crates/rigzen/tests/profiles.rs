@@ -1,0 +1,478 @@
+//! Only generated archives. These tests exercise the built executable, including stdio.
+#[path = "../../rigzen-core/tests/support/h90.rs"]
+mod h90;
+#[path = "../../rigzen-core/tests/support/qc.rs"]
+mod qc;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rigzen_core::{digest, h90::sysex, qc::parse_binary, recipe::Recipe};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const FIRST: &str = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+const SECOND: &str = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+
+fn native(id: &str, mix: u8) -> Vec<u8> {
+    let (mut b, p) = h90::Builder::new(0x2f, 1);
+    let program = b.sub(p + 4, 4);
+    b.metadata(program, id);
+    let side = b.sub(program + 12, 1);
+    b.sub(program + 16, 0);
+    let params = json!({"algorithm_name":"Room","product_id":"com.eventide.h9.room","version":"3",
+      "mmix":mix,"dcay":2.5,"pdly":25,"hifq":3000,"size":50,"ermx":18,"diff":80,"mod_":11,"lolv":0,"hilv":0});
+    let mut payload = STANDARD.encode(params.to_string()).into_bytes();
+    payload.push(0);
+    let v = b.append(&(payload.len() as u32).to_le_bytes());
+    b.link(side + 4, v);
+    b.append(&payload);
+    b.0[p + 4..].to_vec()
+}
+
+fn save(path: &Path, value: Value) {
+    fs::write(path, serde_json::to_vec_pretty(&value).unwrap()).unwrap()
+}
+fn get(path: &Path) -> Value {
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+fn manifest(folder: &Path, kind: &str) {
+    let mut hashes = BTreeMap::new();
+    for entry in fs::read_dir(folder).unwrap() {
+        let f = entry.unwrap();
+        let name = f.file_name().to_str().unwrap().to_owned();
+        if name != "manifest.json" {
+            hashes.insert(name, digest(&fs::read(f.path()).unwrap()));
+        }
+    }
+    save(
+        &folder.join("manifest.json"),
+        json!({"schema":1,"kind":kind,"sha256":hashes}),
+    );
+}
+
+fn qc_capture(path: &Path, position: u32, pc: u32) {
+    use qc::{bytes, value};
+    fs::create_dir(path).unwrap();
+    let mut grid = qc::grid(0.6, 8);
+    let msg = [
+        value(1, 3),
+        value(2, 4),
+        value(3, u32::MAX),
+        value(4, u32::MAX),
+        value(5, pc),
+    ]
+    .concat();
+    grid.extend(bytes(16, &msg));
+    for (tag, n) in [(16, 11), (17, 10), (33, 120)] {
+        for _ in 0..n {
+            grid.extend(bytes(tag, &[]));
+        }
+    }
+    let mut snapshot = parse_binary(&grid).unwrap();
+    snapshot.firmware = Some("4.1.0".into());
+    snapshot.active_scene = Some('C');
+    let slots:Vec<_>=(0..256).map(|i|json!({"position":i,"name":if i==position{"Example"}else{""},"has_key":i==position,"has_cloud_id":false,"is_readonly":false})).collect();
+    let session = json!({"device":"Quad Cortex","firmware":"4.1.0","dirty":true,"position":position,"active_scene":2,
+        "directory":{"name":"Test","slots":slots}});
+    save(
+        &path.join("report.json"),
+        json!({"source":"live_working_grid","qc":snapshot,"session":session}),
+    );
+    fs::write(path.join("working.pb"), grid).unwrap();
+    manifest(path, "qc");
+}
+
+fn playlist(path: &Path, saved: bool) {
+    fs::create_dir(path).unwrap();
+    let mut ids = [FIRST; 99];
+    ids[1] = SECOND;
+    ids[2] = SECOND;
+    let raw = [
+        h90::list_rows(&ids),
+        h90::envelope(0x15, 1, &h90::current_body(1, SECOND)),
+    ]
+    .concat();
+    let report = sysex::inspect(&raw).unwrap();
+    save(
+        &path.join("report.json"),
+        json!({"source":"live_working_program","sysex":report,"saved_files":if saved{99}else{0}}),
+    );
+    fs::write(path.join("snapshot.syx"), raw).unwrap();
+    if saved {
+        let a = native(FIRST, 21);
+        let b = native(SECOND, 38);
+        for (i, id) in ids.iter().enumerate() {
+            fs::write(
+                path.join(format!("{:02}.pgm90", i + 1)),
+                if *id == FIRST { &a } else { &b },
+            )
+            .unwrap();
+        }
+    }
+    manifest(path, if saved { "h90_playlist" } else { "h90" });
+}
+
+struct Fixture(PathBuf);
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+const CREATE: &[&str] = &[
+    "profile",
+    "--qc",
+    "primary",
+    "--qc",
+    "other",
+    "--h90",
+    "list",
+    "--slot",
+    "2",
+    "--channel",
+    "4",
+    "--first-pc",
+    "0",
+    "--qc-device",
+    "private-alias",
+    "--protect-h90",
+    "3",
+    "--protect-qc",
+    "9",
+    "--out",
+    "my rig.json",
+];
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "rigzen profile {} {}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let f = Self(dir);
+        qc_capture(&f.0.join("primary"), 4, 1);
+        qc_capture(&f.0.join("other"), 9, 2);
+        playlist(&f.0.join("list"), true);
+        f
+    }
+    fn command(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_rigzen"));
+        c.current_dir(&self.0).args(args);
+        c
+    }
+    fn ok(&self, args: &[&str]) -> String {
+        let output = self.command(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let s = String::from_utf8(output.stdout).unwrap();
+        for secret in [FIRST, SECOND, "private-test-id", "private-alias"] {
+            assert!(!s.contains(secret));
+        }
+        s
+    }
+    fn json(&self, args: &[&str]) -> Value {
+        serde_json::from_str(&self.ok(args)).unwrap()
+    }
+    fn fail(&self, args: &[&str], reason: &str) {
+        let output = self.command(args).output().unwrap();
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && output.stdout.is_empty() && message.contains(reason),
+            "{args:?}: {message}"
+        );
+    }
+}
+
+#[test]
+fn profile_keeps_working_and_saved_separate_and_follows_protected_aliases() {
+    let f = Fixture::new();
+    let summary = f.json(CREATE);
+    let c = &summary["captures"];
+    assert_eq!(c["qc"][0]["dirty"], true);
+    assert_eq!(c["qc"][0]["saved_state"], "unknown");
+    assert_eq!(summary["qc"]["active_scene"], "C");
+    assert_eq!(summary["qc"]["firmware"], "4.1.0");
+    assert_eq!(c["qc"][1]["protected"], true);
+    assert_eq!(c["h90"]["selected_program_slots"], json!([2, 3]));
+    assert_eq!(c["h90"]["protected"], true);
+    assert_eq!(c["h90"]["edit_marker"], 1);
+    let warnings = c["warnings"].as_array().unwrap();
+    for reason in [
+        "qc_dirty",
+        "h90_possible_unsaved_edits",
+        "shared_h90_program",
+        "h90_referenced_by_protected_qc",
+        "on_load_links_only_scene_routes_unknown",
+    ] {
+        assert!(warnings.contains(&json!(reason)));
+    }
+    let inspect = f.json(&["inspect", "--profile", "my rig.json"]);
+    assert_eq!(inspect["sysex"]["working"]["controls"][0]["value"], 0.0);
+    assert_eq!(inspect["h90"]["algorithm_data"]["A"]["mmix"], 38);
+    let report = f.json(&["links", "--profile", "my rig.json"]);
+    assert_eq!(c["links"], report);
+    assert_eq!(report["programs"][0]["references"][1]["playlist_slot"], 3);
+    assert_eq!(report["programs"][0]["references"][0]["playlist_slot"], 2);
+    assert_eq!(report["unresolved"], json!([]));
+    assert_eq!(
+        report["programs"][0]["references"][0]["active_scene_at_capture"],
+        "C"
+    );
+    let file = f.0.join("my rig.json");
+    assert_eq!(get(&file)["qc"][0]["folder"], "primary");
+    let initial = fs::read(&file).unwrap();
+    f.fail(CREATE, "without overwriting");
+    assert_eq!(fs::read(file).unwrap(), initial);
+}
+
+#[test]
+fn input_and_policy_changes_invalidate_bindings() {
+    let f = Fixture::new();
+    f.ok(CREATE);
+    let file = f.0.join("my rig.json");
+    let mut recipe = Recipe::parse(
+        f.ok(&["recipe", "--profile", "my rig.json", "--block", "A"])
+            .as_bytes(),
+    )
+    .unwrap();
+    let mix = recipe
+        .h90
+        .as_mut()
+        .unwrap()
+        .controls
+        .iter_mut()
+        .find(|row| row.address == "A.mmix")
+        .unwrap();
+    assert_eq!(mix.base, 38.);
+    mix.value = 42.;
+    let yaml = recipe.yaml().unwrap();
+    fs::write(f.0.join("tone.yaml"), &yaml).unwrap();
+    let args = ["plan", "tone.yaml", "--profile", "my rig.json"];
+    let plan = f.json(&args);
+    assert_eq!(plan["differences"][0]["status"], "change");
+    assert_eq!(plan["captures"]["h90"]["protected"], true);
+    assert_eq!(plan["offline_only"], true);
+    f.fail(&["plan", "tone.yaml", "--h90", "list/02.pgm90"], "binding");
+    let original = get(&file);
+    for (key, value) in [("slot", json!(3)), ("qc_device", json!("renamed"))] {
+        let mut changed = original.clone();
+        changed[key] = value;
+        save(&file, changed);
+        f.fail(&args, "binding");
+    }
+    let mut changed = original.clone();
+    changed["policy"]["protected_h90_slots"] = json!([]);
+    save(&file, changed.clone());
+    f.fail(&args, "binding");
+    changed["policy"]["channel"] = json!(0);
+    save(&file, changed);
+    f.fail(&args, "MIDI channel");
+    save(&file, original);
+    let other = f.0.join("other");
+    let mut report = get(&other.join("report.json"));
+    report["session"]["dirty"] = json!(false);
+    save(&other.join("report.json"), report);
+    f.fail(&args, "checksum mismatch");
+    manifest(&other, "qc");
+    f.fail(&args, "manifest changed");
+}
+
+#[test]
+fn rehashed_same_title_swaps_and_alias_drift_are_rejected_even_off_target() {
+    let f = Fixture::new();
+    let dir = f.0.join("list");
+    let a = dir.join("01.pgm90");
+    let b = dir.join("99.pgm90");
+    fs::copy(dir.join("02.pgm90"), &a).unwrap();
+    manifest(&dir, "h90_playlist");
+    f.fail(&["verify", "list"], "identity mismatch");
+    f.fail(CREATE, "identity mismatch");
+    assert!(!f.0.join("my rig.json").exists());
+    fs::copy(&b, &a).unwrap();
+    fs::write(b, native(FIRST, 65)).unwrap();
+    manifest(&dir, "h90_playlist");
+    f.fail(
+        &["summary", "--h90", "list", "--slot", "2"],
+        "different files for shared",
+    );
+}
+
+#[test]
+fn distinguishes_snapshots_and_validates_cross_file_evidence() {
+    let f = Fixture::new();
+    let dir = f.0.join("working");
+    playlist(&dir, false);
+    let working = f.json(&["summary", "--h90", "working"]);
+    assert!(working["h90"].is_null());
+    assert!(working["captures"]["h90"]["selected_saved_slot"].is_null());
+    f.fail(
+        &["summary", "--h90", "working", "--slot", "2"],
+        "playlist capture",
+    );
+    f.fail(
+        &["summary", "--h90", "list", "--slot", "100"],
+        "outside captured",
+    );
+    f.fail(
+        &["summary", "--h90", "list", "--qc", "primary/working.pb"],
+        "loose files",
+    );
+    let r = f.json(&["summary", "--qc", "primary", "--h90", "list"]);
+    assert_eq!(r["captures"]["h90"]["selected_saved_slot"], 2);
+    let report = dir.join("report.json");
+    let mut tampered = get(&report);
+    tampered["sysex"]["working"]["edit_marker"] = json!(0);
+    save(&report, tampered);
+    manifest(&dir, "h90");
+    f.fail(&["verify", "working"], "report and snapshot disagree");
+    let dir = f.0.join("primary");
+    let report = dir.join("report.json");
+    let mut tampered = get(&report);
+    tampered["session"]["active_scene"] = json!(6);
+    save(&report, tampered);
+    manifest(&dir, "qc");
+    f.fail(
+        &["summary", "--qc", "primary"],
+        "report and working grid disagree",
+    );
+}
+
+#[test]
+fn mcp_uses_the_same_immutable_profile_as_cli() {
+    let f = Fixture::new();
+    f.ok(CREATE);
+    let config = f.json(&["mcp-config", "--profile", "my rig.json"]);
+    let args = config["mcpServers"]["rigzen"]["args"].as_array().unwrap();
+    assert_eq!(args.len(), 3);
+    assert_eq!(args[1], "--profile");
+    assert!(Path::new(args[2].as_str().unwrap()).is_absolute());
+    let cli = f.json(&["summary", "--profile", "my rig.json"]);
+    let yaml = f.ok(&["recipe", "--profile", "my rig.json", "--scene", "H"]);
+    fs::write(f.0.join("scene.yaml"), &yaml).unwrap();
+    let preview = f.json(&["plan", "scene.yaml", "--profile", "my rig.json"]);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rigzen"))
+        .args(args.iter().map(|s| s.as_str().unwrap()))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut send = |msg: Value| {
+        writeln!(input, "{msg}").unwrap();
+        if msg.get("id").is_none() {
+            return Value::Null;
+        }
+        let response: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        assert_eq!(response["id"], msg["id"]);
+        response["result"].clone()
+    };
+    send(
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}),
+    );
+    send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    let call = |id: u8, name: &str, arguments: Value| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":arguments}});
+    assert_eq!(
+        send(call(2, "inspect_rig", json!({"compact":true})))["structuredContent"],
+        cli
+    );
+    fs::write(f.0.join("list/02.pgm90"), b"changed after startup").unwrap();
+    f.fail(
+        &["summary", "--profile", "my rig.json"],
+        "checksum mismatch",
+    );
+    assert_eq!(
+        send(call(3, "inspect_links", json!({})))["structuredContent"],
+        cli["captures"]["links"]
+    );
+    assert_eq!(
+        send(call(4, "inspect_links", json!({"channel":3})))["isError"],
+        true
+    );
+    assert_eq!(
+        send(call(5, "draft_recipe", json!({"scene":"H"})))["structuredContent"]["recipe"],
+        yaml
+    );
+    assert_eq!(
+        send(call(6, "plan_changes", json!({"recipe":yaml})))["structuredContent"],
+        preview
+    );
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn protects_aliases_without_guessing_at_unresolved_dependencies() {
+    let f = Fixture::new();
+    f.ok(CREATE);
+    let file = f.0.join("my rig.json");
+    let mut data = get(&file);
+    data["policy"]["protected_qc_positions"] = json!([]);
+    data["policy"]["channel"] = json!(6);
+    save(&file, data.clone());
+    let summary = f.json(&["summary", "--profile", "my rig.json"]);
+    let evidence = &summary["captures"];
+    assert_eq!(evidence["h90"]["protected"], true);
+    assert_eq!(evidence["links"]["programs"], json!([]));
+    assert_eq!(evidence["links"]["unresolved"].as_array().unwrap().len(), 2);
+    assert!(
+        evidence["warnings"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("selected_h90_not_linked_to_primary_qc"))
+    );
+    data["slot"] = json!(1);
+    save(&file, data.clone());
+    let summary = f.json(&["summary", "--profile", "my rig.json"]);
+    assert_eq!(summary["captures"]["h90"]["protected"], false);
+    assert_eq!(
+        summary["captures"]["h90"]["working_is_selected_program"],
+        false
+    );
+    data["policy"]["protected_h90_slots"] = json!([0]);
+    save(&file, data.clone());
+    f.fail(
+        &["summary", "--profile", "my rig.json"],
+        "protected position",
+    );
+    data["policy"]["protected_h90_slots"] = json!([2, 2]);
+    save(&file, data);
+    f.fail(
+        &["summary", "--profile", "my rig.json"],
+        "protected position",
+    );
+    f.fail(
+        &["summary", "--profile", "my rig.json", "--demo"],
+        "cannot be used",
+    );
+}
+
+#[test]
+fn same_title_and_layout_cannot_retarget_a_capture_recipe() {
+    let f = Fixture::new();
+    let draft = f.ok(&["recipe", "--h90", "list", "--slot", "2", "--block", "A"]);
+    fs::write(f.0.join("draft.yaml"), draft).unwrap();
+    f.fail(
+        &["plan", "draft.yaml", "--h90", "list", "--slot", "1"],
+        "binding",
+    );
+    let plan = f.json(&["plan", "draft.yaml", "--h90", "list"]);
+    assert_eq!(plan["differences"], json!([]));
+    let raw = f.ok(&["recipe", "--h90", "list/02.pgm90", "--block", "A"]);
+    fs::write(f.0.join("raw.yaml"), raw).unwrap();
+    f.fail(&["plan", "raw.yaml", "--h90", "list"], "binding");
+}

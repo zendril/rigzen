@@ -23,3 +23,6 @@ midir = "0.11"
 
 [target."cfg(windows)".dependencies]
 compio = { version = "0.19", default-features = false, features = ["runtime", "fs", "time", "io"] }
+
+[dev-dependencies]
+base64 = "0.22"

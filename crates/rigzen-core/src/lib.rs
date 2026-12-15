@@ -1,4 +1,5 @@
 //! Rigzen's offline analysis layer. Callers supply bytes, never paths or device handles.
+pub mod capture;
 pub mod diff;
 pub mod h90;
 pub mod links;
@@ -24,6 +25,8 @@ pub struct Rig {
     #[serde(skip)]
     input_sha256: std::collections::BTreeMap<&'static str, String>,
     pub source: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub captures: Option<capture::Evidence>,
     pub qc: Option<qc::Snapshot>,
     pub h90: Option<h90::Program>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -49,6 +52,7 @@ impl Rig {
         );
         Ok(Self {
             source: "offline_exports",
+            captures: None,
             input_sha256: [("qc", qc), ("h90", h90), ("sysex", sysex), ("hid", hid)]
                 .into_iter()
                 .filter_map(|(kind, bytes)| Some((kind, digest(bytes?))))
@@ -110,12 +114,17 @@ impl Rig {
             .hid
             .as_ref()
             .map(|h| json!({"reports":h.reports,"messages":h.messages.len()}));
-        json!({"source":self.source,"qc":qc,"h90":h90,"sysex":sysex,"hid":hid})
+        let mut summary = json!({"source":self.source,"qc":qc,"h90":h90,"sysex":sysex,"hid":hid});
+        if let Some(captures) = &self.captures {
+            summary["captures"] = json!(captures);
+        }
+        summary
     }
 
     pub fn demo() -> Self {
         Self {
             source: "synthetic_demo",
+            captures: None,
             input_sha256: Default::default(),
             qc: Some(qc::demo()),
             h90: None,

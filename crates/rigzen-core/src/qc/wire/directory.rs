@@ -3,15 +3,17 @@
 //! not represented in the public summary.
 use anyhow::{Context, Result, ensure};
 use prost::Message;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Directory {
     pub name: String,
     pub slots: Vec<Slot>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Slot {
     pub position: u32,
     pub name: String,

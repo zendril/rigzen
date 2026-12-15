@@ -238,17 +238,31 @@ impl Buffer<'_> {
             .context("missing H90 saved data")?;
         ensure!(start == payload + 4, "unsupported H90 saved wrapper");
         let native = &self.0[start..];
-        let standalone = Buffer(native);
-        ensure!(
-            standalone.follow(0)? == 16
-                && standalone.slice(4, 12)? == [12, 0, 20, 0, 4, 0, 8, 0, 12, 0, 16, 0],
-            "unsupported H90 native layout"
-        );
-        let meta = standalone.required(16, 0)?;
-        let id = standalone.text(meta, 0)?;
-        ensure!(!id.is_empty(), "missing saved program ID");
-        Ok((native, parse_native(native)?, id))
+        let (program, id) = saved_native(native)?;
+        Ok((native, program, id))
     }
+}
+
+fn saved_native(native: &[u8]) -> Result<(Program, String)> {
+    let standalone = Buffer(native);
+    ensure!(
+        standalone.follow(0)? == 16
+            && standalone.slice(4, 12)? == [12, 0, 20, 0, 4, 0, 8, 0, 12, 0, 16, 0],
+        "unsupported H90 native layout"
+    );
+    let meta = standalone.required(16, 0)?;
+    let id = standalone.text(meta, 0)?;
+    ensure!(!id.is_empty(), "missing saved program ID");
+    Ok((parse_native(native)?, id))
+}
+
+fn check_saved(slot: &Slot, id: &str, program: &Program) -> Result<()> {
+    ensure!(
+        id == slot.id && program.name == slot.name,
+        "H90 saved identity mismatch at slot {}",
+        slot.slot
+    );
+    Ok(())
 }
 
 const LIST: u8 = 0x28;
@@ -268,11 +282,7 @@ fn saved_file(frame: &[u8], expected: Option<&Slot>) -> Result<Arc<[u8]>> {
     let buf = Buffer(&bytes);
     let (native, program, id) = buf.saved(buf.payload(kind)?)?;
     if let Some(expected) = expected {
-        ensure!(
-            id == expected.id && program.name == expected.name,
-            "H90 saved identity mismatch at slot {}",
-            expected.slot
-        );
+        check_saved(expected, &id, &program)?;
     }
     Ok(Arc::from(native))
 }
@@ -380,24 +390,65 @@ pub struct Collection {
     pub programs: BTreeMap<u32, Arc<[u8]>>,
 }
 
+fn validate_playlist(playlist: &Playlist) -> Result<()> {
+    ensure!(playlist.slots.len() == 99, "expected 99 H90 positions");
+    let mut titles = BTreeMap::new();
+    for (i, row) in playlist.slots.iter().enumerate() {
+        ensure!(row.slot as usize == i + 1, "missing H90 position");
+        ensure!(
+            wire::canonical_id(&row.id),
+            "invalid H90 program identifier"
+        );
+        ensure!(
+            titles.entry(&row.id).or_insert(&row.name) == &&row.name,
+            "shared H90 program has conflicting titles"
+        );
+    }
+
+    Ok(())
+}
+
+/// Verify every saved slot, including slots outside the requested selection.
+/// Distinct names are not required. Every alias must contain identical bytes.
+pub(crate) fn verified_program(
+    playlist: &Playlist,
+    files: &BTreeMap<String, Vec<u8>>,
+    selected: u32,
+) -> Result<(Program, Vec<u32>)> {
+    validate_playlist(playlist)?;
+    let mut seen = BTreeMap::new();
+    let mut result = None;
+    for slot in &playlist.slots {
+        let bytes = files
+            .get(&format!("{:02}.pgm90", slot.slot))
+            .context("missing saved H90 file")?;
+        if let Some(first) = seen.insert(&slot.id, bytes) {
+            ensure!(
+                bytes == first,
+                "different files for shared H90 program at slot {}",
+                slot.slot
+            );
+        }
+        let (program, id) = saved_native(bytes)?;
+        check_saved(slot, &id, &program)?;
+        if slot.slot == selected {
+            let aliases = playlist
+                .slots
+                .iter()
+                .filter(|s| s.id == slot.id)
+                .map(|s| s.slot)
+                .collect();
+            result = Some((program, aliases));
+        }
+    }
+    result.context("selected H90 slot outside captured playlist")
+}
+
 /// Read each distinct saved program by native ID, without recalling anything.
 /// No data is returned unless both the directory and working state are stable.
 pub fn read_playlist(exchange: impl FnMut(&[u8]) -> Result<Vec<u8>>) -> Result<Collection> {
     let (report, programs) = read_stable(exchange, |playlist, exchange| {
-        ensure!(playlist.slots.len() == 99, "expected 99 H90 positions");
-        let mut titles = BTreeMap::new();
-        for (i, row) in playlist.slots.iter().enumerate() {
-            ensure!(row.slot as usize == i + 1, "missing H90 position");
-            ensure!(
-                wire::canonical_id(&row.id),
-                "invalid H90 program identifier"
-            );
-            ensure!(
-                titles.entry(&row.id).or_insert(&row.name) == &&row.name,
-                "shared H90 program has conflicting titles"
-            );
-        }
-
+        validate_playlist(playlist)?;
         let mut unique = BTreeMap::new();
         let mut programs = BTreeMap::new();
         let mut total = 0;

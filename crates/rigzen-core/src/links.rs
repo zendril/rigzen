@@ -30,6 +30,9 @@ pub struct Program {
 pub struct Reference {
     pub qc_index: usize,
     pub preset: String,
+    /// Snapshot context only. This does not identify a scene-change trigger.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_scene_at_capture: Option<char>,
     pub midi_index: usize,
     pub program_change: u32,
     pub playlist_slot: u32,
@@ -160,6 +163,7 @@ pub fn analyze(qc: &[Snapshot], playlist: &Playlist, channel: u8, first_pc: u8) 
             program.references.push(Reference {
                 qc_index,
                 preset: preset.name.clone(),
+                active_scene_at_capture: preset.active_scene,
                 midi_index: i,
                 program_change: msg.param3,
                 playlist_slot: target,

@@ -2,6 +2,8 @@
 
 A schema 1 recipe records the observed setting in `base` and the desired setting in `value`. Keep the original export. A recipe describes selected controls and omits native data needed for recovery.
 
+For [capture folders and profiles](profiles.md), keep the generated `capture_id` unchanged. Review `captures.warnings` in the plan. The recipe is bound to the selected evidence and can only be previewed with those inputs. Loose-file recipes retain their three-way review and H90 rendering workflow.
+
 ## One scene
 
 ```sh
