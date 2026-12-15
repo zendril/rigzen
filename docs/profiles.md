@@ -65,6 +65,8 @@ Use a scene with supported controls. Edit only `value` fields in the [recipe](re
 
 For an AI assistant, generate local settings with `rigzen mcp-config --profile stage.json`. The read-only server loads the profile once at startup. Ask it to inspect the rig, call `inspect_links` with an empty argument object, and review unresolved routes before planning. Restart the server to see a new capture. Preset labels and control data can reach the AI provider.
 
+Use [QC preflight](qc-usb.md#check-a-proposed-copy) to check a separate proposed destination against the profile's protected positions and two QC captures. The original profile and recipe stay pinned to the first capture. Pass the later folder separately with `--check`.
+
 ## Check a manual scene change
 
 This procedure compares two pairs of working captures. It works without a profile. Plan for any scene switch to affect the audio and potentially recall another H90 program. Protect unsaved work first. If either device shows pending changes or the selection is uncertain, stop before switching. Close other clients and work in a private directory.

@@ -133,6 +133,29 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Compare QC working captures before, away from and back on a preset.
+    QcReloadCheck {
+        before: PathBuf,
+        away: PathBuf,
+        after: PathBuf,
+    },
+    /// Check a reviewed QC edit and proposed copy destination against another capture.
+    QcPreflight {
+        recipe: PathBuf,
+        #[command(flatten)]
+        inputs: Inputs,
+        #[arg(long)]
+        plan_id: String,
+        /// A second QC capture folder from a later observation.
+        #[arg(long)]
+        check: PathBuf,
+        /// Proposed new zero-based directory position (0 through 255).
+        #[arg(long)]
+        destination: u32,
+        /// Proposed new preset name, checked for collisions.
+        #[arg(long)]
+        name: String,
+    },
     /// Preview an offline recipe with three-way conflict detection.
     Plan {
         recipe: PathBuf,
@@ -474,6 +497,36 @@ async fn main() -> Result<()> {
             } else {
                 print!("{yaml}");
             }
+        }
+        Command::QcReloadCheck {
+            before,
+            away,
+            after,
+        } => {
+            let result = archive::checked(&before)?.qc()?.reload_check(
+                &archive::checked(&away)?.qc()?,
+                &archive::checked(&after)?.qc()?,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
+        }
+        Command::QcPreflight {
+            recipe,
+            inputs,
+            plan_id,
+            check,
+            destination,
+            name,
+        } => {
+            let recipe = Recipe::parse(&read(&recipe)?)?;
+            let result = inputs.load()?.qc_preflight(
+                &recipe,
+                &plan_id,
+                &archive::checked(&check)?.qc()?,
+                destination,
+                &name,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
+            ensure!(result.blockers.is_empty(), "QC preflight blocked");
         }
         Command::Plan { recipe, inputs } => {
             let plan = Recipe::parse(&read(&recipe)?)?.plan(&inputs.load()?)?;

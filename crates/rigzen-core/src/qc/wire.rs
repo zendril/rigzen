@@ -4,7 +4,7 @@
 
 mod directory;
 mod session;
-pub use directory::{Directory, Slot};
+pub use directory::{Binding, Directory, Slot};
 pub use session::{LiveSnapshot, Transport, read_snapshot};
 
 use anyhow::{Context, Result, ensure};

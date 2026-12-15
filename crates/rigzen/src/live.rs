@@ -47,7 +47,10 @@ pub fn read(device: Device, folder: Option<&Path>, playlist: bool) -> Result<Val
             );
             let report = json!({"source":"live_working_grid","session":session,"qc":qc});
             if let Some(folder) = folder {
-                let data = serde_json::to_vec_pretty(&report)?;
+                // Persist private comparison data only in the local archive.
+                let mut private = report.clone();
+                private["session"]["binding"] = serde_json::to_value(&session.binding)?;
+                let data = serde_json::to_vec_pretty(&private)?;
                 archive::save(
                     folder,
                     Kind::Qc,

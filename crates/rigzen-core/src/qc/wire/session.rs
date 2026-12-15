@@ -35,6 +35,8 @@ pub struct LiveSnapshot {
     pub directory: Directory,
     #[serde(skip)]
     pub preset: Vec<u8>,
+    #[serde(skip)]
+    pub binding: directory::Binding,
 }
 
 // Minimal wire projections. Outbound messages never carry a preset,
@@ -310,7 +312,7 @@ impl<T: Transport> Session<'_, T> {
         Ok((p, scene, dirty.dirty))
     }
 
-    fn snapshot(&mut self, serial: &str) -> Result<LiveSnapshot> {
+    fn snapshot(&mut self, serial: &str, observed_us: u64) -> Result<LiveSnapshot> {
         // A ModelRepo READ enables the QC's state stream. It responds with
         // an untagged catalog. Do not use this as a preset or state response.
         self.send(MODEL_REPO, &[8, READ as u8])?;
@@ -331,7 +333,8 @@ impl<T: Transport> Session<'_, T> {
         );
         let a: Grid = self.request(PRESET)?;
         let name = PresetName::decode(a.preset.as_slice())?.name;
-        let directory = Directory::checked(&listing, position, &name)?;
+        let (directory, binding) =
+            Directory::checked(&listing, position, &name, serial, observed_us)?;
         ensure!(
             self.selection()? == before,
             "QC selection or dirty state changed"
@@ -351,6 +354,7 @@ impl<T: Transport> Session<'_, T> {
             device: "Quad Cortex",
             firmware: "4.1.0".into(),
             position,
+            binding,
             directory,
             active_scene: before.1 as usize,
             dirty: before.2,
@@ -387,7 +391,7 @@ pub fn read_snapshot(transport: &mut impl Transport) -> Result<LiveSnapshot> {
         .announce()
         .context("QC compatibility confirmation")?;
     session.send(CONNECTION, &[16, 1])?;
-    let result = session.snapshot(&serial);
+    let result = session.snapshot(&serial, start);
     if session.healthy {
         let close = session.send(CONNECTION, &[16, 0]);
         if result.is_ok() {

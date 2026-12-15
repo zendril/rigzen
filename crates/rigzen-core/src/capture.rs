@@ -1,5 +1,7 @@
 //! Decode the exact bytes checked by the archive loader. Never treat session
 //! metadata as independent proof of the saved QC file or a physical device.
+mod guard;
+pub use guard::{Preflight, ReloadCheck};
 mod scene;
 pub use scene::SceneCheck;
 
@@ -30,6 +32,7 @@ struct Session {
     position: u32,
     dirty: bool,
     directory: qc::wire::Directory,
+    binding: Option<qc::wire::Binding>,
 }
 
 #[derive(Serialize)]
@@ -39,6 +42,10 @@ pub struct QcState {
     pub origin: QcOrigin,
     pub protected: bool,
     pub saved_state: &'static str,
+    #[serde(skip)]
+    directory: Option<qc::wire::Directory>,
+    #[serde(skip)]
+    binding: Option<qc::wire::Binding>,
 }
 
 #[derive(Serialize)]
@@ -58,7 +65,6 @@ pub struct Qc {
     state: QcState,
     fingerprint: String,
     grid_sha256: String,
-    directory_sha256: Option<String>,
 }
 
 // Compare the same JSON representation written by the capture command,
@@ -79,10 +85,11 @@ impl Qc {
                 origin: QcOrigin::HistoricalExport,
                 protected: true,
                 saved_state: "unknown",
+                directory: None,
+                binding: None,
             },
             snapshot,
             grid_sha256: fingerprint.clone(),
-            directory_sha256: None,
             fingerprint,
         })
     }
@@ -103,6 +110,9 @@ impl Qc {
                     .all(|(i, row)| row.position as usize == i),
             "invalid QC directory order"
         );
+        if let Some(binding) = &s.binding {
+            binding.validate(&s.directory)?;
+        }
         let slot = s
             .directory
             .slots
@@ -134,13 +144,14 @@ impl Qc {
             },
             protected: slot.is_readonly,
             saved_state: "unknown",
+            directory: Some(s.directory),
+            binding: s.binding,
         };
         Ok(Self {
             snapshot,
             state,
             fingerprint: manifest,
             grid_sha256: digest(grid),
-            directory_sha256: Some(digest(&serde_json::to_vec(&s.directory)?)),
         })
     }
 }
@@ -243,6 +254,8 @@ pub struct Policy {
 #[derive(Serialize)]
 pub struct Evidence {
     pub capture_id: String,
+    #[serde(skip)]
+    protected_qc_positions: Vec<u32>,
     pub qc: Vec<QcState>,
     pub h90: Option<H90State>,
     pub links: Option<links::Report>,
@@ -419,6 +432,9 @@ impl Rig {
             hid: None,
             captures: Some(Evidence {
                 capture_id,
+                protected_qc_positions: profile
+                    .map(|(p, _)| p.protected_qc_positions.clone())
+                    .unwrap_or_default(),
                 qc: states,
                 h90: selected,
                 links,

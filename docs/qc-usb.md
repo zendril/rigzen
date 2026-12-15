@@ -12,6 +12,33 @@ The reader assembles the two directions independently. It reports completed mess
 
 The reader rejects missing boundaries, invalid flags, unfinished messages, invalid gzip data, concatenated gzip members and excessive expansion. A recording may contain at most 4 MiB on input, 4 MiB of decoded payloads in total and 4,096 messages.
 
+## Check a manual preset reload
+
+Use three existing private QC capture folders in the order observed. The middle capture should show another occupied preset in the same setlist. Avoid switching away from unsaved edits to gather evidence.
+
+```sh
+rigzen qc-reload-check qc-before qc-away qc-return
+```
+
+The command checks the directory and positions, then reports working byte equality, endpoint scenes and dirty flags separately. With new captures it also checks increasing session times and the device, setlist, preset and raw directory fingerprints. A different middle preset may have the same title. A changed identity, inconsistent ordering or changed directory invalidates the comparison.
+
+Older archives can show equal bytes but lack these identity and ordering checks. In that case `ordered_identity_matches` is false. Even identical endpoints cannot establish the cause of a reload, what happened between readings or what bytes are stored on the device. `saved_state` remains `unknown`.
+
+## Check a proposed copy
+
+Start with a QC [recipe and reviewed plan](recipes.md) using a capture or a private profile. Keep those inputs unchanged. This example checks a hypothetical copy into zero-based position 23 in the same setlist. Choose your own proposed name and position. The later capture folder must come from a separate observation of the original preset and scene.
+
+```sh
+rigzen plan lead.yaml --profile stage.json
+rigzen qc-preflight lead.yaml --profile stage.json --plan-id REVIEWED_ID --check qc-later --destination 23 --name "Lead trial"
+```
+
+Replace `REVIEWED_ID` with the complete plan ID after reviewing the preview. With a single QC capture, use `--qc qc-before` in place of `--profile stage.json` throughout. Use a profile to include your protected positions.
+
+Preflight reopens the inputs and requires the exact reviewed plan and a pending QC change. It checks the working bytes, selection, scene, dirty flags, private fingerprints and visible directory. It blocks missing fingerprints, combined H90 edits, protected or occupied destinations and matching names after trimming and lowercasing. A destination must have no name, key, cloud ID or read-only flag in either observation. Both records must be empty messages or contain only the canonical position field. Unknown metadata blocks the proposal.
+
+Blockers appear in JSON and cause a nonzero exit. A stale plan or malformed capture stops the command with a diagnostic. The `check_id` binds the plan, later capture manifest, proposed position and name. Even an empty blocker list leaves `device_write_allowed` false. Rigzen has no device copy command. Name compatibility, actual vacancy at write time and safe recovery still require device checks.
+
 ## Experimental USB read
 
 The Windows reader has been tested on a full-size Quad Cortex running CorOS 4.1.0. Hardware checks on macOS, other firmware versions and unsaved edits remain open.
@@ -32,6 +59,12 @@ rigzen inspect --qc ../private/qc-check/working.pb
 ```
 
 The capture includes `working.pb`, `report.json` and `manifest.json`. The working grid can include unsaved edits and private metadata. The report includes the current user setlist name, 256 directory records with preset names and the active zero-based position. Directory keys, serial numbers and cloud IDs are omitted from that summary. A successful archive verification checks local files only. These files do not restore a device.
+
+### Private capture fingerprints
+
+Starting with 0.2.0-dev.6, new QC archives include `session.binding` in their private `report.json`. It records the host session start time in microseconds, SHA-256 fingerprints of the serial, setlist key, selected preset key and exact directory bytes, and positions with blank directory records. The serial and keys themselves are omitted from the report. Keep the hashes private too. They can link captures of the same rig. The ordinary console report and MCP responses omit this binding.
+
+Each separate session produces a new capture manifest even if the grid is unchanged. Use the working bytes to check for a grid change. The fingerprints depend on identifiers reported by the device. The host clock can be wrong and the files are unsigned. Comparing captures cannot establish current device state.
 
 ### What the session does
 

@@ -179,6 +179,7 @@ impl Replay {
                     let data = match (fault, index) {
                         (Fault::DuplicateKey, 2) => field(10, b"private-key"),
                         (Fault::BadIndex, 3) => vec![16, 2],
+                        (_, 5) => field(90, b"opaque"),
                         _ => vec![],
                     };
                     folder.extend(field(58, &data));
@@ -308,7 +309,19 @@ fn checks_fresh_working_state_against_local_directory_without_disclosing_ids() {
     assert!(!result.dirty);
     assert_eq!(result.directory.slots.len(), 256);
     assert_eq!(result.directory.slots[0].name, "Mock");
+    let binding = serde_json::to_value(&result.binding).unwrap();
+    let blank = binding["blank_records"].as_array().unwrap();
+    assert!(blank.contains(&serde_json::json!(4)));
+    assert!(!blank.contains(&serde_json::json!(0)) && !blank.contains(&serde_json::json!(5)));
+    assert!(!binding.to_string().contains("private-key"));
+    let second = read_snapshot(&mut Replay::default()).unwrap();
+    let later = serde_json::to_value(second.binding).unwrap();
+    for key in ["device", "setlist", "preset", "directory"] {
+        assert_eq!(binding[key], later[key]);
+    }
+    assert!(binding["observed_us"].as_u64().unwrap() < later["observed_us"].as_u64().unwrap());
     let summary = serde_json::to_string(&result).unwrap();
+    assert!(!summary.contains("binding") && !summary.contains(binding["device"].as_str().unwrap()));
     assert!(
         !summary.contains("private-key")
             && !summary.contains("\"preset\"")

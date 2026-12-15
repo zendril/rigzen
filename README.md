@@ -96,6 +96,10 @@ Omit `--out` to print the working report without an archive. Each archive requir
 
 Keep raw files, reports and backups private. Use separate version control for your own recipes. Retain manufacturer backups.
 
+## Check a QC reload or proposed destination
+
+In 0.2.0-dev.6 development builds, [compare three working captures](docs/qc-usb.md#check-a-manual-preset-reload) from a manual preset round trip. Use [QC preflight](docs/qc-usb.md#check-a-proposed-copy) with a reviewed plan and another capture to check for changes, protected destinations and name collisions. Both commands run offline. Neither establishes saved preset bytes or enables device writes.
+
 ## Check a manual scene change
 
 With 0.2 development builds, compare two pairs of working captures offline. The optional [MIDI monitor](docs/profiles.md#check-a-manual-scene-change) records program and control changes from one explicitly selected input on Windows or macOS.

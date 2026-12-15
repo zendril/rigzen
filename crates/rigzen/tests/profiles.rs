@@ -220,6 +220,191 @@ impl Fixture {
     }
 }
 
+// Give two occupied records the same title. Only positions and the
+// independently bound private identities distinguish them.
+fn bound(folder: &Path, order: u64) {
+    let file = folder.join("report.json");
+    let mut report = get(&file);
+    let s = &mut report["session"];
+    let position = s["position"].as_u64().unwrap();
+    for i in [4, 5] {
+        let row = &mut s["directory"]["slots"][i];
+        row["name"] = json!("Example");
+        row["has_key"] = json!(true);
+    }
+    s["dirty"] = json!(false);
+    s["binding"] = json!({"observed_us":order,"device":digest(b"device"),"setlist":digest(b"setlist"),
+        "preset":digest(&position.to_le_bytes()),"directory":digest(b"opaque directory"),"blank_records":[6,7,9]});
+    save(&file, report);
+    manifest(folder, "qc");
+}
+
+#[test]
+fn checks_manual_reload_without_implying_saved_bytes() {
+    let f = Fixture::new();
+    let away = f.0.join("away");
+    let back = f.0.join("back");
+    qc_capture(&away, 5, 2);
+    qc_capture(&back, 4, 1);
+    bound(&f.0.join("primary"), 1);
+    bound(&away, 2);
+    bound(&back, 3);
+    let args = &["qc-reload-check", "primary", "away", "back"];
+    let report = f.json(args);
+    assert_eq!(report["working_bytes_match"], true);
+    assert_eq!(report["ordered_identity_matches"], true);
+    assert_eq!(report["saved_state"], "unknown");
+    assert_eq!(report["all_clean"], true);
+    assert!(!report.to_string().contains(&digest(b"device")));
+    f.fail(
+        &["qc-reload-check", "primary", "primary", "back"],
+        "different intermediate",
+    );
+    f.fail(
+        &["qc-reload-check", "primary", "away", "primary"],
+        "capture_not_later",
+    );
+    let grid = back.join("working.pb");
+    let mut raw = fs::read(&grid).unwrap();
+    raw.extend(qc::bytes(400, b"opaque change"));
+    fs::write(&grid, raw).unwrap();
+    manifest(&back, "qc");
+    assert_eq!(f.json(args)["working_bytes_match"], false);
+    let file = away.join("report.json");
+    let mut r = get(&file);
+    r["session"]["binding"]["preset"] = json!(digest(&4u64.to_le_bytes()));
+    save(&file, r);
+    manifest(&away, "qc");
+    f.fail(args, "unexpected_preset_identity");
+}
+
+#[test]
+fn qc_preflight_rechecks_policy_and_identity_even_when_the_names_match() {
+    let f = Fixture::new();
+    let later = f.0.join("later");
+    qc_capture(&later, 4, 1);
+    bound(&later, 20);
+    bound(&f.0.join("primary"), 10);
+    let summary = f.json(CREATE).to_string();
+    assert!(!summary.contains(&digest(b"device")) && !summary.contains("blank_records"));
+    let mut r = Recipe::parse(
+        f.ok(&["recipe", "--profile", "my rig.json", "--scene", "H"])
+            .as_bytes(),
+    )
+    .unwrap();
+    r.qc.as_mut().unwrap().controls[0].value = 3.;
+    fs::write(f.0.join("test.yaml"), r.yaml().unwrap()).unwrap();
+    let p = f.json(&["plan", "test.yaml", "--profile", "my rig.json"]);
+    let id = p["plan_id"].as_str().unwrap();
+    let run = |check: &str, dest: &str, name: &str, reason: &str| {
+        let out = f
+            .command(&[
+                "qc-preflight",
+                "test.yaml",
+                "--profile",
+                "my rig.json",
+                "--plan-id",
+                id,
+                "--check",
+                check,
+                "--destination",
+                dest,
+                "--name",
+                name,
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.success(),
+            reason.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["device_write_allowed"], false);
+        assert_eq!(report["saved_state"], "unknown");
+        if !reason.is_empty() {
+            assert!(
+                report["blockers"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(reason)),
+                "{report}"
+            );
+        }
+        report["check_id"].clone()
+    };
+    let clean = run("later", "6", "Trial", "");
+    assert_ne!(clean, run("later", "7", "Trial", ""));
+    assert_ne!(clean, run("later", "6", "New name", ""));
+    run("primary", "6", "Trial", "capture_not_later");
+    run("other", "6", "Trial", "missing_capture_binding");
+    run("later", "4", "Trial", "destination_is_source");
+    run("later", "5", "Trial", "destination_has_metadata");
+    run("later", "6", "eXample", "name_collision");
+    run("later", "8", "Trial", "destination_record_not_blank");
+    run("later", "9", "Trial", "destination_protected");
+    let file = later.join("report.json");
+    let base = get(&file);
+    for (key, reason) in [
+        ("device", "device_changed"),
+        ("setlist", "setlist_changed"),
+        ("preset", "unexpected_preset_identity"),
+        ("directory", "directory_bytes_changed"),
+    ] {
+        let mut data = base.clone();
+        data["session"]["binding"][key] = json!(digest(b"replacement"));
+        save(&file, data);
+        manifest(&later, "qc");
+        run("later", "6", "Trial", reason);
+    }
+    let mut dirty = base.clone();
+    dirty["session"]["dirty"] = json!(true);
+    save(&file, dirty);
+    manifest(&later, "qc");
+    run("later", "6", "Trial", "unsaved_edits_possible");
+    let mut changed = base.clone();
+    changed["session"]["active_scene"] = json!(3);
+    changed["qc"]["active_scene"] = json!("D");
+    save(&file, changed);
+    manifest(&later, "qc");
+    run("later", "6", "Trial", "source_scene_changed");
+    let mut malformed = base.clone();
+    malformed["session"]["binding"]["blank_records"] = json!([4, 6]);
+    save(&file, malformed);
+    manifest(&later, "qc");
+    f.fail(
+        &["summary", "--qc", "later"],
+        "invalid QC blank record evidence",
+    );
+    save(&file, base);
+    let grid = later.join("working.pb");
+    let mut raw = fs::read(&grid).unwrap();
+    raw.extend(qc::bytes(400, b"opaque"));
+    fs::write(&grid, raw).unwrap();
+    manifest(&later, "qc");
+    run("later", "6", "Trial", "working_bytes_changed");
+    r.qc.as_mut().unwrap().controls[0].value = 1.;
+    fs::write(f.0.join("test.yaml"), r.yaml().unwrap()).unwrap();
+    f.fail(
+        &[
+            "qc-preflight",
+            "test.yaml",
+            "--profile",
+            "my rig.json",
+            "--plan-id",
+            id,
+            "--check",
+            "later",
+            "--destination",
+            "6",
+            "--name",
+            "Trial",
+        ],
+        "plan or source changed",
+    );
+}
+
 #[test]
 fn stage_and_recover_check_pinned_bytes_even_when_the_candidate_is_lost() {
     let f = Fixture::new();

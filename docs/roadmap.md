@@ -20,6 +20,9 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] Show candidate and original file hashes or a staging blocker in CLI and MCP plans. Recheck the reviewed ID against fresh file inputs before staging.
 - [x] Patch supported QC scene and static controls in native copies, preserving unrelated bytes and checking decoded readback. Block conflicts across devices and flag H90 working differences before staging that program.
 - [x] [Stage and recover local files](recipes.md#stage-and-recover-local-files) with exclusive output creation, verified backups and recovery independent of the candidates. Check a combined QC and H90 round trip offline.
+- [x] [Compare a manual QC reload](qc-usb.md#check-a-manual-preset-reload) across three archives while keeping saved state unknown. Test matching names and changed opaque bytes.
+- [x] [Check a proposed QC destination](qc-usb.md#check-a-proposed-copy) against a pinned plan, a later capture, private identity fingerprints, protected positions and blank record evidence offline.
+- [ ] Validate capture fingerprints and blank record encoding against repeated physical QC reads.
 
 ## Device changes and recovery
 

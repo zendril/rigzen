@@ -5,14 +5,14 @@ use anyhow::{Context, Result, ensure};
 use prost::Message;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Directory {
     pub name: String,
     pub slots: Vec<Slot>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Slot {
     pub position: u32,
@@ -20,6 +20,54 @@ pub struct Slot {
     pub is_readonly: bool,
     pub has_key: bool,
     pub has_cloud_id: bool,
+}
+
+/// Private cross-session comparisons only. These digests are linkable.
+/// Never include them in the public session projection or in MCP responses.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Binding {
+    pub(crate) observed_us: u64,
+    pub(crate) device: String,
+    pub(crate) setlist: String,
+    pub(crate) preset: String,
+    pub(crate) directory: String,
+    pub(crate) blank_records: Vec<u32>,
+}
+
+impl Binding {
+    pub(crate) fn validate(&self, directory: &Directory) -> Result<()> {
+        ensure!(
+            self.observed_us > 0
+                && [&self.device, &self.setlist, &self.preset, &self.directory]
+                    .iter()
+                    .all(|h| h.len() == 64
+                        && h.bytes()
+                            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))),
+            "invalid QC capture binding"
+        );
+        ensure!(
+            self.blank_records.windows(2).all(|w| w[0] < w[1])
+                && self.blank_records.iter().all(|&pos| directory
+                    .slots
+                    .get(pos as usize)
+                    .is_some_and(Slot::unmarked)),
+            "invalid QC blank record evidence"
+        );
+        Ok(())
+    }
+}
+
+impl Slot {
+    pub(crate) fn unmarked(&self) -> bool {
+        self.name.is_empty() && !self.has_key && !self.has_cloud_id && !self.is_readonly
+    }
+}
+
+#[derive(Message)]
+struct IndexOnly {
+    #[prost(int32, optional, tag = "2")]
+    index: Option<i32>,
 }
 
 #[derive(Message)]
@@ -83,7 +131,13 @@ pub(super) fn matching(payload: &[u8], key: &str) -> Result<Option<Vec<u8>>> {
 }
 
 impl Directory {
-    pub(super) fn checked(raw: &[u8], active: u32, working_name: &str) -> Result<Self> {
+    pub(super) fn checked(
+        raw: &[u8],
+        active: u32,
+        working_name: &str,
+        serial: &str,
+        observed_us: u64,
+    ) -> Result<(Self, Binding)> {
         let folder = Folder::decode(raw)?;
         ensure!(
             !folder.factory
@@ -97,6 +151,19 @@ impl Directory {
             folder.files.len() == 256,
             "expected 256 QC directory records"
         );
+        // Unknown metadata is not evidence of an empty destination. Accept
+        // only an empty message or the canonical position field alone.
+        let blank_records = folder
+            .files
+            .iter()
+            .enumerate()
+            .filter_map(|(i, raw)| {
+                let index = IndexOnly {
+                    index: Some(i as i32),
+                };
+                (raw.is_empty() || *raw == index.encode_to_vec()).then_some(i as u32)
+            })
+            .collect();
         let records = folder
             .files
             .into_iter()
@@ -122,6 +189,14 @@ impl Directory {
             records.iter().filter(|r| r.key == current.key).count() == 1,
             "duplicate active QC preset key"
         );
+        let binding = Binding {
+            observed_us,
+            device: crate::digest(&serde_json::to_vec(&("qc-device-v1", serial))?),
+            setlist: crate::digest(&serde_json::to_vec(&("qc-setlist-v1", &folder.key))?),
+            preset: crate::digest(&serde_json::to_vec(&("qc-preset-v1", &current.key))?),
+            directory: crate::digest(raw),
+            blank_records,
+        };
         let slots = records
             .into_iter()
             .enumerate()
@@ -133,9 +208,12 @@ impl Directory {
                 has_cloud_id: !r.cloud_id.is_empty(),
             })
             .collect();
-        Ok(Self {
-            name: folder.name,
-            slots,
-        })
+        Ok((
+            Self {
+                name: folder.name,
+                slots,
+            },
+            binding,
+        ))
     }
 }

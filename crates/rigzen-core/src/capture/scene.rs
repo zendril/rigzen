@@ -59,7 +59,7 @@ impl Rig {
         let (from, before) = endpoint(&before_qc, &before_h90)?;
         let (to, after) = endpoint(&qc, &h90)?;
         ensure!(
-            from == to && before_qc.directory_sha256 == qc.directory_sha256,
+            from == to && before_qc.state.directory == qc.state.directory,
             "QC position or directory changed between captures"
         );
         ensure!(
@@ -70,6 +70,7 @@ impl Rig {
             before.scene != after.scene,
             "same QC scene at both endpoints"
         );
+        super::guard::ordered(&before_qc.state, &qc.state, true)?;
         let playlist = before_h90
             .report
             .playlist
