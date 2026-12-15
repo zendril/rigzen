@@ -1,0 +1,143 @@
+//! Rigzen's offline analysis layer. Callers supply bytes, never paths or device handles.
+pub mod diff;
+pub mod h90;
+pub mod links;
+pub mod qc;
+pub mod recipe;
+
+use anyhow::{Context, Result, ensure};
+use serde::Serialize;
+
+pub const MAX_INPUT_BYTES: usize = 4 * 1024 * 1024;
+
+fn check_size(data: &[u8]) -> Result<()> {
+    ensure!(
+        !data.is_empty() && data.len() <= MAX_INPUT_BYTES,
+        "expected 1 byte to 4 MiB per input"
+    );
+    Ok(())
+}
+
+/// Independent observations. Supplying two files does not establish a MIDI relationship.
+#[derive(Serialize)]
+pub struct Rig {
+    #[serde(skip)]
+    input_sha256: std::collections::BTreeMap<&'static str, String>,
+    pub source: &'static str,
+    pub qc: Option<qc::Snapshot>,
+    pub h90: Option<h90::Program>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sysex: Option<h90::sysex::Report>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hid: Option<qc::wire::Report>,
+}
+
+impl Rig {
+    pub fn inspect(qc: Option<&[u8]>, h90: Option<&[u8]>) -> Result<Self> {
+        Self::from_files(qc, h90, None, None)
+    }
+
+    pub fn from_files(
+        qc: Option<&[u8]>,
+        h90: Option<&[u8]>,
+        sysex: Option<&[u8]>,
+        hid: Option<&[u8]>,
+    ) -> Result<Self> {
+        ensure!(
+            qc.is_some() || h90.is_some() || sysex.is_some() || hid.is_some(),
+            "provide --qc, --h90, --sysex, --hid or --demo"
+        );
+        Ok(Self {
+            source: "offline_exports",
+            input_sha256: [("qc", qc), ("h90", h90), ("sysex", sysex), ("hid", hid)]
+                .into_iter()
+                .filter_map(|(kind, bytes)| Some((kind, digest(bytes?))))
+                .collect(),
+            sysex: sysex
+                .map(h90::sysex::inspect)
+                .transpose()
+                .context("invalid H90 SysEx")?,
+            hid: hid
+                .map(qc::wire::inspect)
+                .transpose()
+                .context("invalid QC HID capture")?,
+            qc: qc
+                .map(qc::parse)
+                .transpose()
+                .context("invalid QC snapshot")?,
+            h90: h90
+                .map(h90::parse)
+                .transpose()
+                .context("invalid H90 program")?,
+        })
+    }
+
+    /// A compact inventory for choosing a block, without the per-control tables.
+    pub fn summary(&self) -> serde_json::Value {
+        use serde_json::json;
+        let qc = self.qc.as_ref().map(|q| {
+            let blocks = q
+                .models
+                .iter()
+                .map(|(address, id)| {
+                    let mut block =
+                        json!({"address":address, "model":id, "name":q.model_names.get(address)});
+                    if let Some(flags) = q.scene_controls.get(&format!("{address}.bypass")) {
+                        block["bypassed_in"] = json!(
+                            flags
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, v)| v.as_bool() == Some(true))
+                                .map(|(i, _)| (b'A' + i as u8) as char)
+                                .collect::<Vec<_>>()
+                        );
+                    }
+                    block
+                })
+                .collect::<Vec<_>>();
+            json!({"name":q.name,"firmware":q.firmware,"active_scene":q.active_scene,
+                "default_scene":q.default_scene, "scenes":q.scenes, "blocks":blocks})
+        });
+        let h90=self.h90.as_ref().map(|p|json!({"name":p.name, "preset_labels":p.preset_labels,
+            "algorithms":p.algorithm_data.iter().map(|(side,alg)|json!({"side":side,"algorithm":alg.get("algorithm_name"),"version":alg.get("version")})).collect::<Vec<_>>() }));
+        let sysex=self.sysex.as_ref().map(|s|json!({
+            "replies":s.response_types.len(),
+            "working":s.working.as_ref().map(|w|json!({"name":w.name,"slot":w.slot,"edit_marker":w.edit_marker})),
+            "playlist":s.playlist.as_ref().map(|p|json!({"name":p.name,"slots":p.slots.len()})),
+            "saved":s.saved.as_ref().map(|p|&p.name)
+        }));
+        let hid = self
+            .hid
+            .as_ref()
+            .map(|h| json!({"reports":h.reports,"messages":h.messages.len()}));
+        json!({"source":self.source,"qc":qc,"h90":h90,"sysex":sysex,"hid":hid})
+    }
+
+    pub fn demo() -> Self {
+        Self {
+            source: "synthetic_demo",
+            input_sha256: Default::default(),
+            qc: Some(qc::demo()),
+            h90: None,
+            sysex: None,
+            hid: None,
+        }
+    }
+
+    pub fn compare(&self, from: &str, to: &str) -> Result<qc::Comparison<'_>> {
+        self.qc
+            .as_ref()
+            .context("scene comparison requires --qc or --demo")?
+            .compare(from, to)
+    }
+}
+
+pub fn digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+    let mut hex = String::with_capacity(64);
+    for octet in Sha256::digest(bytes) {
+        write!(hex, "{octet:02x}").expect("writing to a String");
+    }
+    hex
+}

@@ -1,0 +1,172 @@
+//! Quad Cortex HID framing. Input is a sequence of 129-byte reports with
+//! report IDs. The two directions can interleave but neither can overlap itself.
+//! Only metadata is emitted, never opaque payloads or device identifiers.
+
+mod directory;
+mod session;
+pub use directory::{Directory, Slot};
+pub use session::{LiveSnapshot, Transport, read_snapshot};
+
+use anyhow::{Context, Result, ensure};
+use flate2::bufread::GzDecoder;
+use serde::Serialize;
+use std::io::Read;
+
+const DEVICE: u8 = 1;
+const HOST: u8 = 2;
+const FIRST: u8 = 0x40;
+const LAST: u8 = 0x80;
+const PAYLOAD: usize = 126;
+const MAX_MESSAGES: usize = 4096;
+
+const POSITION: u16 = 2;
+const FILE: u16 = 4;
+const VERSION: u16 = 10;
+const SCENE: u16 = 13;
+const PRESET: u16 = 15;
+const KEEP_ALIVE: u16 = 32;
+const DIRTY: u16 = 34;
+const CONNECTION: u16 = 49;
+const ERROR: u16 = 56;
+
+fn command_name(command: u16) -> Option<&'static str> {
+    Some(match command {
+        1 => "Grid",
+        POSITION => "SetlistPosition",
+        3 => "IOSettings",
+        FILE => "File",
+        5 => "IOMeter",
+        8 => "MIDISettings",
+        9 => "GeneralSettings",
+        VERSION => "Version",
+        SCENE => "Scene",
+        14 => "Mode",
+        PRESET => "RecallPreset",
+        17 => "MasterVolume",
+        25 => "Screenshot",
+        26 => "CPULoad",
+        KEEP_ALIVE => "KeepAlive",
+        33 => "GlobalTempo",
+        DIRTY => "PresetDirty",
+        35 => "ModuleStats",
+        38 => "GlobalEQ",
+        CONNECTION => "Connection",
+        51 => "ModelRepo",
+        52 => "ResetCommsBuffers",
+        ERROR => "GenericError",
+        _ => return None,
+    })
+}
+
+#[derive(Serialize, Debug)]
+pub struct Report {
+    pub reports: usize,
+    pub messages: Vec<MessageSummary>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct MessageSummary {
+    pub direction: &'static str,
+    pub command: u16,
+    pub name: Option<&'static str>,
+    pub compressed: bool,
+    pub payload_bytes: usize,
+}
+
+struct Message {
+    command: u16,
+    compressed: bool,
+    payload: Vec<u8>,
+}
+
+#[derive(Default)]
+struct Fragments(Vec<u8>);
+impl Fragments {
+    fn feed(&mut self, report: &[u8], budget: &mut usize) -> Result<Option<Message>> {
+        let len = usize::from(report[1]);
+        let flags = report[2];
+        ensure!((1..=PAYLOAD).contains(&len), "invalid HID chunk length");
+        ensure!(flags & !(FIRST | LAST) == 0, "unknown HID chunk flags");
+        ensure!(
+            self.0.is_empty() == (flags & FIRST != 0),
+            "missing or overlapping first HID chunk"
+        );
+        ensure!(
+            self.0.len() + len <= crate::MAX_INPUT_BYTES,
+            "oversized HID message"
+        );
+        self.0.extend_from_slice(&report[3..3 + len]);
+        if flags & LAST == 0 {
+            return Ok(None);
+        }
+        let mut data = std::mem::take(&mut self.0);
+        let end = data
+            .len()
+            .checked_sub(8)
+            .context("missing QC command trailer")?;
+        let cmd = u16::from_le_bytes([data[end], data[end + 1]]);
+        // The remaining four reserved bytes and two hash bytes have no
+        // validated integrity semantics. Do not infer an authenticated payload.
+        data.truncate(end);
+        let compressed = data.starts_with(&[0x1f, 0x8b, 0x08]);
+        if compressed {
+            let mut decoder = GzDecoder::new(data.as_slice());
+            let mut raw = Vec::new();
+            decoder
+                .by_ref()
+                .take(*budget as u64 + 1)
+                .read_to_end(&mut raw)
+                .context("invalid QC gzip payload")?;
+            ensure!(raw.len() <= *budget, "QC decompression limit exceeded");
+            ensure!(
+                decoder.get_ref().is_empty(),
+                "trailing data after QC gzip payload"
+            );
+            data = raw;
+        }
+        *budget = budget
+            .checked_sub(data.len())
+            .context("QC decode budget exceeded")?;
+        Ok(Some(Message {
+            command: cmd,
+            compressed,
+            payload: data,
+        }))
+    }
+}
+
+/// Inspect a bounded recording. Messages are listed in completion order.
+pub fn inspect(bytes: &[u8]) -> Result<Report> {
+    crate::check_size(bytes)?;
+    let (reports, tail) = bytes.as_chunks::<129>();
+    ensure!(tail.is_empty(), "truncated QC HID report");
+    let mut device = Fragments::default();
+    let mut host = Fragments::default();
+    let mut budget = crate::MAX_INPUT_BYTES;
+    let mut messages = vec![];
+    for report in reports {
+        let (stream, direction) = match report[0] {
+            DEVICE => (&mut device, "from_device"),
+            HOST => (&mut host, "to_device"),
+            _ => anyhow::bail!("unknown QC HID report ID"),
+        };
+        if let Some(msg) = stream.feed(report, &mut budget)? {
+            ensure!(messages.len() < MAX_MESSAGES, "too many QC messages");
+            messages.push(MessageSummary {
+                direction,
+                command: msg.command,
+                name: command_name(msg.command),
+                compressed: msg.compressed,
+                payload_bytes: msg.payload.len(),
+            });
+        }
+    }
+    ensure!(
+        device.0.is_empty() && host.0.is_empty(),
+        "incomplete QC HID message"
+    );
+    Ok(Report {
+        reports: bytes.len() / 129,
+        messages,
+    })
+}

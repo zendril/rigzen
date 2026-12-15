@@ -1,0 +1,92 @@
+# Rigzen
+
+Use one executable to inspect a Quad Cortex preset, trace its possible Eventide H90 program changes, and preview tone edits from a terminal or an AI assistant.
+
+**Development preview.** Offline analysis and local file editing work on Windows, macOS and Linux. The experimental readers passed initial Windows hardware checks on a full-size Quad Cortex running CorOS 4.1.0 and an H90. macOS hardware verification is pending. Rigzen has no device edit, save, recall or restore command. This independent project is unaffiliated with Neural DSP and Eventide.
+
+## Try it without a device
+
+Download a standalone archive from [GitHub Releases](https://github.com/zendril/rigzen/releases) and follow the [verification and setup guide](docs/build.md). The same executable includes the command line and MCP server. From a checkout with stable Rust, run `cargo build --locked --release` and use `target/release/rigzen` or `target\release\rigzen.exe`. The examples below assume the executable is on your PATH.
+
+```sh
+rigzen summary --demo
+rigzen compare A B --demo
+rigzen recipe --demo --block R1C1 --scene B --out lead.yaml
+rigzen plan lead.yaml --demo
+```
+
+The synthetic preset has a single Gain block. A fresh recipe should show one unchanged setting. Change only `value` in the file to `3.0`, then repeat the last command to preview the new dB setting. No device or account is required.
+
+## Work with exports
+
+```sh
+rigzen summary --qc before.pb --h90 program.pgm90
+rigzen inspect --qc before.pb
+rigzen compare A H --qc before.pb
+rigzen diff qc before.pb after.pb
+rigzen links --qc one.pb --qc two.json --sysex playlist.syx --channel 7 --first-pc 0
+```
+
+| Input | What Rigzen reads |
+| --- | --- |
+| [`--qc`](docs/qc.md) | Full-size CorOS 4.1 raw BinaryPreset or decoded diagnostic JSON. Includes scene controls, grid bypass, routing fields, model IDs, selected display conversions and MIDI tables. |
+| [`--h90`](docs/h90.md) | A native `.pgm90` file. Shows side labels and embedded algorithm settings. |
+| [`--sysex`](docs/h90.md) | Recorded H90 replies. Distinguishes playlist, working state and saved programs. Use `rigzen extract --sysex saved.syx --out copy.pgm90` for one saved reply. |
+| [`--hid`](docs/qc-usb.md) | Recorded QC HID reports. Shows frame counts, commands and lengths. |
+
+`summary` gives a compact inventory. `inspect` returns the decoded data. `compare` checks two scenes of one preset. `diff qc|h90|sysex|hid BEFORE AFTER` compares two files of one kind and reports SHA-256 hashes and changed JSON paths. `inputs_equal` compares bytes. `projection_equal` compares the fields Rigzen decodes. Unknown metadata, identifiers and native encodings can change without appearing in the field list.
+
+`links` groups possible references by H90 program identity across the supplied QC snapshots. Supply your actual MIDI channel and the raw PC number that selects slot 1. Check unresolved messages and custom maps before drawing conclusions. An active preset may contain unsaved edits. Two files alone cannot prove a live connection or a successful recall.
+
+The [recipe guide](docs/recipes.md) covers three-way previews and creating new H90 Room, Spring or Rotary + Spring program files. Output is JSON except for recipe YAML, optional TOML configuration, help and MCP traffic. Diagnostics go to stderr. Files are limited to 4 MiB each, with smaller limits for specific formats.
+
+## Use an AI assistant
+
+Run Rigzen from its permanent location and generate the settings for a local stdio server. Use the first command for clients with a JSON `mcpServers` section or the second for a TOML `mcp_servers` table.
+
+```sh
+rigzen mcp-config --demo
+rigzen mcp-config --format toml --demo
+```
+
+Review the result and merge the Rigzen entry into your client's settings. The command validates the inputs, resolves absolute paths and prints the configuration. It leaves existing settings alone. Keep this output private because it includes local paths.
+
+For personal material, replace `--demo` with one or more input flags above and absolute file paths as separate arguments. Restart the server to refresh them. Only give your AI client data you are willing to share with that client and its provider.
+
+| Tool | How to use it |
+| --- | --- |
+| `inspect_rig` | Start with `compact: true` to find scenes, block addresses and effects. Omit it for all fields. |
+| `compare_scenes` | Supply `from` and `to` as letters A–H. |
+| `inspect_links` | Supply `channel` and `first_pc` with a QC snapshot and H90 playlist loaded at startup. |
+| `draft_recipe` | Optionally select an exact `block` or a QC `scene`. Returns editable YAML. |
+| `plan_changes` | Supply the YAML as a `recipe` string. Review differences and conflicts. |
+
+Try asking “Compare A and B. Draft a change to the final Gain on B only, targeting 3 dB. Show the existing setting and preview the recipe.” The MCP tools work on the startup snapshot. They cannot choose file paths, save files, run shell commands or contact a device.
+
+## Experimental live inspection
+
+**Only `devices` and `read` use hardware.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
+
+```sh
+rigzen devices
+rigzen read qc --out qc-capture
+rigzen read h90 --out h90-capture
+rigzen read h90 --playlist --out h90-playlist
+rigzen verify h90-playlist
+```
+
+Omit `--out` to print the working report without an archive. Each archive requires a new folder under an existing parent. It includes `report.json` and either `working.pb` or `snapshot.syx`. The optional H90 playlist export also requests the 99 saved positions by program ID. Rigzen rereads the files and writes `manifest.json` last. `verify` checks expected filenames and hashes offline. Discard incomplete captures. Hashes do not prove authenticity, saved state, or restore compatibility.
+
+Keep raw files, reports and backups private. Use separate version control for your own recipes. Retain manufacturer backups.
+
+## Development
+
+[rigzen-core](crates/rigzen-core/src) owns the codecs, comparison and planning logic. [rigzen](crates/rigzen/src) supplies CLI, MCP, local file handling and OS transports. See the [roadmap](docs/roadmap.md) for remaining checks.
+
+```sh
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+```
+
+Tests use synthetic inputs. They never open USB or MIDI ports.

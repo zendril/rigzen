@@ -1,0 +1,19 @@
+[package]
+name = "rigzen-core"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.22"
+flate2 = "1"
+prost = "0.14"
+serde.workspace = true
+serde-saphyr = { version = "3", default-features = false, features = ["deserialize", "serialize"] }
+serde_json.workspace = true
+sha2 = "0.11"

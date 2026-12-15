@@ -1,0 +1,147 @@
+name: Build packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Stage a GitHub prerelease draft for the workspace version (main only)
+        type: boolean
+        default: false
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: plan
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != refs/heads/main && "$DRAFT" == true ]]; then
+            echo 'Draft from main or push a matching version tag.' >&2
+            exit 1
+          fi
+          python3 -B tools/release.py plan >> "$GITHUB_OUTPUT"
+          python3 -B -m unittest discover -s tools -p 'test_*.py'
+        env:
+          DRAFT: ${{ inputs.draft }}
+      - name: Scan history for secrets
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$RUNNER_TEMP/scanner.tgz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/scanner.tgz" | sha256sum -c -
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/scanner.tgz" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --no-banner --redact=100 --log-opts='--all --full-history' .
+
+  package:
+    needs: plan
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - run: rustup update stable --no-self-update
+      - run: rustup target add "$TARGET" --toolchain stable
+      - run: python -B tools/release.py remap
+      - run: cargo +stable test --workspace --locked --release --target "$TARGET"
+      - run: cargo +stable build --locked --release --target "$TARGET" --bin rigzen
+      - name: Add dependency notices and smoke test the executable
+        run: |
+          python -B tools/notices.py --target "$TARGET" --output target/THIRD-PARTY-NOTICES.txt
+          python -B tools/release.py pack "$PLATFORM"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  verify:
+    needs: package
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: artifacts
+          pattern: '*-*'
+      - run: python3 -B tools/release.py collect
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: verified
+          path: release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  draft:
+    if: github.event_name == 'push' || inputs.draft
+    needs: [plan, verify]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: draft-${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: verified
+          path: release
+      - name: Create a new draft without replacing existing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        working-directory: release
+        run: |
+          set -euo pipefail
+          sha256sum --strict -c SHA256SUMS
+          releases="$(gh release list --limit 1000 --json tagName --jq '.[].tagName')"
+          if grep -Fqx "$TAG" <<< "$releases"; then
+            echo 'This release already exists. No files were replaced.' >&2
+            exit 1
+          fi
+          refs="$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')"
+          args=(--target "$GITHUB_SHA")
+          if grep -Fqx "refs/tags/$TAG" <<< "$refs"; then
+            [[ "$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha)" == "$GITHUB_SHA" ]]
+            args+=(--verify-tag)
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            echo 'Tag is missing.' >&2
+            exit 1
+          fi
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          Rigzen is a standalone CLI and local MCP server for Quad Cortex and H90 exports. Hardware access is experimental and limited to discovery and reads on Windows and macOS. Hardware testing so far covers Windows only. Linux supports offline workflows.
+
+          Choose **windows-x64** for Windows, **macos-arm64** for Apple Silicon, **macos-x64** for Intel Macs, or **linux-x64** / **linux-arm64** for Linux. Verify your archive against SHA256SUMS before extracting. These builds are unsigned.
+
+          [Setup and checksums](https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/build.md) · [Recipe guide](https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/recipes.md)
+          EOF
+          gh release create "$TAG" --draft --prerelease "${args[@]}" \
+            --title "Rigzen $TAG" --notes-file "$RUNNER_TEMP/notes.md" \
+            SHA256SUMS *.zip *.tar.gz

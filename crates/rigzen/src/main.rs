@@ -1,0 +1,364 @@
+mod archive;
+#[cfg(any(windows, target_os = "macos"))]
+mod live;
+#[cfg(not(any(windows, target_os = "macos")))]
+mod live {
+    use super::*;
+    pub fn devices() -> Result<serde_json::Value> {
+        anyhow::bail!("live support requires Windows or macOS")
+    }
+    pub fn read(_: Device, _: Option<&Path>, _: bool) -> Result<serde_json::Value> {
+        devices()
+    }
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Device {
+    Qc,
+    H90,
+}
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Kind {
+    Qc,
+    H90,
+    Sysex,
+    Hid,
+}
+
+impl Kind {
+    fn load(self, path: &Path) -> Result<Rig> {
+        let bytes = read(path)?;
+        match self {
+            Self::Qc => Rig::inspect(Some(&bytes), None),
+            Self::H90 => Rig::inspect(None, Some(&bytes)),
+            Self::Sysex => Rig::from_files(None, None, Some(&bytes), None),
+            Self::Hid => Rig::from_files(None, None, None, Some(&bytes)),
+        }
+    }
+}
+
+mod mcp;
+use anyhow::{Context, Result, ensure};
+use clap::{Args, Parser, Subcommand};
+use rigzen_core::{MAX_INPUT_BYTES, Rig, recipe::Recipe};
+use std::{
+    fs::File,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
+
+#[derive(Parser)]
+#[command(version, about = "Inspect, compare and plan guitar rig settings")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Show decoded settings as JSON.
+    Inspect(Inputs),
+    /// List QC blocks and scenes, H90 sides and capture contents.
+    Summary(Inputs),
+    /// Compare two files of the same kind, including their raw SHA-256.
+    Diff {
+        kind: Kind,
+        before: PathBuf,
+        after: PathBuf,
+    },
+    /// Compare QC scene parameters and bypass flags (A through H).
+    Compare {
+        from: String,
+        to: String,
+        #[arg(long, conflicts_with = "demo")]
+        qc: Option<PathBuf>,
+        #[arg(long)]
+        demo: bool,
+    },
+    /// Extract a saved H90 reply to a new .pgm90 file. No pedal access.
+    Extract {
+        #[arg(long)]
+        sysex: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Discover QC and H90 candidates on this machine (live).
+    Devices,
+    /// Query a connected device without changing presets (experimental).
+    Read {
+        device: Device,
+        /// Create a new private capture folder and verify its files.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Include all 99 saved H90 files. Requires a new output folder.
+        #[arg(long, requires = "out")]
+        playlist: bool,
+    },
+    /// Check all expected files in a Rigzen capture against its SHA-256 manifest.
+    Verify { folder: PathBuf },
+    /// Write an editable version 1 YAML recipe to stdout or a new file.
+    Recipe {
+        #[command(flatten)]
+        inputs: Inputs,
+        /// One exact QC block (e.g. R1C1 or R3.mixer[0]) or H90 side A or B.
+        #[arg(long)]
+        block: Option<String>,
+        /// Only QC scene-assigned controls for this scene (A-H).
+        #[arg(long)]
+        scene: Option<char>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Preview an offline recipe with three-way conflict detection.
+    Plan {
+        recipe: PathBuf,
+        #[command(flatten)]
+        inputs: Inputs,
+    },
+    /// Render a reviewed H90-only plan to a new .pgm90 file.
+    Render {
+        recipe: PathBuf,
+        #[arg(long)]
+        h90: PathBuf,
+        /// Exact ID from a reviewed H90-only plan.
+        #[arg(long)]
+        plan_id: String,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Find possible shared H90 programs from QC on-load MIDI messages.
+    Links {
+        #[arg(long, required = true)]
+        qc: Vec<PathBuf>,
+        #[arg(long)]
+        sysex: PathBuf,
+        #[arg(long)]
+        channel: u8,
+        /// Raw MIDI program number that selects displayed slot 1.
+        #[arg(long)]
+        first_pc: u8,
+    },
+    /// Serve immutable snapshots over local MCP stdio.
+    Mcp(Inputs),
+    /// Print a local MCP configuration with validated, absolute paths.
+    McpConfig {
+        #[command(flatten)]
+        inputs: Inputs,
+        #[arg(long, value_enum, default_value_t = ConfigFormat::Json)]
+        format: ConfigFormat,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ConfigFormat {
+    Json,
+    Toml,
+}
+
+#[derive(Args, Default)]
+struct Inputs {
+    /// QC diagnostic JSON or raw CorOS 4.1 BinaryPreset (.pb).
+    #[arg(long)]
+    qc: Option<PathBuf>,
+    /// Native H90 .pgm90 program export.
+    #[arg(long)]
+    h90: Option<PathBuf>,
+    /// Captured H90 replies (.syx), distinct from a native program export.
+    #[arg(long)]
+    sysex: Option<PathBuf>,
+    /// Contiguous 129-byte QC HID reports including report IDs.
+    #[arg(long)]
+    hid: Option<PathBuf>,
+    /// Use a synthetic QC example without reading files.
+    #[arg(long,conflicts_with_all=["qc","h90","sysex","hid"])]
+    demo: bool,
+}
+
+fn read(path: &Path) -> Result<Vec<u8>> {
+    let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    ensure!(file.metadata()?.is_file(), "expected a regular file");
+    let mut bytes = Vec::new();
+    file.take(MAX_INPUT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= MAX_INPUT_BYTES, "input exceeds 4 MiB");
+    Ok(bytes)
+}
+
+fn write_new(path: &Path, data: &[u8]) -> Result<()> {
+    let mut file = File::create_new(path)
+        .with_context(|| format!("creating {} without overwriting", path.display()))?;
+    file.write_all(data)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+impl Inputs {
+    fn config(self, format: ConfigFormat) -> Result<String> {
+        let mut args = vec!["mcp".to_owned()];
+        if self.demo {
+            args.push("--demo".to_owned());
+        }
+        for (flag, path) in [
+            ("--qc", &self.qc),
+            ("--h90", &self.h90),
+            ("--sysex", &self.sysex),
+            ("--hid", &self.hid),
+        ] {
+            if let Some(path) = path {
+                let absolute = std::path::absolute(path)?;
+                args.push(flag.to_owned());
+                args.push(
+                    absolute
+                        .to_str()
+                        .context("MCP paths must be UTF-8")?
+                        .to_owned(),
+                );
+            }
+        }
+        // Fail with the same diagnostic as the eventual server before printing
+        // a configuration. No shell invocation or changes to client settings.
+        self.load()?;
+        let exe = std::env::current_exe()?;
+        let command = exe.to_str().context("MCP command must be UTF-8")?;
+        match format {
+            ConfigFormat::Json => Ok(serde_json::to_string_pretty(&serde_json::json!({
+                "mcpServers": {"rigzen": {"command":command,"args":args}}
+            }))?),
+            ConfigFormat::Toml => {
+                // A JSON string or string array also works as a single-line
+                // TOML value after escaping DEL, which TOML prohibits.
+                Ok(format!(
+                    "[mcp_servers.rigzen]\ncommand = {}\nargs = {}",
+                    serde_json::to_string(command)?,
+                    serde_json::to_string(&args)?
+                )
+                .replace('\u{7f}', "\\u007f"))
+            }
+        }
+    }
+
+    fn load(self) -> Result<Rig> {
+        if self.demo {
+            return Ok(Rig::demo());
+        }
+        let qc = self.qc.as_deref().map(read).transpose()?;
+        let h90 = self.h90.as_deref().map(read).transpose()?;
+        let sysex = self.sysex.as_deref().map(read).transpose()?;
+        let hid = self.hid.as_deref().map(read).transpose()?;
+        Rig::from_files(
+            qc.as_deref(),
+            h90.as_deref(),
+            sysex.as_deref(),
+            hid.as_deref(),
+        )
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<()> {
+    match Cli::parse().command {
+        Command::Inspect(inputs) => println!("{}", serde_json::to_string_pretty(&inputs.load()?)?),
+        Command::Summary(inputs) => println!(
+            "{}",
+            serde_json::to_string_pretty(&inputs.load()?.summary())?
+        ),
+        Command::Diff {
+            kind,
+            before,
+            after,
+        } => {
+            let report = rigzen_core::diff::compare(&kind.load(&before)?, &kind.load(&after)?)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
+        Command::Compare { from, to, qc, demo } => {
+            let rig = Inputs {
+                qc,
+                demo,
+                ..Default::default()
+            }
+            .load()?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&rig.compare(&from, &to)?)?
+            );
+        }
+        Command::Extract { sysex, out } => {
+            let bytes = rigzen_core::h90::sysex::extract_saved(&read(&sysex)?)?;
+            write_new(&out, &bytes)?;
+            ensure!(read(&out)? == bytes, "extract readback mismatch");
+            println!("{}", serde_json::json!({"extracted_bytes":bytes.len()}));
+        }
+        Command::Devices => println!("{}", serde_json::to_string_pretty(&live::devices()?)?),
+        Command::Read {
+            device,
+            out,
+            playlist,
+        } => println!(
+            "{}",
+            serde_json::to_string_pretty(&live::read(device, out.as_deref(), playlist)?)?
+        ),
+        Command::Verify { folder } => println!(
+            "{}",
+            serde_json::to_string_pretty(&archive::verify(&folder)?)?
+        ),
+        Command::Recipe {
+            inputs,
+            block,
+            scene,
+            out,
+        } => {
+            let yaml = Recipe::focused(&inputs.load()?, block.as_deref(), scene)?.yaml()?;
+            if let Some(path) = out {
+                write_new(&path, yaml.as_bytes())?;
+            } else {
+                print!("{yaml}");
+            }
+        }
+        Command::Plan { recipe, inputs } => {
+            let plan = Recipe::parse(&read(&recipe)?)?.plan(&inputs.load()?)?;
+            println!("{}", serde_json::to_string_pretty(&plan)?);
+            ensure!(
+                plan.conflicts == 0,
+                "recipe conflicts with observed settings"
+            );
+        }
+        Command::Render {
+            recipe,
+            h90,
+            plan_id,
+            out,
+        } => {
+            let data = Recipe::parse(&read(&recipe)?)?.render_h90(&read(&h90)?, &plan_id)?;
+            write_new(&out, &data)?;
+            ensure!(read(&out)? == data, "render readback mismatch");
+            println!(
+                "{}",
+                serde_json::json!({"file_bytes":data.len(),"sha256":rigzen_core::digest(&data)})
+            );
+        }
+        Command::Links {
+            qc,
+            sysex,
+            channel,
+            first_pc,
+        } => {
+            ensure!(qc.len() <= 256, "at most 256 QC snapshots");
+            let playlist = rigzen_core::h90::sysex::inspect(&read(&sysex)?)?
+                .playlist
+                .context("expected an H90 playlist reply")?;
+            let presets = qc
+                .iter()
+                .map(|file| rigzen_core::qc::parse(&read(file)?))
+                .collect::<Result<Vec<_>>>()?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&rigzen_core::links::analyze(
+                    &presets, &playlist, channel, first_pc
+                )?)?
+            );
+        }
+        Command::McpConfig { inputs, format } => println!("{}", inputs.config(format)?),
+        Command::Mcp(inputs) => mcp::serve(inputs.load()?).await?,
+    }
+    Ok(())
+}

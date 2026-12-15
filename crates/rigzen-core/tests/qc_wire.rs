@@ -1,0 +1,394 @@
+//! Synthetic replay of the HID exchange. No hardware, fixtures or private data.
+use anyhow::Result;
+use flate2::{Compression, write::GzEncoder};
+use rigzen_core::qc::wire::{Transport, inspect, read_snapshot};
+use std::{collections::VecDeque, io::Write, time::Duration};
+
+fn reports(direction: u8, cmd: u16, payload: &[u8]) -> Vec<[u8; 129]> {
+    let mut data = payload.to_vec();
+    data.extend(cmd.to_le_bytes());
+    data.extend([0; 6]);
+    let mut output = Vec::new();
+    for (i, chunk) in data.chunks(126).enumerate() {
+        let mut report = [0; 129];
+        report[0] = direction;
+        report[1] = chunk.len() as u8;
+        if i == 0 {
+            report[2] |= 64
+        }
+        if (i + 1) * 126 >= data.len() {
+            report[2] |= 128
+        }
+        report[3..3 + chunk.len()].copy_from_slice(chunk);
+        output.push(report);
+    }
+    output
+}
+
+fn gzip(data: &[u8]) -> Vec<u8> {
+    let mut writer = GzEncoder::new(Vec::new(), Compression::fast());
+    writer.write_all(data).unwrap();
+    writer.finish().unwrap()
+}
+
+#[test]
+fn two_independent_fragment_streams_and_an_unknown_command() {
+    let mut capture = reports(1, 15, &[0; 315]);
+    capture.insert(1, reports(2, 10, &[8, 3, 16, 1])[0]);
+    capture.extend(reports(1, 800, &gzip(&[0; 300])));
+    let summary = inspect(&capture.concat()).unwrap();
+    assert_eq!(summary.reports, 5);
+    assert_eq!(summary.messages.len(), 3);
+    assert_eq!(summary.messages[0].direction, "to_device");
+    assert_eq!(summary.messages[1].direction, "from_device");
+    assert_eq!(summary.messages[1].name, Some("RecallPreset"));
+    assert_eq!(summary.messages[1].payload_bytes, 315);
+    assert_eq!(summary.messages[2].name, None);
+    assert_eq!(summary.messages[2].command, 800);
+    assert!(summary.messages[2].compressed);
+    assert_eq!(summary.messages[2].payload_bytes, 300);
+}
+
+#[test]
+fn rejects_lost_or_invalid_fragments_and_overlapping_starts() {
+    let stream = reports(1, 15, &[0; 300]);
+    assert!(inspect(&stream[0]).is_err());
+    assert!(inspect(&stream[1..].concat()).is_err());
+    assert!(inspect(&[stream[0], stream[0], stream[2]].concat()).is_err());
+    let packet = reports(1, 10, &[])[0];
+    assert!(inspect(&packet[..128]).is_err());
+    for (index, bad) in [(0, 0), (1, 7), (1, 127), (2, 0xc1)] {
+        let mut damaged = packet;
+        damaged[index] = bad;
+        assert!(inspect(&damaged).is_err());
+    }
+}
+
+#[test]
+fn enforces_total_expansion_and_crc_and_rejects_hidden_members() {
+    let large = gzip(&vec![0; rigzen_core::MAX_INPUT_BYTES / 2 + 1]);
+    let frames = reports(1, 1, &large);
+    assert!(inspect(&[frames.clone(), frames].concat().concat()).is_err());
+    let mut compressed = gzip(b"test");
+    compressed.pop();
+    assert!(inspect(&reports(1, 1, &compressed).concat()).is_err());
+    let mut corrupt = gzip(b"test");
+    let crc = corrupt.len() - 8;
+    corrupt[crc] ^= 1;
+    assert!(inspect(&reports(1, 1, &corrupt).concat()).is_err());
+    let joined = [gzip(b"one"), gzip(b"two")].concat();
+    assert!(inspect(&reports(1, 1, &joined).concat()).is_err());
+}
+
+// A length-delimited protobuf field. All test payloads are <16 KiB.
+fn field(tag: u8, bytes: &[u8]) -> Vec<u8> {
+    let mut out = vec![tag];
+    if bytes.len() < 128 {
+        out.push(bytes.len() as u8)
+    } else {
+        out.extend([(bytes.len() as u8) | 128, (bytes.len() >> 7) as u8]);
+    }
+    out.extend(bytes);
+    out
+}
+
+#[derive(Default, PartialEq, Clone, Copy, Debug)]
+enum Fault {
+    #[default]
+    None,
+    Mini,
+    Unsupported,
+    ChangedSerial,
+    ChangedScene,
+    ChangedSlot,
+    ChangedDirty,
+    ChangedPreset,
+    ChangedDirectory,
+    BadIndex,
+    DuplicateKey,
+    NameMismatch,
+    StaleOnly,
+    NoIdPosition,
+    NoIdCompatibility,
+    Incompatible,
+    EmptyCatalog,
+    Disconnect,
+    Silent,
+}
+
+#[derive(Default)]
+struct Replay {
+    inbox: VecDeque<[u8; 129]>,
+    sent: Vec<u16>,
+    fault: Fault,
+    requests: Vec<Vec<u8>>,
+}
+
+impl Replay {
+    fn reply(&self, cmd: u16, again: bool) -> Vec<u8> {
+        let fault = self.fault;
+        match cmd {
+            10 => {
+                let release = if fault == Fault::Unsupported {
+                    b"4.0.0"
+                } else {
+                    b"4.1.0"
+                };
+                let serial = if fault == Fault::ChangedSerial && again {
+                    b"two"
+                } else {
+                    b"one"
+                };
+                [
+                    field(34, release),
+                    field(74, serial),
+                    vec![96, u8::from(fault == Fault::Mini)],
+                ]
+                .concat()
+            }
+            2 => vec![
+                26,
+                1,
+                b'q',
+                32,
+                u8::from(fault == Fault::ChangedSlot && again),
+            ],
+            13 => vec![
+                24,
+                if fault == Fault::ChangedScene && again {
+                    5
+                } else {
+                    7
+                },
+            ],
+            34 => {
+                if fault == Fault::ChangedDirty && again {
+                    vec![24, 1]
+                } else {
+                    vec![]
+                }
+            }
+            4 => {
+                let mut folder = [field(10, b"q"), field(26, b"Setlist")].concat();
+                let mut current = [field(10, b"private-key"), field(26, b"Mock")].concat();
+                if fault == Fault::ChangedDirectory && again {
+                    current.extend(field(90, b"opaque change"));
+                }
+                folder.extend(field(58, &current));
+                for index in 1..256 {
+                    let data = match (fault, index) {
+                        (Fault::DuplicateKey, 2) => field(10, b"private-key"),
+                        (Fault::BadIndex, 3) => vec![16, 2],
+                        _ => vec![],
+                    };
+                    folder.extend(field(58, &data));
+                }
+                [vec![24, 0], field(34, &folder)].concat()
+            }
+            15 => {
+                let mut grid = field(
+                    18,
+                    if fault == Fault::NameMismatch {
+                        b"Wrong"
+                    } else {
+                        b"Mock"
+                    },
+                );
+                if fault == Fault::ChangedPreset && again {
+                    grid.extend([24, 1]);
+                }
+                field(26, &grid)
+            }
+            _ => panic!("unexpected request {cmd}"),
+        }
+    }
+}
+
+impl Transport for Replay {
+    fn receive(&mut self, timeout: Duration) -> Result<Option<[u8; 129]>> {
+        assert!(!timeout.is_zero());
+        if self.fault == Fault::Disconnect && self.sent.contains(&15) {
+            anyhow::bail!("disconnected")
+        }
+        Ok(self.inbox.pop_front())
+    }
+    fn send(&mut self, r: &[u8; 129]) -> Result<()> {
+        assert_eq!(r[0], 2);
+        assert_eq!(r[2], 192);
+        let end = 3 + usize::from(r[1]) - 8;
+        let cmd = u16::from_le_bytes([r[end], r[end + 1]]);
+        let again = self.sent.contains(&cmd);
+        self.sent.push(cmd);
+        let body = &r[3..end];
+        match cmd {
+            32 => assert_eq!(body, &[8, 1, 24, 1]),
+            51 => {
+                assert!(!again);
+                assert_eq!(body, &[8, 3]);
+                assert!(self.sent.contains(&49));
+                self.inbox.extend(reports(1, cmd, &[8, 3]));
+                if self.fault == Fault::EmptyCatalog {
+                    self.inbox.extend(reports(1, cmd, &[8, 1, 26, 0]));
+                } else {
+                    let mut body = vec![8, 1];
+                    body.extend(field(26, &[7; 300]));
+                    self.inbox.extend(reports(1, cmd, &body));
+                }
+            }
+            49 => assert_eq!(body, &[16, u8::from(!again)]),
+            10 if body.starts_with(&[8, 1]) => {
+                let prefix = body.strip_suffix(b"\x5a\x054.1.0").unwrap();
+                assert!(prefix.starts_with(&[8, 1, 16]));
+                let mut reply = if self.fault == Fault::NoIdCompatibility {
+                    vec![8, 1]
+                } else {
+                    prefix.to_vec()
+                };
+                reply.extend([112, u8::from(self.fault != Fault::Incompatible)]);
+                self.inbox.extend(reports(1, cmd, &reply))
+            }
+            10 => {
+                assert_eq!(body, &[8, 3]);
+                if self.fault != Fault::Silent {
+                    let mut reply = vec![8, 1];
+                    reply.extend(self.reply(10, again));
+                    self.inbox.extend(reports(1, cmd, &reply));
+                    self.inbox.extend(reports(1, cmd, &[8, 3]));
+                }
+            }
+            2 | 4 | 13 | 15 | 34 => {
+                // Permit only READ plus a request ID and, for File, omit_factory_content.
+                assert_eq!(body[..3], [8, 3, 16]);
+                let id = if cmd == 4 {
+                    body[3..].strip_suffix(&[88, 1]).unwrap()
+                } else {
+                    &body[3..]
+                };
+                assert!(id[..id.len() - 1].iter().all(|x| *x >= 128));
+                assert!(*id.last().unwrap() < 128);
+                assert!(!self.requests.iter().any(|old| old == id));
+                self.requests.push(id.to_vec());
+                if self.fault == Fault::Silent {
+                    return Ok(());
+                }
+                // Stale ID, then matching bare READ ack, neither is state.
+                self.inbox.extend(reports(1, cmd, &[8, 1, 16, 1]));
+                self.inbox.extend(reports(1, cmd, body));
+                if self.fault == Fault::StaleOnly && cmd == 34 {
+                    return Ok(());
+                }
+                if cmd == 2 && self.fault == Fault::NoIdPosition {
+                    let mut untagged = vec![8, 1];
+                    untagged.extend(self.reply(cmd, again));
+                    self.inbox.extend(reports(1, cmd, &untagged));
+                    return Ok(());
+                }
+                let mut header = vec![8, 1, 16];
+                header.extend(id);
+                if cmd == 4 {
+                    let mut other = header.clone();
+                    other.extend([24, 0, 34, 3, 10, 1, b'x']);
+                    self.inbox.extend(reports(1, cmd, &other));
+                }
+                header.extend(self.reply(cmd, again));
+                self.inbox.extend(reports(1, cmd, &header));
+            }
+            _ => panic!("forbidden command {cmd}"),
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn checks_fresh_working_state_against_local_directory_without_disclosing_ids() {
+    let mut replay = Replay::default();
+    let result = read_snapshot(&mut replay).unwrap();
+    assert_eq!(result.position, 0);
+    assert_eq!(result.active_scene, 7);
+    assert!(!result.dirty);
+    assert_eq!(result.directory.slots.len(), 256);
+    assert_eq!(result.directory.slots[0].name, "Mock");
+    let summary = serde_json::to_string(&result).unwrap();
+    assert!(
+        !summary.contains("private-key")
+            && !summary.contains("\"preset\"")
+            && !summary.contains("\"one\"")
+    );
+    assert_eq!(replay.sent.iter().filter(|&&cmd| cmd == 15).count(), 2);
+    assert_eq!(replay.sent.last(), Some(&49));
+    let catalog = replay.sent.iter().position(|&n| n == 51).unwrap();
+    let first_pointer = replay.sent.iter().position(|&n| n == 2).unwrap();
+    assert!(catalog < first_pointer);
+}
+
+#[test]
+fn rejects_unsupported_devices_and_conflicting_reads() {
+    for fault in [
+        Fault::Mini,
+        Fault::Unsupported,
+        Fault::ChangedSerial,
+        Fault::ChangedScene,
+        Fault::ChangedSlot,
+        Fault::ChangedDirty,
+        Fault::ChangedPreset,
+        Fault::ChangedDirectory,
+        Fault::BadIndex,
+        Fault::DuplicateKey,
+        Fault::NameMismatch,
+    ] {
+        let mut replay = Replay {
+            fault,
+            ..Default::default()
+        };
+        assert!(read_snapshot(&mut replay).is_err(), "{fault:?}");
+        if matches!(fault, Fault::Mini | Fault::Unsupported) {
+            assert_eq!(replay.sent, [32, 10]);
+        } else {
+            assert_eq!(replay.sent.last(), Some(&49));
+        }
+    }
+}
+
+#[test]
+fn leaves_busy_sessions_alone_stops_on_disconnect_and_never_retries_stale_reads() {
+    let mut busy = Replay::default();
+    busy.inbox.push_back([0; 129]);
+    assert!(read_snapshot(&mut busy).is_err());
+    assert!(busy.sent.is_empty());
+    for fault in [Fault::Silent, Fault::StaleOnly, Fault::Disconnect] {
+        let mut replay = Replay {
+            fault,
+            ..Default::default()
+        };
+        assert!(read_snapshot(&mut replay).is_err());
+        match fault {
+            Fault::Silent => assert_eq!(replay.sent.iter().filter(|&&cmd| cmd == 10).count(), 1),
+            Fault::StaleOnly => assert_eq!(replay.sent.iter().filter(|&&cmd| cmd == 34).count(), 1),
+            Fault::Disconnect => assert_eq!(replay.sent.last(), Some(&15)),
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn untagged_identity_and_catalog_never_relax_state_or_compatibility_checks() {
+    for (fault, forbidden) in [
+        (Fault::NoIdCompatibility, 49),
+        (Fault::Incompatible, 49),
+        (Fault::EmptyCatalog, 2),
+        (Fault::NoIdPosition, 13),
+    ] {
+        let mut replay = Replay {
+            fault,
+            ..Default::default()
+        };
+        let error = read_snapshot(&mut replay)
+            .err()
+            .expect("unverified state accepted");
+        assert!(!replay.sent.contains(&forbidden), "{fault:?}");
+        if fault == Fault::NoIdPosition {
+            let message = error.to_string();
+            assert!(message.contains("SetlistPosition") && message.contains("1 missing IDs"));
+        }
+    }
+}

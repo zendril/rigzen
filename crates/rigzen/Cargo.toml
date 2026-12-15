@@ -1,0 +1,25 @@
+[package]
+name = "rigzen"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rigzen-core = { path = "../rigzen-core" }
+anyhow.workspace = true
+clap = { version = "4", features = ["derive"] }
+rmcp = { version = "3.14", default-features = false, features = ["macros", "server", "transport-io"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+hidapi = { version = "2.6", default-features = false, features = ["windows-native"] }
+midir = "0.11"
+
+[target."cfg(windows)".dependencies]
+compio = { version = "0.19", default-features = false, features = ["runtime", "fs", "time", "io"] }
