@@ -6,13 +6,13 @@ use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 
 #[derive(Serialize)]
-struct Endpoint {
-    position: u32,
-    active_scene: char,
-    dirty: bool,
+pub(super) struct Endpoint {
+    pub(super) position: u32,
+    pub(super) active_scene: char,
+    pub(super) dirty: bool,
 }
 
-fn endpoint(state: &QcState) -> Result<Endpoint> {
+pub(super) fn endpoint(state: &QcState) -> Result<Endpoint> {
     let QcOrigin::WorkingCapture {
         position,
         active_scene,
@@ -121,7 +121,7 @@ pub struct Preflight {
     pub saved_state: &'static str,
     pub plan_id: String,
     pub check_id: String,
-    source: Endpoint,
+    pub(super) source: Endpoint,
     observed: Endpoint,
     pub destination: u32,
     pub name: String,
@@ -140,6 +140,25 @@ impl Rig {
         destination: u32,
         name: &str,
     ) -> Result<Preflight> {
+        let bundle = recipe.stage(self, plan_id)?;
+        ensure!(
+            bundle.files.contains_key(&Device::Qc),
+            "preflight requires a pending QC change"
+        );
+        let mut result = self.destination_check(check, destination, name, plan_id)?;
+        if bundle.files.contains_key(&Device::H90) {
+            result.blockers.push("h90_changes_require_separate_review");
+        }
+        Ok(result)
+    }
+
+    pub(super) fn destination_check(
+        &self,
+        check: &Qc,
+        destination: u32,
+        name: &str,
+        plan_id: &str,
+    ) -> Result<Preflight> {
         ensure!(
             destination < 256,
             "QC destination must be a zero-based position from 0 through 255"
@@ -155,16 +174,13 @@ impl Rig {
         let primary = evidence.qc.first().context("missing primary QC capture")?;
         let source = endpoint(primary)?;
         let observed = endpoint(&check.state)?;
-        let bundle = recipe.stage(self, plan_id)?;
-        let pair = bundle
-            .files
-            .get(&Device::Qc)
-            .context("preflight requires a pending QC change")?;
-        let working_bytes_match = digest(&pair.original) == check.grid_sha256;
+        let raw = self
+            .qc
+            .as_ref()
+            .and_then(|q| q.native.as_deref())
+            .context("missing primary QC grid")?;
+        let working_bytes_match = digest(raw) == check.grid_sha256;
         let mut blockers = changes(primary, &check.state, true);
-        if bundle.files.contains_key(&Device::H90) {
-            blockers.push("h90_changes_require_separate_review");
-        }
         if primary.binding.is_none() || check.state.binding.is_none() {
             blockers.push("missing_capture_binding");
         }

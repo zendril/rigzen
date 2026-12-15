@@ -39,7 +39,44 @@ Preflight reopens the inputs and requires the exact reviewed plan and a pending 
 
 The explicit false encoding was observed on a full-size QC running CorOS 4.1.0. Version 0.2.0-dev.7 recognizes it on new captures. Earlier dev.6 captures retain their original conservative blank-record lists. Rechecking an old archive cannot recover omitted directory bytes. Use two new captures to evaluate a previously unrecognized position.
 
-Blockers appear in JSON and cause a nonzero exit. A stale plan or malformed capture stops the command with a diagnostic. The `check_id` binds the plan, later capture manifest, proposed position and name. Even an empty blocker list leaves `device_write_allowed` false. Rigzen has no device copy command. Name compatibility, actual vacancy at write time and safe recovery still require device checks.
+Blockers appear in JSON and cause a nonzero exit. A stale plan or malformed capture stops the command with a diagnostic. The `check_id` binds the plan, later capture manifest, proposed position and name. Even an empty blocker list leaves `device_write_allowed` false. Use a separate native copy review to create a baseline. A recipe ID or preflight check ID cannot authorize that operation.
+
+## Native copy to an empty position
+
+**Experimental in 0.2.0-dev.8.** Only the standalone CLI can perform this persistent save. Use a full-size Quad Cortex on CorOS 4.1.0. The source must be a clean working preset in a local user setlist. There is no recipe argument. The QC saves its current working grid, including its MIDI assignments. Keep a manufacturer backup. This operation can change the selected preset and affect other MIDI devices.
+
+### Review offline
+
+Use two separate captures of the source in the same scene. Prefer a profile containing your protected positions and the first capture. You can also use `--qc qc-before` instead of `--profile stage.json` throughout if you do not use a profile. Position numbers start at zero. The destination must be in the same setlist. Use a distinct label with ASCII letters or digits, spaces, underscores or hyphens.
+
+```sh
+rigzen qc-copy --profile stage.json --check qc-later --destination 23 --name "Trial copy"
+```
+
+Review the source position, name, scene, working grid digest and destination. Require an empty `blockers` array. Keep the full `copy_id` separately. The ID binds the captures, profile when supplied, selected identity, grid, position and proposed label. Anyone with the files can compute a new ID. Review again if anything changes.
+
+### Execute once
+
+Close Cortex Control and any competing clients. Mute monitoring and leave the selection, scene and controls untouched. Choose a new private run directory. Replace `REVIEWED_ID` with the original copy ID only when ready for one persistent save.
+
+```sh
+rigzen qc-copy --profile stage.json --check qc-later --destination 23 --name "Trial copy" --execute --copy-id REVIEWED_ID --out copy-run
+```
+
+Rigzen recomputes the review before opening USB. In one exclusive session it verifies the fingerprints, pointer, scene, clean flag, working bytes, directory, vacancy and title and filename collisions. It captures the source in `before/`, checks the backup, records intent and rechecks the device after local I/O. It sends at most one File CREATE with a single position and label. It never sends a grid or an overwrite request. These are sampled checks. The protocol provides no atomic reservation against another change at the device.
+
+Fresh reads must show the destination selected and clean, a new unique key, the requested title, the original scene and 255 untouched directory records, including the source. Working bytes must match apart from the top-level name, hash and date. The report distinguishes an observed working copy from independent verification of saved bytes. No automatic recall, edit, deletion or rollback follows.
+
+### Check an interrupted attempt
+
+Keep `copy.json`, `before/`, `intent.json`, `after/` and `result.json` when present. The intent marker means a save might have been sent. A missing result, error or unchanged pointer cannot establish non-delivery. **Do not send the save again.** Protect any working edits and check the selection. Leave the controls alone while gathering a fresh read-only capture if needed.
+
+```sh
+rigzen qc-copy-check copy-run --copy-id REVIEWED_ID
+rigzen qc-copy-check copy-run --copy-id REVIEWED_ID --after qc-fresh
+```
+
+The first command uses the recorded after capture. The second uses a later capture from `read qc --out qc-fresh`. The comparison is offline and requires the original copy record and verified before capture. It reports success only for the expected copy. A different selection, changed source, unrelated directory changes or missing evidence require inspection. Nothing is written to the device during this check.
 
 ## Experimental USB read
 
@@ -66,7 +103,7 @@ The capture includes `working.pb`, `report.json` and `manifest.json`. The workin
 
 Starting with 0.2.0-dev.6, new QC archives include `session.binding` in their private `report.json`. It records the host session start time in microseconds, SHA-256 fingerprints of the serial, setlist key, selected preset key and exact directory bytes, and positions with blank directory records. The serial and keys themselves are omitted from the report. Keep the hashes private too. They can link captures of the same rig. The ordinary console report and MCP responses omit this binding.
 
-Each separate session produces a new capture manifest even if the grid is unchanged. Use the working bytes to check for a grid change. The fingerprints depend on identifiers reported by the device. The host clock can be wrong and the files are unsigned. Comparing captures cannot establish current device state.
+Starting with dev.8 the private binding also includes a digest per directory record for copy verification. Each separate session produces a new capture manifest even if the grid is unchanged. Use the working bytes to check for a grid change. The fingerprints depend on identifiers reported by the device. The host clock can be wrong and the files are unsigned. Comparing captures cannot establish current device state.
 
 ### What the session does
 
@@ -74,7 +111,7 @@ Each separate session produces a new capture manifest even if the grid is unchan
 - Request exclusive I/O using overlapped Windows access with sharing disabled or macOS HID exclusive mode. Stop if the first 1.5 seconds contain input from a previous or competing session.
 - Start the heartbeat and read the device version. Require the expected model, firmware and serial evidence. Announce compatibility and require a positive reply matching the announcement ID before connecting.
 - Read the model catalog once to start the state stream. On the tested unit, omitting this step left the position query unanswered. The reader checks for a nonempty catalog payload and discards it. Verify identity again after startup and before exit.
-- Read the current pointer, scene and dirty flag around two matching working-preset reads and two matching directory reads. The wire command named `RecallPreset` uses only the READ action, without a destination. Rigzen does not select a preset, switch scenes, edit parameters, save, or reset communication buffers.
+- Read the current pointer, scene and dirty flag around two matching working-preset reads and two matching directory reads. The wire command named `RecallPreset` uses only the READ action, without a destination. The read command does not select a preset, switch scenes, edit parameters, save or reset communication buffers.
 - Require matching request IDs on every position, scene, dirty flag, directory and working preset read. CorOS 4.1.0 answers the firmware identity and catalog queries with untagged UPDATE messages. Rigzen accepts untagged responses only for those two queries. Ignore bare READ acknowledgements. Refuse unsupported folders, incomplete directories, ambiguous indices, a duplicated selected key or mismatching working and directory names.
 - End an established session when the transport is still healthy, then release the handle. No automatic reopen or request resends.
 
@@ -92,4 +129,4 @@ A timeout can mean incompatible firmware, a stale session, missing fragments, or
 
 Before reporting an issue, record the host OS, QC model, firmware and failing stage. Keep preset data, device identifiers, paths and raw captures private.
 
-Rigzen implements a limited reader in Rust. Its tests replay synthetic reports, including stale replies, disconnections, changing selections, directory conflicts and malformed captures.
+Rigzen implements a limited QC protocol in Rust. Its tests replay synthetic reports, including stale replies, disconnections, changing selections, directory conflicts and malformed captures.

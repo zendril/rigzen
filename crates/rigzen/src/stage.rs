@@ -12,7 +12,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 const REVIEW: &str = "review.json";
 const RECOVERY: &str = "recovery.json";
 
-fn create(folder: &Path) -> Result<()> {
+pub(crate) fn create(folder: &Path) -> Result<()> {
     let parent = folder.parent().context("expected a new output folder")?;
     let parent = if parent.as_os_str().is_empty() {
         Path::new(".")
@@ -20,7 +20,7 @@ fn create(folder: &Path) -> Result<()> {
         parent
     };
     for ancestor in parent.canonicalize()?.ancestors() {
-        for marker in ["manifest.json", REVIEW, RECOVERY] {
+        for marker in ["manifest.json", REVIEW, RECOVERY, "copy.json"] {
             ensure!(
                 !ancestor.join(marker).try_exists()?,
                 "choose an output folder outside captures, stages and recoveries"

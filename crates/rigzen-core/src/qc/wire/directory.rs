@@ -33,6 +33,8 @@ pub struct Binding {
     pub(crate) preset: String,
     pub(crate) directory: String,
     pub(crate) blank_records: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) records: Vec<String>,
 }
 
 impl Binding {
@@ -45,6 +47,15 @@ impl Binding {
                         && h.bytes()
                             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))),
             "invalid QC capture binding"
+        );
+        ensure!(
+            self.records.is_empty()
+                || (self.records.len() == 256
+                    && self
+                        .records
+                        .iter()
+                        .all(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))),
+            "invalid QC record digests"
         );
         ensure!(
             self.blank_records.windows(2).all(|w| w[0] < w[1])
@@ -145,6 +156,18 @@ pub(super) fn matching(payload: &[u8], key: &str) -> Result<Option<Vec<u8>>> {
     Ok((Key::decode(raw.as_slice())?.key == key).then_some(raw))
 }
 
+// Check the actual private file keys in addition to the visible titles.
+pub(super) fn check_keys(raw: &[u8], name: &str) -> Result<()> {
+    let folder = Folder::decode(raw)?;
+    let file = format!("{name}.pb");
+    for data in folder.files {
+        let key = Record::decode(data.as_slice())?.key;
+        let leaf = key.rsplit(['/', '\\']).next().unwrap_or_default();
+        ensure!(!leaf.eq_ignore_ascii_case(&file), "QC filename collision");
+    }
+    Ok(())
+}
+
 impl Directory {
     pub(super) fn checked(
         raw: &[u8],
@@ -172,6 +195,7 @@ impl Directory {
             .enumerate()
             .filter_map(|(i, raw)| blank_record(raw, i).then_some(i as u32))
             .collect();
+        let record_digests = folder.files.iter().map(|r| crate::digest(r)).collect();
         let records = folder
             .files
             .into_iter()
@@ -204,6 +228,7 @@ impl Directory {
             preset: crate::digest(&serde_json::to_vec(&("qc-preset-v1", &current.key))?),
             directory: crate::digest(raw),
             blank_records,
+            records: record_digests,
         };
         let slots = records
             .into_iter()

@@ -1,4 +1,4 @@
-//! Explicit, single-device QC reads. No side effects at initialization.
+//! Explicit, single-device QC sessions. No side effects at initialization.
 use anyhow::{Context, Result, ensure};
 use hidapi::{DeviceInfo, HidApi};
 use rigzen_core::qc::wire::{self, LiveSnapshot, Transport};
@@ -45,11 +45,22 @@ fn unique<T>(mut matches: impl Iterator<Item = T>) -> Result<T> {
 }
 
 pub(super) fn read() -> Result<LiveSnapshot> {
+    exclusive_session(wire::read_snapshot)
+}
+
+pub(super) fn copy(
+    permit: rigzen_core::capture::CopyPermit,
+    journal: impl FnMut(wire::CopyStep, &LiveSnapshot) -> Result<()> + Send,
+) -> Result<rigzen_core::capture::CopyCheck> {
+    exclusive_session(move |queue| wire::copy_to_empty(queue, permit, journal))
+}
+
+fn exclusive_session<T: Send>(run: impl FnOnce(&mut Queue) -> Result<T> + Send) -> Result<T> {
     let api = HidApi::new()?;
     let selected = unique(candidates(&api))?;
     let io = platform::open(&api, selected)
         .context("could not open QC exclusively. Close all other clients")?;
-    buffered(io, 8192, wire::read_snapshot)
+    buffered(io, 8192, run)
 }
 
 type Packet = [u8; 129];

@@ -1,7 +1,14 @@
 //! Synthetic replay of the HID exchange. No hardware, fixtures or private data.
+#[path = "support/qc.rs"]
+mod qc;
 use anyhow::Result;
 use flate2::{Compression, write::GzEncoder};
 use rigzen_core::qc::wire::{Transport, inspect, read_snapshot};
+use rigzen_core::{
+    Rig,
+    capture::{CopyPermit, Qc, check_copy},
+    qc::wire::{LiveSnapshot, copy_to_empty},
+};
 use std::{collections::VecDeque, io::Write, time::Duration};
 
 fn reports(direction: u8, cmd: u16, payload: &[u8]) -> Vec<[u8; 129]> {
@@ -117,8 +124,27 @@ enum Fault {
     Silent,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq)]
+enum CopyCase {
+    Normal,
+    Collision,
+    BeforeDirectory,
+    BeforePointer,
+    BeforeGrid,
+    BeforeDirty,
+    Uncertain,
+    Unchanged,
+    OtherRecord,
+    SourceRecord,
+    PostDirty,
+    Opaque,
+    ChangedMidi,
+    PostPointer,
+}
 #[derive(Default)]
 struct Replay {
+    case: Option<CopyCase>,
+    creates: usize,
     inbox: VecDeque<[u8; 129]>,
     sent: Vec<u16>,
     fault: Fault,
@@ -126,7 +152,89 @@ struct Replay {
 }
 
 impl Replay {
+    fn copying(case: CopyCase) -> Self {
+        Self {
+            case: Some(case),
+            ..Self::default()
+        }
+    }
+
+    fn simulation(&self, case: CopyCase, cmd: u16) -> Option<Vec<u8>> {
+        use CopyCase::*;
+        let saved = self.creates != 0 && case != Unchanged;
+        let last_guard =
+            self.sent.iter().filter(|&&n| n == 4).count() >= 3 && !saved && self.creates == 0;
+        Some(match cmd {
+            2 => {
+                let pos = if (last_guard && case == BeforePointer) || (saved && case == PostPointer)
+                {
+                    2
+                } else {
+                    u8::from(saved)
+                };
+                vec![26, 1, b'q', 32, pos]
+            }
+            34 => vec![
+                24,
+                u8::from((saved && case == PostDirty) || (last_guard && case == BeforeDirty)),
+            ],
+            4 => {
+                let mut folder = [field(10, b"q"), field(26, b"Test")].concat();
+                for i in 0..256 {
+                    let mut record = vec![16];
+                    prost::encoding::encode_varint(i, &mut record);
+                    if i == 0 {
+                        record.extend(field(
+                            10,
+                            if case == Collision {
+                                b"q/TRIAL.pb"
+                            } else {
+                                b"q/Example.pb"
+                            },
+                        ));
+                        record.extend(field(26, b"Example"));
+                    } else if i == 1 && saved {
+                        record.extend(field(10, b"q/Trial.pb"));
+                        record.extend(field(26, b"Trial"));
+                    }
+                    record.extend([0x98, 1, 0]);
+                    if (last_guard && case == BeforeDirectory && i == 1)
+                        || (saved
+                            && ((case == OtherRecord && i == 214)
+                                || (case == SourceRecord && i == 0)))
+                    {
+                        record.extend(field(90, b"opaque"));
+                    }
+                    folder.extend(field(58, &record));
+                }
+                [vec![24, 0], field(34, &folder)].concat()
+            }
+            15 => {
+                let mut grid = qc::grid(0.6, 8);
+                if saved {
+                    let mut renamed = field(18, b"Trial");
+                    renamed.extend(qc::value(3, 42));
+                    renamed.extend(qc::bytes(4, b"now"));
+                    renamed.extend_from_slice(&grid[field(18, b"Example").len()..]);
+                    grid = renamed;
+                }
+                grid.extend(qc::bytes(
+                    16,
+                    &qc::value(5, if saved && case == ChangedMidi { 9 } else { 2 }),
+                ));
+                if (saved && case == Opaque) || (last_guard && case == BeforeGrid) {
+                    grid.extend(qc::bytes(400, b"unrelated"));
+                }
+                field(26, &grid)
+            }
+            _ => return None,
+        })
+    }
+
     fn reply(&self, cmd: u16, again: bool) -> Vec<u8> {
+        if let Some(reply) = self.case.and_then(|case| self.simulation(case, cmd)) {
+            return reply;
+        }
         let fault = self.fault;
         match cmd {
             10 => {
@@ -277,6 +385,21 @@ impl Transport for Replay {
                     self.inbox.extend(reports(1, cmd, &[8, 3]));
                 }
             }
+            4 if self.case.is_some() && body.starts_with(&[8, 0, 16]) => {
+                self.creates += 1;
+                assert_eq!(self.creates, 1);
+                let n = body[3..].iter().position(|&v| v < 128).unwrap() + 4;
+                assert!(!self.requests.iter().any(|id| id == &body[3..n]));
+                self.requests.push(body[3..n].to_vec());
+                // Explicit preset kind 0, local folder, position 1 and name.
+                // No preset data or any other fields are permitted.
+                let record = [vec![16, 1], field(26, b"Trial")].concat();
+                let folder = [field(10, b"q"), vec![32, 0], field(58, &record)].concat();
+                assert_eq!(&body[n..], [vec![24, 0], field(34, &folder)].concat());
+                if self.case == Some(CopyCase::Uncertain) {
+                    anyhow::bail!("delivery unknown")
+                }
+            }
             2 | 4 | 13 | 15 | 34 => {
                 // Permit only READ plus a request ID and, for File, omit_factory_content.
                 assert_eq!(body[..3], [8, 3, 16]);
@@ -318,6 +441,98 @@ impl Transport for Replay {
         }
         Ok(())
     }
+}
+
+fn archive_snapshot(s: &LiveSnapshot) -> Result<Qc> {
+    let bytes = serde_json::to_vec_pretty(&s.report(true)?)?;
+    Qc::decode(rigzen_core::digest(&bytes), &bytes, &s.preset)
+}
+
+fn reviewed(case: CopyCase) -> Result<(CopyPermit, String)> {
+    let before = archive_snapshot(&read_snapshot(&mut Replay::copying(case))?)?;
+    let check = archive_snapshot(&read_snapshot(&mut Replay::copying(case))?)?;
+    let rig = Rig::from_captures(vec![before], None, None)?;
+    let plan = rig.plan_qc_copy(&check, 1, "Trial")?;
+    let id = plan.copy_id.clone();
+    assert!(
+        rig.plan_qc_copy(&check, 1, "Different")?
+            .authorize(&id)
+            .is_err()
+    );
+    assert!(
+        rig.plan_qc_copy(&check, 2, "Trial")?
+            .authorize(&id)
+            .is_err()
+    );
+    Ok((plan.authorize(&id)?, id))
+}
+
+#[test]
+fn one_native_create_and_pinned_offline_reconciliation() -> Result<()> {
+    use CopyCase::*;
+    for case in [Normal, Unchanged] {
+        let (permit, id) = reviewed(case)?;
+        let record = permit.record()?;
+        let mut replay = Replay::copying(case);
+        let mut journal = vec![];
+        let outcome = copy_to_empty(&mut replay, permit, |_, snapshot| {
+            journal.push(archive_snapshot(snapshot)?);
+            Ok(())
+        })?;
+        assert_eq!(replay.creates, 1);
+        assert_eq!(journal.len(), 2);
+        assert_eq!(outcome.working_copy_observed, case == Normal);
+        assert_eq!(
+            outcome.unchanged_records,
+            if case == Normal { 255 } else { 256 }
+        );
+        assert!(
+            outcome.source_record_unchanged
+                && !outcome.retry_allowed
+                && !outcome.independent_saved_bytes_verified
+        );
+        assert_eq!(
+            check_copy(&record, &id, &journal[0], &journal[1])?.working_copy_observed,
+            case == Normal
+        );
+        assert!(check_copy(&record, "wrong", &journal[0], &journal[1]).is_err());
+        assert!(check_copy(&record, &id, &journal[0], &journal[0]).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn stop_on_disagreement_and_never_retry_or_recall() -> Result<()> {
+    use CopyCase::*;
+    for case in [
+        Collision,
+        BeforeDirectory,
+        BeforePointer,
+        BeforeGrid,
+        BeforeDirty,
+        Uncertain,
+        OtherRecord,
+        SourceRecord,
+        PostDirty,
+        Opaque,
+        ChangedMidi,
+        PostPointer,
+    ] {
+        let (permit, _) = reviewed(case)?;
+        let mut replay = Replay::copying(case);
+        let saved = copy_to_empty(&mut replay, permit, |_, _| Ok(()));
+        assert!(saved.is_err(), "{case:?}");
+        let expected = usize::from(!matches!(
+            case,
+            Collision | BeforeDirectory | BeforePointer | BeforeGrid | BeforeDirty
+        ));
+        assert_eq!(replay.creates, expected, "{case:?}");
+    }
+    let (permit, _) = reviewed(Normal)?;
+    let mut replay = Replay::copying(Normal);
+    assert!(copy_to_empty(&mut replay, permit, |_, _| anyhow::bail!("disk full")).is_err());
+    assert_eq!(replay.creates, 0);
+    Ok(())
 }
 
 #[test]

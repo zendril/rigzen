@@ -1,8 +1,9 @@
-//! Experimental single-owner QC read session. No generic outbound command API.
+//! Single-owner QC session. A separate permit is required for native creation.
 use super::{
     CONNECTION, DEVICE, DIRTY, ERROR, FILE, FIRST, Fragments, HOST, KEEP_ALIVE, LAST, PAYLOAD,
     POSITION, PRESET, SCENE, VERSION, directory, directory::Directory,
 };
+use crate::capture::{CopyCheck, CopyPermit, Qc};
 use anyhow::{Context, Result, bail, ensure};
 use prost::Message;
 use serde::Serialize;
@@ -37,10 +38,70 @@ pub struct LiveSnapshot {
     pub preset: Vec<u8>,
     #[serde(skip)]
     pub binding: directory::Binding,
+    #[serde(skip)]
+    listing: Vec<u8>,
+    #[serde(skip)]
+    folder: String,
 }
 
-// Minimal wire projections. Outbound messages never carry a preset,
-// selection, file operation, or a dirty flag.
+impl LiveSnapshot {
+    pub fn report(&self, private: bool) -> Result<serde_json::Value> {
+        let mut qc = crate::qc::parse_binary(&self.preset)?;
+        qc.firmware = Some(self.firmware.clone());
+        qc.active_scene = Some(
+            *qc.scenes
+                .keys()
+                .nth(self.active_scene)
+                .context("invalid QC scene")?,
+        );
+        let mut report = serde_json::json!({"source":"live_working_grid","session":self,"qc":qc});
+        if private {
+            report["session"]["binding"] = serde_json::to_value(&self.binding)?;
+        }
+        Ok(report)
+    }
+    fn capture(&self) -> Result<Qc> {
+        let report = serde_json::to_vec_pretty(&self.report(true)?)?;
+        Qc::decode(crate::digest(&report), &report, &self.preset)
+    }
+}
+
+// Single-record native CREATE. Explicit optional fields preserve zero values.
+// There is no binary payload, replace option or alternate setlist input.
+#[derive(Message)]
+struct Create {
+    #[prost(uint32, optional, tag = "1")]
+    action: Option<u32>,
+    #[prost(uint64, tag = "2")]
+    id: u64,
+    #[prost(int32, optional, tag = "3")]
+    kind: Option<i32>,
+    #[prost(message, required, tag = "4")]
+    folder: NewFile,
+}
+#[derive(Message)]
+struct NewFile {
+    #[prost(string, tag = "1")]
+    key: String,
+    #[prost(bool, optional, tag = "4")]
+    factory: Option<bool>,
+    #[prost(message, required, tag = "7")]
+    record: Target,
+}
+#[derive(Message)]
+struct Target {
+    #[prost(int32, optional, tag = "2")]
+    index: Option<i32>,
+    #[prost(string, tag = "3")]
+    name: String,
+}
+
+#[derive(Clone, Copy)]
+pub enum CopyStep {
+    Before,
+    After,
+}
+
 #[derive(Message)]
 struct Request {
     #[prost(uint32, tag = "1")]
@@ -122,7 +183,7 @@ struct Session<'a, T> {
 }
 
 impl<T: Transport> Session<'_, T> {
-    // Session messages and READ requests always fit one report.
+    // Never fragment or retry an outbound command.
     fn send(&mut self, command: u16, body: &[u8]) -> Result<()> {
         ensure!(body.len() <= PAYLOAD - 8, "QC request too long");
         let mut packet = [0u8; 129];
@@ -324,6 +385,10 @@ impl<T: Transport> Session<'_, T> {
             self.identity()? == serial,
             "QC identity changed during handshake"
         );
+        self.observe(serial, observed_us)
+    }
+
+    fn observe(&mut self, serial: &str, observed_us: u64) -> Result<LiveSnapshot> {
         let before = self.selection()?;
         let position = before.0.index.context("missing position")?;
         let listing = self.directory(&before.0.folder)?;
@@ -359,6 +424,8 @@ impl<T: Transport> Session<'_, T> {
             active_scene: before.1 as usize,
             dirty: before.2,
             preset: a.preset,
+            listing,
+            folder: before.0.folder,
         })
     }
 }
@@ -366,16 +433,91 @@ impl<T: Transport> Session<'_, T> {
 /// Read a working preset without recall. Does not reset communication buffers
 /// or use an existing session. The quiet check supplements exclusive ownership.
 pub fn read_snapshot(transport: &mut impl Transport) -> Result<LiveSnapshot> {
+    connected(transport, |session, serial, start| {
+        session.snapshot(serial, start)
+    })
+}
+
+fn now_us() -> Result<u64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)?
+        .as_micros()
+        .try_into()?)
+}
+
+/// Journal a verified backup before the final guards. The callback must finish
+/// synchronously. If the send or a later observation fails, stop unconditionally.
+pub fn copy_to_empty<T: Transport>(
+    transport: &mut T,
+    permit: CopyPermit,
+    mut archive: impl FnMut(CopyStep, &LiveSnapshot) -> Result<()>,
+) -> Result<CopyCheck> {
+    connected(transport, |session, serial, start| {
+        let before = session.snapshot(serial, start)?;
+        let baseline = before.capture()?;
+        permit.require_source(&baseline)?;
+        let (index, name) = permit.target();
+        directory::check_keys(&before.listing, name)?;
+        archive(CopyStep::Before, &before)?;
+        // Revalidate after all filesystem I/O, on the same exclusive handle.
+        ensure!(
+            session.identity()? == serial,
+            "QC identity changed before copy"
+        );
+        ensure!(
+            session.directory(&before.folder)? == before.listing,
+            "QC directory changed before copy"
+        );
+        let latest: Grid = session.request(PRESET)?;
+        ensure!(
+            latest.preset == before.preset,
+            "QC grid changed before copy"
+        );
+        let (pointer, scene, dirty) = session.selection()?;
+        ensure!(
+            pointer.folder == before.folder
+                && pointer.index == Some(before.position)
+                && scene as usize == before.active_scene
+                && !dirty,
+            "QC selection or dirty state changed before copy"
+        );
+        session.id += 1;
+        let request = Create {
+            action: Some(0),
+            id: session.id,
+            kind: Some(0),
+            folder: NewFile {
+                key: before.folder.clone(),
+                factory: Some(false),
+                record: Target {
+                    index: Some(index as i32),
+                    name: name.to_owned(),
+                },
+            },
+        };
+        // This is the only persistent operation. An acknowledgement alone
+        // cannot verify the result. Only fresh, correlated reads count.
+        session.send(FILE, &request.encode_to_vec())?;
+        let after = session.observe(serial, now_us()?)?;
+        archive(CopyStep::After, &after)?;
+        permit.assess(&baseline, &after.capture()?)
+    })
+}
+
+fn connected<T: Transport, R>(
+    transport: &mut T,
+    operation: impl FnOnce(&mut Session<'_, T>, &str, u64) -> Result<R>,
+) -> Result<R> {
     ensure!(
         transport.receive(Duration::from_millis(1500))?.is_none(),
         "QC traffic already present. Close other clients and wait for the session to expire"
     );
     // Distinguish runs in separate processes as well as consecutive sessions.
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros() as u64;
+    let now = now_us()?;
     let start = SEQUENCE
         .update(Ordering::Relaxed, Ordering::Relaxed, |last| {
-            last.max(now) + 32
+            last.max(now) + 128
         })
         .max(now);
     let mut session = Session {
@@ -391,7 +533,7 @@ pub fn read_snapshot(transport: &mut impl Transport) -> Result<LiveSnapshot> {
         .announce()
         .context("QC compatibility confirmation")?;
     session.send(CONNECTION, &[16, 1])?;
-    let result = session.snapshot(&serial, start);
+    let result = operation(&mut session, &serial, start);
     if session.healthy {
         let close = session.send(CONNECTION, &[16, 0]);
         if result.is_ok() {

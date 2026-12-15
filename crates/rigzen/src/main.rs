@@ -6,6 +6,12 @@ mod stage;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod live {
     use super::*;
+    pub fn copy(
+        _: rigzen_core::capture::CopyPermit,
+        _: &Path,
+    ) -> Result<rigzen_core::capture::CopyCheck> {
+        anyhow::bail!("live QC copy requires Windows or macOS")
+    }
     pub fn devices() -> Result<serde_json::Value> {
         anyhow::bail!("live support requires Windows or macOS")
     }
@@ -132,6 +138,40 @@ enum Command {
         scene: Option<char>,
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Preview a native save of the unedited working grid. Requires --execute to open USB.
+    QcCopy {
+        /// Verified source capture. Prefer a profile to include protected positions.
+        #[arg(long, conflicts_with = "profile", required_unless_present = "profile")]
+        qc: Option<PathBuf>,
+        #[arg(long)]
+        profile: Option<PathBuf>,
+        /// Second, later QC capture of the same source.
+        #[arg(long)]
+        check: PathBuf,
+        /// Zero-based slot in the same setlist. Must still be empty on the device.
+        #[arg(long)]
+        destination: u32,
+        #[arg(long)]
+        name: String,
+        /// Send one persistent native save. This can change the active preset.
+        #[arg(long,requires_all=["copy_id","out"])]
+        execute: bool,
+        /// Complete ID printed by a reviewed qc-copy preview.
+        #[arg(long, requires = "execute")]
+        copy_id: Option<String>,
+        /// New private run directory for the backup and verification records.
+        #[arg(long, requires = "execute")]
+        out: Option<PathBuf>,
+    },
+    /// Reconcile a copy attempt offline using its before capture and a later observation.
+    QcCopyCheck {
+        folder: PathBuf,
+        #[arg(long)]
+        copy_id: String,
+        /// Defaults to the run's after folder. May be a later QC capture.
+        #[arg(long)]
+        after: Option<PathBuf>,
     },
     /// Compare QC working captures before, away from and back on a preset.
     QcReloadCheck {
@@ -395,6 +435,15 @@ impl Inputs {
     }
 }
 
+fn show_copy(result: &rigzen_core::capture::CopyCheck) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(result)?);
+    ensure!(
+        result.working_copy_observed,
+        "copy unconfirmed, unchanged source observed. Do not retry automatically"
+    );
+    Ok(())
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     match Cli::parse().command {
@@ -497,6 +546,45 @@ async fn main() -> Result<()> {
             } else {
                 print!("{yaml}");
             }
+        }
+        Command::QcCopy {
+            qc,
+            profile,
+            check,
+            destination,
+            name,
+            execute,
+            copy_id,
+            out,
+        } => {
+            let source = Inputs {
+                qc,
+                profile,
+                ..Inputs::default()
+            }
+            .load()?;
+            let plan = source.plan_qc_copy(&archive::checked(&check)?.qc()?, destination, &name)?;
+            if execute {
+                let permit = plan.authorize(copy_id.as_deref().context("missing copy ID")?)?;
+                let folder = out.as_deref().context("missing backup folder")?;
+                let result=live::copy(permit,folder).context("QC copy incomplete. Do not resend. Inspect the run folder and use qc-copy-check with a fresh observation if delivery is uncertain")?;
+                show_copy(&result)?;
+            } else {
+                println!("{}", serde_json::to_string_pretty(&plan)?);
+                ensure!(!plan.blocked(), "QC copy blocked");
+            }
+        }
+        Command::QcCopyCheck {
+            folder,
+            copy_id,
+            after,
+        } => {
+            let record = archive::member(&folder, "copy.json")?;
+            let before = archive::checked(&folder.join("before"))?.qc()?;
+            let later = archive::checked(&after.unwrap_or_else(|| folder.join("after")))?.qc()?;
+            show_copy(&rigzen_core::capture::check_copy(
+                &record, &copy_id, &before, &later,
+            )?)?;
         }
         Command::QcReloadCheck {
             before,

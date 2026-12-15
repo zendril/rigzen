@@ -27,6 +27,9 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 
 ## Device changes and recovery
 
+- [x] [Review a native QC copy](qc-usb.md#native-copy-to-an-empty-position), check a fresh working grid and destination under an exclusive session and require a verified source backup before one CREATE. Test changed selections, dropped delivery and altered records with synthetic exchanges.
+- [x] Compare a copy attempt offline against the pinned source and a later capture. Require exact preservation of unrelated records and MIDI. Never retry or recall automatically.
+
 - [ ] Require an approved plan bound to fresh device state and destination checks. Stop on selection changes, ambiguous responses and partial writes.
 - [ ] Validate independent readback and recovery on disposable destinations. Keep staged changes distinct from saved state. Do not expose device writes through MCP before these checks pass.
 

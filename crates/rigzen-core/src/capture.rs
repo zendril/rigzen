@@ -1,5 +1,7 @@
 //! Decode the exact bytes checked by the archive loader. Never treat session
 //! metadata as independent proof of the saved QC file or a physical device.
+mod copy;
+pub use copy::{CopyCheck, CopyPermit, CopyPlan, check_copy};
 mod guard;
 pub use guard::{Preflight, ReloadCheck};
 mod scene;

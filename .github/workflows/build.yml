@@ -152,7 +152,7 @@ jobs:
             exit 1
           fi
           cat > "$RUNNER_TEMP/notes.md" <<EOF
-          Rigzen is a standalone CLI and local MCP server for Quad Cortex and H90 exports. Hardware access is experimental and limited to discovery and reads on Windows and macOS. Hardware testing so far covers Windows only. Linux supports offline workflows.
+          Rigzen is a standalone CLI and local MCP server for Quad Cortex and H90 exports. Experimental hardware access on Windows and macOS includes discovery, reads and a persistent native QC copy with explicit CLI confirmation. Hardware testing so far covers Windows only. Linux supports offline workflows.
 
           Choose **windows-x64** for Windows, **macos-arm64** for Apple Silicon, **macos-x64** for Intel Macs, or **linux-x64** / **linux-arm64** for Linux. Verify your archive against SHA256SUMS before extracting. These builds are unsigned.
 

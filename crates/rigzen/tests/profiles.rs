@@ -279,6 +279,51 @@ fn checks_manual_reload_without_implying_saved_bytes() {
 }
 
 #[test]
+fn copy_command_is_offline_by_default_and_rejects_stale_execution_before_usb() {
+    let f = Fixture::new();
+    let later = f.0.join("later");
+    qc_capture(&later, 4, 1);
+    bound(&later, 20);
+    bound(&f.0.join("primary"), 10);
+    f.ok(CREATE);
+    let args = [
+        "qc-copy",
+        "--profile",
+        "my rig.json",
+        "--check",
+        "later",
+        "--destination",
+        "6",
+        "--name",
+        "Trial",
+    ];
+    let result = f.json(&args);
+    let id = result["copy_id"].as_str().unwrap();
+    assert_eq!(id.len(), 64);
+    assert_eq!(result["blockers"], json!([]));
+    assert!(!result.to_string().contains(&digest(b"device")));
+    f.fail(&[&args[..], &["--execute"]].concat(), "required");
+    f.fail(
+        &[&args[..], &["--copy-id", id, "--out", "attempt"]].concat(),
+        "--execute",
+    );
+    let mut moved = args;
+    moved[6] = "7";
+    let exec = ["--execute", "--copy-id", id, "--out", "attempt"];
+    f.fail(&[&moved[..], &exec].concat(), "copy ID mismatch");
+    for (position, name, reason) in [
+        ("9", "Trial", "destination_protected"),
+        ("6", "../unsafe", "unsafe_native_filename"),
+        ("4", "Trial", "destination_is_source"),
+    ] {
+        moved[6] = position;
+        moved[8] = name;
+        f.fail(&[&moved[..], &exec].concat(), reason);
+    }
+    assert!(!f.0.join("attempt").exists());
+}
+
+#[test]
 fn qc_preflight_rechecks_policy_and_identity_even_when_the_names_match() {
     let f = Fixture::new();
     let later = f.0.join("later");
