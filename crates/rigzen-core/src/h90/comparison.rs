@@ -184,6 +184,7 @@ mod tests {
             "ldmp":70,"hdmp":10,"reso":6,"trpp":1,"tint":66,"tspd":2
         });
         Program {
+            native: vec![],
             name: work.name.clone(),
             id: Some(work.id.clone()),
             preset_labels: work.preset_labels.clone(),

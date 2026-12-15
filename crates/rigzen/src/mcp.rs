@@ -86,7 +86,7 @@ impl Server {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Preview a YAML recipe against startup files and flag manual changes. This does not authorize or execute a write."
+        description = "Preview a YAML recipe against startup files. Review manual changes, staging blockers and file hashes. This tool cannot write files or contact devices."
     )]
     fn plan_changes(
         &self,

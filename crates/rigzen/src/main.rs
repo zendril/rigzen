@@ -2,6 +2,7 @@ mod archive;
 #[cfg(any(windows, target_os = "macos"))]
 mod live;
 mod profile;
+mod stage;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod live {
     use super::*;
@@ -137,6 +138,31 @@ enum Command {
         recipe: PathBuf,
         #[command(flatten)]
         inputs: Inputs,
+    },
+    /// Make a new offline folder of reviewed candidates and original bytes.
+    Stage {
+        recipe: PathBuf,
+        #[command(flatten)]
+        inputs: Inputs,
+        /// Pin the ID returned by plan after reviewing every change.
+        #[arg(long)]
+        plan_id: String,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Check a staged review, originals and candidates against a retained ID.
+    VerifyStage {
+        folder: PathBuf,
+        #[arg(long)]
+        plan_id: String,
+    },
+    /// Copy verified originals to a fresh folder without touching a device.
+    Recover {
+        folder: PathBuf,
+        #[arg(long)]
+        plan_id: String,
+        #[arg(long)]
+        out: PathBuf,
     },
     /// Render a reviewed H90-only plan to a new .pgm90 file.
     Render {
@@ -455,6 +481,34 @@ async fn main() -> Result<()> {
             ensure!(
                 plan.conflicts == 0,
                 "recipe conflicts with observed settings"
+            );
+        }
+        Command::Stage {
+            recipe,
+            inputs,
+            plan_id,
+            out,
+        } => {
+            let bundle = Recipe::parse(&read(&recipe)?)?.stage(&inputs.load()?, &plan_id)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&stage::save(bundle, &plan_id, &out)?)?
+            );
+        }
+        Command::VerifyStage { folder, plan_id } => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&stage::verify(&folder, &plan_id)?)?
+            );
+        }
+        Command::Recover {
+            folder,
+            plan_id,
+            out,
+        } => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&stage::recover(&folder, &plan_id, &out)?)?
             );
         }
         Command::Render {

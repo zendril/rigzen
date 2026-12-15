@@ -1,5 +1,6 @@
 //! Offline QC snapshots from decoded JSON envelopes or raw BinaryPreset messages.
 pub mod catalog;
+pub(crate) mod edit;
 mod preset;
 pub use preset::MidiMessage;
 pub mod wire;
@@ -29,6 +30,8 @@ pub struct Parameter {
 
 #[derive(Serialize)]
 pub struct Snapshot {
+    #[serde(skip)]
+    pub(crate) native: Option<Vec<u8>>,
     pub name: String,
     pub firmware: Option<String>,
     pub active_scene: Option<char>,
@@ -193,7 +196,9 @@ pub fn parse_binary(bytes: &[u8]) -> Result<Snapshot> {
         "binary QC snapshot exceeds 256 KiB"
     );
     let preset = Preset::decode(bytes).context("invalid QC BinaryPreset")?;
-    snapshot(preset, None, None)
+    let mut parsed = snapshot(preset, None, None)?;
+    parsed.native = Some(bytes.to_vec());
+    Ok(parsed)
 }
 
 fn snapshot(p: Preset, firmware: Option<String>, active_scene: Option<usize>) -> Result<Snapshot> {
@@ -204,6 +209,7 @@ fn snapshot(p: Preset, firmware: Option<String>, active_scene: Option<usize>) ->
     ensure!(p.scene_labels.len() == 8, "expected eight scene labels");
     ensure!(!p.name.is_empty(), "missing QC preset name");
     let mut out = Snapshot {
+        native: None,
         name: p.name,
         firmware,
         active_scene: active_scene.map(scene).transpose()?,

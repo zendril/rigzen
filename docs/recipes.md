@@ -2,7 +2,7 @@
 
 A schema 1 recipe records the observed setting in `base` and the desired setting in `value`. Keep the original export. A recipe describes selected controls and omits native data needed for recovery.
 
-For [capture folders and profiles](profiles.md), keep the generated `capture_id` unchanged. Review `captures.warnings` in the plan. The recipe is bound to the selected evidence and can only be previewed with those inputs. Loose-file recipes retain their three-way review and H90 rendering workflow.
+For [capture folders and profiles](profiles.md), keep the generated `capture_id` unchanged. Review `captures.warnings` in the plan. The recipe is bound to the selected evidence. Use the same inputs for planning and staging.
 
 ## One scene
 
@@ -31,7 +31,7 @@ Run `rigzen plan lead.yaml --demo`. The target is an absolute 3 dB control setti
 
 For a real QC snapshot use `--qc before.pb` or `--qc before.json` in place of `--demo`. Use the same export format for subsequent plans. Diagnostic JSON includes firmware while a bare preset has no firmware evidence. The block filter matches one complete address, including any lane index. A scene filter excludes static controls. Omit the scene to include supported static and scene settings. Omit both filters for the full draft.
 
-The draft includes continuous QC controls with a known conversion. Unsupported switches, ambiguous static values and unrecognized models stay outside the recipe. Use `inspect` to see their raw values. QC plans are previews only.
+The draft includes continuous QC controls with a known conversion. Unsupported switches, ambiguous static values and unrecognized models stay outside the recipe. Use `inspect` to see their raw values. Diagnostic JSON and the demo support QC preview only. Use native bytes to create a local copy.
 
 ## Review against a fresh export
 
@@ -41,15 +41,57 @@ rigzen plan lead.yaml --qc current.pb
 
 Use this command with a recipe originally drafted from the corresponding real preset. Keep `base` intact when editing by hand or asking an AI to propose changes. You can remove rows you want to leave outside the preview. Each retained address and scene must be unique. The 512 KiB limit applies to one YAML document. Rigzen checks names, firmware where supplied, effect layout, model, unit, scene assignment, supported selectors and ranges.
 
-| Result | Interpretation | Render behavior |
+| Result | Interpretation | Local edit behavior |
 | --- | --- | --- |
 | `unchanged` | Base, observed and desired values match at native precision. | Counted and left alone. |
-| `change` | Observed matches base and the target differs. | Eligible for a local H90 edit. |
+| `change` | Observed matches base and the target differs. | Eligible for a local edit. |
 | `preserve_manual` | Observed changed and the recipe did not request a change. | Keep the observed setting. |
 | `already_applied` | Observed already matches a changed target. | Leave it alone. |
 | `conflict` | Observed and desired both differ from the base and from each other. | Stop. The CLI prints the plan and exits unsuccessfully. |
 
 Resolve conflicts by inspecting the latest source and drafting a new recipe with the intended changes. A name alone cannot establish device or slot identity. The baseline is supplied by the author. The plan checks only listed controls. Use `diff` for broader comparisons and `links` to check for shared programs before considering any downstream import.
+
+## Stage and recover local files
+
+Use 0.2.0-dev.5 or later development builds. Start in a private folder with a [profile](profiles.md) or use the same loose file flags throughout, such as `--qc current.pb --h90 original.pgm90`. A full draft requires supported controls on each included device. To limit it to one device, choose a QC block or scene, or an H90 side.
+
+```sh
+rigzen recipe --profile stage.json --out tone.yaml
+```
+
+Edit the desired `value` fields, then run the preview.
+
+```sh
+rigzen plan tone.yaml --profile stage.json
+```
+
+Review every difference, the capture warnings and `staging.files`. Each entry identifies the source, number of requested changes and SHA-256 of the original and proposed bytes. Only devices with pending changes get files. A non-null `staging.blocked` explains why Rigzen cannot stage this plan. A conflict or an unsupported edit on either device blocks the entire set.
+
+Save the complete `plan_id` separately and substitute it for `REVIEWED_ID` below. It pins the exact review record including input hashes, parsed recipe and candidate hashes. Anyone with the inputs can compute a new ID. Use the one you reviewed. Replan after upgrading Rigzen.
+
+```sh
+rigzen stage tone.yaml --profile stage.json --plan-id REVIEWED_ID --out trial
+rigzen verify-stage trial --plan-id REVIEWED_ID
+```
+
+The CLI reopens the inputs and recomputes the plan before creating a new folder. The MCP server can preview the plan from its startup snapshot. Only the CLI can create files.
+
+| Changed device | Backup | Candidate | Source |
+| --- | --- | --- | --- |
+| QC | `original.pb` | `candidate.pb` | First working grid or loose binary preset. A working grid can contain unsaved edits. |
+| H90 | `original.pgm90` | `candidate.pgm90` | Selected saved program or loose native export. Working SysEx cannot supply a backup. |
+
+QC edits change only the addressed float bytes. A scene edit targets one of eight values. A static edit requires a single value or eight matching copies. Rigzen decodes the result and compares the full supported projection. The [H90 renderer](h90.md) checks the native layout and verifies the edit can be reversed. For the active program, an observed edit marker, differing labels or a mismatched or incomplete working control comparison blocks staging H90 changes. A different selected program uses its own saved file. A matching comparison only covers known controls.
+
+Rigzen reads back all backups before writing any candidates and writes `review.json` last. Keep it unmodified. Use `rigzen diff qc trial/original.pb trial/candidate.pb` or `rigzen diff h90 trial/original.pgm90 trial/candidate.pgm90` to inspect the result. The copies retain native identities. Local staging can include protected sources and does not authorize overwriting them. Importing a file could affect shared programs.
+
+To retrieve the original bytes even if a candidate was deleted or damaged, run the following command.
+
+```sh
+rigzen recover trial --plan-id REVIEWED_ID --out recovered
+```
+
+Recovery verifies the review and every backup before creating the new folder. It copies only the originals, checks their contents and writes `recovery.json` with the hashes. Use a fresh output name outside captures and previous results for each attempt. An I/O failure may leave an incomplete folder. Keep the original captures and manufacturer backups. These commands never contact a device or establish what is saved on it.
 
 ## Create a derived H90 file
 

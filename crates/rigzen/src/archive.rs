@@ -128,7 +128,7 @@ impl Checked {
     }
 }
 
-fn member(folder: &Path, name: &str) -> Result<Vec<u8>> {
+pub(crate) fn member(folder: &Path, name: &str) -> Result<Vec<u8>> {
     let path = folder.join(name);
     ensure!(
         path.symlink_metadata()?.is_file(),

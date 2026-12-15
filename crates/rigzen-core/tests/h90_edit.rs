@@ -6,6 +6,96 @@ use rigzen_core::h90::{
 };
 use std::collections::BTreeMap;
 
+#[path = "support/qc.rs"]
+mod qc;
+
+#[test]
+fn one_review_preserves_manual_values_and_requires_both_devices_to_pass() {
+    use rigzen_core::{
+        Rig, digest,
+        recipe::{Recipe, Status},
+        stage::{Device, Preview},
+    };
+    let mut original = qc::grid(0.6, 8);
+    let room = example("11.0");
+    let base = Rig::inspect(Some(&original), Some(&room)).unwrap();
+    let mut recipe = Recipe::draft(&base).unwrap();
+    recipe.qc.as_mut().unwrap().controls[7].value = 12.;
+    recipe
+        .h90
+        .as_mut()
+        .unwrap()
+        .controls
+        .iter_mut()
+        .find(|r| r.address == "A.mmix")
+        .unwrap()
+        .value = 17.;
+    let id = recipe.plan(&base).unwrap().plan_id;
+
+    // Opaque bytes change the review even without any control difference.
+    original.extend(qc::bytes(400, b"opaque"));
+    let changed = Rig::inspect(Some(&original), Some(&room)).unwrap();
+    assert!(recipe.stage(&changed, &id).is_err());
+    let manual = render(&room, &set("dcay", 1.75)).unwrap();
+    let rig = Rig::inspect(Some(&original), Some(&manual)).unwrap();
+    let plan = recipe.plan(&rig).unwrap();
+    assert!(
+        plan.differences
+            .iter()
+            .any(|r| r.setting.address == "A.dcay" && matches!(r.status, Status::PreserveManual))
+    );
+    let bundle = recipe.stage(&rig, &plan.plan_id).unwrap();
+    let preview = Preview::verified(&bundle.review, &plan.plan_id).unwrap();
+    assert_eq!(preview.files.len(), 2);
+    for (device, pair) in &bundle.files {
+        assert_eq!(preview.files[device].changes, 1);
+        assert_eq!(
+            preview.files[device].original_sha256,
+            digest(&pair.original)
+        );
+        assert_eq!(
+            preview.files[device].candidate_sha256,
+            digest(&pair.candidate)
+        );
+    }
+    let mut expected = qc::grid(1., 8);
+    expected.extend(qc::bytes(400, b"opaque"));
+    assert_eq!(bundle.files[&Device::Qc].original, original);
+    assert_eq!(bundle.files[&Device::Qc].candidate, expected);
+    assert_eq!(bundle.files[&Device::H90].original, manual);
+    assert_eq!(
+        bundle.files[&Device::H90].candidate,
+        render(&manual, &set("mmix", 17.)).unwrap()
+    );
+    let conflict = Rig::inspect(Some(&qc::grid(0.3, 8)), Some(&manual)).unwrap();
+    let plan = recipe.plan(&conflict).unwrap();
+    assert_eq!(plan.conflicts, 1);
+    assert!(plan.staging.files.is_empty());
+    assert!(recipe.stage(&conflict, &plan.plan_id).is_err());
+}
+
+#[test]
+fn static_edits_require_unambiguous_copies_and_preserve_the_other_gain_block() {
+    use rigzen_core::{Rig, recipe::Recipe, stage::Device};
+    for (n, duplicate) in [(1, false), (8, false), (2, false), (8, true)] {
+        let raw = qc::grid_with_static(0.7, 8, &vec![0.5; n], duplicate);
+        let rig = Rig::inspect(Some(&raw), None).unwrap();
+        let mut recipe = Recipe::focused(&rig, Some("R4C6"), None).unwrap();
+        recipe.qc.as_mut().unwrap().controls[0].value = -60.;
+        let plan = recipe.plan(&rig).unwrap();
+        if n == 2 || duplicate {
+            assert!(plan.staging.blocked.is_some());
+            assert!(recipe.stage(&rig, &plan.plan_id).is_err());
+        } else {
+            let bundle = recipe.stage(&rig, &plan.plan_id).unwrap();
+            assert_eq!(
+                bundle.files[&Device::Qc].candidate,
+                qc::grid_with_static(0.7, 8, &vec![0.; n], false)
+            );
+        }
+    }
+}
+
 fn put(bytes: &mut [u8], pos: usize, value: usize) {
     bytes[pos..pos + 4].copy_from_slice(&(value as u32).to_le_bytes());
 }

@@ -15,6 +15,12 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] Pin historical QC binary exports for protected dependency checks without assigning them a current slot or active scene.
 - [ ] Establish stable physical device identities and check complete dependency coverage before live edits.
 
+## Guarded local edits (0.2 development)
+
+- [x] Show candidate and original file hashes or a staging blocker in CLI and MCP plans. Recheck the reviewed ID against fresh file inputs before staging.
+- [x] Patch supported QC scene and static controls in native copies, preserving unrelated bytes and checking decoded readback. Block conflicts across devices and flag H90 working differences before staging that program.
+- [x] [Stage and recover local files](recipes.md#stage-and-recover-local-files) with exclusive output creation, verified backups and recovery independent of the candidates. Check a combined QC and H90 round trip offline.
+
 ## Device changes and recovery
 
 - [ ] Require an approved plan bound to fresh device state and destination checks. Stop on selection changes, ambiguous responses and partial writes.

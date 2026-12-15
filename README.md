@@ -30,6 +30,10 @@ rigzen mcp-config --profile stage.json
 
 Repeat `--qc` for other captures or add `--reference-qc earlier.pb` to check an older binary export for shared programs. `summary --profile stage.json` includes the [H90 working and saved control comparison](docs/h90.md#compare-working-and-saved-controls) when both inputs are present. Capture-bound recipes carry the verified input fingerprint. Keep the profile and captures private. These commands are offline. The v0.1.0 download supports loose files and capture creation.
 
+## Try edits on local copies
+
+In 0.2.0-dev.5 and later development builds, [stage a reviewed plan](docs/recipes.md#stage-and-recover-local-files) for the QC, H90 or both. Rigzen backs up the exact input bytes for each changed device and checks the proposed files before reporting success. Recovery copies those originals to a fresh folder. Keep the plan ID separately and keep the files private.
+
 ## Work with exports
 
 ```sh
@@ -72,7 +76,7 @@ For personal material, replace `--demo` with one or more input flags above and a
 | `compare_scenes` | Supply `from` and `to` as letters A–H. |
 | `inspect_links` | Use an empty argument object with a profile. Otherwise supply `channel` and `first_pc` with a QC snapshot and H90 playlist. |
 | `draft_recipe` | Optionally select an exact `block` or a QC `scene`. Returns editable YAML. |
-| `plan_changes` | Supply the YAML as a `recipe` string. Review differences and conflicts. |
+| `plan_changes` | Supply the YAML as a `recipe` string. Review differences, conflicts, staging blockers and file hashes. |
 
 Try asking “Compare A and B. Draft a change to the final Gain on B only, targeting 3 dB. Show the existing setting and preview the recipe.” The MCP tools work on the startup snapshot. They cannot choose file paths, save files, run shell commands or contact a device.
 

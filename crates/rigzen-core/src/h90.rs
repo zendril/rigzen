@@ -15,6 +15,8 @@ use std::{collections::BTreeMap, fmt};
 
 #[derive(Serialize)]
 pub struct Program {
+    #[serde(skip)]
+    pub(crate) native: Vec<u8>,
     // Loose files can lack identities. Keep them inspectable but never use
     // their labels as a substitute for matching native IDs.
     #[serde(skip)]
@@ -161,6 +163,7 @@ fn parse_native(bytes: &[u8]) -> Result<Program> {
     let root = buf.follow(0)?;
     let meta = buf.required(root, 0)?;
     let mut program = Program {
+        native: bytes.to_vec(),
         id: buf.text(meta, 0).ok().filter(|s| !s.trim().is_empty()),
         preset_ids: BTreeMap::new(),
         name: buf.name(meta)?,

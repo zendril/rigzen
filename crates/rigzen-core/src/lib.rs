@@ -6,6 +6,7 @@ pub mod links;
 pub mod monitor;
 pub mod qc;
 pub mod recipe;
+pub mod stage;
 
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;

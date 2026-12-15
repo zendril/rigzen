@@ -1,7 +1,7 @@
 //! Version 1 recipes describe selected controls. Never reconstruct a whole device
-//! from this partial view. Only render a derived H90 file from the reviewed bytes.
-use crate::{Rig, digest, h90};
-use anyhow::{Context, Result, bail, ensure};
+//! from this partial view. Derive local candidates only from reviewed native bytes.
+use crate::{Rig, h90, stage};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -62,7 +62,9 @@ pub struct Difference {
 
 #[derive(Serialize, Debug)]
 pub struct Plan {
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub plan_id: String,
+    pub staging: stage::Preview,
     pub offline_only: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub captures: Option<serde_json::Value>,
@@ -241,6 +243,24 @@ impl Recipe {
     }
 
     pub fn plan(&self, rig: &Rig) -> Result<Plan> {
+        Ok(self.review(rig)?.0)
+    }
+
+    pub fn stage(&self, rig: &Rig, expected_id: &str) -> Result<stage::Bundle> {
+        let (plan, bundle) = self.review(rig)?;
+        ensure!(
+            plan.plan_id == expected_id,
+            "plan or source changed. Review a new plan"
+        );
+        bundle.with_context(|| {
+            format!(
+                "cannot stage this plan: {}",
+                plan.staging.blocked.as_deref().unwrap_or("no changes")
+            )
+        })
+    }
+
+    fn review(&self, rig: &Rig) -> Result<(Plan, Option<stage::Bundle>)> {
         ensure!(
             self.schema == 1 && (self.qc.is_some() || self.h90.is_some()),
             "invalid recipe schema or missing controls"
@@ -260,6 +280,7 @@ impl Recipe {
         };
         let mut plan = Plan {
             plan_id: String::new(),
+            staging: Default::default(),
             offline_only: true,
             captures: rig
                 .captures
@@ -365,37 +386,20 @@ impl Recipe {
                 });
             }
         }
-        // Include exact source hashes as well as the parsed intent and result.
-        plan.plan_id = digest(&serde_json::to_vec(&(
-            rig.source,
-            &rig.input_sha256,
-            self,
-            &plan,
-        ))?);
-        Ok(plan)
+        stage::review(rig, self, plan)
     }
 
     pub fn render_h90(&self, source: &[u8], expected_id: &str) -> Result<Vec<u8>> {
         ensure!(self.qc.is_none(), "render requires a standalone H90 plan");
         let rig = Rig::inspect(None, Some(source))?;
-        let plan = self.plan(&rig)?;
-        ensure!(
-            plan.plan_id == expected_id,
-            "plan or source changed. Review a new plan"
-        );
-        ensure!(
-            plan.conflicts == 0,
-            "resolve conflicting manual edits before rendering"
-        );
-        let changes = plan
-            .differences
-            .into_iter()
-            .filter(|row| matches!(row.status, Status::Change))
-            .map(|row| (row.setting.address, row.setting.value))
-            .collect::<BTreeMap<_, _>>();
-        if changes.is_empty() {
-            bail!("no pending H90 changes")
-        }
+        self.stage(&rig, expected_id)?.into_h90()
+    }
+
+    pub(crate) fn h90_candidate(
+        &self,
+        source: &[u8],
+        changes: BTreeMap<String, f64>,
+    ) -> Result<Vec<u8>> {
         if self.h90.as_ref().and_then(|s| s.layout) == Some(Layout::RoomV3) {
             let room = changes
                 .into_iter()

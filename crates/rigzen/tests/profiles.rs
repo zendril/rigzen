@@ -221,6 +221,124 @@ impl Fixture {
 }
 
 #[test]
+fn stage_and_recover_check_pinned_bytes_even_when_the_candidate_is_lost() {
+    let f = Fixture::new();
+    f.ok(CREATE);
+    let source = fs::read(f.0.join("primary/working.pb")).unwrap();
+    let mut r = Recipe::parse(
+        f.ok(&["recipe", "--profile", "my rig.json", "--scene", "H"])
+            .as_bytes(),
+    )
+    .unwrap();
+    let recipe = f.0.join("test.yaml");
+    let plan = || f.json(&["plan", "test.yaml", "--profile", "my rig.json"]);
+    fn stage<'a>(id: &'a str, dir: &'a str) -> [&'a str; 8] {
+        [
+            "stage",
+            "test.yaml",
+            "--profile",
+            "my rig.json",
+            "--plan-id",
+            id,
+            "--out",
+            dir,
+        ]
+    }
+    fs::write(&recipe, r.yaml().unwrap()).unwrap();
+    let noop = plan();
+    assert_eq!(noop["staging"]["blocked"], "no pending changes");
+    r.qc.as_mut().unwrap().controls[0].value = 3.25;
+    fs::write(&recipe, r.yaml().unwrap()).unwrap();
+    let p = plan();
+    let id = p["plan_id"].as_str().unwrap();
+    assert_eq!(
+        p["staging"]["files"]["qc"]["original_sha256"],
+        digest(&source)
+    );
+    assert_eq!(p["staging"]["files"]["qc"]["source"], "qc_working_grid");
+    let args = stage(noop["plan_id"].as_str().unwrap(), "bad");
+    f.fail(&args, "changed");
+    assert!(!f.0.join("bad").exists());
+    let args = stage(id, "primary/subfolder");
+    f.fail(&args, "outside captures");
+    let args = stage(id, "stage");
+    let result = f.json(&args);
+    assert_eq!(result["files"], p["staging"]["files"]);
+    f.fail(&args, "without overwriting");
+    let folder = f.0.join("stage");
+    let original = folder.join("original.pb");
+    let candidate = folder.join("candidate.pb");
+    let review = folder.join("review.json");
+    assert_eq!(fs::read(&original).unwrap(), source);
+    let new = fs::read(&candidate).unwrap();
+    assert_eq!(digest(&new), result["files"]["qc"]["candidate_sha256"]);
+    let grid = parse_binary(&new).unwrap();
+    let before = parse_binary(&source).unwrap();
+    let key = "R4C7.param[0]";
+    assert_eq!(
+        grid.scene_controls[key][..7],
+        before.scene_controls[key][..7]
+    );
+    assert!((grid.parameters[key].display[7].unwrap() - 3.25).abs() < 0.0001);
+    assert_eq!(
+        serde_json::to_value(grid.midi).unwrap(),
+        serde_json::to_value(before.midi).unwrap()
+    );
+    let verify = &["verify-stage", "stage", "--plan-id", id];
+    assert_eq!(f.json(verify), result);
+    fs::write(&candidate, &source).unwrap();
+    f.fail(verify, "checksum mismatch");
+    fs::remove_file(&candidate).unwrap();
+    let recover = &["recover", "stage", "--plan-id", id, "--out", "safe"];
+    let saved_review = fs::read(&review).unwrap();
+    fs::write(&review, b"{}").unwrap();
+    f.fail(recover, "review does not match");
+    fs::write(&review, saved_review).unwrap();
+    fs::write(&original, &new).unwrap();
+    f.fail(recover, "checksum mismatch");
+    assert!(!f.0.join("safe").exists());
+    fs::write(&original, &source).unwrap();
+    assert_eq!(f.json(recover)["sha256"]["original.pb"], digest(&source));
+    f.fail(recover, "without overwriting");
+    assert_eq!(fs::read(f.0.join("safe/original.pb")).unwrap(), source);
+    assert_eq!(fs::read(f.0.join("primary/working.pb")).unwrap(), source);
+}
+
+#[test]
+fn active_h90_edit_marker_blocks_the_entire_stage() {
+    let f = Fixture::new();
+    f.ok(CREATE);
+    let mut r = Recipe::parse(f.ok(&["recipe", "--profile", "my rig.json"]).as_bytes()).unwrap();
+    r.qc.as_mut().unwrap().controls[7].value = 3.;
+    r.h90
+        .as_mut()
+        .unwrap()
+        .controls
+        .iter_mut()
+        .find(|s| s.address == "A.mmix")
+        .unwrap()
+        .value = 20.;
+    fs::write(f.0.join("both.yaml"), r.yaml().unwrap()).unwrap();
+    let plan = f.json(&["plan", "both.yaml", "--profile", "my rig.json"]);
+    assert_eq!(plan["staging"]["blocked"], "H90 working edit marker is set");
+    assert_eq!(plan["staging"]["files"], json!({}));
+    f.fail(
+        &[
+            "stage",
+            "both.yaml",
+            "--profile",
+            "my rig.json",
+            "--plan-id",
+            plan["plan_id"].as_str().unwrap(),
+            "--out",
+            "rejected",
+        ],
+        "edit marker",
+    );
+    assert!(!f.0.join("rejected").exists());
+}
+
+#[test]
 fn profile_keeps_working_and_saved_separate_and_follows_protected_aliases() {
     let f = Fixture::new();
     let summary = f.json(CREATE);
