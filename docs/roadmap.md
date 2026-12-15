@@ -22,7 +22,8 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] [Stage and recover local files](recipes.md#stage-and-recover-local-files) with exclusive output creation, verified backups and recovery independent of the candidates. Check a combined QC and H90 round trip offline.
 - [x] [Compare a manual QC reload](qc-usb.md#check-a-manual-preset-reload) across three archives while keeping saved state unknown. Test matching names and changed opaque bytes.
 - [x] [Check a proposed QC destination](qc-usb.md#check-a-proposed-copy) against a pinned plan, a later capture, private identity fingerprints, protected positions and blank record evidence offline.
-- [ ] Validate capture fingerprints and blank record encoding against repeated physical QC reads.
+- [x] Confirm matching identity, working bytes and directory fingerprints across repeated Windows QC reads. Observe explicit false read-only flags on otherwise unmarked records and test this encoding with synthetic reports.
+- [x] Confirm the revised classification with two further Windows QC reads. Check a proposed destination offline and reject occupied positions, a name collision and a reused capture. No device copy was attempted.
 
 ## Device changes and recovery
 

@@ -48,7 +48,9 @@ fn changes(a: &QcState, b: &QcState, same_preset: bool) -> Vec<&'static str> {
     if (a.preset == b.preset) != same_preset {
         issues.push("unexpected_preset_identity");
     }
-    if a.directory != b.directory || a.blank_records != b.blank_records {
+    // Earlier readers may classify the same bytes more conservatively.
+    // Preflight separately checks the proposed position in both lists.
+    if a.directory != b.directory {
         issues.push("directory_bytes_changed");
     }
     issues

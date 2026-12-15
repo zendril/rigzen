@@ -65,9 +65,24 @@ impl Slot {
 }
 
 #[derive(Message)]
-struct IndexOnly {
+struct BlankRecord {
     #[prost(int32, optional, tag = "2")]
     index: Option<i32>,
+    #[prost(bool, optional, tag = "19")]
+    readonly: Option<bool>,
+}
+
+fn blank_record(raw: &[u8], position: usize) -> bool {
+    // Compare the entire canonical message. Decoding fields alone could
+    // silently drop an unknown field or merge duplicate read-only flags.
+    raw.is_empty()
+        || [None, Some(false)].into_iter().any(|readonly| {
+            let expected = BlankRecord {
+                index: Some(position as i32),
+                readonly,
+            };
+            raw == expected.encode_to_vec()
+        })
 }
 
 #[derive(Message)]
@@ -151,18 +166,11 @@ impl Directory {
             folder.files.len() == 256,
             "expected 256 QC directory records"
         );
-        // Unknown metadata is not evidence of an empty destination. Accept
-        // only an empty message or the canonical position field alone.
         let blank_records = folder
             .files
             .iter()
             .enumerate()
-            .filter_map(|(i, raw)| {
-                let index = IndexOnly {
-                    index: Some(i as i32),
-                };
-                (raw.is_empty() || *raw == index.encode_to_vec()).then_some(i as u32)
-            })
+            .filter_map(|(i, raw)| blank_record(raw, i).then_some(i as u32))
             .collect();
         let records = folder
             .files

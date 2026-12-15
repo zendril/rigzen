@@ -105,6 +105,7 @@ enum Fault {
     ChangedPreset,
     ChangedDirectory,
     BadIndex,
+    Indexed,
     DuplicateKey,
     NameMismatch,
     StaleOnly,
@@ -179,6 +180,25 @@ impl Replay {
                     let data = match (fault, index) {
                         (Fault::DuplicateKey, 2) => field(10, b"private-key"),
                         (Fault::BadIndex, 3) => vec![16, 2],
+                        (Fault::Indexed, i) => {
+                            let mut raw = vec![16];
+                            prost::encoding::encode_varint(i as u64, &mut raw);
+                            // Optional boolean 19, explicitly false.
+                            if i != 1 {
+                                raw.extend([0x98, 1, 0]);
+                            }
+                            match i {
+                                2 => raw.extend([0x98, 1, 0]),     // duplicate false
+                                3 => raw.extend([0xA0, 1, 0]), // unknown field, even though zero
+                                4 => *raw.last_mut().unwrap() = 1, // read-only
+                                5 => raw.extend(field(82, b"cloud")),
+                                6 => raw.extend(field(26, b"")),
+                                7 => raw.extend(field(10, b"key")),
+                                8 => raw.extend([0x98, 1, 1, 0x98, 1, 0]), // last flag wins when decoded
+                                _ => {}
+                            }
+                            raw
+                        }
                         (_, 5) => field(90, b"opaque"),
                         _ => vec![],
                     };
@@ -298,6 +318,20 @@ impl Transport for Replay {
         }
         Ok(())
     }
+}
+
+#[test]
+fn accepts_only_canonical_unmarked_index_records_including_explicit_false() {
+    let session = read_snapshot(&mut Replay {
+        fault: Fault::Indexed,
+        ..Replay::default()
+    })
+    .unwrap();
+    let binding = serde_json::to_value(&session.binding).unwrap();
+    let expected: Vec<u32> = std::iter::once(1).chain(9..256).collect();
+    assert_eq!(binding["blank_records"], serde_json::json!(expected));
+    assert!(session.directory.slots[4].is_readonly);
+    assert!(session.directory.slots[5].has_cloud_id);
 }
 
 #[test]
