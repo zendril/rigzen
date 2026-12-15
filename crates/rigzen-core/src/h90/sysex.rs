@@ -37,7 +37,9 @@ pub struct Working {
     pub preset_labels: BTreeMap<char, String>,
     pub controls: Vec<Control>,
     #[serde(skip)]
-    id: String,
+    pub(super) id: String,
+    #[serde(skip)]
+    pub(super) preset_ids: BTreeMap<char, String>,
 }
 #[derive(Serialize)]
 pub struct Control {
@@ -121,9 +123,12 @@ impl Buffer<'_> {
         let id = self.text(meta, 0)?;
         ensure!(!id.is_empty(), "missing working ID");
         let mut preset_labels = BTreeMap::new();
+        let mut preset_ids = BTreeMap::new();
         for (i, side) in ['A', 'B'].into_iter().enumerate() {
             let preset = self.required(meta, 3 + i)?;
-            ensure!(!self.text(preset, 0)?.is_empty(), "missing preset ID");
+            let preset_id = self.text(preset, 0)?;
+            ensure!(!preset_id.is_empty(), "missing preset ID");
+            preset_ids.insert(side, preset_id);
             preset_labels.insert(side, self.name(preset)?);
         }
         let mut addresses = BTreeSet::new();
@@ -140,6 +145,7 @@ impl Buffer<'_> {
             slot: index + 1,
             name: self.name(meta)?,
             edit_marker,
+            preset_ids,
             preset_labels,
             controls,
             id,

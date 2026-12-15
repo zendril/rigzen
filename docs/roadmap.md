@@ -8,7 +8,9 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] Show predicted preset-load links, captured QC scene, dirty state, H90 working controls and saved selection separately. Flag missing or unresolved evidence.
 - [x] Pin capture manifests, device aliases, MIDI mapping, protected positions and the selected saved slot in [private profiles](profiles.md). Bind recipe previews to the inputs.
 - [ ] Establish which QC scene changes actually send MIDI and verify the resulting H90 selection. The scene at capture time alone cannot establish a link.
-- [ ] Compare working H90 controls to saved values only where side, control identity and units have been established.
+- [x] Compare verified working and saved H90 controls in Room, Spring and Rotary + Spring v3 layouts. Report coverage, exact float differences and unresolved controls separately.
+- [ ] Establish the working encodings for Spring Type and Tremolo Position before comparing those switches.
+- [x] Pin historical QC binary exports for protected dependency checks without assigning them a current slot or active scene.
 - [ ] Establish stable physical device identities and check complete dependency coverage before live edits.
 
 ## Device changes and recovery

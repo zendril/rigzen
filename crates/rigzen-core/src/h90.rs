@@ -1,4 +1,5 @@
 //! Read the observed H90 .pgm90 tables without interpreting routing or opaque data.
+pub mod comparison;
 pub mod edit;
 pub mod effects;
 pub mod sysex;
@@ -14,6 +15,12 @@ use std::{collections::BTreeMap, fmt};
 
 #[derive(Serialize)]
 pub struct Program {
+    // Loose files can lack identities. Keep them inspectable but never use
+    // their labels as a substitute for matching native IDs.
+    #[serde(skip)]
+    id: Option<String>,
+    #[serde(skip)]
+    preset_ids: BTreeMap<char, String>,
     pub name: String,
     pub preset_labels: BTreeMap<char, String>,
     pub algorithm_data: BTreeMap<char, Map<String, Value>>,
@@ -154,12 +161,20 @@ fn parse_native(bytes: &[u8]) -> Result<Program> {
     let root = buf.follow(0)?;
     let meta = buf.required(root, 0)?;
     let mut program = Program {
+        id: buf.text(meta, 0).ok().filter(|s| !s.trim().is_empty()),
+        preset_ids: BTreeMap::new(),
         name: buf.name(meta)?,
         preset_labels: BTreeMap::new(),
         algorithm_data: BTreeMap::new(),
     };
     for (index, side) in ['A', 'B'].into_iter().enumerate() {
-        let label = buf.name(buf.required(meta, 3 + index)?)?;
+        let preset = buf.required(meta, 3 + index)?;
+        if let Ok(id) = buf.text(preset, 0)
+            && !id.trim().is_empty()
+        {
+            program.preset_ids.insert(side, id);
+        }
+        let label = buf.name(preset)?;
         program.preset_labels.insert(side, label);
         let block = buf.required(root, 2 + index)?;
         if let Some(pos) = buf.field(block, 0)? {

@@ -66,6 +66,8 @@ pub struct Plan {
     pub offline_only: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub captures: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub h90_comparison: Option<serde_json::Value>,
     pub conflicts: usize,
     pub unchanged: usize,
     pub differences: Vec<Difference>,
@@ -261,6 +263,11 @@ impl Recipe {
             offline_only: true,
             captures: rig
                 .captures
+                .as_ref()
+                .map(serde_json::to_value)
+                .transpose()?,
+            h90_comparison: rig
+                .h90_comparison
                 .as_ref()
                 .map(serde_json::to_value)
                 .transpose()?,

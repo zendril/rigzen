@@ -13,6 +13,8 @@ pub struct Report {
     pub playlist: String,
     pub channel: u8,
     pub first_pc: u8,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub historical_qc_indices: Vec<usize>,
     pub programs: Vec<Program>,
     pub unresolved: Vec<Unresolved>,
 }
@@ -185,6 +187,7 @@ pub fn analyze(qc: &[Snapshot], playlist: &Playlist, channel: u8, first_pc: u8) 
         playlist: playlist.name.clone(),
         channel,
         first_pc,
+        historical_qc_indices: Vec::new(),
         programs,
         unresolved,
     })

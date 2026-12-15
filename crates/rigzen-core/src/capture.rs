@@ -32,18 +32,29 @@ struct Session {
 #[derive(Serialize)]
 pub struct QcState {
     pub name: String,
-    pub position: u32,
-    pub active_scene: char,
-    pub dirty: bool,
-    pub read_only: bool,
+    #[serde(flatten)]
+    pub origin: QcOrigin,
     pub protected: bool,
     pub saved_state: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "source", rename_all = "snake_case")]
+pub enum QcOrigin {
+    WorkingCapture {
+        position: u32,
+        active_scene: char,
+        dirty: bool,
+        read_only: bool,
+    },
+    HistoricalExport,
 }
 
 pub struct Qc {
     snapshot: qc::Snapshot,
     state: QcState,
-    manifest: String,
+    fingerprint: String,
+    grid_sha256: String,
 }
 
 // Compare the same JSON representation written by the capture command,
@@ -53,6 +64,24 @@ fn projection(value: &impl Serialize) -> Result<Value> {
 }
 
 impl Qc {
+    /// A loose grid can add dependencies but cannot establish a device slot,
+    /// active scene or dirty flag. It is never eligible as the profile target.
+    pub fn historical(grid: &[u8]) -> Result<Self> {
+        let snapshot = qc::parse_binary(grid)?;
+        let fingerprint = digest(grid);
+        Ok(Self {
+            state: QcState {
+                name: snapshot.name.clone(),
+                origin: QcOrigin::HistoricalExport,
+                protected: true,
+                saved_state: "unknown",
+            },
+            snapshot,
+            grid_sha256: fingerprint.clone(),
+            fingerprint,
+        })
+    }
+
     pub fn decode(manifest: String, report: &[u8], grid: &[u8]) -> Result<Self> {
         let r: QcReport = serde_json::from_slice(report)?;
         let s = r.session;
@@ -92,17 +121,20 @@ impl Qc {
         );
         let state = QcState {
             name: snapshot.name.clone(),
-            position: s.position,
-            active_scene,
-            dirty: s.dirty,
-            read_only: slot.is_readonly,
+            origin: QcOrigin::WorkingCapture {
+                position: s.position,
+                active_scene,
+                dirty: s.dirty,
+                read_only: slot.is_readonly,
+            },
             protected: slot.is_readonly,
             saved_state: "unknown",
         };
         Ok(Self {
             snapshot,
             state,
-            manifest,
+            fingerprint: manifest,
+            grid_sha256: digest(grid),
         })
     }
 }
@@ -225,15 +257,37 @@ impl Rig {
         let mut snapshots = Vec::new();
         let mut hashes = Vec::new();
         let mut warnings = Vec::new();
-        for qc in qcs {
-            ensure!(!hashes.contains(&qc.manifest), "duplicate QC capture");
-            hashes.push(qc.manifest);
+        let mut historical = Vec::new();
+        let mut grids = BTreeSet::new();
+        for (index, qc) in qcs.into_iter().enumerate() {
+            match qc.state.origin {
+                QcOrigin::WorkingCapture { .. } => {
+                    ensure!(
+                        historical.is_empty(),
+                        "QC captures must precede historical exports"
+                    );
+                    grids.insert(qc.grid_sha256);
+                }
+                QcOrigin::HistoricalExport => {
+                    ensure!(index > 0, "a historical export cannot be the primary QC");
+                    ensure!(grids.insert(qc.grid_sha256), "duplicate QC reference");
+                    historical.push(index);
+                }
+            }
+            ensure!(!hashes.contains(&qc.fingerprint), "duplicate QC capture");
+            hashes.push(qc.fingerprint);
             states.push(qc.state);
             snapshots.push(qc.snapshot);
         }
         if !states.is_empty() {
             warnings.push("qc_working_grid_only");
-            if states.iter().any(|s| s.dirty) {
+            if !historical.is_empty() {
+                warnings.push("historical_qc_references");
+            }
+            if states
+                .iter()
+                .any(|s| matches!(s.origin, QcOrigin::WorkingCapture { dirty: true, .. }))
+            {
                 warnings.push("qc_dirty");
             }
         }
@@ -257,6 +311,26 @@ impl Rig {
         } else {
             (None, None, None)
         };
+        use h90::comparison::Comparison;
+        let h90_comparison = h90::comparison::from_inputs(program.as_ref(), sysex.as_ref());
+        match &h90_comparison {
+            Some(Comparison::Controls {
+                differences,
+                unresolved,
+                ..
+            }) => {
+                if !differences.is_empty() {
+                    warnings.push("h90_working_controls_differ");
+                }
+                if !unresolved.is_empty() {
+                    warnings.push("h90_control_comparison_incomplete");
+                }
+            }
+            Some(Comparison::Unavailable { .. }) => {
+                warnings.push("h90_control_comparison_unavailable")
+            }
+            None => {}
+        }
         let mut shared = selected
             .as_ref()
             .is_some_and(|h| h.selected_program_slots.len() > 1);
@@ -264,7 +338,9 @@ impl Rig {
             validate_positions(&policy.protected_qc_positions, 0..=255)?;
             validate_positions(&policy.protected_h90_slots, 1..=99)?;
             for state in &mut states {
-                state.protected |= policy.protected_qc_positions.contains(&state.position);
+                if let QcOrigin::WorkingCapture { position, .. } = state.origin {
+                    state.protected |= policy.protected_qc_positions.contains(&position);
+                }
             }
             let state = selected.as_mut().context("profile requires H90")?;
             let slot = state
@@ -278,7 +354,8 @@ impl Rig {
                 .as_ref()
                 .and_then(|s| s.playlist.as_ref())
                 .context("missing playlist")?;
-            let report = links::analyze(&snapshots, list, policy.channel, policy.first_pc)?;
+            let mut report = links::analyze(&snapshots, list, policy.channel, policy.first_pc)?;
+            report.historical_qc_indices = historical;
             warnings.push("on_load_links_only_scene_routes_unknown");
             if !report.unresolved.is_empty() {
                 warnings.push("unresolved_midi");
@@ -327,6 +404,7 @@ impl Rig {
             input_sha256: BTreeMap::from([("capture", capture_id.clone())]),
             qc: snapshots.into_iter().next(),
             h90: program,
+            h90_comparison,
             sysex,
             hid: None,
             captures: Some(Evidence {

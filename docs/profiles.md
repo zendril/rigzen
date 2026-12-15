@@ -29,7 +29,8 @@ rigzen profile --qc qc-main --qc qc-other --h90 h90-list --slot 6 --channel 4 --
 
 | Option | Meaning |
 | --- | --- |
-| `--qc` | First capture is the recipe and comparison target. Repeat for other presets that might use the same program. A profile accepts 1 to 32 distinct captures. |
+| `--qc` | First capture is the recipe and comparison target. Repeat for other presets that might use the same program. A profile requires at least one capture and accepts up to 32 QC inputs in total. |
+| `--reference-qc` | Optional older QC binary export (`.pb`). Repeat to add protected historical dependencies. Each file is pinned by SHA-256 and must differ from the other references and captured grids. |
 | `--h90` and `--slot` | Full playlist capture and explicit saved position from 1 to 99. |
 | `--channel` and `--first-pc` | MIDI channel 1 to 16 and the raw program number 0 to 127 selecting position 1 under a linear mapping. Custom maps require independent review. |
 | `--protect-qc` | Optional zero-based positions 0 to 255 across the supplied setlists. Read-only entries are also protected. |
@@ -37,7 +38,16 @@ rigzen profile --qc qc-main --qc qc-other --h90 h90-list --slot 6 --channel 4 --
 | `--qc-device` and `--h90-device` | Optional local aliases. The aliases cannot prove the identities of physical devices. |
 | `--out` | A new private JSON file under an existing directory. No existing file is replaced. |
 
-A profile stores paths, aliases, mapping, protected positions, selected slot and manifest hashes. Captures under the profile's parent use relative paths so you can move the directory together. Other references use absolute paths. Only load profiles you trust. Keep the profile, generated client settings and captures outside public version control.
+A profile stores paths, aliases, mapping, protected positions, selected slot and input hashes. Captures under the profile's parent use relative paths so you can move the directory together. Other references use absolute paths. Only load profiles you trust. Keep the profile, generated client settings and captures outside public version control.
+
+### Include a historical export
+
+```sh
+rigzen profile --qc qc-main --reference-qc earlier.pb --h90 h90-list --slot 6 --channel 4 --first-pc 0 --out review.json
+rigzen links --profile review.json
+```
+
+Historical files follow all captures in the QC index order. The links report lists their indices under `historical_qc_indices`. Each adds possible dependencies and protects matching H90 programs. Only the first working capture can be the QC recipe target. Rigzen leaves the historical position, active scene, read-only and dirty flags unspecified. Replacing a reference invalidates the profile even when its name stays the same.
 
 ## Review before drafting
 
@@ -49,7 +59,7 @@ rigzen recipe --profile stage.json --scene B --out lead.yaml
 rigzen plan lead.yaml --profile stage.json
 ```
 
-Read `captures.warnings` first. The `links` report groups references by native program identity and includes all its playlist aliases. `qc_index` is zero-based in the order supplied. `active_scene_at_capture` identifies the observed scene. The MIDI analysis predicts preset-load behavior only. It cannot establish what happens when switching scenes. Missing presets, other MIDI traffic and custom routing may hide additional dependencies. A clear protection flag is never permission to overwrite a program.
+Read `captures.warnings` first. Review [`h90_comparison`](h90.md#compare-working-and-saved-controls) for gaps or changed values before planning against a saved file. The `links` report groups references by native program identity and includes all its playlist aliases. `qc_index` is zero-based, with captures first and references last. `active_scene_at_capture` identifies the observed scene. The MIDI analysis predicts preset-load behavior only. It cannot establish what happens when switching scenes. Missing presets, other MIDI traffic and custom routing may hide additional dependencies. A clear protection flag is never permission to overwrite a program.
 
 Use a scene with supported controls. Edit only `value` fields in the [recipe](recipes.md) and run `plan` again. For a supported saved H90 effect, choose `--block A` or `--block B` instead of `--scene`. Protected programs can be previewed. Capture-bound plans cannot be rendered as loose files or sent to hardware.
 
@@ -59,4 +69,4 @@ For an AI assistant, generate local settings with `rigzen mcp-config --profile s
 
 Rigzen verifies file checksums, redecodes the captured bytes and checks the report against them. Full H90 captures require matching native IDs and titles at all 99 positions. Aliases must contain identical bytes. The manifest is a consistency check and cannot authenticate the original source.
 
-A profile pins each manifest. A capture recipe includes `capture_id` covering the manifests and saved selection, plus the profile contents when used. Changes to the selected slot, mapping, protections or any pinned capture invalidate the old review. Even reformatting the JSON profile changes its fingerprint. Preserve the originals, review the new files, create a new profile and draft again. Never copy a new fingerprint into an old recipe to bypass a mismatch.
+A profile pins each manifest. A capture recipe includes `capture_id` covering the manifests, any historical files and saved selection, plus the profile contents when used. Changes to the selected slot, mapping, protections or any pinned capture invalidate the old review. Even reformatting the JSON profile changes its fingerprint. Preserve the originals, review the new files, create a new profile and draft again. Never copy a new fingerprint into an old recipe to bypass a mismatch.

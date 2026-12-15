@@ -30,6 +30,8 @@ pub struct Rig {
     pub qc: Option<qc::Snapshot>,
     pub h90: Option<h90::Program>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub h90_comparison: Option<h90::comparison::Comparison>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub sysex: Option<h90::sysex::Report>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hid: Option<qc::wire::Report>,
@@ -50,6 +52,14 @@ impl Rig {
             qc.is_some() || h90.is_some() || sysex.is_some() || hid.is_some(),
             "provide --qc, --h90, --sysex, --hid or --demo"
         );
+        let program = h90
+            .map(h90::parse)
+            .transpose()
+            .context("invalid H90 program")?;
+        let reply = sysex
+            .map(h90::sysex::inspect)
+            .transpose()
+            .context("invalid H90 SysEx")?;
         Ok(Self {
             source: "offline_exports",
             captures: None,
@@ -57,10 +67,8 @@ impl Rig {
                 .into_iter()
                 .filter_map(|(kind, bytes)| Some((kind, digest(bytes?))))
                 .collect(),
-            sysex: sysex
-                .map(h90::sysex::inspect)
-                .transpose()
-                .context("invalid H90 SysEx")?,
+            h90_comparison: h90::comparison::from_inputs(program.as_ref(), reply.as_ref()),
+            sysex: reply,
             hid: hid
                 .map(qc::wire::inspect)
                 .transpose()
@@ -69,10 +77,7 @@ impl Rig {
                 .map(qc::parse)
                 .transpose()
                 .context("invalid QC snapshot")?,
-            h90: h90
-                .map(h90::parse)
-                .transpose()
-                .context("invalid H90 program")?,
+            h90: program,
         })
     }
 
@@ -118,6 +123,9 @@ impl Rig {
         if let Some(captures) = &self.captures {
             summary["captures"] = json!(captures);
         }
+        if let Some(comparison) = &self.h90_comparison {
+            summary["h90_comparison"] = json!(comparison);
+        }
         summary
     }
 
@@ -128,6 +136,7 @@ impl Rig {
             input_sha256: Default::default(),
             qc: Some(qc::demo()),
             h90: None,
+            h90_comparison: None,
             sysex: None,
             hid: None,
         }

@@ -28,7 +28,7 @@ rigzen links --profile stage.json
 rigzen mcp-config --profile stage.json
 ```
 
-Repeat `--qc` when creating a profile to check other presets for shared programs. Capture-bound recipes carry the verified input fingerprint. Keep the profile and captures private. These commands are offline. The v0.1.0 download supports loose files and capture creation.
+Repeat `--qc` for other captures or add `--reference-qc earlier.pb` to check an older binary export for shared programs. `summary --profile stage.json` includes the [H90 working and saved control comparison](docs/h90.md#compare-working-and-saved-controls) when both inputs are present. Capture-bound recipes carry the verified input fingerprint. Keep the profile and captures private. These commands are offline. The v0.1.0 download supports loose files and capture creation.
 
 ## Work with exports
 

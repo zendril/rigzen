@@ -210,9 +210,25 @@ fn profile_keeps_working_and_saved_separate_and_follows_protected_aliases() {
     assert_eq!(c["h90"]["selected_program_slots"], json!([2, 3]));
     assert_eq!(c["h90"]["protected"], true);
     assert_eq!(c["h90"]["edit_marker"], 1);
+    assert_eq!(summary["h90_comparison"]["matched"], 0);
+    assert_eq!(
+        summary["h90_comparison"]["unresolved"]
+            .as_array()
+            .unwrap()
+            .len(),
+        9
+    );
+    assert_eq!(
+        summary["h90_comparison"]["differences"],
+        json!([
+            {"side":"A","key":"mmix","unit":"%","saved":38.0,"working":0.0}
+        ])
+    );
     let warnings = c["warnings"].as_array().unwrap();
     for reason in [
         "qc_dirty",
+        "h90_control_comparison_incomplete",
+        "h90_working_controls_differ",
         "h90_possible_unsaved_edits",
         "shared_h90_program",
         "h90_referenced_by_protected_qc",
@@ -318,6 +334,7 @@ fn distinguishes_snapshots_and_validates_cross_file_evidence() {
     playlist(&dir, false);
     let working = f.json(&["summary", "--h90", "working"]);
     assert!(working["h90"].is_null());
+    assert!(working.get("h90_comparison").is_none());
     assert!(working["captures"]["h90"]["selected_saved_slot"].is_null());
     f.fail(
         &["summary", "--h90", "working", "--slot", "2"],
@@ -472,7 +489,113 @@ fn same_title_and_layout_cannot_retarget_a_capture_recipe() {
     );
     let plan = f.json(&["plan", "draft.yaml", "--h90", "list"]);
     assert_eq!(plan["differences"], json!([]));
+    assert_eq!(plan["h90_comparison"]["differences"][0]["saved"], 38.0);
     let raw = f.ok(&["recipe", "--h90", "list/02.pgm90", "--block", "A"]);
     fs::write(f.0.join("raw.yaml"), raw).unwrap();
     f.fail(&["plan", "raw.yaml", "--h90", "list"], "binding");
+}
+
+#[test]
+fn compares_only_the_same_program_and_side_even_with_identical_titles() {
+    let f = Fixture::new();
+    let other = f.json(&["summary", "--h90", "list", "--slot", "1"]);
+    assert_eq!(
+        other["h90_comparison"],
+        json!({"status":"unavailable","reason":"different_program"})
+    );
+    let alias = f.json(&["summary", "--h90", "list", "--slot", "3"]);
+    let loose = f.json(&[
+        "inspect",
+        "--h90",
+        "list/02.pgm90",
+        "--sysex",
+        "list/snapshot.syx",
+    ]);
+    assert_eq!(alias["h90_comparison"], loose["h90_comparison"]);
+    assert_eq!(loose["h90_comparison"]["differences"][0]["working"], 0.0);
+    let mut saved = native(SECOND, 0);
+    fs::write(f.0.join("test.pgm90"), &saved).unwrap();
+    let args = [
+        "summary",
+        "--h90",
+        "test.pgm90",
+        "--sysex",
+        "list/snapshot.syx",
+    ];
+    let zero = f.json(&args);
+    assert_eq!(zero["h90_comparison"]["matched"], 1);
+    assert_eq!(zero["h90_comparison"]["differences"], json!([]));
+    assert_eq!(zero["sysex"]["working"]["edit_marker"], 1);
+    let offset = saved.windows(4).position(|s| s == b"mock").unwrap();
+    saved[offset..offset + 4].copy_from_slice(b"diff");
+    fs::write(f.0.join("test.pgm90"), saved).unwrap();
+    let different = f.json(&args);
+    assert_eq!(different["h90_comparison"]["matched"], 0);
+    assert_eq!(
+        different["h90_comparison"]["unresolved"][0]["reason"],
+        "preset_identity_unverified"
+    );
+    assert!(!loose.to_string().contains("mock"));
+}
+
+#[test]
+fn historical_inputs_are_pinned_dependencies_only() {
+    let f = Fixture::new();
+    let mut args = vec![
+        "profile",
+        "--qc",
+        "primary",
+        "--reference-qc",
+        "other/working.pb",
+        "--h90",
+        "list",
+        "--slot",
+        "2",
+        "--channel",
+        "4",
+        "--first-pc",
+        "0",
+        "--out",
+        "local.json",
+    ];
+    let result = f.json(&args);
+    let evidence = &result["captures"];
+    assert_eq!(evidence["qc"][0]["source"], "working_capture");
+    let historical = &evidence["qc"][1];
+    assert_eq!(historical["source"], "historical_export");
+    assert_eq!(historical["protected"], true);
+    for key in ["active_scene", "position", "dirty", "read_only"] {
+        assert!(historical.get(key).is_none());
+    }
+    assert_eq!(evidence["h90"]["protected"], true);
+    let links = f.json(&["links", "--profile", "local.json"]);
+    assert_eq!(links["historical_qc_indices"], json!([1]));
+    assert_eq!(links["programs"][0]["shared"], true);
+    let second = &links["programs"][0]["references"][1];
+    assert_eq!(second["qc_index"], 1);
+    assert!(second.get("active_scene_at_capture").is_none());
+    let path = f.0.join("local.json");
+    let mut profile = get(&path);
+    assert_eq!(profile["reference_qc"][0]["file"], "other/working.pb");
+    let draft = f.ok(&["recipe", "--profile", "local.json", "--scene", "B"]);
+    fs::write(f.0.join("draft.yaml"), draft).unwrap();
+    args[4] = "primary/working.pb";
+    f.fail(&args, "duplicate QC reference");
+    fs::copy(f.0.join("primary/working.pb"), f.0.join("other/working.pb")).unwrap();
+    f.fail(
+        &["summary", "--profile", "local.json"],
+        "QC reference changed",
+    );
+    profile["reference_qc"] = json!([]);
+    save(&path, profile.clone());
+    f.fail(
+        &["plan", "draft.yaml", "--profile", "local.json"],
+        "binding",
+    );
+    profile["qc"] = json!([]);
+    save(&path, profile);
+    f.fail(
+        &["summary", "--profile", "local.json"],
+        "requires a QC capture",
+    );
 }
