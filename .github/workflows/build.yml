@@ -19,6 +19,7 @@ jobs:
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
       matrix: ${{ steps.plan.outputs.matrix }}
+      published: ${{ steps.existing.outputs.published }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -34,6 +35,20 @@ jobs:
           python3 -B -m unittest discover -s tools -p 'test_*.py'
         env:
           DRAFT: ${{ inputs.draft }}
+      # Publishing a draft can push its tag after the packages have shipped.
+      - name: Check whether this tag has already been published
+        id: existing
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == false) | .tag_name')"
+          if grep -Fxq -- "$TAG" <<< "$tags"; then
+            echo "Release $TAG is already public. Skipping package and draft jobs."
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Scan history for secrets
         run: |
           set -euo pipefail
@@ -44,6 +59,7 @@ jobs:
 
   package:
     needs: plan
+    if: needs.plan.outputs.published != 'true'
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -101,7 +117,7 @@ jobs:
           retention-days: 14
 
   draft:
-    if: github.event_name == 'push' || inputs.draft
+    if: needs.plan.outputs.published != 'true' && (github.event_name == 'push' || inputs.draft)
     needs: [plan, verify]
     runs-on: ubuntu-24.04
     permissions:
