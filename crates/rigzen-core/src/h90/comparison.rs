@@ -52,16 +52,18 @@ fn value_pair(
     if program.preset_labels.get(&side) != work.preset_labels.get(&side) {
         return Err("preset_label_mismatch");
     }
-    // Working keys for these Spring switches differ from their saved keys.
-    // Position alone is insufficient to infer the switch encoding.
-    if matches!(field.key, "styp" | "trpp") {
-        return Err("unverified_switch_encoding");
-    }
+    // Spring switches carry a readable key, and their saved field name
+    // is the leading token of the working object. Check both identities.
+    let (key, switch_label) = match field.key {
+        "styp" => ("spring type", Some("Spring Type")),
+        "trpp" => ("tremolo", Some("Tremolo")),
+        other => (other, None),
+    };
     let bank = u32::from(side == 'B');
     let mut hits = work
         .controls
         .iter()
-        .filter(|c| c.address[..2] == [bank, 6] && c.key.as_deref() == Some(field.key));
+        .filter(|c| c.address[..2] == [bank, 6] && c.key.as_deref() == Some(key));
     let c = hits.next().ok_or("missing_key")?;
     if hits.next().is_some() {
         return Err("ambiguous_key");
@@ -74,13 +76,24 @@ fn value_pair(
         .and_then(|v| v.as_f64())
         .filter(|v| effects::valid(field, *v))
         .ok_or("invalid_saved_value")?;
-    // The working protocol also allows integer and text properties. Only the
-    // float property is verified for these native controls.
-    let working = c
-        .value
-        .as_f64()
-        .filter(|v| c.value.is_f64() && effects::valid(field, *v))
-        .ok_or("invalid_working_value")?;
+    let working = if let Some(label) = switch_label {
+        let token = c
+            .object
+            .split(|ch: char| !ch.is_ascii_alphanumeric())
+            .next();
+        if token != Some(field.key) || c.label.as_deref() != Some(label) {
+            return Err("switch_identity_mismatch");
+        }
+        match c.value.as_i64() {
+            Some(n @ 0..=1) => n as f64,
+            _ => return Err("invalid_working_value"),
+        }
+    } else {
+        c.value
+            .as_f64()
+            .filter(|v| c.value.is_f64() && effects::valid(field, *v))
+            .ok_or("invalid_working_value")?
+    };
     Ok((saved as f32, working as f32))
 }
 
@@ -231,10 +244,74 @@ mod tests {
         assert_eq!(
             unresolved
                 .iter()
-                .filter(|u| u.reason == "unverified_switch_encoding")
+                .filter(|u| matches!(u.key, "styp" | "trpp") && u.reason == "missing_key")
                 .count(),
             2
         );
+    }
+
+    fn switch(bank: u32, index: u32, key: &str, label: &str, object: &str, value: i32) -> Control {
+        let mut c = control([bank, 6, index], key, 0.);
+        c.label = Some(label.into());
+        c.object = object.into();
+        c.value = json!(value);
+        c
+    }
+
+    #[test]
+    fn spring_switches_require_the_observed_names_types_and_sides() {
+        let mut work = working();
+        let mut program = synthetic(&work);
+        for (bank, side) in [(1, 'B'), (0, 'A')] {
+            if bank == 0 {
+                let spring = program.algorithm_data.remove(&'B').unwrap();
+                program.algorithm_data.insert('A', spring);
+                work.preset_labels =
+                    BTreeMap::from([('A', "Spring".into()), ('B', "Default".into())]);
+                program.preset_labels = work.preset_labels.clone();
+            }
+            for bit in [0, 1] {
+                work.controls = vec![
+                    switch(bank, 4, "spring type", "Spring Type", "styp.example", bit),
+                    switch(bank, 9, "tremolo", "Tremolo", "trpp.example", bit),
+                ];
+                let Comparison::Controls {
+                    matched,
+                    differences,
+                    ..
+                } = compare(&program, &work)
+                else {
+                    panic!()
+                };
+                assert_eq!(matched, 1);
+                assert_eq!(differences.len(), 1);
+                let d = &differences[0];
+                assert_eq!(
+                    (d.side, d.key, d.saved, d.working),
+                    (
+                        side,
+                        if bit == 1 { "styp" } else { "trpp" },
+                        (1 - bit) as f32,
+                        bit as f32
+                    )
+                );
+            }
+        }
+        let field = &effects::SPRING[4];
+        let check = |work: &Working| value_pair(&program, work, 'A', 4, field);
+        work.controls[0].object = "stypx.example".into();
+        assert_eq!(check(&work), Err("switch_identity_mismatch"));
+        work.controls[0].object = "styp.example".into();
+        work.controls[0].label = Some("Tremolo".into());
+        assert_eq!(check(&work), Err("switch_identity_mismatch"));
+        work.controls[0].label = Some("Spring Type".into());
+        for bad in [json!(0.0), json!(-1), json!(2), json!("1")] {
+            work.controls[0].value = bad;
+            assert_eq!(check(&work), Err("invalid_working_value"));
+        }
+        work.controls[0].value = json!(0);
+        work.controls[0].address[0] = 1;
+        assert_eq!(check(&work), Err("missing_key"));
     }
 
     #[test]

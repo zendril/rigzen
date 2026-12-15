@@ -11,7 +11,7 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [ ] Test the input-only monitor on a verified MIDI path with a known control event and check for missed or duplicate messages.
 - [ ] Establish which QC scene changes actually send MIDI and verify the resulting H90 selection. The scene at capture time alone cannot establish a link.
 - [x] Compare verified working and saved H90 controls in Room, Spring and Rotary + Spring v3 layouts. Report coverage, exact float differences and unresolved controls separately.
-- [ ] Establish the working encodings for Spring Type and Tremolo Position before comparing those switches.
+- [x] Compare Spring Type and Tremolo Position using the observed integer encodings, checked on A and B against archived working and saved data.
 - [x] Pin historical QC binary exports for protected dependency checks without assigning them a current slot or active scene.
 - [ ] Establish stable physical device identities and check complete dependency coverage before live edits.
 
