@@ -89,7 +89,7 @@ mod tests {
     };
     use prost::Message;
 
-    fn capture(t: u64) -> Result<Qc> {
+    fn listing() -> Vec<u8> {
         #[derive(Message)]
         struct Folder {
             #[prost(string, tag = "1")]
@@ -99,11 +99,15 @@ mod tests {
         }
         let mut slots = vec![vec![]; 256];
         slots[0] = b"\x0a\x03one\x1a\x05Prior".to_vec();
-        let directory = Folder {
+        Folder {
             key: "list".into(),
             slots,
         }
-        .encode_to_vec();
+        .encode_to_vec()
+    }
+
+    fn capture(t: u64) -> Result<Qc> {
+        let directory = listing();
         let (listing, binding) =
             qc::wire::Directory::read_listing(&directory, 0, "Prior", digest(b"device"), t)?;
         let grid = qc::source::tests::install_grid("Prior");
@@ -114,6 +118,52 @@ mod tests {
             "session":{"device":"Quad Cortex","firmware":firmware::COROS,"position":0,"active_scene":0,
                  "dirty":false,"directory":listing,"binding":binding}}))?;
         Qc::decode(digest(&report), &report, &grid)?.with_target(&directory, b"models")
+    }
+
+    #[test]
+    fn vacant_observations_pin_the_previous_directory_and_never_enable_a_write() -> Result<()> {
+        let source = Source::draft(
+            Some(&qc::source::tests::install_grid("New")),
+            None,
+            None,
+            None,
+            None,
+        )?;
+        let installer = Installer::source(&source, &Default::default(), None)?;
+        let plan = || installer.qc_plan(capture(1)?, capture(2)?, 7, None);
+        let vacant =
+            |time, position, dirty, catalog: &[u8], grid| -> Result<qc::wire::VacantGrid> {
+                qc::wire::VacantGrid::example(time, position, dirty, listing(), catalog, grid)
+            };
+        let neutral = qc::source::tests::neutral_grid()?;
+        let observe = |time, pos, dirty| vacant(time, pos, dirty, b"models", neutral.clone());
+        let old = plan()?.report()["plan_id"].as_str().unwrap().to_string();
+        let passed = plan()?.with_vacant(&observe(3, 7, false)?)?;
+        assert_eq!(
+            passed.report()["vacant_position"]["structural_checks_passed"],
+            true
+        );
+        assert_eq!(passed.report()["device_write_allowed"], false);
+        assert_eq!(passed.report()["hardware_ready"], false);
+        assert!(passed.stage(&old).is_err());
+        let dirty = plan()?.with_vacant(&observe(3, 7, true)?)?;
+        assert_eq!(dirty.report()["can_stage"], false);
+        assert!(plan()?.with_vacant(&observe(2, 7, false)?).is_err());
+        assert!(plan()?.with_vacant(&observe(3, 8, false)?).is_err());
+        assert!(
+            plan()?
+                .with_vacant(&vacant(3, 7, false, b"new", neutral)?)
+                .is_err()
+        );
+        let full = vacant(
+            3,
+            7,
+            false,
+            b"models",
+            qc::source::tests::install_grid("Populated"),
+        )?;
+        assert_eq!(plan()?.with_vacant(&full)?.report()["can_stage"], false);
+        Ok(())
     }
 
     #[test]

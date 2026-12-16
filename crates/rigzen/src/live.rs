@@ -98,7 +98,18 @@ pub fn devices() -> Result<Value> {
         "h90_pedal_inputs":inputs,"h90_pedal_outputs":outputs}))
 }
 
-pub fn read(device: Device, folder: Option<&Path>, playlist: bool, target: bool) -> Result<Value> {
+pub fn read(
+    device: Device,
+    folder: Option<&Path>,
+    playlist: bool,
+    target: bool,
+    vacant_position: Option<u8>,
+) -> Result<Value> {
+    ensure!(
+        vacant_position.is_none()
+            || (matches!(device, Device::Qc) && target && !playlist && folder.is_some()),
+        "use --vacant-position only with read qc --target --out"
+    );
     ensure!(
         !target || (folder.is_some() && (matches!(device, Device::Qc) || playlist)),
         "use --target with read qc --out or read h90 --playlist --out"
@@ -118,6 +129,20 @@ pub fn read(device: Device, folder: Option<&Path>, playlist: bool, target: bool)
     }
     match device {
         Device::Qc => {
+            if let Some(position) = vacant_position {
+                let dir = folder.context("missing QC archive folder")?;
+                let sample = quad::vacant(position)?;
+                let report = serde_json::to_vec_pretty(&sample.report(true)?)?;
+                let (listing, catalog) = sample.target_data();
+                let files = BTreeMap::from([
+                    ("report.json".into(), report.as_slice()),
+                    ("working.pb".into(), sample.working_grid()),
+                    ("setlist.pb".into(), listing),
+                    ("model-repo.bin".into(), catalog),
+                ]);
+                archive::save(dir, Kind::QcVacant, &files)?.vacant()?;
+                return sample.report(false);
+            }
             let session = quad::read()?;
             if let Some(folder) = folder {
                 save_qc(&session, folder, target)?;

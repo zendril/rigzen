@@ -168,6 +168,54 @@ pub(crate) fn check_keys(raw: &[u8], name: &str) -> Result<()> {
     Ok(())
 }
 
+fn local(raw: &[u8]) -> Result<Folder> {
+    let folder = Folder::decode(raw)?;
+    ensure!(!folder.key.is_empty(), "empty QC setlist key");
+    ensure!(
+        !folder.factory
+            && !folder.downloads
+            && !folder.cloud
+            && !folder.favorites
+            && !folder.plugin,
+        "expected a local user setlist"
+    );
+    ensure!(
+        folder.files.len() == 256,
+        "expected 256 QC directory records"
+    );
+    Ok(folder)
+}
+
+fn records(folder: &Folder) -> Result<Vec<Record>> {
+    let records = folder
+        .files
+        .iter()
+        .map(|data| Record::decode(data.as_slice()))
+        .collect::<Result<Vec<_>, _>>()?;
+    // Some devices omit every index. In both encodings the array position
+    // identifies the slot. Mixed or reordered indices are ambiguous.
+    ensure!(
+        records.iter().all(|r| r.index == 0)
+            || records.iter().enumerate().all(|(i, r)| r.index == i as i32),
+        "invalid QC directory order"
+    );
+    Ok(records)
+}
+
+pub(super) fn vacant(raw: &[u8], position: u8) -> Result<String> {
+    let folder = local(raw)?;
+    let i = usize::from(position);
+    records(&folder)?;
+    ensure!(
+        blank_record(&folder.files[i], i),
+        "QC position is occupied or has unrecognized fields"
+    );
+    Ok(crate::digest(&serde_json::to_vec(&(
+        "qc-setlist-v1",
+        &folder.key,
+    ))?))
+}
+
 impl Directory {
     pub(super) fn checked(
         raw: &[u8],
@@ -189,20 +237,7 @@ impl Directory {
         identity: String,
         observed_us: u64,
     ) -> Result<(Self, Binding)> {
-        let folder = Folder::decode(raw)?;
-        ensure!(!folder.key.is_empty(), "empty QC setlist key");
-        ensure!(
-            !folder.factory
-                && !folder.downloads
-                && !folder.cloud
-                && !folder.favorites
-                && !folder.plugin,
-            "expected a local user setlist"
-        );
-        ensure!(
-            folder.files.len() == 256,
-            "expected 256 QC directory records"
-        );
+        let folder = local(raw)?;
         let blank_records = folder
             .files
             .iter()
@@ -210,18 +245,7 @@ impl Directory {
             .filter_map(|(i, raw)| blank_record(raw, i).then_some(i as u32))
             .collect();
         let record_digests = folder.files.iter().map(|r| crate::digest(r)).collect();
-        let records = folder
-            .files
-            .into_iter()
-            .map(|data| Record::decode(data.as_slice()))
-            .collect::<Result<Vec<_>, _>>()?;
-        // Some devices omit every index. In both encodings the array position
-        // identifies the slot. Mixed or reordered indices are ambiguous.
-        ensure!(
-            records.iter().all(|r| r.index == 0)
-                || records.iter().enumerate().all(|(i, r)| r.index == i as i32),
-            "invalid QC directory order"
-        );
+        let records = records(&folder)?;
         let current = records
             .get(active as usize)
             .context("active slot outside setlist")?;

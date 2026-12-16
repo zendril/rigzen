@@ -213,6 +213,7 @@ impl Tone {
 
 #[derive(Default)]
 struct Replay {
+    vacant: bool,
     tone: Option<Tone>,
     case: Option<CopyCase>,
     creates: usize,
@@ -394,6 +395,12 @@ impl Replay {
             4 => {
                 let mut folder = [field(10, b"q"), field(26, b"Setlist")].concat();
                 let mut current = [field(10, b"private-key"), field(26, b"Mock")].concat();
+                if self.vacant {
+                    current.clear();
+                    if fault == Fault::Indexed {
+                        current.extend([0xa0, 1, 0]);
+                    }
+                }
                 if fault == Fault::ChangedDirectory && again {
                     current.extend(field(90, b"opaque change"));
                 }
@@ -437,6 +444,9 @@ impl Replay {
                         b"Mock"
                     },
                 );
+                if self.vacant {
+                    grid = qc::grid(0.6, 8);
+                }
                 if fault == Fault::ChangedPreset && again {
                     grid.extend([24, 1]);
                 }
@@ -590,6 +600,53 @@ impl Transport for Replay {
 fn archive_snapshot(s: &LiveSnapshot) -> Result<Qc> {
     let bytes = serde_json::to_vec_pretty(&s.report(true)?)?;
     Qc::decode(rigzen_core::digest(&bytes), &bytes, &s.preset)
+}
+
+#[test]
+fn vacant_directory_evidence_is_never_a_saved_identity_or_a_clean_grid_claim() -> Result<()> {
+    use rigzen_core::qc::wire::{VacantGrid, read_vacant};
+    let blank = || Replay {
+        vacant: true,
+        ..Replay::default()
+    };
+    let mut replay = blank();
+    let result = read_vacant(&mut replay, 0)?;
+    let summary = result.report(false)?;
+    assert_eq!(summary["directory_record_blank"], true);
+    assert_eq!(summary["occupied_working_cells"], 1);
+    assert_eq!(summary["clean_blank_proven"], false);
+    assert_eq!(summary["write_allowed"], false);
+    assert!(summary.get("binding").is_none());
+    assert_eq!(replay.sent.iter().filter(|&&cmd| cmd == 15).count(), 2);
+    assert_eq!(replay.sent.iter().filter(|&&cmd| cmd == 4).count(), 2);
+    assert_eq!(replay.sent.iter().filter(|&&cmd| cmd == 51).count(), 1);
+    assert!(!replay.sent.contains(&1));
+    let (listing, repo) = result.target_data();
+    let report = serde_json::to_vec_pretty(&result.report(true)?)?;
+    let grid = result.working_grid();
+    let other = VacantGrid::decode(&report, grid, listing, repo)?;
+    assert_eq!(other.report(false)?, summary);
+    assert!(Qc::decode(rigzen_core::digest(&report), &report, grid).is_err());
+    assert!(VacantGrid::decode(&report, grid, listing, b"different").is_err());
+    assert!(VacantGrid::decode(&report, &qc::grid(0.8, 8), listing, repo).is_err());
+    assert!(read_snapshot(&mut blank()).is_err());
+    assert!(read_vacant(&mut blank(), 1).is_err());
+    assert!(read_vacant(&mut Replay::default(), 0).is_err());
+    for fault in [
+        Fault::ChangedSlot,
+        Fault::ChangedScene,
+        Fault::ChangedDirty,
+        Fault::ChangedPreset,
+        Fault::ChangedDirectory,
+        Fault::BadIndex,
+        Fault::Indexed,
+    ] {
+        let mut failed = Replay { fault, ..blank() };
+        assert!(read_vacant(&mut failed, 0).is_err(), "{fault:?}");
+        assert!(!failed.sent.contains(&1));
+        assert_eq!(failed.sent.last(), Some(&49));
+    }
+    Ok(())
 }
 
 #[test]

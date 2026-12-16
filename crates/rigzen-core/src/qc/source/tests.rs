@@ -104,6 +104,25 @@ fn preset() -> preset::Preset {
     p
 }
 
+pub(crate) fn neutral_grid() -> Result<Vec<u8>> {
+    let mut d = Definition::read(&install_grid("Neutral"))?;
+    d.default_scene = 'A';
+    d.firmware.created = crate::firmware::COROS.into();
+    d.firmware.modified = crate::firmware::COROS.into();
+    d.firmware.oldest_compatible = crate::firmware::COROS.into();
+    for r in &mut d.rows {
+        r.input_port = 0;
+        r.output_port = 0;
+        r.split_points.clear();
+        r.cells.fill(None);
+    }
+    d.stomps.assignments.clear();
+    d.stomps.labels.clear();
+    d.stomps.momentary.clear();
+    d.midi.on_load.clear();
+    d.encode()
+}
+
 /// A complete positional catalog fixture for the installation engines.
 /// Use zeroes for discrete selectors, leaving the original scene changes.
 pub(crate) fn install_grid(name: &str) -> Vec<u8> {

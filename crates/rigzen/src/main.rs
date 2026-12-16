@@ -25,7 +25,13 @@ mod live {
     pub fn monitor(_: Option<&str>, _: u8) -> Result<serde_json::Value> {
         devices()
     }
-    pub fn read(_: Device, _: Option<&Path>, _: bool, _: bool) -> Result<serde_json::Value> {
+    pub fn read(
+        _: Device,
+        _: Option<&Path>,
+        _: bool,
+        _: bool,
+        _: Option<u8>,
+    ) -> Result<serde_json::Value> {
         devices()
     }
 }
@@ -168,6 +174,9 @@ enum Command {
         /// Keep the QC setlist and model data or include H90 identity and effects with --playlist.
         #[arg(long, requires = "out")]
         target: bool,
+        /// QC only. Require the manually selected zero-based position to have a blank directory entry.
+        #[arg(long,requires_all=["target","out"],conflicts_with="playlist")]
+        vacant_position: Option<u8>,
     },
     /// Verify capture checksums, report consistency and saved program identities.
     Verify { folder: PathBuf },
@@ -721,9 +730,16 @@ fn dispatch(command: Command) -> Result<()> {
             out,
             playlist,
             target,
+            vacant_position,
         } => println!(
             "{}",
-            serde_json::to_string_pretty(&live::read(device, out.as_deref(), playlist, target)?)?
+            serde_json::to_string_pretty(&live::read(
+                device,
+                out.as_deref(),
+                playlist,
+                target,
+                vacant_position
+            )?)?
         ),
         Command::Profile(options) => {
             println!("{}", serde_json::to_string_pretty(&options.save()?)?)

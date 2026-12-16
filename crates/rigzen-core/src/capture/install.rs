@@ -44,6 +44,23 @@ impl Qc {
         Ok(self)
     }
 
+    pub(crate) fn check_vacant(
+        &self,
+        observation: &crate::qc::wire::VacantGrid,
+        position: u8,
+    ) -> Result<Value> {
+        let target = self
+            .target
+            .as_ref()
+            .context("a vacant position requires two QC target archives")?;
+        let base = self
+            .state
+            .binding
+            .as_ref()
+            .context("missing baseline QC binding")?;
+        observation.check_against(base, &target.catalog_sha256, position)
+    }
+
     fn check_targets(&self, other: &Qc, name: &str) -> (Value, Vec<&'static str>) {
         let mut issues = Vec::new();
         let both = match (&self.target, &other.target) {

@@ -13,6 +13,7 @@ use std::{collections::BTreeMap, path::Path};
 pub enum Kind {
     Qc,
     QcTarget,
+    QcVacant,
     H90,
     H90Playlist,
     H90Target,
@@ -63,10 +64,10 @@ impl Kind {
     fn files(self) -> Vec<String> {
         let mut names = vec!["report.json".into()];
         match self {
-            Kind::Qc | Kind::QcTarget => names.push("working.pb".into()),
+            Kind::Qc | Kind::QcTarget | Kind::QcVacant => names.push("working.pb".into()),
             Kind::H90 | Kind::H90Playlist | Kind::H90Target => names.push("snapshot.syx".into()),
         }
-        if self == Kind::QcTarget {
+        if matches!(self, Kind::QcTarget | Kind::QcVacant) {
             names.extend(["setlist.pb".into(), "model-repo.bin".into()]);
         }
         if self == Kind::H90Target {
@@ -135,6 +136,19 @@ impl Checked {
                 .all(|(file, data)| observed.get(file).copied() == Some(data.as_slice()))
     }
 
+    pub fn vacant(&self) -> Result<rigzen_core::qc::wire::VacantGrid> {
+        ensure!(
+            self.manifest.kind == Kind::QcVacant,
+            "expected a QC vacant-position observation"
+        );
+        rigzen_core::qc::wire::VacantGrid::decode(
+            &self.files["report.json"],
+            &self.files["working.pb"],
+            &self.files["setlist.pb"],
+            &self.files["model-repo.bin"],
+        )
+    }
+
     pub fn qc(&self) -> Result<Qc> {
         ensure!(self.manifest.kind.qc(), "expected a QC capture");
         let capture = Qc::decode(
@@ -156,7 +170,10 @@ impl Checked {
         rigzen_core::h90::install::Playlist::from_capture(self.fingerprint.clone(), &self.files)
     }
     pub fn h90(&self, slot: Option<u32>) -> Result<H90> {
-        ensure!(!self.manifest.kind.qc(), "expected an H90 capture");
+        ensure!(
+            self.manifest.kind == Kind::H90 || self.manifest.kind.playlist(),
+            "expected an H90 capture"
+        );
         H90::decode(
             self.fingerprint.clone(),
             &self.files,
@@ -220,6 +237,9 @@ pub fn checked(folder: &Path) -> Result<Checked> {
         fingerprint: digest(&bytes),
         files,
     };
+    if checked.manifest.kind == Kind::QcVacant {
+        checked.vacant()?;
+    }
     if checked.manifest.kind == Kind::QcTarget {
         checked.qc()?;
     }
@@ -233,6 +253,9 @@ pub fn verify(folder: &Path) -> Result<Manifest> {
     let capture = checked(folder)?;
     let kind = capture.manifest.kind;
     match kind {
+        Kind::QcVacant => {
+            capture.vacant()?;
+        }
         Kind::Qc | Kind::QcTarget => {
             capture.qc()?;
         }

@@ -374,6 +374,9 @@ pub struct QcReview {
     /// Explicit new display name for the destination only.
     #[arg(long)]
     name: Option<String>,
+    /// Check a later working capture at this still-vacant directory position.
+    #[arg(long)]
+    vacant: Option<PathBuf>,
     /// Final H90 target archive after all programs were saved. No imports.
     #[arg(long, requires = "load_working")]
     installed_playlist: Option<PathBuf>,
@@ -435,6 +438,11 @@ impl QcReview {
             self.name.as_deref(),
             programs,
         )?;
+        let plan = if let Some(path) = self.vacant {
+            plan.with_vacant(&archive::checked(&path)?.vacant()?)?
+        } else {
+            plan
+        };
         if let (Some(post), Some(away), Some(recalled)) = (self.after, self.away, self.recalled) {
             return plan.compare_recall(
                 self.plan_id.as_deref().context("missing plan ID")?,

@@ -44,6 +44,10 @@ fn unique<T>(mut matches: impl Iterator<Item = T>) -> Result<T> {
     Ok(first)
 }
 
+pub(super) fn vacant(position: u8) -> Result<wire::VacantGrid> {
+    exclusive_session(move |queue| wire::read_vacant(queue, position))
+}
+
 pub(super) fn read() -> Result<LiveSnapshot> {
     exclusive_session(wire::read_snapshot)
 }

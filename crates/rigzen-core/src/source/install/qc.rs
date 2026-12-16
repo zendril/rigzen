@@ -152,6 +152,31 @@ impl Installer {
 }
 
 impl QcPlan {
+    /// Add checks to a valid two-archive review, never relax the original
+    /// guards. A vacant directory row can contain a dirty working buffer.
+    pub fn with_vacant(mut self, observed: &crate::qc::wire::VacantGrid) -> Result<Self> {
+        ensure!(
+            self.review.get("vacant_position").is_none()
+                && self.review["can_stage"] == true
+                && self.review["preflight"]["target_evidence"]["raw_directories_checked"] == true,
+            "a vacant observation requires a valid two-target preflight"
+        );
+        let report = self.later.check_vacant(observed, self.position)?;
+        let checked = install::blank_review(observed, report);
+        if checked["structural_checks_passed"] != true {
+            self.review["can_stage"] = false.into();
+            self.review["preflight"]["blockers"]
+                .as_array_mut()
+                .context("invalid QC preflight")?
+                .push("unverified_vacant_working_grid".into());
+        }
+        self.review["vacant_position"] = checked;
+        let map = self.review.as_object_mut().context("invalid QC review")?;
+        map.remove("plan_id");
+        self.review["plan_id"] = digest(&serde_json::to_vec(&self.review)?).into();
+        Ok(self)
+    }
+
     pub fn report(&self) -> &Value {
         &self.review
     }

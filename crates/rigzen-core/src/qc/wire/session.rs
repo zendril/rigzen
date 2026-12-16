@@ -187,6 +187,15 @@ struct Grid {
     preset: Vec<u8>,
 }
 
+struct Stable<T> {
+    pointer: Position,
+    scene: u32,
+    dirty: bool,
+    listing: Vec<u8>,
+    preset: Vec<u8>,
+    evidence: T,
+}
+
 struct Session<'a, T> {
     transport: &'a mut T,
     id: u64,
@@ -368,7 +377,7 @@ impl<T: Transport> Session<'_, T> {
         Ok((p, scene, dirty.dirty))
     }
 
-    fn snapshot(&mut self, serial: &str, observed_us: u64) -> Result<LiveSnapshot> {
+    fn catalog(&mut self, serial: &str) -> Result<Vec<u8>> {
         // A ModelRepo READ enables the QC's state stream. It responds with
         // an untagged catalog. Do not use this as a preset or state response.
         self.send(MODEL_REPO, &[8, READ as u8])?;
@@ -380,6 +389,11 @@ impl<T: Transport> Session<'_, T> {
             self.identity()? == serial,
             "QC identity changed during handshake"
         );
+        Ok(model_repo)
+    }
+
+    fn snapshot(&mut self, serial: &str, observed_us: u64) -> Result<LiveSnapshot> {
+        let model_repo = self.catalog(serial)?;
         let mut snapshot = self.observe(serial, observed_us)?;
         snapshot.model_repo = Some(model_repo);
         Ok(snapshot)
@@ -444,15 +458,17 @@ impl<T: Transport> Session<'_, T> {
         Ok(())
     }
 
-    fn observe(&mut self, serial: &str, observed_us: u64) -> Result<LiveSnapshot> {
+    fn stable<R>(
+        &mut self,
+        serial: &str,
+        validate: impl FnOnce(u32, &[u8], &[u8]) -> Result<R>,
+    ) -> Result<Stable<R>> {
         let before = self.selection()?;
         let position = before.0.index.context("missing position")?;
         let listing = self.directory(&before.0.folder)?;
         self.confirm_selection(&before)?;
         let a: Grid = self.request(PRESET)?;
-        let name = PresetName::decode(a.preset.as_slice())?.name;
-        let (directory, binding) =
-            Directory::checked(&listing, position, &name, serial, observed_us)?;
+        let evidence = validate(position, &listing, &a.preset)?;
         self.confirm_selection(&before)?;
         let b: Grid = self.request(PRESET)?;
         ensure!(a.preset == b.preset, "QC working preset changed");
@@ -462,18 +478,34 @@ impl<T: Transport> Session<'_, T> {
         );
         self.confirm_selection(&before)?;
         ensure!(self.identity()? == serial, "QC identity changed");
+        Ok(Stable {
+            pointer: before.0,
+            scene: before.1,
+            dirty: before.2,
+            listing,
+            preset: a.preset,
+            evidence,
+        })
+    }
+
+    fn observe(&mut self, serial: &str, observed_us: u64) -> Result<LiveSnapshot> {
+        let sample = self.stable(serial, |position, listing, preset| {
+            let name = PresetName::decode(preset)?.name;
+            Directory::checked(listing, position, &name, serial, observed_us)
+        })?;
+        let (directory, binding) = sample.evidence;
         Ok(LiveSnapshot {
             device: "Quad Cortex",
             firmware: crate::firmware::COROS.into(),
-            position,
+            position: sample.pointer.index.context("missing position")?,
             binding,
             directory,
-            active_scene: before.1 as usize,
-            dirty: before.2,
-            preset: a.preset,
-            listing,
+            active_scene: sample.scene as usize,
+            dirty: sample.dirty,
+            preset: sample.preset,
+            listing: sample.listing,
             model_repo: None,
-            folder: before.0.folder,
+            folder: sample.pointer.folder,
         })
     }
 }
@@ -483,6 +515,31 @@ impl<T: Transport> Session<'_, T> {
 pub fn read_snapshot(transport: &mut impl Transport) -> Result<LiveSnapshot> {
     connected(transport, |session, serial, start| {
         session.snapshot(serial, start)
+    })
+}
+
+/// Read a manually selected, explicitly named position. The working
+/// buffer may already be dirty or contain blocks. Never select, clear,
+/// save or treat that buffer as a verified blank merely from the index.
+pub fn read_vacant(transport: &mut impl Transport, position: u8) -> Result<super::VacantGrid> {
+    connected(transport, |session, serial, start| {
+        let catalog = session.catalog(serial)?;
+        let sample = session.stable(serial, |selected, listing, _| {
+            ensure!(
+                selected == u32::from(position),
+                "QC is not on the requested vacant position"
+            );
+            directory::vacant(listing, position)?;
+            Ok(())
+        })?;
+        let state = super::vacant::Observation {
+            device: crate::digest(&serde_json::to_vec(&("qc-device-v1", serial))?),
+            observed_us: start,
+            position,
+            active_scene: sample.scene as u8,
+            dirty: sample.dirty,
+        };
+        super::VacantGrid::new(state, sample.preset, sample.listing, catalog)
     })
 }
 

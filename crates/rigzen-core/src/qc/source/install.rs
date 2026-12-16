@@ -16,8 +16,10 @@ mod paths;
 mod receiver;
 mod setlist;
 mod sparse;
+mod start;
 use receiver::Grid;
 pub(crate) use setlist::{Setlist, hardware_gaps};
+pub(crate) use start::blank_review;
 #[cfg(test)]
 mod tests;
 
