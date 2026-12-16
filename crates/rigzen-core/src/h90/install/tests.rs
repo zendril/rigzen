@@ -92,6 +92,35 @@ fn requires_the_exact_init_and_rejects_protected_active_changed_or_unverified_ta
 }
 
 #[test]
+fn unresolved_working_data_blocks_a_creation_even_with_matching_knobs() -> Result<()> {
+    let mut state = super::device::tests::guarded_target()?;
+    let mut d = programs();
+    d.remove(&99);
+    let policy = Policy {
+        allowed: BTreeSet::from([1]),
+        init_sha256: Some(digest(&state.entries[&1].raw)),
+    };
+    let plan = state.plan("example", &d, &policy)?;
+    assert_eq!(plan.report()["can_stage"], true);
+    let id = plan.report()["plan_id"].as_str().unwrap().to_owned();
+    let staged = plan.stage(&state, &id)?;
+    assert!(plan.creation(staged).is_ok());
+    state
+        .working_performance
+        .as_mut()
+        .unwrap()
+        .supported_fields_match = false;
+    assert!(state.working_controls.is_some());
+    let rejected = state.plan("example", &d, &policy)?;
+    assert_eq!(
+        rejected.report()["blockers"][0]["reason"],
+        "working_performance_unverified"
+    );
+    assert!(rejected.stage(&state, &id).is_err());
+    Ok(())
+}
+
+#[test]
 fn text_only_drift_can_explain_an_existing_slot_but_cannot_confirm_a_new_import() -> Result<()> {
     let (s, mut policy) = setup();
     policy.allowed.remove(&99);
@@ -167,6 +196,9 @@ fn accept_only_exact_created_content_preserve_the_other_slots_and_detect_bad_bin
     recall.working = Some(99);
     assert!(plan.compare_recall(&after, &recall).is_err());
     recall.working_controls = Some(10);
+    assert!(plan.compare_recall(&after, &recall).is_err());
+    recall.working_performance =
+        Some(builder::performance_example(&recall.entries[&99].raw, 99).unwrap());
     assert_eq!(plan.compare_recall(&after, &recall).unwrap()["slot"], 99);
     recall.edit_marker = Some(0);
     assert!(plan.compare_recall(&after, &recall).is_err());

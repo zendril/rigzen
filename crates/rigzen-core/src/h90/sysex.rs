@@ -40,6 +40,10 @@ pub struct Working {
     pub(super) id: String,
     #[serde(skip)]
     pub(super) preset_ids: BTreeMap<char, String>,
+    // Keep the archived report format stable. This private evidence
+    // is evaluated only when paired with a saved program.
+    #[serde(skip)]
+    pub(super) tables: super::comparison::Tables,
 }
 #[derive(Serialize)]
 pub struct Control {
@@ -131,6 +135,7 @@ impl Buffer<'_> {
             preset_ids.insert(side, preset_id);
             preset_labels.insert(side, self.name(preset)?);
         }
+        let mut tables = super::comparison::Tables::read(self, program, meta);
         let mut addresses = BTreeSet::new();
         let mut controls = Vec::new();
         for table in self.tables(program, 1, 1024)? {
@@ -139,6 +144,10 @@ impl Buffer<'_> {
                 addresses.insert(control.address),
                 "duplicate H90 control address"
             );
+            if let Some(pos) = self.field(table, 4)? {
+                // The control parser already requires exactly one record.
+                tables.mappings.insert(control.address, self.read(pos + 4)?);
+            }
             controls.push(control);
         }
         Ok(Working {
@@ -147,6 +156,7 @@ impl Buffer<'_> {
             edit_marker,
             preset_ids,
             preset_labels,
+            tables,
             controls,
             id,
         })

@@ -26,9 +26,13 @@ pub(super) fn codes(program: &Definition) -> [u32; 2] {
 }
 
 impl Ids {
-    pub(super) fn read(raw: &[u8]) -> Result<(Self, [u32; 2])> {
+    pub(in crate::h90) fn read(raw: &[u8]) -> Result<(Self, [u32; 2])> {
         let b = Buffer(raw);
         let m = b.required(b.follow(0)?, 0)?;
+        Self::metadata(&b, m)
+    }
+
+    pub(in crate::h90) fn metadata(b: &Buffer<'_>, m: usize) -> Result<(Self, [u32; 2])> {
         let id = |t, k| -> Result<String> {
             let value = b.text(t, k)?;
             ensure!(canonical_id(&value), "noncanonical H90 identity");

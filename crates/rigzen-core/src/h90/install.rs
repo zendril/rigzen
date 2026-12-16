@@ -115,6 +115,9 @@ impl Playlist {
         if self.working.is_some() && self.working_controls.is_none() {
             return Ok(Some("working_controls_unverified"));
         }
+        if self.working.is_some() && self.checked_working().is_none() {
+            return Ok(Some("working_performance_unverified"));
+        }
         if self.catalog.bind(codes(d), |_| Ok(String::new())).is_err() {
             return Ok(Some("missing_effect_reference"));
         }
@@ -459,10 +462,11 @@ impl Plan {
             "possible working edits after recall"
         );
         let count = recalled
-            .working_controls
-            .context("working controls or identities disagree with saved H90 program")?;
+            .checked_working()
+            .context("working controls, routing, assignments, properties or identities disagree with saved H90 program")?;
         Ok(
             json!({"slot":slot,"saved_playlist_unchanged":true,"working_controls_matched":count,
+            "working_performance":recalled.working_performance,
             "working_identity_and_labels_match":true,"complete_working_state_verified":false,
             "freshness_proven":false,"recall_cause_verified":false,"hardware_ready":false}),
         )

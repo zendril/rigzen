@@ -88,6 +88,7 @@ pub struct Playlist {
     pub(super) working: Option<u8>,
     pub(super) working_sha256: String,
     pub(super) working_controls: Option<usize>,
+    pub(super) working_performance: Option<Box<comparison::Performance>>,
     pub(super) edit_marker: Option<u8>,
     pub(super) manifest: Option<String>,
 }
@@ -154,21 +155,23 @@ impl Playlist {
         ensure!(entries.len() == 99, "incomplete H90 installation inventory");
         let slot = u8::try_from(working.slot)?;
         let active = h90::parse_native(&entries.get(&slot).context("missing active entry")?.raw)?;
-        let working_controls = match comparison::from_inputs(Some(&active), Some(&report)) {
-            Some(comparison::Comparison::Controls {
-                matched,
-                differences,
-                unresolved,
-            }) if matched > 0
-                && differences.is_empty()
-                && unresolved.is_empty()
-                && active.preset_ids == working.preset_ids
-                && active.preset_labels == working.preset_labels =>
-            {
-                Some(matched)
-            }
-            _ => None,
-        };
+        let (working_controls, working_performance) =
+            match comparison::from_inputs(Some(&active), Some(&report)) {
+                Some(comparison::Comparison::Controls {
+                    matched,
+                    differences,
+                    unresolved,
+                    performance,
+                }) => {
+                    let complete = matched > 0
+                        && differences.is_empty()
+                        && unresolved.is_empty()
+                        && active.preset_ids == working.preset_ids
+                        && active.preset_labels == working.preset_labels;
+                    (complete.then_some(matched), Some(performance))
+                }
+                _ => (None, None),
+            };
         let playlist = Self {
             profile: None,
             list,
@@ -177,6 +180,7 @@ impl Playlist {
             catalog,
             working: Some(slot),
             working_controls,
+            working_performance,
             working_sha256: digest(last),
             edit_marker: working.edit_marker,
             manifest: Some(manifest),
@@ -208,8 +212,17 @@ impl Playlist {
             working: None,
             working_sha256: String::new(),
             working_controls: None,
+            working_performance: None,
             edit_marker: None,
             manifest: None,
+        })
+    }
+
+    pub(super) fn checked_working(&self) -> Option<usize> {
+        self.working_controls.filter(|_| {
+            self.working_performance
+                .as_ref()
+                .is_some_and(|p| p.supported_fields_match)
         })
     }
 
@@ -266,7 +279,7 @@ impl Playlist {
             "playlist_sha256":self.fingerprint()?,"saved_count":self.entries.len(),
             "init_candidates_by_sha256":placeholders,"reference_dependencies":self.catalog.summary(),
             "working_slot":self.working,"edit_marker":self.edit_marker,"clean_working_state_proven":false,
-            "matched_working_controls":self.working_controls
+            "matched_working_controls":self.working_controls,"working_performance":self.working_performance
         });
         if let Some(profile) = &self.profile {
             result["target"] = profile.overview();

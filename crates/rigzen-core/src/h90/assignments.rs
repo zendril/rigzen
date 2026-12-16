@@ -22,6 +22,10 @@ impl Buffer<'_> {
 
     fn route(&self) -> Result<&'static str> {
         let meta = self.required(self.follow(0)?, 0)?;
+        self.routing_metadata(meta)
+    }
+
+    pub(super) fn routing_metadata(&self, meta: usize) -> Result<&'static str> {
         // Series omits a zero-valued routing field. Omission in a different
         // table layout does not prove series.
         if self.has_shape(meta, &[26, 24, 4, 8, 0, 12, 16, 0, 0, 0, 0, 0, 20])? {
@@ -35,7 +39,7 @@ impl Buffer<'_> {
         }
     }
 
-    fn saved_mappings(&self, side: char) -> Result<BTreeMap<u8, Record>> {
+    pub(super) fn saved_mappings(&self, side: char) -> Result<BTreeMap<u8, Record>> {
         let block = self.required(self.follow(0)?, if side == 'A' { 2 } else { 3 })?;
         ensure!(
             self.has_shape(block, &[14, 16, 4, 8, 0, 0, 12])?,
@@ -58,6 +62,7 @@ impl Buffer<'_> {
             );
             let f = |i| -> Result<f32> { Ok(f32::from_le_bytes(self.read(pos + i)?)) };
             let record = Record {
+                bytes: self.read(pos + 8)?,
                 header: self.read(pos + 12)?,
                 input: [f(28)?, f(32)?],
                 endpoints: [f(36)?, f(40)?],
@@ -77,7 +82,8 @@ impl Buffer<'_> {
     }
 }
 
-struct Record {
+pub(super) struct Record {
+    pub(super) bytes: [u8; 36],
     header: [u8; 16],
     input: [f32; 2],
     endpoints: [f32; 2],

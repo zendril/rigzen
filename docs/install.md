@@ -84,7 +84,7 @@ rigzen source install h90-plan trial/on-load.json --h90-slot 73 --playlist pedal
 rigzen source install h90-plan trial/on-load.json --h90-slot 73 --playlist pedal --allow-slot 73 --init-sha256 INIT_SHA --verify program-stage
 ```
 
-The plan verifies all 99 files, playlist identities, aliases and the saved control comparison for the selected program. It rejects an unknown or occupied destination, a title collision, an active destination or active alias, possible working edits and missing effect references. An exact program already present can be reported as satisfied. It does not count as a creation.
+The plan verifies all 99 files, playlist identities, aliases and a [working comparison](h90.md#compare-working-and-saved-controls) for the selected program. Check `inventory.working_performance` separately from `inventory.matched_working_controls`. A new import requires both to match. An unexplained field or an extra mapping blocks creation even with matching knob values. Existing archives can be rechecked directly. Repeat the plan and stage review if the new comparison changes a review ID. It rejects an unknown or occupied destination, a title collision, an active destination or active alias, possible working edits and missing effect references. An exact program already present can be reported as satisfied. It does not count as a creation.
 
 Review `native_encoding` on already-present programs and historical imports. `exact` means the standalone encoder reproduced the bytes with the observed identity fields. For `algorithm_json_spelling_only` the audit reproduced every byte after taking only decimal-place counts and terminal line feeds from the observed algorithm text. Each formatted number must retain its exact floating-point bits. A different property, mapping, opaque byte, length or padding that the encoder cannot explain leaves `unexplained_native_differences`. The audit never changes source files, candidate bytes or the strict saved-readback check.
 
@@ -96,7 +96,7 @@ Use these additions to the `--verify program-stage` command for further **offlin
 | --- | --- |
 | `--simulate-import pedal --stage-id STAGE_ID` | Apply one reviewed import to an in-memory clone. Recheck the baseline and intent, the single transition, the saved program and all 98 other files. |
 | `--after saved` | Compare with a saved playlist. Check all bytes outside the known program and side identities, including repeated references. A semantically equal program with different native serialization can fail this strict check. |
-| `--after saved --response response.syx --recall recalled` | Also check the slot-change response and a later playlist after recall. The comparison verifies saved files and supported working controls. Unobserved working properties, event timing and recall cause remain open. |
+| `--after saved --response response.syx --recall recalled` | Also check the slot-change response and a later playlist after recall. The comparison verifies saved files, supported working controls, routing, properties, controller targets and assignments. Opaque data, event timing and recall cause remain open. |
 
 For an existing investigation use `--after saved --audit-import input.pgm90` **instead of** `--verify program-stage`. Supply the exact historical input and the original policy and baseline. To check a recorded outgoing request separately, run `rigzen source install h90-audit-request --playlist pedal --slot 73 --request import.syx --program input.pgm90`. This checks the destination, checksums and the entire decoded payload. Valid compression streams may differ. Neither audit replays a recording or proves Rigzen delivered the earlier message.
 
@@ -115,7 +115,7 @@ rigzen read h90 --playlist --target --out pedal
 
 ## Windows H90 creation preview and recovery
 
-**Experimental and pending a physical trial.** Only the single-program Windows CLI implementation can deliver a persistent H90 import. It requires a standalone Room v3 into Thru program in series, one reviewed INIT slot, a separately captured full target and an intact stage. A selected program with known matching working controls must be outside the destination alias group. Keep the rig idle and confirm any downstream use of the destination separately. No device check provides an atomic reservation.
+**Experimental and pending a physical trial.** Only the single-program Windows CLI implementation can deliver a persistent H90 import. It requires a standalone Room v3 into Thru program in series, one reviewed INIT slot, a separately captured full target and an intact stage. The active program must match the supported saved controls and performance data and be outside the destination alias group. Keep the rig idle and confirm any downstream use of the destination separately. No device check provides an atomic reservation.
 
 The following preview uses files only.
 

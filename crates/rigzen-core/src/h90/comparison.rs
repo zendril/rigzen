@@ -2,6 +2,11 @@
 //! rounded display strings, edit markers, playlist positions or labels alone.
 use super::{Program, edit, effects, sysex::Working};
 use serde::Serialize;
+mod performance;
+pub use performance::Performance;
+pub(super) use performance::Tables;
+#[cfg(test)]
+pub(super) use performance::object;
 
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -13,6 +18,7 @@ pub enum Comparison {
         matched: usize,
         differences: Vec<Difference>,
         unresolved: Vec<Gap>,
+        performance: Box<Performance>,
     },
 }
 
@@ -150,6 +156,7 @@ fn compare(program: &Program, work: &Working) -> Comparison {
         matched,
         differences,
         unresolved,
+        performance: Box::new(performance::compare(program, work)),
     }
 }
 
@@ -166,6 +173,7 @@ mod tests {
             name: "Test".into(),
             id: "program".into(),
             edit_marker: None,
+            tables: Tables::default(),
             preset_ids: BTreeMap::from([('A', "first".into()), ('B', "second".into())]),
             preset_labels: BTreeMap::from([('A', "Rotary".into()), ('B', "Spring".into())]),
             controls: vec![],
@@ -225,6 +233,7 @@ mod tests {
             matched,
             differences,
             unresolved,
+            ..
         } = compare(&program, &work)
         else {
             panic!()
@@ -333,6 +342,7 @@ mod tests {
             matched,
             differences,
             unresolved,
+            ..
         } = compare(&program, &work)
         else {
             panic!()

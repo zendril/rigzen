@@ -305,6 +305,10 @@ pub(crate) mod tests {
         receive(&mut original, 99, &c.frame, &old)?;
         original.working = Some(99);
         original.working_controls = Some(10);
+        original.working_performance = Some(crate::h90::builder::performance_example(
+            &original.entries[&99].raw,
+            99,
+        )?);
         original.working_sha256 = digest(b"working");
         original.manifest = Some(digest(b"complete"));
         let profile = |id| sample(firmware::H90, id, &synthetic("scope"), false).profile();

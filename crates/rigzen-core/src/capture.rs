@@ -367,8 +367,15 @@ impl Rig {
             Some(Comparison::Controls {
                 differences,
                 unresolved,
+                performance,
                 ..
             }) => {
+                if !performance.differences.is_empty() {
+                    warnings.push("h90_working_performance_differs");
+                }
+                if !performance.unresolved.is_empty() {
+                    warnings.push("h90_working_performance_incomplete");
+                }
                 if !differences.is_empty() {
                     warnings.push("h90_working_controls_differ");
                 }

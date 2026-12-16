@@ -54,7 +54,7 @@ impl Plan {
             .working
             .context("missing H90 working selection")?;
         ensure!(
-            self.before.working_controls.is_some() && self.before.edit_marker.is_none(),
+            self.before.checked_working().is_some() && self.before.edit_marker.is_none(),
             "H90 working controls or edit state not verified"
         );
         let slot = self.only_create()?;
@@ -77,6 +77,7 @@ impl Plan {
             "candidate":stage.report["programs"][slot.to_string()],
             "previous":self.review["actions"][slot.to_string()],
             "working_slot":active,"working_controls_matched":self.before.working_controls,
+            "working_performance":self.before.working_performance,
             "operation":"one_persistent_import","requires_clean_working_confirmation":true,
             "auto_retry":false,"auto_recall":false,"auto_restore":false,
             "preserve_other_slots":98,"hardware_acceptance_passed":false,

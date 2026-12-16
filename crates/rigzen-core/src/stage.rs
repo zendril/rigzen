@@ -85,9 +85,9 @@ fn check_working(rig: &Rig) -> Result<()> {
         );
         ensure!(
             matches!(&rig.h90_comparison,
-            Some(h90::comparison::Comparison::Controls{differences,unresolved,..})
-                if differences.is_empty() && unresolved.is_empty()),
-            "H90 working controls differ or comparison is incomplete"
+            Some(h90::comparison::Comparison::Controls{differences,unresolved,performance,..})
+                if differences.is_empty() && unresolved.is_empty() && performance.supported_fields_match),
+            "H90 working controls differ or comparison is incomplete, including performance settings"
         );
     }
     Ok(())

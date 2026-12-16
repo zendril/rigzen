@@ -84,9 +84,16 @@ impl Buffer<'_> {
 
     // These two vectors describe target objects. Their presence says
     // nothing about whether an external controller is connected.
-    fn target_objects(&self, global: usize, index: usize) -> Result<Value> {
+    pub(super) fn target_objects(
+        &self,
+        global: usize,
+        index: usize,
+        working: bool,
+    ) -> Result<Value> {
+        // Working has metadata before its control and target vectors.
+        let field = index + usize::from(working);
         let mut targets = BTreeMap::new();
-        for t in self.tables(global, index, 6)? {
+        for t in self.tables(global, field, 6)? {
             let n = self.uint(t, 0)?;
             let (bank, side, object) = if index == 1 {
                 ensure!(
@@ -146,8 +153,8 @@ impl Buffer<'_> {
             );
             match key {
                 "program" => self.properties(global, true),
-                "targets_1" => self.target_objects(global, 1),
-                _ => self.target_objects(global, 2),
+                "targets_1" => self.target_objects(global, 1, false),
+                _ => self.target_objects(global, 2, false),
             }
         };
         let mut tables = BTreeMap::new();

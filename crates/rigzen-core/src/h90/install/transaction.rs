@@ -147,7 +147,7 @@ impl Plan {
                 && current
                     .working
                     .is_none_or(|active| !current.aliases(slot).contains(&active)
-                        && current.working_controls.is_some()),
+                        && current.checked_working().is_some()),
             "H90 target or working state changed"
         );
         let intent = self.intent(staged, stage_id, slot, &frame)?;

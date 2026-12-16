@@ -6,9 +6,13 @@ use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::BTreeMap;
 mod audit;
+#[cfg(test)]
+mod working_tests;
 pub(super) use audit::evidence as encoding_evidence;
 #[cfg(test)]
 pub(super) use audit::with_lf;
+#[cfg(test)]
+pub(super) use working_tests::performance_example;
 
 #[derive(Default)]
 struct Writer {
