@@ -76,6 +76,14 @@ impl VacantGrid {
         Ok(result)
     }
 
+    pub(crate) fn observed_us(&self) -> u64 {
+        self.state.observed_us
+    }
+
+    pub(crate) fn working_title(&self) -> Result<String> {
+        Ok(Preset::decode(self.preset.as_slice())?.name)
+    }
+
     pub fn working_grid(&self) -> &[u8] {
         &self.preset
     }

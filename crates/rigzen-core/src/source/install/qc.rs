@@ -23,6 +23,7 @@ pub struct QcPlan {
     review: Value,
     target: Definition,
     later: Qc,
+    start: Option<(u64, String)>,
     position: u8,
     files: BTreeMap<String, Vec<u8>>,
 }
@@ -31,6 +32,28 @@ impl Installer {
     fn one_qc(&self) -> Result<&Definition> {
         ensure!(self.presets.len() == 1, "select exactly one QC preset");
         self.presets.values().next().context("missing QC preset")
+    }
+
+    /// Diagnose what a native working layout would still need. A file alone
+    /// can never establish that the preset is safe to change.
+    pub fn qc_checkpoint(&self, observed: &[u8]) -> Result<Value> {
+        let expected = self.one_qc()?;
+        let check = install::checkpoint(expected, observed)?;
+        let mut review = check.report;
+        review["format"] = "rigzen.qc-checkpoint".into();
+        review["version"] = 1.into();
+        review["offline_only"] = true.into();
+        review["source_sha256"] = self.fingerprint.clone().into();
+        review["observed"] = compare::qc_migration(expected, &check.before)?;
+        if let Some(projected) = check.projected {
+            let remaining = compare::qc_migration(expected, &projected)?;
+            review["projected_exact_match"] = remaining["exact_match"].clone();
+            review["remaining"] = remaining;
+        } else {
+            review["projected_exact_match"] = false.into();
+        }
+        self.annotate(&mut review);
+        Ok(review)
     }
 
     pub fn qc_migration(&self, observed: &[u8]) -> Result<Value> {
@@ -143,6 +166,7 @@ impl Installer {
             target,
             later,
             position,
+            start: None,
             files: BTreeMap::from([
                 ("qc-operations.json".into(), product.operations),
                 ("qc-working-projection.pb".into(), product.bytes),
@@ -170,6 +194,7 @@ impl QcPlan {
                 .context("invalid QC preflight")?
                 .push("unverified_vacant_working_grid".into());
         }
+        self.start = Some((observed.observed_us(), observed.working_title()?));
         self.review["vacant_position"] = checked;
         let map = self.review.as_object_mut().context("invalid QC review")?;
         map.remove("plan_id");
@@ -216,6 +241,50 @@ impl QcPlan {
         Ok((recalled, result.review))
     }
 
+    /// Compare the observed dirty working state itself. Never apply simulated
+    /// changes before this check. CREATE can supply the final display name.
+    pub fn inspect_working(
+        &self,
+        expected_id: &str,
+        buffer: &crate::qc::wire::VacantGrid,
+    ) -> Result<Value> {
+        self.require_plan(expected_id)?;
+        let (start, blank_title) = self.start.as_ref().context("missing vacant QC baseline")?;
+        ensure!(
+            buffer.observed_us() > *start,
+            "expected a later unsaved QC observation"
+        );
+        let evidence = self.later.check_vacant(buffer, self.position)?;
+        let title = buffer.working_title()?;
+        let observed = install::decode_working(buffer.working_grid())?;
+        let mut requested = self.target.clone();
+        requested.name = observed.name.clone();
+        let check = compare::qc_migration(&requested, &observed.encode()?)?;
+        let mut blockers = vec![];
+        if title != *blank_title && title != self.target.name {
+            blockers.push("unexpected_working_title");
+        }
+        if evidence["active_scene"] != "A" {
+            blockers.push("return_to_scene_a_required");
+        }
+        if evidence["dirty"] != true {
+            blockers.push("expected_unsaved_changes");
+        }
+        if check["exact_match"] != true {
+            blockers.push("working_settings_differ");
+        }
+        Ok(
+            json!({"format":"rigzen.qc-unsaved-inspection","version":1,"offline_only":true,
+            "plan_id":expected_id,"source_sha256":self.review["source_sha256"],
+            "destination":self.position,"observation":evidence,"installation_name":self.target.name,
+            "name_pending_create":title!=self.target.name,"working_settings":check,
+            "unsaved_inspection_passed":blockers.is_empty(),"blockers":blockers,
+            "physical_freshness_proven":false,"delivery_verified":false,"simulated_corrections":0,
+            "device_write_allowed":false,"hardware_ready":false,"save_verified":false,
+            "paired_recall_verified":false}),
+        )
+    }
+
     pub fn compare_recall(
         &self,
         expected_id: &str,
@@ -224,6 +293,12 @@ impl QcPlan {
         recalled: &Qc,
     ) -> Result<Value> {
         self.require_plan(expected_id)?;
+        if let Some((start, _)) = &self.start {
+            ensure!(
+                after.observed_us()? > *start,
+                "post-save observation predates the blank working grid"
+            );
+        }
         let mut report = observations(
             &self.target,
             self.position,

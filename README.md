@@ -66,7 +66,7 @@ rigzen source install rehearse collection.json --collection --out rehearsal
 rigzen source install rehearse collection.json --collection --verify rehearsal
 ```
 
-The rehearsal builds a blank QC grid, simulates H90 imports, saves and recalls in memory, and checks both program roles. Use the [paired plan](docs/install.md#rehearse-against-inventories) to repeat this on copies of actual inventories. Keep all generated files private. Installation and verification of the combined rig after saving and recalling it remain [open acceptance work](docs/roadmap.md#acceptance-test-for-rebuilding-a-complete-rig).
+The rehearsal builds a blank QC grid, simulates H90 imports, saves and recalls in memory, and checks both program roles. Use the [paired plan](docs/install.md#rehearse-against-inventories) to repeat this on copies of actual inventories. Use [QC checkpoints](docs/install.md#inspect-a-qc-working-grid-offline) to see which settings a sparse edit could reproduce on an observed layout and which would remain different. Keep all generated files private. Installation and verification of the combined rig after saving and recalling it remain [open acceptance work](docs/roadmap.md#acceptance-test-for-rebuilding-a-complete-rig).
 
 ## Try edits on local copies
 

@@ -180,6 +180,8 @@ The capture includes `working.pb`, `report.json` and `manifest.json`. The workin
 
 An optional [target capture](install.md#target-reads) with `--target --out NEW_FOLDER` retains the raw selected setlist and model repository payload from those same reads. These files can contain private identifiers. The [QC installation plan](install.md#stage-one-qc-preset) can compare two such archives for native filename collisions and catalog changes. A setlist listing cannot supply the saved preset bytes.
 
+A separate diagnostic, `rigzen read qc --target --vacant-position 47 --out start`, reads the **already selected** position only. It requires explicit hardware authorization, prior review of the blank record, and an independently authorized manual selection. The position is zero-based. Rigzen never moves the selection. It checks the pointer, blank record, directory, working bytes and session stability. The `qc_vacant` archive distinguishes an empty directory entry from the current buffer, which may have unsaved edits. It cannot serve as a saved selection for copy or edit commands. Use the [offline QC plan](install.md#stage-one-qc-preset) to check a starting grid or inspect subsequent work. This mode still needs hardware validation.
+
 ### Private capture fingerprints
 
 Starting with 0.2.0-dev.6, new QC archives include `session.binding` in their private `report.json`. It records the host session start time in microseconds, SHA-256 fingerprints of the serial, setlist key, selected preset key and exact directory bytes, and positions with blank directory records. The serial and keys themselves are omitted from the report. Keep the hashes private too. They can link captures of the same rig. The ordinary console report and MCP responses omit this binding.

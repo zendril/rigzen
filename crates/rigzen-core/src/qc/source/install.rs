@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod checkpoint;
+pub(crate) use checkpoint::checkpoint;
 mod grid_requests;
 mod paths;
 mod receiver;
@@ -19,7 +21,7 @@ mod sparse;
 mod start;
 use receiver::Grid;
 pub(crate) use setlist::{Setlist, hardware_gaps};
-pub(crate) use start::blank_review;
+pub(crate) use start::{blank_review, decode_working};
 #[cfg(test)]
 mod tests;
 

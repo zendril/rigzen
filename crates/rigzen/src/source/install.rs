@@ -84,6 +84,17 @@ pub enum Command {
         #[command(flatten)]
         output: Output,
     },
+    /// Rehearse only supported sparse changes on a separate working grid. Show remaining gaps.
+    QcCheckpoint {
+        #[command(flatten)]
+        input: Input,
+        /// QC working grid, with no device or destination assumptions.
+        #[arg(long, conflicts_with = "capture", required_unless_present = "capture")]
+        qc: Option<PathBuf>,
+        /// Checked working or vacant-position QC archive.
+        #[arg(long)]
+        capture: Option<PathBuf>,
+    },
     /// Inspect a QC readback, separating provenance drift from other settings.
     QcMigration {
         #[command(flatten)]
@@ -377,6 +388,9 @@ pub struct QcReview {
     /// Check a later working capture at this still-vacant directory position.
     #[arg(long)]
     vacant: Option<PathBuf>,
+    /// Compare the actual unsaved buffer with the plan, without simulating any fixes.
+    #[arg(long,requires_all=["vacant","plan_id"],conflicts_with_all=["stage","verify","after"])]
+    inspect_working: Option<PathBuf>,
     /// Final H90 target archive after all programs were saved. No imports.
     #[arg(long, requires = "load_working")]
     installed_playlist: Option<PathBuf>,
@@ -443,6 +457,12 @@ impl QcReview {
         } else {
             plan
         };
+        if let Some(path) = self.inspect_working {
+            return plan.inspect_working(
+                self.plan_id.as_deref().context("missing plan ID")?,
+                &archive::checked(&path)?.vacant()?,
+            );
+        }
         if let (Some(post), Some(away), Some(recalled)) = (self.after, self.away, self.recalled) {
             return plan.compare_recall(
                 self.plan_id.as_deref().context("missing plan ID")?,
@@ -547,6 +567,17 @@ impl Command {
                     position,
                     name.as_deref(),
                 )?
+            }
+            Self::QcCheckpoint { input, qc, capture } => {
+                let installer = input.open()?;
+                if let Some(path) = capture {
+                    let verified = archive::checked(&path)?;
+                    let mut result = installer.qc_checkpoint(verified.checkpoint_grid()?)?;
+                    result["archive_fingerprint"] = verified.fingerprint.into();
+                    result
+                } else {
+                    installer.qc_checkpoint(&read(&qc.context("missing QC checkpoint input")?)?)?
+                }
             }
             Self::QcMigration { input, qc, capture } => {
                 let installer = input.open()?;

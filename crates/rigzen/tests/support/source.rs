@@ -244,6 +244,19 @@ fn offline_qc_staging_guards_preservation_and_never_certifies_saved_bytes() {
         "--out",
         "source.json",
     ]);
+    let inspect = ["source", "install", "qc-checkpoint", "source.json"];
+    let archived = f.json(&[&inspect[..], &["--capture", "one"]].concat());
+    let raw = f.json(&[&inspect[..], &["--qc", "one/working.pb"]].concat());
+    assert_eq!(archived["observed"], raw["observed"]);
+    assert_eq!(archived["observed"]["exact_match"], true);
+    assert_eq!(archived["projected_exact_match"], true);
+    assert_eq!(archived["offline_only"], true);
+    assert!(archived["archive_fingerprint"].is_string());
+    assert!(raw.get("archive_fingerprint").is_none());
+    let renamed = f.json(&[&inspect[..], &["--capture", "post"]].concat());
+    assert_eq!(renamed["observed"]["exact_match"], false);
+    assert_eq!(renamed["projected_exact_match"], false);
+    assert_eq!(renamed["settings_match_except_create_name"], true);
     let args = [
         "source",
         "install",

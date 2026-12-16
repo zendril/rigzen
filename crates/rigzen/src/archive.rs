@@ -136,6 +136,15 @@ impl Checked {
                 .all(|(file, data)| observed.get(file).copied() == Some(data.as_slice()))
     }
 
+    pub fn checkpoint_grid(&self) -> Result<&[u8]> {
+        if self.manifest.kind == Kind::QcVacant {
+            self.vacant()?;
+        } else {
+            self.qc()?;
+        }
+        Ok(&self.files["working.pb"])
+    }
+
     pub fn vacant(&self) -> Result<rigzen_core::qc::wire::VacantGrid> {
         ensure!(
             self.manifest.kind == Kind::QcVacant,

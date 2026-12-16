@@ -17,7 +17,7 @@ rigzen source install rehearse collection.json --preset main --qc-position 47
 
 Use `rig.json` by itself for an assembled source. For a single H90 source give an explicit, one-based `--h90-slot`. QC positions range from 0 to 255 and H90 positions from 1 to 99. A simulated position never reserves a destination. Keep all output private, including generated files with placeholders and hashes.
 
-- The QC compiler emits typed instructions for a blank in-memory grid. The receiver checks lane and block placement, assignments, eight confirmed scene passes, bypass, expression metadata, stomp mappings, scene labels and colors, default scene, MIDI tables and a final return to A for inspection. A typed subset of parameter requests goes through the HID codec. Check `parameter_requests` for counts and gaps. Protected native values can survive reconstruction without acquiring a guessed knob range.
+- The QC compiler emits typed instructions for a blank in-memory grid. The receiver checks lane and block placement, assignments, eight confirmed scene passes, bypass, expression metadata, stomp mappings, scene labels and colors, default scene, MIDI tables and a final return to A for inspection. Check `parameter_requests` for the typed parameter subset. `grid_requests` separately exercises port, split, placement, scene selection, label, color and bypass messages through a HID encoder and decoder with simulated replies. The two counts describe message checks, not physical operations. Check `signal_path` for recognized serial and linked parallel routes, active scene assignments and bypass states. Other shapes can require manual review. Protected native values can survive reconstruction without acquiring a guessed knob range.
 - A simulated QC save uses the current verified grid. Its CREATE message contains the destination and label. There is no full-grid update or binary preset import. The receiver drops its working copy and decodes the saved record again.
 - The H90 receiver starts with a shared INIT program. It checks each compressed import, assigns fresh simulated program and side identities, and reads the saved programs by slot. It preserves the other slots across each transition. `source install h90-rehearse` runs just this part.
 - Rigzen rechecks the QC presets after all saves, including shared H90 dependencies. It resolves the MIDI channel and program from the reconstructed on-load table. An active PC 0 survives omission of the zero value. A manual pairing requires a separate selection. Changing scenes alone cannot prove it occurred.
@@ -62,6 +62,17 @@ rigzen source install paired-plan trial/collection.json --preset trial --before 
 
 Review the paired `plan_id`, both nested plans, destinations, aliases, dependencies and blockers. Append `--simulate PLAN_ID` to that same command to apply the reviewed sequence to **copies** of the inventories. The H90 target must include identity and catalog evidence. Every role must require a new program. The first simulated import changes the baseline for the next. Replaying the QC reconstruction protects all 255 other directory record digests. The simulator has no saved QC files for those other positions. Both pairings are checked against the final simulated stores. Neither a passed review nor a rehearsal authorizes a multi-device write.
 
+## Inspect a QC working grid offline
+
+```sh
+rigzen source install qc-checkpoint trial/collection.json --preset trial --capture observation
+rigzen source install qc-checkpoint trial/collection.json --preset trial --qc observed.pb
+```
+
+Use a verified working archive or raw working grid. Compare `observed` with `remaining`. The first describes what was read. The second describes a scratch copy after applying supported control and assignment changes, block bypasses, labels and colors. A layout conflict leaves `controls_replayed` false. Establish the expected layout and read the actual defaults before evaluating parameter changes.
+
+`projected_exact_match` concerns only the scratch copy. The check does not inject native model defaults, unresolved parameters, expression records or preset MIDI from the source. Those differences must stay visible. A missing MIDI event differs from an active Program Change with value zero. This command cannot authorize a write or approve an unsaved grid.
+
 ## Stage one QC preset
 
 ```sh
@@ -70,9 +81,21 @@ rigzen source install qc-plan trial/collection.json --preset trial --before firs
 
 Use two complete, ordered QC observations with the same device, local setlist, selection, working grid, clean state and record digests. Both must support the same kind of target checks. The destination must be demonstrably blank and the name available. `--name` is an optional destination alias for this single-device check. A real filename collision can be checked only when the raw directory is present.
 
+For a QC preset whose H90 programs have already been installed, include the final saved target and one working target archive per declared role. Omit `--manual-working` when the preset has only a load role.
+
+```sh
+rigzen source install qc-plan trial/collection.json --preset trial --before first --check second --position 47 --installed-playlist final --load-working first-program --manual-working second-program
+```
+
+Each working archive must agree with the final playlist across all 99 saved entries. Inspect `installed_h90` for the native encodings, supported performance settings and roles resolved from the rebuilt QC and its declared dependencies. These checks do not import programs or demonstrate what triggered a recall.
+
+Keep the same options for each step. When you have a separate [vacant-position observation](qc-usb.md#experimental-usb-read), add `--vacant start` and obtain a new plan ID. This requires two raw target baselines and a later matching observation of the requested blank position, in Scene A with a clean, structurally empty grid. A blank directory record alone cannot establish the contents of the working grid.
+
+To inspect subsequent unsaved work, repeat that plan with `--plan-id PLAN_ID --inspect-working edited` using a later vacant-position archive. Review `unsaved_inspection_passed`, `working_settings` and `blockers`. This step checks the observed dirty buffer in Scene A without simulating corrections. The initial working title may remain until CREATE supplies the final name. The target must still be vacant and the directory and model data unchanged. A pass does not establish physical freshness or saved state.
+
 If `can_stage` is true, repeat with `--plan-id PLAN_ID --stage qc-stage`. Use `--plan-id PLAN_ID --verify qc-stage` to compare the receipt and working projection. For separate post-save, away and back evidence use `--plan-id PLAN_ID --after post --away away --recalled back`. Check `working_grid_match`. To audit a prior creation with a single baseline, use `qc-audit` in place of `qc-plan` with `--before`, `--position`, the three later captures and any destination alias. Omit `--check` and `--plan-id` for the audit.
 
-The working-grid comparison and directory records leave independent saved bytes unknown. Hardware still requires a safe blank starting grid, target model and asset discovery, verified topology and parameter operations, scene and MIDI controls, inspection before save and an independent saved read. There is no QC source execution flag.
+The working-grid comparison and directory records leave independent saved bytes unknown. Hardware still requires a safe blank starting grid, target model and asset discovery, verified topology and parameter operations, scene and MIDI controls, inspection before save and an independent saved read. Preset MIDI delivery on the full-size QC remains unverified. There is no QC source execution flag.
 
 ## Stage one H90 program
 

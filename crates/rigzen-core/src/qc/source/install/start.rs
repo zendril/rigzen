@@ -7,7 +7,7 @@ use anyhow::{Result, ensure};
 use prost::Message;
 use serde_json::{Value, json};
 
-pub(super) fn decode_working(bytes: &[u8]) -> Result<Definition> {
+pub(crate) fn decode_working(bytes: &[u8]) -> Result<Definition> {
     let parsed = Preset::decode(bytes)?;
     if !parsed.name.is_empty() {
         return Definition::read(bytes);

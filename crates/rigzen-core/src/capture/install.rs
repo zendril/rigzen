@@ -161,6 +161,15 @@ impl Qc {
         Ok((selected, protected))
     }
 
+    pub(crate) fn observed_us(&self) -> Result<u64> {
+        Ok(self
+            .state
+            .binding
+            .as_ref()
+            .context("missing QC observation time")?
+            .observed_us)
+    }
+
     pub(crate) fn working_grid(&self) -> Result<&[u8]> {
         self.snapshot
             .native

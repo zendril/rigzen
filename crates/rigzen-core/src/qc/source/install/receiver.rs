@@ -25,7 +25,7 @@ fn slot(p: &mut Preset, at: Address) -> Result<&mut Vec<Block>> {
     })
 }
 
-fn block(p: &mut Preset, at: Address, model: u32) -> Result<&mut Block> {
+pub(super) fn block(p: &mut Preset, at: Address, model: u32) -> Result<&mut Block> {
     let index = match at {
         Address::Cell { column, .. } => column as usize,
         _ => 0,
@@ -38,7 +38,7 @@ fn block(p: &mut Preset, at: Address, model: u32) -> Result<&mut Block> {
     Ok(block)
 }
 
-fn bypass(p: &mut Preset, at: Address, model: u32) -> Result<&mut Bypass> {
+pub(super) fn bypass(p: &mut Preset, at: Address, model: u32) -> Result<&mut Bypass> {
     block(p, at, model)?;
     let Address::Cell { row, column } = at else {
         anyhow::bail!("bypass requires a grid cell")

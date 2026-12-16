@@ -145,6 +145,51 @@ mod tests {
         );
         assert_eq!(passed.report()["device_write_allowed"], false);
         assert_eq!(passed.report()["hardware_ready"], false);
+        let id = passed.report()["plan_id"].as_str().unwrap();
+        let final_grid = |time, dirty, name| {
+            vacant(
+                time,
+                7,
+                dirty,
+                b"models",
+                qc::source::tests::install_grid(name),
+            )
+        };
+        let inspection = passed.inspect_working(id, &final_grid(4, true, "Neutral")?)?;
+        assert_eq!(inspection["unsaved_inspection_passed"], true);
+        assert_eq!(inspection["name_pending_create"], true);
+        assert_eq!(inspection["simulated_corrections"], 0);
+        assert_eq!(inspection["save_verified"], false);
+        assert_eq!(inspection["device_write_allowed"], false);
+        assert!(
+            passed
+                .inspect_working(&old, &final_grid(4, true, "New")?)
+                .is_err()
+        );
+        assert!(
+            passed
+                .inspect_working(id, &final_grid(3, true, "New")?)
+                .is_err()
+        );
+        for buffer in [
+            final_grid(4, false, "New")?,
+            final_grid(4, true, "Other")?,
+            observe(4, 7, true)?,
+        ] {
+            assert_eq!(
+                passed.inspect_working(id, &buffer)?["unsaved_inspection_passed"],
+                false
+            );
+        }
+        let mut altered = qc::source::Definition::read(&qc::source::tests::install_grid("New"))?;
+        altered.midi.on_load.clear();
+        let changed = vacant(4, 7, true, b"models", altered.encode()?)?;
+        let inspection = passed.inspect_working(id, &changed)?;
+        assert_eq!(inspection["unsaved_inspection_passed"], false);
+        assert_eq!(
+            inspection["working_settings"]["difference_count_excluding_version_tags"],
+            1
+        );
         assert!(passed.stage(&old).is_err());
         let dirty = plan()?.with_vacant(&observe(3, 7, true)?)?;
         assert_eq!(dirty.report()["can_stage"], false);

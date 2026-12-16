@@ -135,7 +135,7 @@ impl Update {
     }
 }
 
-fn support(at: Address, model: u32, index: usize) -> bool {
+pub(super) fn support(at: Address, model: u32, index: usize) -> bool {
     matches!(
         at,
         Address::Cell { .. }
