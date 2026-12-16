@@ -74,6 +74,7 @@ Edit the desired `value` in the recipe. Run the plan and inspect `source.collect
 ```sh
 rigzen source plan collection.json --preset main change.yaml
 rigzen source apply collection.json --preset main change.yaml --plan-id REVIEWED_ID --out revised-set
+rigzen source diff --collection collection.json revised-set/collection.json
 rigzen source collection revised-set/collection.json --build review-revised
 rigzen source collection revised-set/collection.json --verify review-revised
 ```
@@ -219,6 +220,28 @@ rigzen source mcp rig.json --manual
 ```
 
 Use the first command to generate client configuration. Omit `--format toml` for JSON. The second runs the local server over stdio. Use `inspect_links` with `{}` to see the declared pairing, `draft_recipe` to get YAML and `plan_changes` to review it. Source plans are identical in the CLI and MCP. The assistant sees the startup definition and, for a collection, the declared sharing context. Restart the server to change sources or program selection. No MCP tool can accept a file path for saving, write files or access hardware.
+
+## Compare two source revisions
+
+Inspect a change before accepting it into your private library. No native exports or generated candidates are required. Both sides have to validate and rebuild in memory.
+
+```sh
+rigzen source diff rig.json revised.json
+rigzen source diff --collection collection.json revised-set/collection.json
+```
+
+For collections, pass `--collection` explicitly. The command reads every declared adjacent member once, with a 64 MiB input limit per revision. It matches members by filename and presets by key. A renamed member appears as a removal and an addition. The program array can be reordered without affecting the result.
+
+| In a `rigzen.source-diff` version 1 report | What a match means |
+| --- | --- |
+| `definition_match` | The normalized source fields and mappings agree. Whitespace, key order and equivalent omitted defaults such as PC 0 are ignored. An absent MIDI event is different. |
+| `mapping_match` | A standalone pair has the same primary and manual declarations. For collections this also checks the channel, first PC, preset keys, program slots and file references. |
+| `candidate_contents_match` | Both revisions reconstruct the same file contents for each device, counting duplicates and ignoring their destinations. |
+| `candidates_by_target_match` | The reconstructed bytes agree at each role, or at each logical preset key and program slot in a collection. |
+
+A manual scene change can leave both candidate checks true. A manual-only slot move preserves the contents and changes the destinations. An on-load move changes the QC MIDI as well. Check all four fields, even if only one file is under review.
+
+The `differences` list shows up to 256 JSON Pointer paths with `before` and `after` values. In collection mode `/index` describes the resolved references and `/members` contains the declared definitions. A member addition or removal is summarized by name. See `collection_changes` for member lists, affected preset definitions and changed program slots. This counts a shared H90 edit once while identifying each dependent preset. Check the blockers on both sides. A successful command can report differences.
 
 ## Compare independent observations
 

@@ -6,17 +6,25 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+mod diff;
+pub use diff::RevisionSnapshot;
+pub(super) use diff::affected;
+
 #[derive(Default)]
 struct Changes {
     total: usize,
     rows: Vec<Value>,
+    revision: bool,
 }
 
 impl Changes {
     fn walk(&mut self, path: &str, a: Option<&Value>, b: Option<&Value>) {
-        if a == b {
+        if !self.revision && a == b {
             return;
         }
+        // A negative zero can change a float's reconstructed bytes. Compare
+        // number bits at the leaves when reviewing an exact revision.
+        let bits = |v: Option<&Value>| v.and_then(Value::as_f64).map(f64::to_bits);
         match (a, b) {
             (Some(Value::Object(a)), Some(Value::Object(b))) => {
                 for key in a.keys().chain(b.keys()).collect::<BTreeSet<_>>() {
@@ -29,11 +37,17 @@ impl Changes {
                     self.walk(&format!("{path}/{i}"), a.get(i), b.get(i));
                 }
             }
+            _ if a == b && bits(a) == bits(b) => {}
             _ => {
                 self.total += 1;
                 if self.rows.len() < 256 {
-                    self.rows.push(json!({"path":path,"expected":a,"observed":b,
-                        "kind":match (a,b) {(None,_)=>"unexpected",(_,None)=>"missing",_=>"changed"}}));
+                    self.rows.push(if self.revision{
+                        json!({"path":path,"before":a,"after":b,
+                            "kind":match (a,b){(None,_)=>"added",(_,None)=>"removed",_=>"changed"}})
+                    }else{
+                        json!({"path":path,"expected":a,"observed":b,
+                            "kind":match (a,b) {(None,_)=>"unexpected",(_,None)=>"missing",_=>"changed"}})
+                    });
                 }
             }
         }

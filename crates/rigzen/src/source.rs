@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use clap::Subcommand;
 use rigzen_core::{
     recipe::Recipe,
-    source::{Load, Manual, Revision, Session, Source, resolve_collection},
+    source::{Load, Manual, Revision, RevisionSnapshot, Session, Source, resolve_collection},
 };
 use std::{fs, path::PathBuf};
 
@@ -103,6 +103,14 @@ pub enum Action {
     },
     /// Compare a complete source with loose files or verified capture folders.
     Compare(Observations),
+    /// Compare two standalone definitions or two complete JSON collections.
+    Diff {
+        before: PathBuf,
+        after: PathBuf,
+        /// Each input is an index. Read and validate all its adjacent members.
+        #[arg(long)]
+        collection: bool,
+    },
     /// Validate dependencies, rebuild in memory and show explicit blockers.
     Check { source: PathBuf },
     /// Reconstruct local candidates and read them back. Does not contact devices.
@@ -484,6 +492,25 @@ impl Action {
                 } else {
                     print!("{yaml}");
                 }
+                return Ok(());
+            }
+            Self::Diff {
+                before,
+                after,
+                collection,
+            } => {
+                let snapshot = |path: &std::path::Path| -> Result<RevisionSnapshot> {
+                    if collection {
+                        let index = IndexFiles::open(path)?;
+                        RevisionSnapshot::collection(&index.bytes, |name| index.member(name))
+                    } else {
+                        RevisionSnapshot::source(read(path)?)
+                    }
+                };
+                let report = snapshot(&before)
+                    .context("checking earlier revision")?
+                    .diff(&snapshot(&after).context("checking later revision")?)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
                 return Ok(());
             }
             Self::Compare(observations) => {

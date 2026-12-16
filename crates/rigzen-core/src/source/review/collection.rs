@@ -147,30 +147,8 @@ impl Binding {
                 "selected preset failed collection readback"
             );
         }
-        let affected = |section: &str| -> Result<Vec<String>> {
-            let before = self.report[section]
-                .as_object()
-                .context("missing original rows")?;
-            let after = report[section]
-                .as_object()
-                .context("missing revised rows")?;
-            let keys: BTreeSet<_> = before.keys().chain(after.keys()).collect();
-            Ok(keys
-                .into_iter()
-                .filter(|&id| {
-                    report[section][id]["definition_sha256"]
-                        != self.report[section][id]["definition_sha256"]
-                })
-                .cloned()
-                .collect())
-        };
-        let presets = affected("presets")?;
+        let (presets, slots) = crate::source::compare::affected(&self.report, report)?;
         ensure!(presets.contains(&self.key), "selection did not change");
-        let mut slots = affected("programs")?
-            .into_iter()
-            .map(|s| s.parse::<u8>())
-            .collect::<Result<Vec<_>, _>>()?;
-        slots.sort_unstable();
         let review = json!({"result_definition_sha256":result, "changed_files":changed,"affected_presets":presets,
             "affected_program_slots":slots,"output":"new_directory","index":self.index_name,
             "member_count":files.len()-1,"collection_sha256":report["collection_sha256"],

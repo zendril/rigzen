@@ -1104,3 +1104,157 @@ fn remap_refuses_bad_bindings_collisions_ambiguous_edits_and_program_overflow() 
     assert_eq!(files["main.json"], orig["main.json"]);
     assert_ne!(files["other.json"], orig["other.json"]);
 }
+
+fn set_snapshot(index: &Value, files: &BTreeMap<&str, Vec<u8>>) -> RevisionSnapshot {
+    RevisionSnapshot::collection(
+        &serde_json::to_vec(index).unwrap(),
+        |n| Ok(files[n].clone()),
+    )
+    .unwrap()
+}
+
+#[test]
+fn diff_separates_a_manual_pairing_from_a_program_move_and_a_shared_control() {
+    let files = members();
+    let before = set_snapshot(&index(), &files);
+    let mut intent = index();
+    intent["presets"]["main"]["manual"]["scene"] = json!("H");
+    let scene = before.diff(&set_snapshot(&intent, &files)).unwrap();
+    assert_eq!(
+        scene["differences"],
+        json!([{"path":"/index/presets/main/pairings/manual/scene",
+        "before":"F","after":"H","kind":"changed"}])
+    );
+    assert_eq!(
+        scene["collection_changes"]["affected_presets"],
+        json!(["main"])
+    );
+    assert_eq!(scene["collection_changes"]["changed_members"], json!([]));
+    assert_eq!(scene["definition_match"], false);
+    assert_eq!(scene["mapping_match"], false);
+    assert_eq!(scene["candidate_contents_match"], true);
+    assert_eq!(scene["candidates_by_target_match"], true);
+    assert_eq!(scene["hardware_ready"], false);
+    let (_, moved) = apply_remap(&open_set(true, &files), 8);
+    let other =
+        RevisionSnapshot::collection(&moved["index.json"], |n| Ok(moved[n].clone())).unwrap();
+    let slots = before.diff(&other).unwrap();
+    assert_eq!(slots["candidate_contents_match"], true);
+    assert_eq!(slots["candidates_by_target_match"], false);
+    assert_eq!(
+        slots["collection_changes"]["affected_program_slots"],
+        json!([8, 12])
+    );
+    assert_eq!(slots["difference_count"], 3);
+
+    let mut edited = files.clone();
+    let mut patch: Value = serde_json::from_slice(&files["first.json"]).unwrap();
+    patch["h90"]["a"]["algorithm"]["controls"]["dcay"] = json!(3.125);
+    edited.insert("first.json", serde_json::to_vec(&patch).unwrap());
+    let control = before.diff(&set_snapshot(&index(), &edited)).unwrap();
+    assert_eq!(control["difference_count"], 1);
+    assert_eq!(
+        control["differences"][0]["path"],
+        "/members/first.json/h90/a/algorithm/controls/dcay"
+    );
+    assert_eq!(
+        control["collection_changes"]["affected_presets"],
+        json!(["main", "other"])
+    );
+    assert_eq!(
+        control["collection_changes"]["changed_members"],
+        json!(["first.json"])
+    );
+    assert_eq!(control["mapping_match"], true);
+    assert_eq!(control["candidate_contents_match"], false);
+}
+
+#[test]
+fn diff_ignores_spelling_and_program_order_but_checks_every_member_and_reference() {
+    let mut files = members();
+    let a = set_snapshot(&index(), &files);
+    let mut index = index();
+    index["programs"].as_array_mut().unwrap().reverse();
+    let canonical = Source::parse(&files["main.json"]).unwrap().json().unwrap();
+    assert_ne!(canonical, files["main.json"]);
+    files.insert("main.json", canonical);
+    let same = a.diff(&set_snapshot(&index, &files)).unwrap();
+    assert_eq!(same["definition_match"], true);
+    assert_eq!(same["difference_count"], 0);
+    assert_eq!(same["before"], same["after"]);
+    let other = index["presets"]
+        .as_object_mut()
+        .unwrap()
+        .remove("other")
+        .unwrap();
+    index["presets"]["a/b~c"] = other;
+    let renamed = a.diff(&set_snapshot(&index, &files)).unwrap();
+    assert_eq!(renamed["definition_match"], false);
+    assert_eq!(renamed["candidate_contents_match"], true);
+    assert_eq!(renamed["candidates_by_target_match"], false);
+    assert_eq!(renamed["differences"][0]["path"], "/index/presets/a~1b~0c");
+    assert_eq!(renamed["differences"][0]["kind"], "added");
+    let mut smaller = index.clone();
+    smaller["presets"].as_object_mut().unwrap().remove("a/b~c");
+    let b = set_snapshot(&smaller, &files);
+    let fewer = a.diff(&b).unwrap();
+    assert_eq!(fewer["candidate_contents_match"], false);
+    assert_eq!(
+        fewer["collection_changes"]["removed_members"],
+        json!(["other.json"])
+    );
+    assert_eq!(
+        b.diff(&a).unwrap()["collection_changes"]["added_members"],
+        json!(["other.json"])
+    );
+    files.insert("other.json", b"{}".to_vec());
+    assert!(
+        RevisionSnapshot::collection(&serde_json::to_vec(&index).unwrap(), |n| Ok(
+            files[n].clone()
+        ))
+        .is_err()
+    );
+}
+
+#[test]
+fn standalone_diff_includes_manual_intent_and_protected_scene_or_assignment_evidence() {
+    let original = draft();
+    let before = RevisionSnapshot::source(original.json().unwrap()).unwrap();
+    let mut after = draft();
+    after
+        .pairings
+        .as_mut()
+        .unwrap()
+        .manual
+        .as_mut()
+        .unwrap()
+        .scene = 'G';
+    after.protected_sha256 = after.protected().unwrap();
+    let diff = before
+        .diff(&RevisionSnapshot::source(after.json().unwrap()).unwrap())
+        .unwrap();
+    assert_eq!(diff["difference_count"], 1);
+    assert_eq!(diff["differences"][0]["path"], "/pairings/manual/scene");
+    assert_eq!(diff["mapping_match"], false);
+    assert_eq!(diff["candidate_contents_match"], true);
+    assert_eq!(diff["candidates_by_target_match"], true);
+    let session = original.session(false).unwrap();
+    let mut proposal: Value =
+        serde_json::from_slice(&session.scene_states(Some("R1C1"), Some('E')).unwrap()).unwrap();
+    proposal["controls"][0]["value"] = json!(true);
+    let bytes = serde_json::to_vec(&proposal).unwrap();
+    let plan = session.plan_document(&bytes).unwrap();
+    let next = session
+        .apply_document(&bytes, plan["plan_id"].as_str().unwrap())
+        .unwrap();
+    let revision = before
+        .diff(&RevisionSnapshot::source(next).unwrap())
+        .unwrap();
+    assert_eq!(
+        revision["differences"],
+        json!([{"kind":"changed","before":false,"after":true,"path":"/qc/rows/0/cells/0/bypass/scenes/E"}])
+    );
+    assert_eq!(revision["candidate_contents_match"], false);
+    assert_eq!(revision["mapping_match"], true);
+    assert!(before.diff(&set_snapshot(&index(), &members())).is_err());
+}

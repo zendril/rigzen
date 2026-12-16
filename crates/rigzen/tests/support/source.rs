@@ -446,4 +446,39 @@ fn a_collection_edit_writes_only_the_index_and_declared_members_to_a_new_directo
         recomputed["presets"]["test rig"]["definition_sha256"],
         plan["result_definition_sha256"]
     );
+    let summary = f.json(&[
+        "source",
+        "diff",
+        "--collection",
+        "set.json",
+        "revision/set.json",
+    ]);
+    assert_eq!(
+        summary["collection_changes"]["affected_presets"],
+        json!(["test rig"])
+    );
+    assert_eq!(summary["mapping_match"], true);
+    assert_eq!(summary["candidates_by_target_match"], false);
+    assert_eq!(
+        summary["differences"][0]["path"],
+        "/members/one.json/qc/rows/1/cells/2/bypass/scenes/B"
+    );
+    let pair = f.json(&["source", "diff", "one.json", "revision/one.json"]);
+    assert_eq!(pair["definition_match"], false);
+    assert_eq!(pair["difference_count"], 1);
+    f.fail(
+        &["source", "diff", "set.json", "revision/set.json"],
+        "checking earlier revision",
+    );
+    fs::write(out.join("two.json"), b"invalid").unwrap();
+    f.fail(
+        &[
+            "source",
+            "diff",
+            "--collection",
+            "set.json",
+            "revision/set.json",
+        ],
+        "checking later revision",
+    );
 }
