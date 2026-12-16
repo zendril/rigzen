@@ -8,6 +8,7 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(serde::Serialize)]
 pub(super) struct Performance {
     pub global: Value,
     pub colors: Value,

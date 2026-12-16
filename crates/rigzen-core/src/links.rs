@@ -235,6 +235,37 @@ mod tests {
     }
 
     #[test]
+    fn omitted_zero_program_survives_sparse_json_and_protobuf_beside_an_empty_message() {
+        use prost::Message;
+        let mut s = snapshot(0);
+        let table = s.midi.get_mut(ON_LOAD).unwrap();
+        for i in [3, 4] {
+            let mut sparse = serde_json::to_value(table[i]).unwrap();
+            sparse.as_object_mut().unwrap().retain(|_, v| v != 0);
+            assert!(sparse.get("param3").is_none());
+            let parsed: MidiMessage = serde_json::from_value(sparse).unwrap();
+            table[i] = MidiMessage::decode(parsed.encode_to_vec().as_slice()).unwrap();
+        }
+        assert_eq!(table[3], MidiMessage::default());
+        assert_eq!(table[4].kind, 3);
+        assert_eq!(table[4].param3, 0);
+        let active = analyze(std::slice::from_ref(&s), &playlist(), 2, 0).unwrap();
+        assert!(active.unresolved.is_empty());
+        let link = &active.programs[0].references[0];
+        assert_eq!(
+            (link.midi_index, link.program_change, link.playlist_slot),
+            (4, 0, 1)
+        );
+        s.midi.get_mut(ON_LOAD).unwrap()[4] = MidiMessage::default();
+        let inactive = analyze(&[s], &playlist(), 2, 0).unwrap();
+        assert!(inactive.programs.is_empty());
+        assert_eq!(
+            inactive.unresolved[0].issues[0].reason,
+            "no_matching_on_load_pc"
+        );
+    }
+
+    #[test]
     fn maps_by_slot_not_title_or_vector_position_and_groups_aliases() {
         let qc = [snapshot(1), snapshot(3), snapshot(4), snapshot(1)];
         let report = analyze(&qc, &playlist(), 2, 1).unwrap();

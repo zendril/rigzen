@@ -109,6 +109,22 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Review H90 routing, saved mappings and schema 1 coverage offline.
+    H90Patch {
+        #[arg(long,conflicts_with_all=["h90","sysex"])]
+        profile: Option<PathBuf>,
+        #[arg(long, conflicts_with = "sysex")]
+        h90: Option<PathBuf>,
+        /// Select one saved file from a playlist capture.
+        #[arg(long, requires = "h90")]
+        slot: Option<u32>,
+        /// A recorded saved-program reply.
+        #[arg(long)]
+        sysex: Option<PathBuf>,
+        /// New private JSON file. Defaults to stdout.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Extract a saved H90 reply to a new .pgm90 file. No pedal access.
     Extract {
         #[arg(long)]
@@ -609,6 +625,28 @@ fn main() -> Result<()> {
             }
             .load()?;
             let data = serde_json::to_string_pretty(&rig.qc_patch(scene)?)?;
+            if let Some(path) = out {
+                write_new(&path, data.as_bytes())?;
+            } else {
+                println!("{data}");
+            }
+        }
+        Command::H90Patch {
+            profile,
+            h90,
+            slot,
+            sysex,
+            out,
+        } => {
+            let rig = Inputs {
+                profile,
+                h90,
+                slot,
+                sysex,
+                ..Default::default()
+            }
+            .load()?;
+            let data = serde_json::to_string_pretty(&rig.h90_patch()?)?;
             if let Some(path) = out {
                 write_new(&path, data.as_bytes())?;
             } else {

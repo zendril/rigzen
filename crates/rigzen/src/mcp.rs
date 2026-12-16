@@ -30,6 +30,10 @@ struct Patch {
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct NoArgs {}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct Inspect {
     /// Use true for a compact inventory before drafting a focused recipe.
     compact: Option<bool>,
@@ -93,13 +97,28 @@ impl Server {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Read-only QC patch with BRIGHT, bypass, continuous controls and explicit schema 1 gaps. Cannot be passed to plan_changes."
+        description = "Read-only QC patch with switches, mic selectors, stomp and bypass data, continuous controls and explicit schema 1 gaps. Cannot be passed to plan_changes."
     )]
     fn draft_qc_patch(
         &self,
         Parameters(args): Parameters<Patch>,
     ) -> Result<CallToolResult, ErrorData> {
         Ok(reply(self.rig.qc_patch(args.scene)))
+    }
+
+    #[tool(
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        ),
+        description = "Report H90 routing, HotSwitch, expression and MIDI CC evidence for the selected saved program. Review unresolved and absent separately. Cannot be applied."
+    )]
+    fn draft_h90_patch(
+        &self,
+        Parameters(_): Parameters<NoArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(reply(self.rig.h90_patch()))
     }
 
     #[tool(

@@ -778,6 +778,9 @@ fn mcp_uses_the_same_immutable_profile_as_cli() {
     assert_eq!(args[1], "--profile");
     assert!(Path::new(args[2].as_str().unwrap()).is_absolute());
     let cli = f.json(&["summary", "--profile", "my rig.json"]);
+    let patch = f.json(&["h90-patch", "--profile", "my rig.json"]);
+    assert_eq!(patch["format"], "rigzen.h90-patch");
+    assert_eq!(patch["h90"]["routing"]["status"], "unresolved");
     let yaml = f.ok(&["recipe", "--profile", "my rig.json", "--scene", "H"]);
     fs::write(f.0.join("scene.yaml"), &yaml).unwrap();
     let preview = f.json(&["plan", "scene.yaml", "--profile", "my rig.json"]);
@@ -808,6 +811,14 @@ fn mcp_uses_the_same_immutable_profile_as_cli() {
         cli
     );
     fs::write(f.0.join("list/02.pgm90"), b"changed after startup").unwrap();
+    assert_eq!(
+        send(call(7, "draft_h90_patch", json!({})))["structuredContent"],
+        patch
+    );
+    assert_eq!(
+        send(call(8, "draft_h90_patch", json!({"path":"elsewhere"})))["isError"],
+        true
+    );
     f.fail(
         &["summary", "--profile", "my rig.json"],
         "checksum mismatch",

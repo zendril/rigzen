@@ -75,6 +75,8 @@ pub struct Plan {
     pub differences: Vec<Difference>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub qc_coverage: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub h90_coverage: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,7 +87,9 @@ pub enum Layout {
     RotarySpringV3,
 }
 
-fn effects(program: &h90::Program) -> Result<(Layout, Vec<h90::effects::AddressedField>)> {
+pub(crate) fn effects(
+    program: &h90::Program,
+) -> Result<(Layout, Vec<h90::effects::AddressedField>)> {
     if h90::edit::is_room(program) {
         Ok((
             Layout::RoomV3,
@@ -253,6 +257,11 @@ impl Recipe {
             .as_ref()
             .zip(self.qc.as_ref())
             .map(|(q, s)| q.coverage(Some(s)));
+        plan.h90_coverage = rig
+            .h90
+            .as_ref()
+            .zip(self.h90.as_ref())
+            .map(|(p, s)| p.scope(Some(s.controls.len())));
         Ok(plan)
     }
 
@@ -306,6 +315,7 @@ impl Recipe {
             unchanged: 0,
             differences: vec![],
             qc_coverage: None,
+            h90_coverage: None,
         };
         for (device, section, current) in [
             ("qc", &self.qc, &observed.qc),

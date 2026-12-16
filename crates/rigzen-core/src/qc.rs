@@ -57,6 +57,29 @@ pub struct Snapshot {
     performance: performance::Performance,
 }
 
+// Only the inspection includes supplemental evidence. The capture report
+// has its own versioned projection and must remain reproducible.
+pub(crate) fn inspect<S: serde::Serializer>(
+    snapshot: &Option<Snapshot>,
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Inspection<'a> {
+        #[serde(flatten)]
+        snapshot: &'a Snapshot,
+        performance: &'a performance::Performance,
+        bypass_modes: &'a BTreeMap<String, bool>,
+    }
+    snapshot
+        .as_ref()
+        .map(|snapshot| Inspection {
+            snapshot,
+            performance: &snapshot.performance,
+            bypass_modes: &snapshot.bypass_modes,
+        })
+        .serialize(s)
+}
+
 #[derive(Serialize)]
 struct Route {
     row: usize,

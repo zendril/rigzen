@@ -32,6 +32,8 @@ Repeat `--qc` for other captures or add `--reference-qc earlier.pb` to check an 
 
 ## Document a QC sound
 
+Use `rigzen h90-patch --h90 program.pgm90` to review [saved routing and assignments](docs/h90.md#saved-routing-and-assignments). Plans show H90 coverage separately from changes to the selected controls.
+
 Use `rigzen qc-patch --qc baseline --out patch.json` for a [read-only report](docs/recipes.md#read-only-qc-patch) including switches, mic selectors, bypass, stomp mappings, scene labels and colors, routing and MIDI. Plans show [grid and lane coverage](docs/recipes.md#coverage-by-position) separately. Add `--scene B` for one scene. The report identifies gaps in schema 1 recipes and cannot be applied to hardware.
 
 ## Try edits on local copies
@@ -78,6 +80,7 @@ For personal material, replace `--demo` with one or more input flags above and a
 | --- | --- |
 | `inspect_rig` | Start with `compact: true` to find scenes, block addresses and effects. Omit it for all fields. |
 | `compare_scenes` | Supply `from` and `to` as letters A–H. Reports changes missing from continuous recipes. |
+| `draft_h90_patch` | Read-only saved H90 settings, routing and assignment evidence. Use `{}`. |
 | `draft_qc_patch` | Read-only QC patch with coverage and gaps. Optional `scene` A–H. |
 | `inspect_links` | Use an empty argument object with a profile. Otherwise supply `channel` and `first_pc` with a QC snapshot and H90 playlist. |
 | `draft_recipe` | Optionally select an exact `block` or a QC `scene`. Returns editable YAML. |

@@ -29,7 +29,7 @@ Use `qc.controls[ADDRESS]` to look up a control by position. For example, `R2C3.
 
 `coverage.schema_1_omissions` lists controls absent from the editable QC recipe. `unresolved` and `unknown_bypass_assignment` identify narrower gaps. `compare` and MCP `compare_scenes` include the omission and unresolved lists for changed addresses only. They retain raw values and add `kind`, `recipe_covered` and boolean `before_state` and `after_state` where known. A switch or bypass change can explain a difference even when two continuous recipes agree.
 
-`qc.models`, `routes`, `scene_labels`, `default_scene` and `midi` preserve the decoded QC context. `dependencies.qc_on_load_table` points to `qc.midi.midi_messages`. Messages do not prove a recall or a scene-specific target. `dependencies.h90_manual_pairing` stays null. Document a manually chosen program separately. `coverage.gaps` also identifies missing topology, assets, assignments and H90 routing. Supply a separate H90 recipe for its supported controls.
+`qc.models`, `routes`, `scene_labels`, `default_scene` and `midi` preserve the decoded QC context. `dependencies.qc_on_load_table` points to `qc.midi.midi_messages`. Messages do not prove a recall or a scene-specific target. `dependencies.h90_manual_pairing` stays null. Document a manually chosen program separately. `coverage.gaps` also identifies missing topology, assets, assignments and H90 routing. Use an [H90 patch](h90.md#saved-routing-and-assignments) for saved performance settings and a separate H90 recipe for supported controls.
 
 ### Coverage by position
 

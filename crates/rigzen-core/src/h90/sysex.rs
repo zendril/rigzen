@@ -68,14 +68,14 @@ impl Buffer<'_> {
             Some(pos) => self.read(pos),
         }
     }
-    fn byte(&self, table: usize, index: usize) -> Result<u8> {
+    pub(super) fn byte(&self, table: usize, index: usize) -> Result<u8> {
         Ok(self.scalar::<1>(table, index)?[0])
     }
-    fn uint(&self, table: usize, index: usize) -> Result<u32> {
+    pub(super) fn uint(&self, table: usize, index: usize) -> Result<u32> {
         Ok(u32::from_le_bytes(self.scalar(table, index)?))
     }
 
-    fn tables(&self, table: usize, index: usize, max: usize) -> Result<Vec<usize>> {
+    pub(super) fn tables(&self, table: usize, index: usize, max: usize) -> Result<Vec<usize>> {
         let vec = self.required(table, index)?;
         let count = self.number(vec)?;
         ensure!((1..=max).contains(&count), "unexpected H90 vector length");
@@ -211,7 +211,11 @@ impl Buffer<'_> {
 
     fn mapping(&self, pos: usize) -> Result<Option<MidiCc>> {
         ensure!(self.number(pos)? == 1, "unsupported mapping count");
-        let data = self.slice(pos + 4, 36)?;
+        self.midi_record(pos + 4)
+    }
+
+    pub(super) fn midi_record(&self, pos: usize) -> Result<Option<MidiCc>> {
+        let data = self.slice(pos, 36)?;
         let cc = data[6];
         // Recognize only the observed MIDI-CC record. Other mapping types
         // remain present and opaque rather than being guessed from one byte.
@@ -224,7 +228,7 @@ impl Buffer<'_> {
             return Ok(None);
         }
         let read =
-            |offset: usize| -> Result<f32> { Ok(f32::from_le_bytes(self.read(pos + 4 + offset)?)) };
+            |offset: usize| -> Result<f32> { Ok(f32::from_le_bytes(self.read(pos + offset)?)) };
         let raw_endpoints = [read(28)?, read(32)?];
         ensure!(
             read(20)? == 0.0

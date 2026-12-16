@@ -79,6 +79,7 @@ fn stdio_negotiates_and_serves_only_snapshot_tools() {
         names,
         [
             "compare_scenes",
+            "draft_h90_patch",
             "draft_qc_patch",
             "draft_recipe",
             "inspect_links",
@@ -102,6 +103,10 @@ fn stdio_negotiates_and_serves_only_snapshot_tools() {
     let expected: Value = serde_json::from_slice(&cli.stdout).unwrap();
     assert_eq!(expected["changes"].as_array().unwrap().len(), 1);
     assert_eq!(diff["structuredContent"], expected);
+    assert_eq!(
+        send(call(20, "draft_h90_patch", json!({})))["isError"],
+        true
+    );
     let patch = send(call(18, "draft_qc_patch", json!({"scene":"b"})));
     let out = rigzen()
         .args(["qc-patch", "--demo", "--scene", "B"])

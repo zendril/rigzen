@@ -27,17 +27,21 @@ The input format is selected by content. An object starting with `{` after leadi
 
 Scene comparison considers only `scene_controls`. Known continuous changes additionally show control name, unit and display values when available. Exact raw values drive comparison. MIDI, static settings, expression mappings and unrelated metadata are outside a scene diff. No report proves that edits are saved or that two scenes sound alike.
 
+The inspection adds `performance` and `bypass_modes` for file comparisons. Use [the QC patch](recipes.md#read-only-qc-patch) for a scene-focused view and explicit coverage. A Program Change with `type` 3 and omitted `param3` retains program number 0. An empty record has `type` 0 and cannot create a link.
+
 ## Catalog coverage
 
 The [catalog](../crates/rigzen-core/src/qc/catalog.rs) covers selected model IDs and continuous controls. Rigzen applies only the conversions defined there.
 
 | Family | Model IDs with names | Examples of supported conversions |
 | --- | --- | --- |
-| Boost and drive | 45, 46 | Volume, gain, tone, level |
-| Amps | 1139, 1181, 1183 | Distinct knob ranges, skewed output in dB |
-| Filters and dynamics | 4003, 4005, 5005 | Cut frequencies, EQ bands, compressor attack and release |
-| Lanes and utility | 10002, 10004, 11000, 13008, 16005, 23000, 28000 | Mixer trims, FX loop mix, final gain, input gain. Splitters have names only. |
-| Mono cabinets | 12033, 12079, 12081 | Mic position and distance, pan, cuts, output |
+| Boost and drive | 8, 10, 45, 46 | Volume, gain, tone, level |
+| Amps | 1028, 1139, 1181, 1183 | Distinct knob ranges, skewed output in dB |
+| Filters and dynamics | 4003, 4005, 5005, 5011, 24003 | Cut frequencies, EQ bands, compressor attack and release |
+| Lanes and utility | 10002, 10004, 11000, 13008, 16005, 23000, 28000 | Mixer trims, FX loop mix, final gain, input gain and splitter balance. |
+| Mono cabinets | 12025, 12033, 12036, 12079, 12081 | Mic position and distance, pan, cuts, output |
+| Stereo cabinets | 32078 | Balance, distance, position, cuts, output and room levels |
+| Delay, modulation, reverb and pitch | 6012, 7024, 8012, 18001 | Mix, delay times, modulation depth, reverb decay |
 
 Continuous display conversion uses `min + (max - min) * raw^(1 / skew)` only for normalized floats in [0, 1]. This preserves distinctions such as 1–10 and 0–10 amp controls and 0–1 and 0–10 cabinet travel. Unresolved mic levels and loop trims, discrete switches, unknown models and unrecognized indices stay raw. Controls are settings. They do not establish measured loudness, phase alignment or acoustic blend.
 

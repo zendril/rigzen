@@ -68,6 +68,37 @@ fn retains_raw_types_and_scene_letter_without_duplicate_conversions() {
     );
 }
 
+#[test]
+fn performance_changes_are_independent_of_parameter_and_bypass_values() {
+    let mut old = export();
+    old["preset"]["scene_colors"] = json!([0, 0, 0, 0, 0, 0, 0, 0]);
+    old["preset"]["bypass"][0]["colBypass"][1]["sceneMode"] = json!(false);
+    let mut new = old.clone();
+    new["preset"]["scene_colors"][1] = json!(7);
+    new["preset"]["bypass"][0]["colBypass"][1]["sceneMode"] = json!(true);
+    new["preset"]["stomp_mode_assignments"] =
+        json!([{"column":1,"stomp_index":2,"type":"PRIMARY"}]);
+    let before = snapshot(&old);
+    let after = snapshot(&new);
+    let report = compare(&before, &after).unwrap();
+    assert_eq!(
+        report
+            .changes
+            .iter()
+            .map(|c| c.path.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "/qc/bypass_modes/R1C2.bypass",
+            "/qc/performance/colors/B",
+            "/qc/performance/stomps/assignments/0",
+        ]
+    );
+    for change in report.changes {
+        assert_eq!(json!(before).pointer(&change.path), change.before.as_ref());
+        assert_eq!(json!(after).pointer(&change.path), change.after.as_ref());
+    }
+}
+
 fn hid(command: u8) -> [u8; 129] {
     let mut bytes = [0; 129];
     bytes[..4].copy_from_slice(&[1, 8, 0xc0, command]);

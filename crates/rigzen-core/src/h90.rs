@@ -1,7 +1,10 @@
-//! Read the observed H90 .pgm90 tables without interpreting routing or opaque data.
+//! Read H90 program tables. Decode selected routing and assignment evidence separately.
+mod assignments;
 pub mod comparison;
 pub mod edit;
 pub mod effects;
+mod general;
+mod patch;
 pub mod sysex;
 
 use anyhow::{Context, Result, ensure};
@@ -26,6 +29,27 @@ pub struct Program {
     pub name: String,
     pub preset_labels: BTreeMap<char, String>,
     pub algorithm_data: BTreeMap<char, Map<String, Value>>,
+}
+
+// Keep archived Program projections unchanged. Only inspect and file
+// comparison add the evidence derived from the program's native tables.
+pub(crate) fn inspect<S: serde::Serializer>(
+    program: &Option<Program>,
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Inspection<'a> {
+        #[serde(flatten)]
+        program: &'a Program,
+        performance: Value,
+    }
+    program
+        .as_ref()
+        .map(|program| Inspection {
+            program,
+            performance: assignments::performance(program),
+        })
+        .serialize(s)
 }
 
 struct Buffer<'a>(&'a [u8]);

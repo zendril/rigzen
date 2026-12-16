@@ -29,7 +29,9 @@ pub struct Rig {
     pub source: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub captures: Option<capture::Evidence>,
+    #[serde(serialize_with = "qc::inspect")]
     pub qc: Option<qc::Snapshot>,
+    #[serde(serialize_with = "h90::inspect")]
     pub h90: Option<h90::Program>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub h90_comparison: Option<h90::comparison::Comparison>,
@@ -110,7 +112,7 @@ impl Rig {
                 "default_scene":q.default_scene, "scenes":q.scenes, "blocks":blocks,
                 "schema_1":q.coverage(None)})
         });
-        let h90=self.h90.as_ref().map(|p|json!({"name":p.name, "preset_labels":p.preset_labels,
+        let h90=self.h90.as_ref().map(|p|json!({"name":p.name, "preset_labels":p.preset_labels, "coverage":p.scope(None),
             "algorithms":p.algorithm_data.iter().map(|(side,alg)|json!({"side":side,"algorithm":alg.get("algorithm_name"),"version":alg.get("version")})).collect::<Vec<_>>() }));
         let sysex=self.sysex.as_ref().map(|s|json!({
             "replies":s.response_types.len(),
