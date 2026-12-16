@@ -48,6 +48,16 @@ rigzen source verify rig.json --built review
 
 Use [a source recipe or a read-only MCP session](docs/source.md#review-tone-changes) to plan a revision. [Compare independent observations](docs/source.md#compare-independent-observations) to check both saved programs and the QC grid against the same source.
 
+When several presets share one H90 program, [keep a single definition per sound](docs/source.md#share-programs-across-a-collection). An index declares the preset-load and manual pairings. Check every dependency and rebuild the set in one pass.
+
+```sh
+rigzen source collection collection.json --build review-all
+rigzen source collection collection.json --verify review-all
+rigzen source mcp-config collection.json --preset main
+```
+
+[Review changes across the collection](docs/source.md#review-edits-across-a-collection) and see every affected preset before writing a revision. Separate proposals cover QC [scene](docs/source.md#change-an-assigned-qc-switch-or-bypass) and [shared](docs/source.md#change-a-shared-qc-switch-or-bypass) switches and bypass, [H90 routing and assignments](docs/source.md#review-h90-routing-and-assignments), and [logical program moves](docs/source.md#move-a-logical-h90-slot). Use [`source diff`](docs/source.md#compare-two-source-revisions) to see which settings, mappings and output files changed.
+
 The candidates use local placeholder identities and are for file inspection only. Device installation, save and recall remain [open acceptance work](docs/roadmap.md#acceptance-test-for-rebuilding-a-complete-rig).
 
 ## Try edits on local copies
