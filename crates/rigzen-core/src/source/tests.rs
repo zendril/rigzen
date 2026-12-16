@@ -384,6 +384,61 @@ fn selected_rehearsals_pin_all_sources_and_shared_users_in_both_review_modes() -
 }
 
 #[test]
+fn paired_trial_is_detached_preserves_shared_users_and_checks_every_declared_role() -> Result<()> {
+    let mut inputs = members();
+    for name in ["main.json", "other.json"] {
+        let raw = crate::qc::source::tests::install_grid(name);
+        inputs.insert(
+            name,
+            Source::draft(Some(&raw), None, None, None, None)?.json()?,
+        );
+    }
+    let mut index = index();
+    index["programs"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"slot":42,"file":"unused.json"}));
+    inputs.insert("unused.json", inputs["second.json"].clone());
+    let session = Session::from_collection(
+        "index.json",
+        &serde_json::to_vec(&index)?,
+        "main",
+        false,
+        |k| Ok(inputs[k].clone()),
+    )?;
+    let old = session.info();
+    let make = |slot, other| session.trial("Detached QC", (slot, "Detached load"), other);
+    let valid = Some((99, "Detached manual"));
+    let prepared = make(23, valid)?;
+    assert_eq!(prepared.files.len(), 4);
+    assert_eq!(prepared.report["original_pairings"]["program_change"], 0);
+    assert_eq!(prepared.report["trial_pairings"]["program_change"], 22);
+    assert_eq!(prepared.report["trial_pairings"]["manual"]["scene"], "F");
+    assert_eq!(prepared.report["trial_pairings"]["manual"]["slot"], 99);
+    assert_eq!(session.info(), old);
+    drop(inputs);
+    let fresh = Installer::collection(
+        &prepared.files["collection.json"],
+        &Default::default(),
+        |k| Ok(prepared.files[k].clone()),
+    )?;
+    let run = fresh.rehearse(None)?;
+    assert_eq!(run.report["rehearsal_id"], prepared.report["rehearsal_id"]);
+    assert_eq!(
+        run.report["qc"]["trial"]["pairings"]["on_preset_load"]["slot"],
+        23
+    );
+    for duplicate in [0, 1, 12, 42, 99, 100] {
+        assert!(make(duplicate, valid).is_err());
+    }
+    assert!(make(22, None).is_err());
+    assert!(make(22, Some((70, "detached LOAD"))).is_err());
+    assert!(make(22, Some((70, "INIT Program"))).is_err());
+    assert!(session.trial("CON", (22, "First"), valid).is_err());
+    Ok(())
+}
+
+#[test]
 fn installer_checks_profiles_and_requires_a_slot_only_for_standalone_h90() -> Result<()> {
     let h = Source::draft(None, Some(&program(false, None)), None, None, None)?;
     assert!(Installer::source(&h, &Default::default(), None).is_err());

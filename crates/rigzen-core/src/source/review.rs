@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 mod collection;
 mod performance;
 mod states;
+mod trial;
 pub use collection::Revision;
 
 /// An immutable, validated view for local commands or read-only MCP.

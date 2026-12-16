@@ -65,6 +65,25 @@ pub struct Output {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Make a separate paired trial collection with new names and logical slots.
+    Trial {
+        source: PathBuf,
+        /// Select one paired preset from a complete collection index.
+        #[arg(long)]
+        preset: Option<String>,
+        #[arg(long)]
+        qc_name: String,
+        #[arg(long)]
+        on_load_slot: u8,
+        #[arg(long)]
+        on_load_name: String,
+        #[arg(long, requires = "manual_name")]
+        manual_slot: Option<u8>,
+        #[arg(long, requires = "manual_slot")]
+        manual_name: Option<String>,
+        #[command(flatten)]
+        output: Output,
+    },
     /// Inspect a QC readback, separating provenance drift from other settings.
     QcMigration {
         #[command(flatten)]
@@ -362,6 +381,35 @@ impl QcReview {
 impl Command {
     pub fn run(self) -> Result<()> {
         let result = match self {
+            Self::Trial {
+                source,
+                preset,
+                qc_name,
+                on_load_slot,
+                on_load_name,
+                manual_slot,
+                manual_name,
+                output,
+            } => {
+                let session = super::Selection {
+                    source,
+                    preset,
+                    manual: false,
+                }
+                .open()?;
+                let detached = session.trial(
+                    &qc_name,
+                    (on_load_slot, &on_load_name),
+                    manual_slot.zip(manual_name.as_deref()),
+                )?;
+                let create = output.out.is_some();
+                candidates(
+                    output.out.or(output.verify),
+                    create,
+                    detached.report,
+                    detached.files,
+                )?
+            }
             Self::QcPlan(args) => args.review()?,
             Self::QcAudit {
                 input,

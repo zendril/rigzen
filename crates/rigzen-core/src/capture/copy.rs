@@ -40,7 +40,7 @@ fn identity(b: &Binding) -> Result<String> {
     ))?))
 }
 
-pub(super) fn unsafe_native_name(name: &str) -> bool {
+pub(crate) fn unsafe_native_name(name: &str) -> bool {
     // The QC derives a native filename from this label. Avoid path
     // components, extension aliases and ambiguous platform names.
     !name

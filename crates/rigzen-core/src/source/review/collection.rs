@@ -76,6 +76,37 @@ impl Session {
 }
 
 impl Binding {
+    pub(super) fn reserve_trial_destinations(
+        &self,
+        qc_name: &str,
+        slots: &mut BTreeSet<u8>,
+        names: &mut BTreeSet<String>,
+    ) -> Result<()> {
+        for slot in self.report["programs"]
+            .as_object()
+            .context("missing program list")?
+            .keys()
+        {
+            slots.insert(slot.parse()?);
+        }
+        for (file, data) in &self.originals {
+            if file == &self.index_name {
+                continue;
+            }
+            let member = Source::parse(data)?;
+            if let Some(qc) = member.qc {
+                ensure!(
+                    qc.name.trim().to_lowercase() != qc_name.to_lowercase(),
+                    "trial QC name already used in the collection"
+                );
+            }
+            if let Some(h) = member.h90 {
+                names.insert(h.name.trim().to_lowercase());
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn info(&self) -> Value {
         let rig = &self.report["presets"][&self.key];
         let usage = |kind: &str| {
