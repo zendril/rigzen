@@ -250,6 +250,11 @@ impl Recipe {
 
     pub fn plan(&self, rig: &Rig) -> Result<Plan> {
         let (mut plan, _) = self.review(rig)?;
+        self.include_coverage(rig, &mut plan);
+        Ok(plan)
+    }
+
+    pub(crate) fn include_coverage(&self, rig: &Rig, plan: &mut Plan) {
         // Derived scope is presentation data. Keep existing review IDs and
         // staged recovery records bound to the original review serialization.
         plan.qc_coverage = rig
@@ -262,7 +267,6 @@ impl Recipe {
             .as_ref()
             .zip(self.h90.as_ref())
             .map(|(p, s)| p.scope(Some(s.controls.len())));
-        Ok(plan)
     }
 
     pub fn stage(&self, rig: &Rig, expected_id: &str) -> Result<stage::Bundle> {
@@ -280,6 +284,12 @@ impl Recipe {
     }
 
     fn review(&self, rig: &Rig) -> Result<(Plan, Option<stage::Bundle>)> {
+        stage::review(rig, self, self.compare_settings(rig)?)
+    }
+
+    // A standalone definition and a native export have different outputs.
+    // Reuse selection, three-way comparison and unit validation for both.
+    pub(crate) fn compare_settings(&self, rig: &Rig) -> Result<Plan> {
         ensure!(
             self.schema == 1 && (self.qc.is_some() || self.h90.is_some()),
             "invalid recipe schema or missing controls"
@@ -407,7 +417,7 @@ impl Recipe {
                 });
             }
         }
-        stage::review(rig, self, plan)
+        Ok(plan)
     }
 
     pub fn render_h90(&self, source: &[u8], expected_id: &str) -> Result<Vec<u8>> {

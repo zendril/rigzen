@@ -156,3 +156,82 @@ fn reject_duplicate_nested_keys_and_unknown_native_fields_in_source_only() {
         );
     }
 }
+
+#[test]
+fn source_review_guards_manual_program_and_preserves_every_other_setting() {
+    use crate::recipe::Recipe;
+    let session = draft().session(true).unwrap();
+    let mut recipe = Recipe::focused(session.rig(), Some("A"), None).unwrap();
+    let controls = &mut recipe.h90.as_mut().unwrap().controls;
+    let decay = controls.iter_mut().find(|s| s.address == "A.dcay").unwrap();
+    decay.value = 2.375;
+    let mix = controls.iter_mut().find(|s| s.address == "A.mmix").unwrap();
+    mix.base = 99.;
+    mix.value = 99.;
+    let plan = session.plan(&recipe).unwrap();
+    assert_eq!(plan["changes"], 1);
+    assert_eq!(plan["conflicts"], 0);
+    assert_eq!(plan["can_apply"], true);
+    assert_eq!(plan["source"]["selected_h90"], "manual_h90");
+    assert_eq!(plan["differences"][0]["status"], "preserve_manual");
+    let id = plan["plan_id"].as_str().unwrap();
+    let output = session.apply(&recipe, id).unwrap();
+    let mut expected: Value = serde_json::from_slice(&draft().json().unwrap()).unwrap();
+    expected["manual_h90"]["a"]["algorithm"]["controls"]["dcay"] = json!(2.375);
+    assert_eq!(serde_json::from_slice::<Value>(&output).unwrap(), expected);
+    let applied = Source::parse(&output).unwrap().session(true).unwrap();
+    let replay = applied.plan(&recipe).unwrap();
+    assert_eq!(replay["can_apply"], false);
+    assert!(applied.apply(&recipe, id).is_err());
+    assert!(
+        applied
+            .apply(&recipe, replay["plan_id"].as_str().unwrap())
+            .is_err()
+    );
+    let controls = &mut recipe.h90.as_mut().unwrap().controls;
+    let mix = controls.iter_mut().find(|s| s.address == "A.mmix").unwrap();
+    mix.value = 19.;
+    let conflicted = session.plan(&recipe).unwrap();
+    assert_eq!(conflicted["conflicts"], 1);
+    assert_eq!(conflicted["can_apply"], false);
+    assert!(
+        session
+            .apply(&recipe, conflicted["plan_id"].as_str().unwrap())
+            .is_err()
+    );
+}
+
+#[test]
+fn qc_recipe_is_bound_to_both_programs_selection_and_exact_requested_change() {
+    use crate::recipe::Recipe;
+    let session = draft().session(false).unwrap();
+    let mut recipe = Recipe::focused(session.rig(), Some("R1C1"), Some('D')).unwrap();
+    assert_eq!(recipe.qc.as_ref().unwrap().controls.len(), 1);
+    recipe.qc.as_mut().unwrap().controls[0].value = 5.;
+    let review = session.plan(&recipe).unwrap();
+    let id = review["plan_id"].as_str().unwrap();
+    assert_eq!(review["rounding"][0]["scene"], "D");
+    let bytes = session.apply(&recipe, id).unwrap();
+    let mut expected: Value = serde_json::from_slice(&draft().json().unwrap()).unwrap();
+    expected["qc"]["rows"][0]["cells"][0]["model"]["parameters"][2]["values"]["scenes"]["D"] =
+        json!(5.);
+    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), expected);
+    assert!(draft().session(true).unwrap().apply(&recipe, id).is_err());
+    let mut other = serde_json::to_value(draft()).unwrap();
+    other["manual_h90"]["a"]["algorithm"]["controls"]["dcay"] = json!(7.);
+    let stale = Source::parse(&serde_json::to_vec(&other).unwrap())
+        .unwrap()
+        .session(false)
+        .unwrap();
+    assert!(stale.apply(&recipe, id).is_err());
+    recipe.qc.as_mut().unwrap().controls[0].value = 6.;
+    assert!(session.apply(&recipe, id).is_err());
+    recipe.qc.as_mut().unwrap().controls[0].address = "R1C1.param[1]".into();
+    assert!(session.plan(&recipe).is_err());
+    assert!(
+        Source::draft(Some(&grid()), None, None, None, None)
+            .unwrap()
+            .session(true)
+            .is_err()
+    );
+}

@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod review;
 mod strict;
+pub use review::Session;
 #[cfg(test)]
 mod tests;
 

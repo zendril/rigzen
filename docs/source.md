@@ -39,6 +39,35 @@ rigzen source verify rig.json --built review
 
 Use the [inspection commands](../README.md#work-with-exports) on the generated files to review the result. Do not send the candidates to hardware or import them in an editor.
 
+## Review tone changes
+
+Start from a source file when the original exports are unavailable. In this example we want to try a different H90 setting on the manual program only.
+
+```sh
+rigzen source recipe rig.json --manual --block A --out trial.yaml
+```
+
+Change only the requested `value` entries. Review the result before creating another source.
+
+```sh
+rigzen source plan rig.json trial.yaml --manual
+rigzen source apply rig.json trial.yaml --manual --plan-id REVIEWED_ID --out trial.json
+rigzen source check trial.json
+```
+
+Replace `REVIEWED_ID` with the full `plan_id` from the preceding `source plan`. The plan covers the complete source, the selected program and the parsed recipe. A different source, changed recipe or different program selection requires a new review. Only rows marked `change` are applied. An empty change set or any conflict blocks output. Manual changes and already applied rows are retained. Rigzen reconstructs the result in memory, checks the recipe again and writes a new JSON file exclusively.
+
+For the primary program, omit `--manual` from every command. Use `--block A` or `--block B` for an H90 side. Use a QC address such as `--block R1C1` to focus on one grid block. Add `--scene D` to select just that scene's assigned controls. Choosing `--manual` changes which H90 program the recipe addresses. It never switches a QC scene.
+
+### Read-only AI session
+
+```sh
+rigzen source mcp-config rig.json --manual --format toml
+rigzen source mcp rig.json --manual
+```
+
+Use the first command to generate client configuration. Omit `--format toml` for JSON. The second runs the local server over stdio. Use `inspect_links` with `{}` to see the declared pairing, `draft_recipe` to get YAML and `plan_changes` to review it. Source plans are identical in the CLI and MCP. The assistant sees the startup definition only. Restart the server to change sources or program selection. No MCP tool can accept a file path for saving, write files or access hardware.
+
 ## Source contract
 
 `format` is `rigzen.source` and `version` is `1`. The top-level sections are `qc`, `h90`, `manual_h90`, `pairings`, `dependencies` and `protected_sha256`. An unused device section is null. Rigzen rejects duplicate keys, unknown fields and inconsistent mappings. The dependency list is derived from the settings and checked on every build.

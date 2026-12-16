@@ -1,0 +1,165 @@
+//! A complete synthetic grid encoded independently of the source compiler.
+use super::{
+    Fixture, get,
+    qc::{bytes, value},
+    save,
+};
+use serde_json::json;
+use std::fs;
+
+fn block(model: u32, scene: bool) -> Vec<u8> {
+    let mut model_bytes = value(1, model);
+    if model == 0 {
+        for n in 6..=8 {
+            model_bytes.extend(value(n, 0));
+        }
+    } else {
+        let mut p = value(4, u32::from(scene));
+        for _ in 0..8 {
+            let mut raw = vec![0x15];
+            raw.extend(0.5_f32.to_le_bytes());
+            p.extend(bytes(5, &raw));
+        }
+        model_bytes.extend(bytes(2, &p));
+    }
+    model_bytes
+}
+
+fn complete_grid() -> Vec<u8> {
+    let mut g = bytes(2, b"Example");
+    g.extend(bytes(9, b"private-test-id"));
+    for key in [0x2d, 0x35] {
+        g.push(key);
+        g.extend(0.5_f32.to_le_bytes());
+    }
+    g.extend(value(7, 0));
+    for scene in b'A'..=b'H' {
+        g.extend(bytes(15, &[scene]));
+    }
+    g.extend(bytes(31, &[5; 8]));
+    for row in 0..4 {
+        let mut lane = value(1, row);
+        lane.extend(value(2, row + 1));
+        let mut bypass = vec![];
+        for column in 0..8 {
+            let used = (row, column) == (1, 2);
+            lane.extend(bytes(5, &block(if used { 16005 } else { 0 }, used)));
+            let mut flags = bytes(1, &[]).repeat(8);
+            if used {
+                flags.extend(value(3, 0));
+            }
+            bypass.extend(bytes(1, &flags));
+        }
+        lane.extend(bytes(9, &block(23000, false)));
+        lane.extend(bytes(13, &block(28000, false)));
+        g.extend(bytes(11, &lane));
+        g.extend(bytes(18, &bypass));
+    }
+    for (field, count) in [(16, 12), (17, 10), (33, 120)] {
+        g.extend(bytes(field, &[]).repeat(count));
+    }
+    g.extend(bytes(19, &block(88888, false)));
+    for field in [20, 21, 29, 30] {
+        g.extend(bytes(field, &[1]));
+    }
+    for field in 22..=24 {
+        g.extend(bytes(field, b"4.0.0"));
+    }
+    g.extend(value(36, 0));
+    g.extend(value(37, 0));
+    g
+}
+
+#[test]
+fn draft_build_and_verify_need_only_the_definition_and_exclusive_output() {
+    let f = Fixture::empty();
+    fs::write(f.0.join("input.pb"), complete_grid()).unwrap();
+    let args = ["source", "draft", "--qc", "input.pb", "--out", "demo.json"];
+    f.ok(&args);
+    f.fail(&args, "without overwriting");
+    let original = fs::read_to_string(f.0.join("demo.json")).unwrap();
+    assert!(!original.contains("private-test-id"));
+    fs::remove_file(f.0.join("input.pb")).unwrap();
+    assert_eq!(fs::read_dir(&f.0).unwrap().count(), 1);
+    let check = f.json(&["source", "check", "demo.json"]);
+    assert_eq!(check["hardware_ready"], false);
+    let build = ["source", "build", "demo.json", "--out", "local"];
+    let report = f.json(&build);
+    f.fail(&build, "new candidate directory");
+    let verify = ["source", "verify", "demo.json", "--built", "local"];
+    assert_eq!(report, f.json(&verify));
+    assert_eq!(report["file_readback_verified"], true);
+    assert_eq!(report["definition_sha256"], check["definition_sha256"]);
+    let output = f.0.join("local");
+    fs::write(output.join("extra"), b"foreign").unwrap();
+    f.fail(&verify, "unexpected files");
+    fs::remove_file(output.join("extra")).unwrap();
+    save(&output.join("report.json"), json!({"hardware_ready":true}));
+    f.fail(&verify, "report.json differs");
+    save(&output.join("report.json"), report);
+    fs::write(output.join("qc-offline.pb"), b"changed").unwrap();
+    f.fail(&verify, "qc-offline.pb differs");
+    assert_eq!(fs::read_to_string(f.0.join("demo.json")).unwrap(), original);
+}
+
+#[test]
+fn source_recipe_review_creates_a_separate_verified_revision_and_config() {
+    let f = Fixture::empty();
+    fs::write(f.0.join("input.pb"), complete_grid()).unwrap();
+    f.ok(&[
+        "source",
+        "draft",
+        "--qc",
+        "input.pb",
+        "--out",
+        "session file.json",
+    ]);
+    let source = "session file.json";
+    let original = get(&f.0.join(source));
+    let config = f.json(&["source", "mcp-config", source]);
+    let args = &config["mcpServers"]["rigzen"]["args"];
+    assert_eq!(args[0], "source");
+    assert_eq!(args[1], "mcp");
+    assert_eq!(
+        std::path::Path::new(args[2].as_str().unwrap())
+            .canonicalize()
+            .unwrap(),
+        f.0.join(source).canonicalize().unwrap()
+    );
+    f.fail(
+        &["source", "mcp-config", source, "--manual"],
+        "no manual H90",
+    );
+    let recipe = f.ok(&[
+        "source", "recipe", source, "--block", "R2C3", "--scene", "B",
+    ]);
+    let mut settings = rigzen_core::recipe::Recipe::parse(recipe.as_bytes()).unwrap();
+    settings.qc.as_mut().unwrap().controls[0].value = -6.;
+    fs::write(f.0.join("change.yaml"), settings.yaml().unwrap()).unwrap();
+    let plan = f.json(&["source", "plan", source, "change.yaml"]);
+    assert_eq!(plan["changes"], 1);
+    let id = plan["plan_id"].as_str().unwrap();
+    let mut apply = [
+        "source",
+        "apply",
+        source,
+        "change.yaml",
+        "--out",
+        "next.json",
+        "--plan-id",
+        "stale",
+    ];
+    f.fail(&apply, "since review");
+    assert!(!f.0.join("next.json").exists());
+    apply[7] = id;
+    assert_eq!(f.json(&apply)["file_readback_verified"], true);
+    f.fail(&apply, "without overwriting");
+    assert_eq!(get(&f.0.join(source)), original);
+    let mut expected = original;
+    expected["qc"]["rows"][1]["cells"][2]["model"]["parameters"][0]["values"]["scenes"]["B"] =
+        json!(-6.);
+    assert_eq!(expected, get(&f.0.join("next.json")));
+    let again = f.json(&["source", "plan", "next.json", "change.yaml"]);
+    assert_eq!(again["differences"][0]["status"], "already_applied");
+    assert_eq!(again["can_apply"], false);
+}

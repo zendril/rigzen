@@ -406,6 +406,10 @@ impl Inputs {
         // Fail with the same diagnostic as the eventual server before printing
         // a configuration. No shell invocation or changes to client settings.
         self.load()?;
+        Self::render_config(args, format)
+    }
+
+    fn render_config(args: Vec<String>, format: ConfigFormat) -> Result<String> {
         let exe = std::env::current_exe()?;
         let command = exe.to_str().context("MCP command must be UTF-8")?;
         match format {
@@ -581,7 +585,14 @@ async fn serve_mcp(inputs: Inputs) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    match Cli::parse().command {
+    dispatch(Cli::parse().command)
+}
+
+// CLI construction and execution have independent stack requirements in
+// Windows debug builds. Release the parser's frame before dispatch.
+#[inline(never)]
+fn dispatch(command: Command) -> Result<()> {
+    match command {
         Command::Source(action) => action.run()?,
         Command::Inspect(inputs) => println!("{}", serde_json::to_string_pretty(&inputs.load()?)?),
         Command::Summary(inputs) => println!(

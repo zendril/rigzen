@@ -1,9 +1,12 @@
 //! Source builds consume one definition. No filenames from the document
 //! influence where a candidate is read from or written.
-use super::{read, write_new};
+use super::{ConfigFormat, read, write_new};
 use anyhow::{Context, Result, ensure};
 use clap::Subcommand;
-use rigzen_core::source::{Load, Manual, Source};
+use rigzen_core::{
+    recipe::Recipe,
+    source::{Load, Manual, Session, Source},
+};
 use std::{fs, path::PathBuf};
 
 #[derive(Subcommand)]
@@ -33,6 +36,42 @@ pub enum Action {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Draft schema 1 YAML for a source. Use A or B to select an H90 side.
+    Recipe {
+        #[command(flatten)]
+        selection: Selection,
+        #[arg(long)]
+        block: Option<String>,
+        #[arg(long)]
+        scene: Option<char>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Review schema 1 values against this definition and program selection.
+    Plan {
+        #[command(flatten)]
+        selection: Selection,
+        recipe: PathBuf,
+    },
+    /// Write a new definition after reviewing an exact source plan.
+    Apply {
+        #[command(flatten)]
+        selection: Selection,
+        recipe: PathBuf,
+        #[arg(long)]
+        plan_id: String,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Serve an immutable source view over local MCP stdio.
+    Mcp(Selection),
+    /// Print client configuration after validating the chosen source.
+    McpConfig {
+        #[command(flatten)]
+        selection: Selection,
+        #[arg(long,value_enum,default_value_t=ConfigFormat::Json)]
+        format: ConfigFormat,
+    },
     /// Validate dependencies, rebuild in memory and show explicit blockers.
     Check { source: PathBuf },
     /// Reconstruct local candidates and read them back. Does not contact devices.
@@ -47,6 +86,45 @@ pub enum Action {
         #[arg(long)]
         built: PathBuf,
     },
+}
+
+#[derive(clap::Args)]
+pub struct Selection {
+    source: PathBuf,
+    /// Use the manually selected H90 program. QC controls are unchanged.
+    #[arg(long)]
+    manual: bool,
+}
+
+impl Selection {
+    fn open(&self) -> Result<Session> {
+        Source::parse(&read(&self.source)?)?.session(self.manual)
+    }
+
+    fn config(&self, format: ConfigFormat) -> Result<String> {
+        self.open()?;
+        let path = std::path::absolute(&self.source)?;
+        let mut args = vec![
+            "source".into(),
+            "mcp".into(),
+            path.to_str().context("MCP paths must be UTF-8")?.to_owned(),
+        ];
+        if self.manual {
+            args.push("--manual".into());
+        }
+        super::Inputs::render_config(args, format)
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn serve(selection: Selection) -> Result<()> {
+    super::mcp::serve_source(selection.open()?).await
+}
+
+fn save(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+    write_new(path, bytes)?;
+    ensure!(read(path)? == bytes, "new file readback failed");
+    Ok(())
 }
 
 impl Action {
@@ -84,11 +162,53 @@ impl Action {
                 )?
                 .json()?;
                 if let Some(path) = out {
-                    write_new(&path, &bytes)?;
-                    ensure!(read(&path)? == bytes, "source readback failed");
+                    save(&path, &bytes)?;
                 } else {
                     println!("{}", std::str::from_utf8(&bytes)?);
                 }
+                return Ok(());
+            }
+            Self::Recipe {
+                selection,
+                block,
+                scene,
+                out,
+            } => {
+                let session = selection.open()?;
+                let yaml = Recipe::focused(session.rig(), block.as_deref(), scene)?.yaml()?;
+                if let Some(path) = out {
+                    save(&path, yaml.as_bytes())?;
+                } else {
+                    print!("{yaml}");
+                }
+                return Ok(());
+            }
+            Self::Plan { selection, recipe } => {
+                let plan = selection.open()?.plan(&Recipe::parse(&read(&recipe)?)?)?;
+                println!("{}", serde_json::to_string_pretty(&plan)?);
+                return Ok(());
+            }
+            Self::Apply {
+                selection,
+                recipe,
+                plan_id,
+                out,
+            } => {
+                let session = selection.open()?;
+                let next = session.apply(&Recipe::parse(&read(&recipe)?)?, &plan_id)?;
+                save(&out, &next)?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "plan_id":plan_id,"offline_only":true,"hardware_ready":false,
+                        "file_readback_verified":true,"file_sha256":rigzen_core::digest(&next)
+                    }))?
+                );
+                return Ok(());
+            }
+            Self::Mcp(selection) => return serve(selection),
+            Self::McpConfig { selection, format } => {
+                println!("{}", selection.config(format)?);
                 return Ok(());
             }
             Self::Check { source } => (source, None, false),

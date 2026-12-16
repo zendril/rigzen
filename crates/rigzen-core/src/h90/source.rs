@@ -414,6 +414,30 @@ impl Definition {
         Ok(data)
     }
 
+    // Only called for validated, non-conflicting changes from schema 1.
+    // Quantize edited algorithm controls like the native file editor.
+    pub(crate) fn set_controls(&mut self, changes: &BTreeMap<&str, f64>) -> Result<()> {
+        for (&address, &value) in changes {
+            let (owner, key) = address.split_once('.').context("invalid H90 address")?;
+            let side = match owner {
+                "A" => &mut self.a,
+                "B" => &mut self.b,
+                _ => bail!("invalid H90 side"),
+            };
+            let field = side
+                .algorithm
+                .as_mut()
+                .and_then(|a| a.controls.get_mut(key))
+                .context("unknown H90 source control")?;
+            *field = match field {
+                Scalar::Integer(_) if value.fract() == 0. => Scalar::Integer(value as i32),
+                Scalar::Integer(_) | Scalar::Float(_) => Scalar::Float(f64::from(value as f32)),
+                _ => bail!("expected a numeric H90 control"),
+            };
+        }
+        Ok(())
+    }
+
     pub fn dependencies(&self) -> Value {
         let algorithms = [&self.a, &self.b]
             .into_iter()

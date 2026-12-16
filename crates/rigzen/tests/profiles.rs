@@ -3,6 +3,8 @@
 mod h90;
 #[path = "../../rigzen-core/tests/support/qc.rs"]
 mod qc;
+#[path = "support/source.rs"]
+mod source;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rigzen_core::{digest, h90::sysex, qc::parse_binary, recipe::Recipe};
 use serde_json::{Value, json};
@@ -170,7 +172,7 @@ const CREATE: &[&str] = &[
 ];
 
 impl Fixture {
-    fn new() -> Self {
+    fn empty() -> Self {
         // Concurrent tests can observe the same clock tick, even in nanoseconds.
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
@@ -183,7 +185,10 @@ impl Fixture {
                 .as_nanos()
         ));
         fs::create_dir(&dir).unwrap();
-        let f = Self(dir);
+        Self(dir)
+    }
+    fn new() -> Self {
+        let f = Self::empty();
         qc_capture(&f.0.join("primary"), 4, 1);
         qc_capture(&f.0.join("other"), 9, 2);
         playlist(&f.0.join("list"), true);
