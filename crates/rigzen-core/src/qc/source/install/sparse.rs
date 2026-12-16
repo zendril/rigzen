@@ -147,14 +147,62 @@ fn support(at: Address, model: u32, index: usize) -> bool {
 
 // Round-trip only the supported part of an operation. Expressions and the
 // model identity are separate checks, never inferred from the value payload.
-pub(super) fn exercise(steps: &[Operation]) -> Result<Value> {
+pub(super) fn exercise(steps: &mut [Operation]) -> Result<Value> {
+    receive(steps, wire::check_grid_report)
+}
+
+fn receive(
+    steps: &mut [Operation],
+    mut exchange: impl FnMut(&[u8]) -> Result<Vec<u8>>,
+) -> Result<Value> {
     let mut counts = BTreeMap::new();
+    let mut pedal_controls = BTreeMap::<Address, usize>::new();
+    let mut bypass_assignments = 0usize;
     let mut checked = 0;
     let mut unchanged_scope = 0;
     let mut skipped = BTreeMap::new();
     let mut largest = 0;
-    for (n, op) in steps.iter().enumerate() {
+    for (n, op) in steps.iter_mut().enumerate() {
         let id = n as u64 + 1;
+        // For this one model, a scene bypass assignment uses the index
+        // immediately following the complete parameter table. This is
+        // neither the last visible knob nor a bypass value message.
+        match op {
+            Operation::Parameter {
+                at: at @ Address::Cell { .. },
+                model: 46,
+                index,
+                ..
+            } => {
+                let count = pedal_controls.entry(*at).or_default();
+                ensure!(*count == *index, "unexpected pedal parameter order");
+                *count += 1;
+            }
+            Operation::AssignBypass {
+                at: at @ Address::Cell { .. },
+                model: 46,
+                scene_assigned,
+            } if *scene_assigned => {
+                let index = pedal_controls
+                    .remove(at)
+                    .context("missing pedal controls")?;
+                ensure!(
+                    crate::qc::evidence::count(46) == index.checked_sub(1),
+                    "unsupported pedal bypass index"
+                );
+                let request = Update::new(id, *at, index, Action::Assign(true))?.encode_to_vec();
+                let payload = exchange(&request)?;
+                largest = largest.max(payload.len());
+                let Action::Assign(received) = Update::unpack(&payload, id, *at, index)? else {
+                    anyhow::bail!("bypass assignment changed type");
+                };
+                ensure!(received, "bypass assignment changed");
+                *scene_assigned = received;
+                bypass_assignments += 1;
+                continue;
+            }
+            _ => {}
+        }
         let (at, model, index) = match op {
             Operation::Parameter {
                 at, model, index, ..
@@ -189,12 +237,13 @@ pub(super) fn exercise(steps: &[Operation]) -> Result<Value> {
             _ => unreachable!(),
         };
         let bytes = Update::new(id, at, index, action)?.encode_to_vec();
-        let payload = wire::check_grid_report(&bytes)?;
+        let payload = exchange(&bytes)?;
         largest = largest.max(payload.len());
         let decoded = Update::unpack(&payload, id, at, index)?;
         match (op, decoded) {
             (Operation::Parameter { scene_assigned, .. }, Action::Assign(value)) => {
-                ensure!(*scene_assigned == value, "QC assignment changed")
+                ensure!(*scene_assigned == value, "QC assignment changed");
+                *scene_assigned = value;
             }
             (Operation::Value { value, scene, .. }, Action::Set(decoded)) => {
                 ensure!(
@@ -207,6 +256,7 @@ pub(super) fn exercise(steps: &[Operation]) -> Result<Value> {
                     wire::match_scalar(&bytes, id, row, column, index, value.normalized()?)?;
                     unchanged_scope += 1;
                 }
+                *value = decoded;
             }
             _ => anyhow::bail!("QC parameter operation changed type"),
         }
@@ -217,7 +267,8 @@ pub(super) fn exercise(steps: &[Operation]) -> Result<Value> {
         json!({"offline_only":true,"transmitted":false,"live_scope_extended":false,
         "hid_roundtrips":checked,"by_type":counts,"model_parameter_operations_skipped":skipped,
         "matches_existing_edit_encoder":unchanged_scope,"largest_body_bytes":largest,
-        "includes_expression_metadata":false}),
+        "received_by_simulated_grid":true,"additional_bypass_assignment_hid_roundtrips":bypass_assignments,
+        "bypass_values_transported":false,"includes_expression_metadata":false}),
     )
 }
 
@@ -241,6 +292,81 @@ mod tests {
         wire::match_scalar(&body, 1, 0, 0, 0, 0.)?;
         assert!(wire::match_scalar(&body, 1, 0, 1, 0, 0.).is_err());
         assert!(wire::check_grid_report(&[1; 119]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_lost_or_redirected_sparse_operation_stops_at_the_first_disagreement() -> Result<()> {
+        let a = Address::Cell { row: 0, column: 0 };
+        let item = || Operation::Value {
+            at: a,
+            model: 46,
+            index: 1,
+            scene: None,
+            value: ParamValue::from_float(0.25),
+        };
+        for case in ["drop", "redirect", "repeat", "replace", "wrong_type"] {
+            let mut steps = [item(), item(), item()];
+            let mut calls = 0;
+            let result = receive(&mut steps, |body| {
+                calls += 1;
+                if calls != 2 {
+                    return wire::check_grid_report(body);
+                }
+                let action = match case {
+                    "drop" => anyhow::bail!("lost response"),
+                    "wrong_type" => Action::Assign(true),
+                    "replace" => Action::Set(ParamValue::from_float(0.5)),
+                    _ => Action::Set(ParamValue::from_float(0.25)),
+                };
+                Ok(Update::new(
+                    if case == "repeat" { 1 } else { 2 },
+                    a,
+                    if case == "redirect" { 0 } else { 1 },
+                    action,
+                )?
+                .encode_to_vec())
+            });
+            assert!(result.is_err(), "{case}");
+            assert_eq!(calls, 2);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_complete_pedal_table_can_use_the_trailing_bypass_index() -> Result<()> {
+        let at = Address::Cell { row: 1, column: 0 };
+        let packet = |n: usize| {
+            let mut steps = (0..n)
+                .map(|index| Operation::Parameter {
+                    at,
+                    model: 46,
+                    index,
+                    scene_assigned: false,
+                    expression: super::super::super::plain_expression(),
+                })
+                .collect::<Vec<_>>();
+            steps.push(Operation::AssignBypass {
+                at,
+                model: 46,
+                scene_assigned: true,
+            });
+            steps
+        };
+        let mut last = vec![];
+        let report = receive(&mut packet(5), |bytes| {
+            last = bytes.to_vec();
+            wire::check_grid_report(bytes)
+        })?;
+        assert_eq!(report["additional_bypass_assignment_hid_roundtrips"], 1);
+        assert!(matches!(
+            Update::unpack(&last, 6, at, 5)?,
+            Action::Assign(true)
+        ));
+        assert!(Update::unpack(&last, 6, at, 4).is_err());
+        for n in [0, 4, 6] {
+            assert!(exercise(&mut packet(n)).is_err());
+        }
         Ok(())
     }
 

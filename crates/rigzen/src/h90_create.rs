@@ -113,3 +113,47 @@ impl Create {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+    // Parse only. No fixture files, MIDI adapters or command execution.
+    #[test]
+    fn an_offline_creation_check_cannot_be_combined_with_delivery() {
+        let base = [
+            "rigzen",
+            "h90-create",
+            "source.json",
+            "--playlist",
+            "target",
+            "--slot",
+            "73",
+            "--init-sha256",
+            "digest",
+            "--stage",
+            "stage",
+        ];
+        let parse = |args: &[&str]| crate::Cli::try_parse_from(base.iter().chain(args).copied());
+        assert!(parse(&[]).is_ok());
+        let check = ["--check-run", "journal", "--after", "later"];
+        assert!(parse(&check).is_ok());
+        let delivery = [
+            "--execute",
+            "--confirm-clean",
+            "--create-id",
+            "approval",
+            "--out",
+            "journal",
+        ];
+        assert!(parse(&delivery).is_ok());
+        for skip in [0..1, 1..2, 2..4, 4..6] {
+            let mut args = delivery.to_vec();
+            args.drain(skip);
+            assert!(parse(&args).is_err());
+        }
+        assert!(parse(&[delivery.as_slice(), check.as_slice()].concat()).is_err());
+        assert!(parse(&check[..2]).is_err());
+        assert!(parse(&check[2..]).is_err());
+        assert!(parse(&["--allow-slot", "73"]).is_err());
+    }
+}

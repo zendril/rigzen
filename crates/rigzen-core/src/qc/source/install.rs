@@ -392,16 +392,17 @@ pub(crate) fn assemble(d: &Definition) -> Result<Product> {
     let operations = serde_json::to_vec_pretty(&steps)?;
     crate::check_size(&operations)?;
     let mut review = summary(&steps)?;
-    review["parameter_requests"] = sparse::exercise(&steps)?;
+    // Apply the values recovered from the framed sparse requests to the
+    // receiver. Unsupported fields stay separate in the operation stream.
+    drop(steps);
+    let mut inbound: Vec<Operation> = serde_json::from_slice(&operations)?;
+    review["parameter_requests"] = sparse::exercise(&mut inbound)?;
     ensure!(
         review["parameter_requests"]["matches_existing_edit_encoder"]
             == review["native_scalar_request_roundtrips"],
         "inconsistent sparse QC coverage"
     );
-    // Reconstruct from the discrete operations alone. Re-read the exact
-    // serialized stream so that omitted zeroes or type changes are caught.
-    drop(steps);
-    let bytes = Grid::execute(serde_json::from_slice(&operations)?)?;
+    let bytes = Grid::execute(inbound)?;
     ensure!(
         bytes == expected,
         "QC instruction output differs from source compiler"

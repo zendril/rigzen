@@ -187,7 +187,8 @@ impl Target {
                 json!({
                     "device":"h90","profile":H90,"profile_match":supported,
                     "algorithm_layouts":algorithms,"algorithm_availability_verified":false,
-                    "existing_protocol":if supported {vec!["playlist_snapshot"]} else {vec![]},
+                    "existing_protocol":if supported {vec!["playlist_snapshot","target_identity_and_effects"]} else {vec![]},
+                    "separate_experimental_creation":if supported {Some("windows_cli_room_v3_thru_series_requires_verified_stage")}else{None},
                     "source_install_on_device":false
                 })
             };
