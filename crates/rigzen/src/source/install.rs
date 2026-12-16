@@ -6,7 +6,7 @@ use clap::{Args, Subcommand};
 use rigzen_core::{
     firmware::{self, Target},
     h90::install::{DeviceProfile, Playlist, Policy, Staged},
-    source::Installer,
+    source::{InstalledPrograms, Installer},
 };
 use serde_json::{Value, json};
 use std::{
@@ -374,6 +374,15 @@ pub struct QcReview {
     /// Explicit new display name for the destination only.
     #[arg(long)]
     name: Option<String>,
+    /// Final H90 target archive after all programs were saved. No imports.
+    #[arg(long, requires = "load_working")]
+    installed_playlist: Option<PathBuf>,
+    /// Separate target observation with the preset-load program active.
+    #[arg(long, requires = "installed_playlist")]
+    load_working: Option<PathBuf>,
+    /// Target observation of the manual program, if declared.
+    #[arg(long, requires = "installed_playlist")]
+    manual_working: Option<PathBuf>,
     /// Exact review identifier. Required for local staging and recall checks.
     #[arg(long)]
     plan_id: Option<String>,
@@ -393,11 +402,38 @@ pub struct QcReview {
 impl QcReview {
     fn review(self) -> Result<Value> {
         let parse = |p: &Path| archive::checked(p)?.qc();
-        let plan = self.input.open()?.qc_plan(
+        let saved = self
+            .installed_playlist
+            .as_deref()
+            .map(playlist_capture)
+            .transpose()?;
+        let load = self
+            .load_working
+            .as_deref()
+            .map(playlist_capture)
+            .transpose()?;
+        let manual = self
+            .manual_working
+            .as_deref()
+            .map(playlist_capture)
+            .transpose()?;
+        let programs = match (saved.as_ref(), load.as_ref(), manual.as_ref()) {
+            (None, None, None) => None,
+            (Some(saved), Some(on_load), manual) => Some(InstalledPrograms {
+                saved,
+                on_load,
+                manual,
+            }),
+            _ => {
+                anyhow::bail!("provide the final H90 playlist and a working capture for each role")
+            }
+        };
+        let plan = self.input.open()?.qc_plan_with_programs(
             parse(&self.before)?,
             parse(&self.check)?,
             self.position,
             self.name.as_deref(),
+            programs,
         )?;
         if let (Some(post), Some(away), Some(recalled)) = (self.after, self.away, self.recalled) {
             return plan.compare_recall(

@@ -11,6 +11,14 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+/// Final saved inventory and independent working readbacks. These can
+/// only add preconditions to an offline QC plan.
+pub struct InstalledPrograms<'a> {
+    pub saved: &'a super::Playlist,
+    pub on_load: &'a super::Playlist,
+    pub manual: Option<&'a super::Playlist>,
+}
+
 pub struct QcPlan {
     review: Value,
     target: Definition,
@@ -62,12 +70,48 @@ impl Installer {
         Ok(report)
     }
 
+    fn check_programs(
+        &self,
+        reconstructed: &Definition,
+        observed: InstalledPrograms<'_>,
+    ) -> Result<Value> {
+        let key = self
+            .presets
+            .keys()
+            .next()
+            .context("missing paired QC preset")?;
+        let pairing: crate::source::Pairings = serde_json::from_value(self.pairings[key].clone())
+            .context("expected an H90 preset-load role")?;
+        let mut roles = vec![(pairing.on_preset_load.slot, observed.on_load)];
+        match (pairing.manual, observed.manual) {
+            (Some(role), Some(working)) => roles.push((role.slot, working)),
+            (None, None) => {}
+            _ => anyhow::bail!("provide exactly one working archive per declared H90 role"),
+        }
+        let plan = self.h90_plan(observed.saved, &Default::default())?;
+        let mut installed = plan.installed(&roles)?;
+        installed.report["pairings"] =
+            self.exercise_pairing(key, reconstructed, &installed.programs)?;
+        Ok(installed.report)
+    }
+
     pub fn qc_plan(
         &self,
         before: Qc,
         later: Qc,
         position: u8,
         name: Option<&str>,
+    ) -> Result<QcPlan> {
+        self.qc_plan_with_programs(before, later, position, name, None)
+    }
+
+    pub fn qc_plan_with_programs(
+        &self,
+        before: Qc,
+        later: Qc,
+        position: u8,
+        name: Option<&str>,
+        programs: Option<InstalledPrograms<'_>>,
     ) -> Result<QcPlan> {
         let mut target = self.one_qc()?.clone();
         if let Some(alias) = name {
@@ -83,6 +127,11 @@ impl Installer {
             "grid_sha256":digest(&product.bytes),"reconstruction":product.review,
             "hardware_blockers":install::hardware_gaps()
         });
+        if let Some(observed) = programs {
+            // Read MIDI back from the output of the reconstruction.
+            let compiled = Definition::read(&product.bytes)?;
+            review["installed_h90"] = self.check_programs(&compiled, observed)?;
+        }
         self.annotate(&mut review);
         let binding = digest(&serde_json::to_vec(&review)?);
         let guard = before.installation_baseline(&later, position, &target.name, &binding)?;

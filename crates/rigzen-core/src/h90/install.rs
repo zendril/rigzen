@@ -19,6 +19,7 @@ mod device;
 #[cfg(test)]
 pub(crate) use device::tests::guarded_target;
 pub use device::{DeviceProfile, TargetRead, read_target};
+mod installed;
 mod inventory;
 use inventory::Entry;
 pub use inventory::Playlist;
@@ -436,40 +437,24 @@ impl Plan {
         ensure!(self.review["can_stage"] == true, "blocked H90 plan");
         ensure!(
             saved.profile == self.before.profile
-                && saved.profile == recalled.profile
                 && saved.list == self.before.list
-                && saved.name == self.before.name
-                && saved.list == recalled.list
-                && saved.name == recalled.name
-                && saved.entries == recalled.entries,
+                && saved.name == self.before.name,
             "H90 saved playlist changed during recall"
         );
         let slot = recalled.working.context("no observed H90 working slot")?;
-        ensure!(
-            self.create.contains_key(&slot),
-            "unexpected H90 recall destination"
-        );
+        let expected = self
+            .create
+            .get(&slot)
+            .context("unexpected H90 recall destination")?;
         let entry = recalled
             .entries
             .get(&slot)
             .context("missing recalled H90 slot")?;
         ensure!(
-            entry.matches(&self.create[&slot]) && recalled.aliases(slot) == [slot],
+            entry.matches(expected) && recalled.aliases(slot) == [slot],
             "recalled H90 program does not match the installation"
         );
-        ensure!(
-            recalled.edit_marker.is_none(),
-            "possible working edits after recall"
-        );
-        let count = recalled
-            .checked_working()
-            .context("working controls, routing, assignments, properties or identities disagree with saved H90 program")?;
-        Ok(
-            json!({"slot":slot,"saved_playlist_unchanged":true,"working_controls_matched":count,
-            "working_performance":recalled.working_performance,
-            "working_identity_and_labels_match":true,"complete_working_state_verified":false,
-            "freshness_proven":false,"recall_cause_verified":false,"hardware_ready":false}),
-        )
+        saved.recalled(recalled, slot)
     }
 
     pub fn compare_saved(&self, staged: &Staged, after: &Playlist) -> Result<Value> {

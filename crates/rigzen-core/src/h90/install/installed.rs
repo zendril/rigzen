@@ -1,0 +1,169 @@
+//! Check installed H90 dependencies without staging, rebinding IDs or
+//! importing anything. A separate working archive is needed for each role.
+//! Every comparison uses the same final saved playlist, including unrelated
+//! slots that changed legitimately between sequential creations.
+use super::*;
+
+pub(crate) struct Installed {
+    pub report: Value,
+    pub programs: BTreeMap<u8, Vec<u8>>,
+}
+
+impl Playlist {
+    pub(super) fn recalled(&self, observed: &Playlist, slot: u8) -> Result<Value> {
+        ensure!(
+            self.profile == observed.profile
+                && self.list == observed.list
+                && self.name == observed.name
+                && self.entries == observed.entries,
+            "H90 saved playlist changed during recall"
+        );
+        ensure!(
+            observed.working == Some(slot),
+            "unexpected H90 working position for this role"
+        );
+        ensure!(
+            observed.edit_marker.is_none(),
+            "possible working edits after recall"
+        );
+        let count=observed.checked_working().context("working controls, routing, assignments, properties or identities disagree with saved H90 program")?;
+        Ok(
+            json!({"slot":slot,"saved_playlist_unchanged":true,"working_controls_matched":count,
+            "working_performance":observed.working_performance,
+            "working_identity_and_labels_match":true,"complete_working_state_verified":false,
+            "freshness_proven":false,"recall_cause_verified":false,"hardware_ready":false}),
+        )
+    }
+}
+
+impl Plan {
+    pub(crate) fn installed(&self, roles: &[(u8, &Playlist)]) -> Result<Installed> {
+        let saved = &self.before;
+        ensure!(
+            saved.profile.is_some() && saved.manifest.is_some(),
+            "installed H90 dependencies need a complete target archive"
+        );
+        ensure!(
+            self.create.is_empty()
+                && self.review["already_satisfied"] == true
+                && self.review["can_stage"] == false
+                && self.review["actions"]
+                    .as_object()
+                    .is_some_and(|entries| entries.len() == roles.len())
+                && !roles.is_empty(),
+            "all H90 roles must already be independently present"
+        );
+        let mut programs = BTreeMap::new();
+        let mut observations = BTreeMap::new();
+        for &(slot, working) in roles {
+            let action = &self.review["actions"][slot.to_string()];
+            ensure!(
+                action["action"] == "already_present"
+                    && action["native_encoding"]["status"] == "exact",
+                "H90 slot {slot} does not exactly match the rebuilt native layout"
+            );
+            ensure!(
+                working.manifest.is_some(),
+                "working evidence needs an H90 target archive"
+            );
+            let mut result = saved.recalled(working, slot)?;
+            let entry = saved
+                .entries
+                .get(&slot)
+                .context("missing installed H90 dependency")?;
+            ensure!(
+                saved.aliases(slot) == [slot]
+                    && programs.insert(slot, entry.raw.to_vec()).is_none(),
+                "duplicate or shared H90 dependency"
+            );
+            result["saved_sha256"] = digest(&entry.raw).into();
+            result["observation_sha256"] = working.fingerprint()?.into();
+            result["native_encoding"] = "exact".into();
+            observations.insert(slot, result);
+        }
+        let report = json!({"mode":"installed_programs","source_plan_id":self.review["plan_id"],
+            "final_target_sha256":saved.fingerprint()?,"programs":observations,
+            "saved_positions_compared_per_observation":saved.entries.len(),
+            "imports_required":0,"write_allowed":false,"physical_pairings_verified":false});
+        Ok(Installed { report, programs })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::programs;
+    use super::*;
+
+    #[test]
+    fn require_the_final_playlist_for_both_installed_roles_and_strict_working_evidence()
+    -> Result<()> {
+        let start = super::super::guarded_target()?;
+        let mut saved = start.clone();
+        saved.manifest = None;
+        let defs = programs()
+            .into_values()
+            .enumerate()
+            .map(|(i, p)| ((i + 1) as u8, p))
+            .collect::<BTreeMap<_, _>>();
+        let mut early = None;
+        for (&slot, d) in &defs {
+            let c = saved.bind(slot, d, true, &mut saved.reserved())?;
+            let old = saved.entries[&slot].clone();
+            receive(&mut saved, slot, &c.frame, &old)?;
+            if slot == 1 {
+                early = Some(saved.clone());
+            }
+        }
+        saved.manifest = Some(digest(b"new archive"));
+        let observe = |base: &Playlist, slot: u8| -> Result<Playlist> {
+            let mut p = base.clone();
+            p.working = Some(slot);
+            p.working_sha256 = digest(&[slot]);
+            p.manifest = Some(digest(&[slot, 5]));
+            p.working_performance =
+                Some(builder::performance_example(&p.entries[&slot].raw, slot)?);
+            Ok(p)
+        };
+        let a = observe(&saved, 1)?;
+        let b = observe(&saved, 2)?;
+        let intermediate = observe(&early.unwrap(), 1)?;
+        let plan = saved.plan("test", &defs, &Policy::default())?;
+        let report = plan.installed(&[(1, &a), (2, &b)])?.report;
+        assert_eq!(report["imports_required"], 0);
+        assert_eq!(report["saved_positions_compared_per_observation"], 99);
+        assert!(plan.installed(&[(1, &a)]).is_err());
+        assert!(plan.installed(&[(1, &a), (1, &a)]).is_err());
+        assert!(plan.installed(&[(1, &b), (2, &a)]).is_err());
+        assert!(plan.installed(&[(1, &intermediate), (2, &b)]).is_err());
+        for case in [
+            "different_device",
+            "unrelated",
+            "marked",
+            "unmatched",
+            "no_manifest",
+            "performance",
+        ] {
+            let mut changed = b.clone();
+            match case {
+                "different_device" => changed.profile = None,
+                "unrelated" => {
+                    changed.entries.insert(3, b.entries[&1].clone());
+                }
+                "marked" => changed.edit_marker = Some(0),
+                "unmatched" => changed.working_controls = None,
+                "no_manifest" => changed.manifest = None,
+                _ => {
+                    changed
+                        .working_performance
+                        .as_mut()
+                        .unwrap()
+                        .supported_fields_match = false
+                }
+            }
+            assert!(plan.installed(&[(1, &a), (2, &changed)]).is_err(), "{case}");
+        }
+        let missing = start.plan("test", &defs, &Policy::default())?;
+        assert!(missing.installed(&[(1, &a), (2, &b)]).is_err());
+        Ok(())
+    }
+}

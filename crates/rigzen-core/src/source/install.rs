@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 mod paired;
 mod qc;
 mod rehearsal;
-pub use qc::QcPlan;
+pub use qc::{InstalledPrograms, QcPlan};
 
 pub struct Installer {
     presets: BTreeMap<String, crate::qc::source::Definition>,
