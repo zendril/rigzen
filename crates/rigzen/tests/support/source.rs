@@ -143,6 +143,53 @@ fn installed_qc_receipt_is_reproducible_and_requires_the_same_complete_source() 
 }
 
 #[test]
+fn source_mcp_rehearsal_matches_cli_after_startup_file_is_removed() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        process::{Command, Stdio},
+    };
+    let f = Fixture::empty();
+    fs::write(f.0.join("input.pb"), fixture_grid(true, b"Sample", true)).unwrap();
+    f.ok(&["source", "draft", "--qc", "input.pb", "--out", "sound.json"]);
+    fs::remove_file(f.0.join("input.pb")).unwrap();
+    let cli = f.json(&["source", "install", "rehearse", "sound.json"]);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rigzen"))
+        .current_dir(&f.0)
+        .args(["source", "mcp", "sound.json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    writeln!(input,"{}",json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}})).unwrap();
+    assert!(lines.next().unwrap().unwrap().contains("protocolVersion"));
+    fs::remove_file(f.0.join("sound.json")).unwrap();
+    writeln!(
+        input,
+        "{}",
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"})
+    )
+    .unwrap();
+    writeln!(
+        input,
+        "{}",
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
+        "params":{"name":"inspect_rig","arguments":{"compact":true,"rehearse_installation":true}}})
+    )
+    .unwrap();
+    let response: serde_json::Value =
+        serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    assert_eq!(
+        response["result"]["structuredContent"]["source"]["installation"],
+        cli
+    );
+    assert_eq!(fs::read_dir(&f.0).unwrap().count(), 0);
+}
+
+#[test]
 fn offline_qc_staging_guards_preservation_and_never_certifies_saved_bytes() {
     let f = Fixture::empty();
     let capture = |folder: &str, t: u64, selected: usize, created: bool, drift: bool| {

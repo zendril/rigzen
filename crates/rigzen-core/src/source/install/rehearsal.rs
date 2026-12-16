@@ -167,6 +167,7 @@ impl Installer {
                     "complete":true,"hardware_acceptance_passed":false},
             }),
         };
+        self.annotate(&mut out.report);
         out.seal()?;
         Ok(out)
     }

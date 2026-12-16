@@ -59,6 +59,21 @@ impl Session {
         target.source_review(&self.report, self.source.qc.as_ref())
     }
 
+    /// Rehearse the complete source, including both H90 roles even when
+    /// the manual program is selected for recipe editing.
+    pub fn installer(
+        &self,
+        target: &crate::firmware::Target,
+        slot: Option<u8>,
+    ) -> Result<super::Installer> {
+        let installer = super::Installer::source(&self.source, target, slot)?;
+        Ok(if let Some(selection) = &self.collection {
+            installer.with_selection(selection.info())
+        } else {
+            installer
+        })
+    }
+
     pub fn info(&self) -> Value {
         let mut info = json!({"format":"rigzen.source","version":1,"offline_only":true,"hardware_ready":false,
             "definition_sha256":self.report["definition_sha256"],

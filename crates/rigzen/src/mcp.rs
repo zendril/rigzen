@@ -48,6 +48,10 @@ struct NoArgs {}
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Inspect {
+    /// Rebuild the complete startup source using empty in-memory devices. No files or ports.
+    rehearse_installation: Option<bool>,
+    /// Simulation slot 1 through 99, required only for a standalone H90 source.
+    h90_slot: Option<u8>,
     /// Use true for a compact inventory before drafting a focused recipe.
     compact: Option<bool>,
 }
@@ -238,19 +242,40 @@ impl Server {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Inspect supplied QC and H90 exports, protocol captures or audio comparisons. Audio pass labels are unverified, trim suggestions are advisory. Start with compact=true for block addresses and scenes. When present, captures.scene_check compares supplied endpoints. A MIDI log cannot prove the source or cause. Use only reported conversions. These files may be unrelated and cannot establish live state."
+        description = "Inspect supplied QC and H90 exports, protocol captures or audio comparisons. Audio pass labels are unverified, trim suggestions are advisory. Start with compact=true for block addresses and scenes. When present, captures.scene_check compares supplied endpoints. A MIDI log cannot prove the source or cause. Use only reported conversions. Source sessions support rehearse_installation=true for an offline rebuild of both pairings. These files may be unrelated and cannot establish live state."
     )]
     fn inspect_rig(
         &self,
         Parameters(args): Parameters<Inspect>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(CallToolResult::structured(self.with_context(
-            if args.compact.unwrap_or(false) {
-                self.rig().summary()
-            } else {
-                json!(self.rig())
-            },
-        )))
+        let mut report = self.with_context(if args.compact.unwrap_or(false) {
+            self.rig().summary()
+        } else {
+            json!(self.rig())
+        });
+        if args.rehearse_installation.unwrap_or(false) {
+            let Startup::Source(session) = &self.startup else {
+                return Ok(CallToolResult::structured_error(
+                    json!({"error":"installation rehearsal needs a startup source"}),
+                ));
+            };
+            match session
+                .installer(&Default::default(), args.h90_slot)
+                .and_then(|i| i.rehearse(None))
+            {
+                Ok(result) => report["source"]["installation"] = result.report,
+                Err(e) => {
+                    return Ok(CallToolResult::structured_error(
+                        json!({"error":e.to_string()}),
+                    ));
+                }
+            }
+        } else if args.h90_slot.is_some() {
+            return Ok(CallToolResult::structured_error(
+                json!({"error":"h90_slot requires rehearse_installation=true"}),
+            ));
+        }
+        Ok(CallToolResult::structured(report))
     }
 
     #[tool(

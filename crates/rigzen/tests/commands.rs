@@ -141,6 +141,18 @@ fn stdio_negotiates_and_serves_only_snapshot_tools() {
         send(call(9, "inspect_links", json!({"channel":1,"first_pc":0})))["isError"],
         true
     );
+    assert_eq!(
+        send(call(
+            40,
+            "inspect_rig",
+            json!({"rehearse_installation":true})
+        ))["isError"],
+        true
+    );
+    assert_eq!(
+        send(call(41, "inspect_rig", json!({"h90_slot":1})))["isError"],
+        true
+    );
     let brief = send(call(10, "inspect_rig", json!({"compact":true})));
     assert_eq!(
         brief["structuredContent"]["qc"]["blocks"][0]["address"],

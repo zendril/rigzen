@@ -271,6 +271,18 @@ impl Playlist {
 }
 
 impl Plan {
+    pub(crate) fn with_selection(mut self, selection: Option<&Value>) -> Result<Self> {
+        if let Some(scope) = selection {
+            self.review
+                .as_object_mut()
+                .context("invalid H90 review")?
+                .remove("plan_id");
+            self.review["collection_selection"] = scope.clone();
+            self.review["plan_id"] = digest(&serde_json::to_vec(&self.review)?).into();
+        }
+        Ok(self)
+    }
+
     pub fn report(&self) -> &Value {
         &self.review
     }

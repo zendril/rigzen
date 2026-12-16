@@ -28,6 +28,7 @@ impl Installer {
     pub fn qc_migration(&self, observed: &[u8]) -> Result<Value> {
         let mut report = compare::qc_migration(self.one_qc()?, observed)?;
         report["source_sha256"] = self.fingerprint.clone().into();
+        self.annotate(&mut report);
         Ok(report)
     }
 
@@ -55,6 +56,7 @@ impl Installer {
         let mut report = observations(&target, position, before, after, away, recalled)?;
         report["format"] = "rigzen.qc-historical-audit".into();
         report["source_sha256"] = self.fingerprint.clone().into();
+        self.annotate(&mut report);
         report["preflight_verified"] = false.into();
         report["rigzen_delivery_verified"] = false.into();
         Ok(report)
@@ -81,6 +83,7 @@ impl Installer {
             "grid_sha256":digest(&product.bytes),"reconstruction":product.review,
             "hardware_blockers":install::hardware_gaps()
         });
+        self.annotate(&mut review);
         let binding = digest(&serde_json::to_vec(&review)?);
         let guard = before.installation_baseline(&later, position, &target.name, &binding)?;
         review["can_stage"] = json!(guard["blockers"] == json!([]));

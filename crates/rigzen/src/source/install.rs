@@ -6,7 +6,7 @@ use clap::{Args, Subcommand};
 use rigzen_core::{
     firmware::{self, Target},
     h90::install::{Playlist, Policy, Staged},
-    source::{Installer, Source, resolve_collection},
+    source::Installer,
 };
 use serde_json::{Value, json};
 use std::{
@@ -38,22 +38,17 @@ impl Input {
             coros: self.coros.clone(),
             h90: self.h90_firmware.clone(),
         };
-        if self.collection || self.preset.is_some() {
+        if self.collection {
             let index = IndexFiles::open(&self.source)?;
-            let member = |name: &str| index.member(name);
-            if self.collection {
-                return Installer::collection(&index.bytes, &target, member);
-            }
-            let source = resolve_collection(&index.bytes, self.preset.as_deref(), member)?
-                .selected
-                .context("missing preset")?;
-            Installer::source(&source, &target, None)
+            Installer::collection(&index.bytes, &target, |name| index.member(name))
         } else {
-            Installer::source(
-                &Source::parse(&read(&self.source)?)?,
-                &target,
-                self.h90_slot,
-            )
+            super::Selection {
+                source: self.source.clone(),
+                preset: self.preset.clone(),
+                manual: false,
+            }
+            .open()?
+            .installer(&target, self.h90_slot)
         }
     }
 }

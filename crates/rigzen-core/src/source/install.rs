@@ -23,6 +23,7 @@ pub struct Installer {
     firmware: Value,
     programs: BTreeMap<u8, h90::source::Definition>,
     pairings: Value,
+    selection: Option<Value>,
 }
 
 impl Installer {
@@ -71,6 +72,7 @@ impl Installer {
             firmware: json!(review),
             programs,
             pairings,
+            selection: None,
         })
     }
 
@@ -123,11 +125,27 @@ impl Installer {
             firmware: json!(review),
             programs,
             pairings: Value::Object(pairings),
+            selection: None,
         })
     }
 
+    // Include the original index and all members, even when only one
+    // pairing is requested. A later shared edit invalidates the review.
+    pub(super) fn with_selection(mut self, context: Value) -> Self {
+        self.selection = Some(context);
+        self
+    }
+
+    fn annotate(&self, report: &mut Value) {
+        if let Some(selection) = &self.selection {
+            report["collection_selection"] = selection.clone();
+        }
+    }
+
     pub fn h90_plan(&self, playlist: &Playlist, policy: &Policy) -> Result<Plan> {
-        playlist.plan(&self.fingerprint, &self.programs, policy)
+        playlist
+            .plan(&self.fingerprint, &self.programs, policy)?
+            .with_selection(self.selection.as_ref())
     }
 
     pub fn rehearse_h90(&self) -> Result<Rehearsal> {
@@ -145,6 +163,7 @@ impl Installer {
             }),
             files,
         };
+        self.annotate(&mut result.report);
         result.seal()?;
         Ok(result)
     }

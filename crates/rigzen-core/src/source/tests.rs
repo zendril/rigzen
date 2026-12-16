@@ -344,6 +344,46 @@ fn rehearsal_reloads_every_preset_and_both_pairings_including_shared_zero_pc() -
 }
 
 #[test]
+fn selected_rehearsals_pin_all_sources_and_shared_users_in_both_review_modes() -> Result<()> {
+    let files = |suffix: &str| -> Result<_> {
+        let mut files = members();
+        for key in ["main.json", "other.json"] {
+            let name = if key == "main.json" {
+                key.to_string()
+            } else {
+                format!("{key}{suffix}")
+            };
+            let raw = crate::qc::source::tests::install_grid(&name);
+            files.insert(
+                key,
+                Source::draft(Some(&raw), None, None, None, None)?.json()?,
+            );
+        }
+        Ok(files)
+    };
+    let review = |suffix: &str, manual| -> Result<_> {
+        let inputs = files(suffix)?;
+        let index = serde_json::to_vec(&index())?;
+        let session = Session::from_collection("collection.json", &index, "main", manual, |k| {
+            Ok(inputs[k].clone())
+        })?;
+        session.installer(&Default::default(), None)?.rehearse(None)
+    };
+    let a = review("", false)?;
+    assert_eq!(
+        a.report["collection_selection"]["on_preset_load"]["shared"],
+        true
+    );
+    assert_eq!(a.report["collection_selection"]["manual"]["slot"], 12);
+    assert_eq!(a.report["simulation"]["h90_imports"], 2);
+    assert_eq!(a.report, review("", true)?.report);
+    let revised = review("changed", false)?;
+    assert_eq!(a.files, revised.files);
+    assert_ne!(a.report["rehearsal_id"], revised.report["rehearsal_id"]);
+    Ok(())
+}
+
+#[test]
 fn installer_checks_profiles_and_requires_a_slot_only_for_standalone_h90() -> Result<()> {
     let h = Source::draft(None, Some(&program(false, None)), None, None, None)?;
     assert!(Installer::source(&h, &Default::default(), None).is_err());
