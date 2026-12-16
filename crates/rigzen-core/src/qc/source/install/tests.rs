@@ -10,6 +10,15 @@ fn instruction_replay_reconstructs_typed_parameters_routing_and_zero_pc() {
     let output = assemble(&d).unwrap();
     assert_eq!(output.bytes, super::super::tests::grid());
     assert_eq!(output.review["scene_bypass_values"], 8);
+    let transport = &output.review["parameter_requests"];
+    assert_eq!(transport["by_type"]["switch"], 8);
+    assert_eq!(transport["transmitted"], false);
+    assert!(
+        transport["model_parameter_operations_skipped"]["protected_native"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
     assert_eq!(output.review["finish_scene"], "A");
     assert_eq!(output.review["default_scene"], "C");
     let steps: Vec<Operation> = serde_json::from_slice(&output.operations).unwrap();

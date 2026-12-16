@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod receiver;
 mod setlist;
+mod sparse;
 use receiver::Grid;
 pub(crate) use setlist::{Setlist, hardware_gaps};
 #[cfg(test)]
@@ -391,6 +392,12 @@ pub(crate) fn assemble(d: &Definition) -> Result<Product> {
     let operations = serde_json::to_vec_pretty(&steps)?;
     crate::check_size(&operations)?;
     let mut review = summary(&steps)?;
+    review["parameter_requests"] = sparse::exercise(&steps)?;
+    ensure!(
+        review["parameter_requests"]["matches_existing_edit_encoder"]
+            == review["native_scalar_request_roundtrips"],
+        "inconsistent sparse QC coverage"
+    );
     // Reconstruct from the discrete operations alone. Re-read the exact
     // serialized stream so that omitted zeroes or type changes are caught.
     drop(steps);

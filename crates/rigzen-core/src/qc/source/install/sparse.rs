@@ -1,0 +1,268 @@
+//! Sparse QC parameter messages for the offline receiver. Native data
+//! outside a verified type and address stays in the source projection.
+//! There is no port, public sender, whole-preset UPDATE, or import here.
+use super::{Address, Operation, ParamValue};
+use crate::qc::{edit, wire};
+use anyhow::{Context, Result, ensure};
+use prost::{Message, Oneof};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+#[derive(Message)]
+struct Update {
+    #[prost(uint32, required, tag = "1")]
+    action: u32,
+    #[prost(uint64, required, tag = "2")]
+    id: u64,
+    #[prost(message, required, tag = "3")]
+    target: Target,
+}
+
+#[derive(Message)]
+struct Target {
+    #[prost(message, required, tag = "11")]
+    chain: Chain,
+}
+
+#[derive(Message)]
+struct Chain {
+    #[prost(oneof = "Location", tags = "5,8,9,13")]
+    location: Option<Location>,
+    #[prost(uint32, required, tag = "14")]
+    row: u32,
+}
+
+#[derive(Oneof)]
+enum Location {
+    #[prost(message, tag = "5")]
+    Cell(Block),
+    #[prost(message, tag = "8")]
+    Mixer(Block),
+    #[prost(message, tag = "9")]
+    Output(Block),
+    #[prost(message, tag = "13")]
+    Input(Block),
+}
+
+#[derive(Message)]
+struct Block {
+    #[prost(message, required, tag = "2")]
+    parameter: Parameter,
+    #[prost(uint32, required, tag = "5")]
+    column: u32,
+}
+
+#[derive(Message)]
+struct Parameter {
+    #[prost(oneof = "Action", tags = "4,5")]
+    action: Option<Action>,
+    #[prost(uint32, required, tag = "6")]
+    index: u32,
+}
+
+#[derive(Oneof)]
+enum Action {
+    #[prost(bool, tag = "4")]
+    Assign(bool),
+    #[prost(message, tag = "5")]
+    Set(ParamValue),
+}
+
+impl Update {
+    fn new(id: u64, at: Address, index: usize, op: Action) -> Result<Self> {
+        let make = |column: u32| Block {
+            column,
+            parameter: Parameter {
+                index: index as u32,
+                action: Some(op),
+            },
+        };
+        let (row, location) = match at {
+            Address::Cell { row, column } if column < 8 => {
+                (row, Location::Cell(make(column.into())))
+            }
+            Address::Mixer { row } => (row, Location::Mixer(make(0))),
+            Address::Output { row } => (row, Location::Output(make(0))),
+            Address::Input { row } => (row, Location::Input(make(0))),
+            _ => anyhow::bail!("unsupported QC sparse address"),
+        };
+        ensure!(
+            id > 0 && row < 4 && index < 128,
+            "invalid QC request or parameter address"
+        );
+        Ok(Self {
+            action: 1,
+            id,
+            target: Target {
+                chain: Chain {
+                    row: row.into(),
+                    location: Some(location),
+                },
+            },
+        })
+    }
+
+    fn unpack(bytes: &[u8], id: u64, at: Address, index: usize) -> Result<Action> {
+        let value = Self::decode(bytes)?;
+        ensure!(
+            value.id == id && value.action == 1 && value.encode_to_vec() == bytes,
+            "noncanonical or misdirected QC sparse operation"
+        );
+        let chain = value.target.chain;
+        let row = u8::try_from(chain.row)?;
+        let (actual, block) = match chain.location.context("missing QC model")? {
+            Location::Cell(b) => (
+                Address::Cell {
+                    row,
+                    column: u8::try_from(b.column)?,
+                },
+                b,
+            ),
+            Location::Input(b) => (Address::Input { row }, b),
+            Location::Output(b) => (Address::Output { row }, b),
+            Location::Mixer(b) => (Address::Mixer { row }, b),
+        };
+        ensure!(
+            at == actual
+                && (matches!(at, Address::Cell { .. }) || block.column == 0)
+                && block.parameter.index as usize == index,
+            "QC request address changed"
+        );
+        block
+            .parameter
+            .action
+            .context("missing QC parameter action")
+    }
+}
+
+fn support(at: Address, model: u32, index: usize) -> bool {
+    matches!(
+        at,
+        Address::Cell { .. }
+            | Address::Input { .. }
+            | Address::Output { .. }
+            | Address::Mixer { .. }
+    ) && super::super::control_info(model, index).1 != "native"
+}
+
+// Round-trip only the supported part of an operation. Expressions and the
+// model identity are separate checks, never inferred from the value payload.
+pub(super) fn exercise(steps: &[Operation]) -> Result<Value> {
+    let mut counts = BTreeMap::new();
+    let mut checked = 0;
+    let mut unchanged_scope = 0;
+    let mut skipped = BTreeMap::new();
+    let mut largest = 0;
+    for (n, op) in steps.iter().enumerate() {
+        let id = n as u64 + 1;
+        let (at, model, index) = match op {
+            Operation::Parameter {
+                at, model, index, ..
+            }
+            | Operation::Value {
+                at, model, index, ..
+            } => (*at, *model, *index),
+            _ => continue,
+        };
+        if !support(at, model, index) {
+            let why = match at {
+                Address::Tempo => "tempo",
+                Address::Splitter { .. } | Address::Combined { .. } => "splitter",
+                _ => "protected_native",
+            };
+            *skipped.entry(why).or_insert(0usize) += 1;
+            continue;
+        }
+        let (action, kind) = match op {
+            Operation::Parameter { scene_assigned, .. } => {
+                (Action::Assign(*scene_assigned), "assignment_flag")
+            }
+            Operation::Value { value, .. } => {
+                let kind = match super::super::control_info(model, index).1 {
+                    "switch" => "switch",
+                    "selector" => "selector",
+                    "mic_selector" => "microphone",
+                    _ => "continuous",
+                };
+                (Action::Set(value.clone()), kind)
+            }
+            _ => unreachable!(),
+        };
+        let bytes = Update::new(id, at, index, action)?.encode_to_vec();
+        let payload = wire::check_grid_report(&bytes)?;
+        largest = largest.max(payload.len());
+        let decoded = Update::unpack(&payload, id, at, index)?;
+        match (op, decoded) {
+            (Operation::Parameter { scene_assigned, .. }, Action::Assign(value)) => {
+                ensure!(*scene_assigned == value, "QC assignment changed")
+            }
+            (Operation::Value { value, scene, .. }, Action::Set(decoded)) => {
+                ensure!(
+                    value.encode_to_vec() == decoded.encode_to_vec(),
+                    "typed QC value changed"
+                );
+                if let Address::Cell { row, column } = at
+                    && edit::supported(model, index, scene.is_some())
+                {
+                    wire::match_scalar(&bytes, id, row, column, index, value.normalized()?)?;
+                    unchanged_scope += 1;
+                }
+            }
+            _ => anyhow::bail!("QC parameter operation changed type"),
+        }
+        checked += 1;
+        *counts.entry(kind).or_insert(0usize) += 1;
+    }
+    Ok(
+        json!({"offline_only":true,"transmitted":false,"live_scope_extended":false,
+        "hid_roundtrips":checked,"by_type":counts,"model_parameter_operations_skipped":skipped,
+        "matches_existing_edit_encoder":unchanged_scope,"largest_body_bytes":largest,
+        "includes_expression_metadata":false}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn zero_coordinates_and_explicit_false_must_survive_and_cannot_redirect() -> Result<()> {
+        let at = Address::Cell { row: 0, column: 0 };
+        let bytes = Update::new(1, at, 0, Action::Assign(false))?.encode_to_vec();
+        assert!(matches!(
+            Update::unpack(&bytes, 1, at, 0)?,
+            Action::Assign(false)
+        ));
+        assert!(Update::unpack(&bytes, 2, at, 0).is_err());
+        assert!(Update::unpack(&bytes, 1, at, 1).is_err());
+        assert!(Update::unpack(&bytes, 1, Address::Input { row: 0 }, 0).is_err());
+        assert!(Update::unpack(&[bytes, vec![8, 1]].concat(), 1, at, 0).is_err());
+        let value = ParamValue::from_float(0.);
+        let body = Update::new(1, at, 0, Action::Set(value))?.encode_to_vec();
+        wire::match_scalar(&body, 1, 0, 0, 0, 0.)?;
+        assert!(wire::match_scalar(&body, 1, 0, 1, 0, 0.).is_err());
+        assert!(wire::check_grid_report(&[1; 119]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn independent_lane_tags_and_selector_type_survive_the_host_report() -> Result<()> {
+        for (at, tag) in [
+            (Address::Output { row: 2 }, 9),
+            (Address::Input { row: 2 }, 13),
+            (Address::Mixer { row: 2 }, 8),
+        ] {
+            let typed: ParamValue = serde_json::from_value(json!({"string_value":"Example"}))?;
+            let bytes = Update::new(9, at, 1, Action::Set(typed))?.encode_to_vec();
+            let body = wire::check_grid_report(&bytes)?;
+            let root = edit::fields(&body, 0..body.len())?;
+            let preset = edit::fields(&body, root[2].body.clone())?;
+            let chain = edit::fields(&body, preset[0].body.clone())?;
+            assert_eq!((preset[0].tag, chain[0].tag, chain[1].tag), (11, tag, 14));
+            let Action::Set(typed) = Update::unpack(&body, 9, at, 1)? else {
+                panic!("wrong QC value type")
+            };
+            assert_eq!(typed.into_raw()?, json!({"string_value":"Example"}));
+        }
+        Ok(())
+    }
+}

@@ -1,7 +1,7 @@
 //! Single-owner QC session. A separate permit is required for native creation.
 use super::{
-    CONNECTION, DEVICE, DIRTY, ERROR, FILE, FIRST, Fragments, HOST, KEEP_ALIVE, LAST, PAYLOAD,
-    POSITION, PRESET, SCENE, VERSION, directory, directory::Directory,
+    CONNECTION, DEVICE, DIRTY, ERROR, FILE, Fragments, KEEP_ALIVE, PAYLOAD, POSITION, PRESET,
+    SCENE, VERSION, directory, directory::Directory,
 };
 use crate::capture::{CopyCheck, CopyPermit, EditCheck, EditPermit, Qc};
 use anyhow::{Context, Result, bail, ensure};
@@ -185,12 +185,7 @@ struct Session<'a, T> {
 impl<T: Transport> Session<'_, T> {
     // Never fragment or retry an outbound command.
     fn send(&mut self, command: u16, body: &[u8]) -> Result<()> {
-        ensure!(body.len() <= PAYLOAD - 8, "QC request too long");
-        let mut packet = [0u8; 129];
-        packet[..3].copy_from_slice(&[HOST, (body.len() + 8) as u8, FIRST | LAST]);
-        let end = 3 + body.len();
-        packet[3..end].copy_from_slice(body);
-        packet[end..end + 2].copy_from_slice(&command.to_le_bytes());
+        let packet = super::host_report(command, body)?;
         self.healthy = false;
         self.transport.send(&packet)?;
         self.healthy = true;
@@ -599,7 +594,7 @@ pub(in crate::qc) fn save_request(id: u64, key: &str, index: u8, name: &str) -> 
         id != 0 && !key.is_empty() && body.len() <= PAYLOAD - 8,
         "invalid QC CREATE size or identity"
     );
-    Ok(body)
+    super::check_report(FILE, &body)
 }
 
 pub(in crate::qc) fn read_save(body: &[u8], id: u64, key: &str) -> Result<(u8, String)> {
@@ -625,6 +620,28 @@ fn update_scalar(id: u64, row: u32, column: u32, index: u32, normalized: f32) ->
         id,
         preset: EditedPreset { chain },
     }
+}
+
+pub(in crate::qc) fn match_scalar(
+    body: &[u8],
+    id: u64,
+    row: u8,
+    column: u8,
+    index: usize,
+    normalized: f32,
+) -> Result<()> {
+    let expected = update_scalar(
+        id,
+        row.into(),
+        column.into(),
+        u32::try_from(index)?,
+        normalized,
+    );
+    ensure!(
+        expected.encode_to_vec() == body,
+        "QC sparse and guarded scalar encoders disagree"
+    );
+    Ok(())
 }
 
 pub(in crate::qc) fn rehearse_scalar(

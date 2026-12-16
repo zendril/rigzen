@@ -6,7 +6,7 @@ mod directory;
 mod session;
 pub use directory::{Binding, Directory, Slot};
 pub use session::{CopyStep, LiveSnapshot, Transport, copy_to_empty, edit_control, read_snapshot};
-pub(super) use session::{read_save, rehearse_scalar, save_request};
+pub(super) use session::{match_scalar, read_save, rehearse_scalar, save_request};
 
 use anyhow::{Context, Result, ensure};
 use flate2::bufread::GzDecoder;
@@ -30,6 +30,36 @@ const KEEP_ALIVE: u16 = 32;
 const DIRTY: u16 = 34;
 const CONNECTION: u16 = 49;
 const ERROR: u16 = 56;
+
+// One common host encoder for the existing USB session and for testing
+// readback of individual offline requests. Never fragment a long request.
+fn host_report(command: u16, body: &[u8]) -> Result<[u8; 129]> {
+    ensure!(body.len() <= PAYLOAD - 8, "QC request too long");
+    let mut packet = [0u8; 129];
+    packet[..3].copy_from_slice(&[HOST, (body.len() + 8) as u8, FIRST | LAST]);
+    let end = 3 + body.len();
+    packet[3..end].copy_from_slice(body);
+    packet[end..end + 2].copy_from_slice(&command.to_le_bytes());
+    Ok(packet)
+}
+
+fn check_report(command: u16, body: &[u8]) -> Result<Vec<u8>> {
+    let packet = host_report(command, body)?;
+    ensure!(packet[0] == HOST, "expected a QC host request");
+    let mut budget = PAYLOAD;
+    let message = Fragments::default()
+        .feed(&packet, &mut budget)?
+        .context("incomplete QC request")?;
+    ensure!(
+        message.command == command && !message.compressed && message.payload == body,
+        "QC host report changed"
+    );
+    Ok(message.payload)
+}
+
+pub(super) fn check_grid_report(body: &[u8]) -> Result<Vec<u8>> {
+    check_report(GRID, body)
+}
 
 fn command_name(command: u16) -> Option<&'static str> {
     Some(match command {
