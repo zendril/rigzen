@@ -55,6 +55,17 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] Render reviewed local H90 files for Room, Spring and Rotary + Spring v3 layouts. Check readback and preserve unedited data.
 - [x] Share inspection, scene comparison, link analysis, draft and plan logic across the CLI and local read-only MCP tools.
 
+## Acceptance test for rebuilding a complete rig
+
+- [ ] From a clean checkout of a versioned collection and a compatible Rigzen installation, rebuild one dual-amp, eight-scene QC preset and two saved H90 programs. Keep this item open until the complete hardware demonstration below passes.
+
+Start with all three sounds absent from the devices. Use the collection's source definitions and only explicitly declared dependencies such as licensed models, compatible firmware and external assets. The rebuild must work without native reference files, any other private exports, cached or embedded copies of the sounds, vendor backups or another checkout. Use synthetic fixtures in the public repository.
+
+1. Identify unsupported items explicitly before writing. Any missing required behavior keeps this test open. Use only authorized safe destinations and protect all other material.
+2. Create the preset and both programs from source, save them, recall them and collect fresh readback after recall. Verify both amp paths and their routing, all eight scenes, labels, default scene, switches, bypass states, levels and MIDI. Check both programs' settings, routing and assignments, including HotSwitch, expression and MIDI mappings.
+3. Demonstrate the two pairings separately. Loading the preset must select its default scene and recall the first program through preset-load MIDI. Select the other specified scene and manually select the second program. Verify both device states in each case and distinguish manual selection from an automatic recall.
+4. Confirm unrelated presets and programs are unchanged. Retain private evidence of the rebuild, save, recall, readback and preservation. A plan, a comparison with originals, an inspection report or an offline simulation alone cannot satisfy this test.
+
 ## Device reads
 
 - [x] Isolate HID and MIDI transports. Test fragmentation, disconnections, stale replies, changing state and overflow with synthetic data.
