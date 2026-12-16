@@ -81,7 +81,7 @@ fn triplet(value: &str) -> Option<[u16; 3]> {
     parts.next().is_none().then_some(out)
 }
 
-fn check_qc_tags(tags: &Value) -> Result<bool> {
+pub(crate) fn check_qc_tags(tags: &Value) -> Result<bool> {
     let field = |k: &str| {
         tags[k]
             .as_str()

@@ -1,0 +1,124 @@
+//! Destination-bound evidence. Staging exports a local operation receipt
+//! and a check image, never a device permit or an automatic recovery action.
+use super::{Installer, Rehearsal};
+use crate::{
+    capture::Qc,
+    digest,
+    qc::source::{Definition, install},
+    source::compare,
+};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+pub struct QcPlan {
+    review: Value,
+    target: Definition,
+    later: Qc,
+    position: u8,
+    files: BTreeMap<String, Vec<u8>>,
+}
+
+impl Installer {
+    fn one_qc(&self) -> Result<&Definition> {
+        ensure!(self.presets.len() == 1, "select exactly one QC preset");
+        self.presets.values().next().context("missing QC preset")
+    }
+
+    pub fn qc_migration(&self, observed: &[u8]) -> Result<Value> {
+        let mut report = compare::qc_migration(self.one_qc()?, observed)?;
+        report["source_sha256"] = self.fingerprint.clone().into();
+        Ok(report)
+    }
+
+    pub fn qc_migration_capture(&self, observed: &Qc) -> Result<Value> {
+        let mut report = self.qc_migration(observed.working_grid()?)?;
+        report["evidence"] = "verified_working_grid_capture".into();
+        Ok(report)
+    }
+
+    pub fn qc_plan(
+        &self,
+        before: Qc,
+        later: Qc,
+        position: u8,
+        name: Option<&str>,
+    ) -> Result<QcPlan> {
+        let mut target = self.one_qc()?.clone();
+        if let Some(alias) = name {
+            target.name = alias.to_owned();
+        }
+        let product = install::assemble(&target)?;
+        let mut review = json!({
+            "format":"rigzen.qc-install-plan","version":1,"offline_only":true,
+            "firmware":self.firmware,"hardware_ready":false,"device_write_allowed":false,
+            "source_sha256":self.fingerprint,"original_name":self.one_qc()?.name,"installation_name":target.name,
+            "destination":position,"source_pairings":self.pairings,
+            "dependencies":target.dependencies()?,"operations_sha256":digest(&product.operations),
+            "grid_sha256":digest(&product.bytes),"reconstruction":product.review,
+            "hardware_blockers":install::hardware_gaps()
+        });
+        let binding = digest(&serde_json::to_vec(&review)?);
+        let guard = before.installation_baseline(&later, position, &target.name, &binding)?;
+        review["can_stage"] = json!(guard["blockers"] == json!([]));
+        review["preflight"] = guard;
+        review["plan_id"] = digest(&serde_json::to_vec(&review)?).into();
+        Ok(QcPlan {
+            review,
+            target,
+            later,
+            position,
+            files: BTreeMap::from([
+                ("qc-operations.json".into(), product.operations),
+                ("qc-working-projection.pb".into(), product.bytes),
+            ]),
+        })
+    }
+}
+
+impl QcPlan {
+    pub fn report(&self) -> &Value {
+        &self.review
+    }
+    fn require_plan(&self, id: &str) -> Result<()> {
+        ensure!(self.review["plan_id"] == id, "stale QC installation plan");
+        ensure!(
+            self.review["can_stage"] == true,
+            "QC installation blocked: {}",
+            self.review["preflight"]["blockers"]
+        );
+        Ok(())
+    }
+    pub fn stage(self, expected_id: &str) -> Result<Rehearsal> {
+        self.require_plan(expected_id)?;
+        Ok(Rehearsal {
+            report: self.review,
+            files: self.files,
+        })
+    }
+
+    pub fn compare_recall(
+        &self,
+        expected_id: &str,
+        after: &Qc,
+        away: &Qc,
+        recalled: &Qc,
+    ) -> Result<Value> {
+        self.require_plan(expected_id)?;
+        let preservation = self.later.check_install_observations(
+            after,
+            away,
+            recalled,
+            self.position,
+            &self.target.name,
+            self.target.default_scene,
+        )?;
+        let settings = compare::qc_migration(&self.target, recalled.working_grid()?)?;
+        Ok(json!({
+            "format":"rigzen.qc-install-observations","version":1,"plan_id":expected_id,
+            "offline_only":true,"hardware_ready":false,"save_verified":false,
+            "preservation":preservation,"settings":settings,"working_grid_match":settings["exact_match"],
+            "independent_saved_file_required":true
+        }))
+    }
+}

@@ -70,6 +70,30 @@ pub struct Output {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Inspect a QC readback, separating provenance drift from other settings.
+    QcMigration {
+        #[command(flatten)]
+        input: Input,
+        /// A native QC preset projection or export.
+        #[arg(long, conflicts_with = "capture", required_unless_present = "capture")]
+        qc: Option<PathBuf>,
+        /// A verified QC working-grid capture.
+        #[arg(long)]
+        capture: Option<PathBuf>,
+    },
+    /// Bind offline QC staging to two matching archives and a checked empty position.
+    QcPlan(Box<QcReview>),
+
+    /// Install into empty simulated devices, recall all sounds and check both pairing modes.
+    Rehearse {
+        #[command(flatten)]
+        input: Input,
+        /// Optional zero-based simulated QC position for a single preset.
+        #[arg(long)]
+        qc_position: Option<u8>,
+        #[command(flatten)]
+        output: Output,
+    },
     /// Compile, import, save and recall into an empty simulated H90 playlist.
     H90Rehearse {
         #[command(flatten)]
@@ -164,9 +188,99 @@ fn read_stage(path: &Path, plan: &Value) -> Result<Staged> {
     Ok(Staged { programs, report })
 }
 
+#[derive(Args)]
+pub struct QcReview {
+    #[command(flatten)]
+    input: Input,
+    /// First complete, clean QC archive with private record bindings.
+    #[arg(long)]
+    before: PathBuf,
+    /// A second, later clean observation of the same grid and selection.
+    #[arg(long)]
+    check: PathBuf,
+    /// Explicit zero-based setlist position.
+    #[arg(long)]
+    position: u8,
+    /// Explicit new display name for the destination only.
+    #[arg(long)]
+    name: Option<String>,
+    /// Exact review identifier. Required for local staging and recall checks.
+    #[arg(long)]
+    plan_id: Option<String>,
+    #[arg(long,requires="plan_id",conflicts_with_all=["verify","after"])]
+    stage: Option<PathBuf>,
+    #[arg(long, requires = "plan_id", conflicts_with = "after")]
+    verify: Option<PathBuf>,
+    /// Compare post-create, away and back working captures.
+    #[arg(long,requires_all=["plan_id","away","recalled"])]
+    after: Option<PathBuf>,
+    #[arg(long, requires = "after")]
+    away: Option<PathBuf>,
+    #[arg(long, requires = "after")]
+    recalled: Option<PathBuf>,
+}
+
+impl QcReview {
+    fn review(self) -> Result<Value> {
+        let parse = |p: &Path| archive::checked(p)?.qc();
+        let plan = self.input.open()?.qc_plan(
+            parse(&self.before)?,
+            parse(&self.check)?,
+            self.position,
+            self.name.as_deref(),
+        )?;
+        if let (Some(post), Some(away), Some(recalled)) = (self.after, self.away, self.recalled) {
+            return plan.compare_recall(
+                self.plan_id.as_deref().context("missing plan ID")?,
+                &parse(&post)?,
+                &parse(&away)?,
+                &parse(&recalled)?,
+            );
+        }
+        if self.stage.is_some() || self.verify.is_some() {
+            let staged = plan.stage(self.plan_id.as_deref().context("missing plan ID")?)?;
+            let create = self.stage.is_some();
+            return candidates(
+                self.stage.or(self.verify),
+                create,
+                staged.report,
+                staged.files,
+            );
+        }
+        ensure!(
+            self.plan_id.is_none(),
+            "use --plan-id with --stage, --verify or --after"
+        );
+        Ok(plan.report().clone())
+    }
+}
+
 impl Command {
     pub fn run(self) -> Result<()> {
         let result = match self {
+            Self::QcPlan(args) => args.review()?,
+            Self::QcMigration { input, qc, capture } => {
+                let installer = input.open()?;
+                if let Some(path) = capture {
+                    installer.qc_migration_capture(&archive::checked(&path)?.qc()?)?
+                } else {
+                    installer.qc_migration(&read(&qc.context("missing QC input")?)?)?
+                }
+            }
+            Self::Rehearse {
+                input,
+                output,
+                qc_position,
+            } => {
+                let saved = input.open()?.rehearse(qc_position)?;
+                let create = output.out.is_some();
+                candidates(
+                    output.out.or(output.verify),
+                    create,
+                    saved.report,
+                    saved.files,
+                )?
+            }
             Self::H90Rehearse { input, output } => {
                 let saved = input.open()?.rehearse_h90()?;
                 candidates(

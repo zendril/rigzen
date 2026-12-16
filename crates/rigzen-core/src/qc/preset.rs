@@ -191,14 +191,14 @@ pub(super) struct Param {
     pub param_values: Vec<ParamValue>,
 }
 
-#[derive(Deserialize, Message)]
+#[derive(Clone, Serialize, Deserialize, Message)]
 #[serde(transparent)]
 pub(super) struct ParamValue {
     #[prost(oneof = "Scalar", tags = "1,2,3")]
     value: Option<Scalar>,
 }
 
-#[derive(Deserialize, Oneof)]
+#[derive(Clone, Serialize, Deserialize, Oneof)]
 enum Scalar {
     #[prost(int32, tag = "1")]
     #[serde(rename = "int_value")]
@@ -212,6 +212,20 @@ enum Scalar {
 }
 
 impl ParamValue {
+    pub(super) fn normalized(&self) -> Result<f32> {
+        if let Some(Scalar::Float(n)) = self.value
+            && (0.0..=1.0).contains(&n)
+        {
+            return Ok(n);
+        }
+        anyhow::bail!("expected normalized QC float")
+    }
+    pub(super) fn from_float(n: f32) -> Self {
+        Self {
+            value: Some(Scalar::Float(n)),
+        }
+    }
+
     pub fn into_raw(self) -> Result<Value> {
         Ok(match self.value.context("missing typed parameter value")? {
             Scalar::Int(n) => json!({"int_value":n}),
@@ -242,7 +256,7 @@ pub(super) struct Bypass {
     #[prost(message, repeated, tag = "1")]
     pub scenes: Vec<Flag>,
 }
-#[derive(Deserialize, Message)]
+#[derive(Clone, Deserialize, Message)]
 pub(super) struct Flag {
     // An existing empty record encodes false in proto3.
     #[serde(default)]

@@ -30,7 +30,28 @@ fn complete_grid() -> Vec<u8> {
 }
 
 fn grid_with_bypass(assigned: bool) -> Vec<u8> {
-    let mut g = bytes(2, b"Example");
+    fixture_grid(assigned, b"Example", false)
+}
+
+fn fixture_grid(assigned: bool, name: &[u8], full: bool) -> Vec<u8> {
+    let model_bytes = |id, scene| {
+        let mut b = block(id, scene);
+        if full && id != 0 {
+            let count = match id {
+                16005 => 3,
+                23000 | 28000 => 5,
+                25000 => 24,
+                _ => 1,
+            };
+            for _ in 1..count {
+                let mut p = value(4, 0);
+                p.extend(bytes(5, &[0x15, 0, 0, 0, 0]).repeat(8));
+                b.extend(bytes(2, &p));
+            }
+        }
+        b
+    };
+    let mut g = bytes(2, name);
     g.extend(bytes(9, b"private-test-id"));
     for key in [0x2d, 0x35] {
         g.push(key);
@@ -47,22 +68,25 @@ fn grid_with_bypass(assigned: bool) -> Vec<u8> {
         let mut bypass = vec![];
         for column in 0..8 {
             let used = (row, column) == (1, 2);
-            lane.extend(bytes(5, &block(if used { 16005 } else { 0 }, used)));
+            lane.extend(bytes(5, &model_bytes(if used { 16005 } else { 0 }, used)));
             let mut flags = bytes(1, &[]).repeat(8);
             if used {
                 flags.extend(value(3, u32::from(assigned)));
             }
             bypass.extend(bytes(1, &flags));
         }
-        lane.extend(bytes(9, &block(23000, false)));
-        lane.extend(bytes(13, &block(28000, false)));
+        lane.extend(bytes(9, &model_bytes(23000, false)));
+        lane.extend(bytes(13, &model_bytes(28000, false)));
         g.extend(bytes(11, &lane));
         g.extend(bytes(18, &bypass));
     }
     for (field, count) in [(16, 12), (17, 10), (33, 120)] {
         g.extend(bytes(field, &[]).repeat(count));
     }
-    g.extend(bytes(19, &block(88888, false)));
+    g.extend(bytes(
+        19,
+        &model_bytes(if full { 25000 } else { 88888 }, false),
+    ));
     for field in [20, 21, 29, 30] {
         g.extend(bytes(field, &[1]));
     }
@@ -72,6 +96,150 @@ fn grid_with_bypass(assigned: bool) -> Vec<u8> {
     g.extend(value(36, 0));
     g.extend(value(37, 0));
     g
+}
+
+#[test]
+fn installed_qc_receipt_is_reproducible_and_requires_the_same_complete_source() {
+    let f = Fixture::empty();
+    fs::write(f.0.join("input.pb"), fixture_grid(true, b"Sample", true)).unwrap();
+    f.ok(&["source", "draft", "--qc", "input.pb", "--out", "sound.json"]);
+    fs::remove_file(f.0.join("input.pb")).unwrap();
+    let common = [
+        "source",
+        "install",
+        "rehearse",
+        "sound.json",
+        "--qc-position",
+        "255",
+    ];
+    let run = |args: &[&str]| f.json(&[&common[..], args].concat());
+    let receipt = run(&["--out", "run"]);
+    assert_eq!(receipt["hardware_ready"], false);
+    assert_eq!(receipt["qc"]["preset"]["scene_bypass_values"], 8);
+    assert_eq!(
+        receipt["qc"]["preset"]["native_scalar_request_roundtrips"],
+        8
+    );
+    assert_eq!(receipt["qc"]["preset"]["storage"]["position"], 255);
+    assert_eq!(receipt, run(&["--verify", "run"]));
+    f.fail(
+        &[&common[..], &["--out", "run"]].concat(),
+        "new candidate directory",
+    );
+    f.fail(
+        &[&common[..], &["--coros", "4.2.0"]].concat(),
+        "unsupported_coros",
+    );
+    fs::write(f.0.join("run/qc-255-operations.json"), b"[]").unwrap();
+    f.fail(
+        &[&common[..], &["--verify", "run"]].concat(),
+        "differs from reconstruction",
+    );
+}
+
+#[test]
+fn offline_qc_staging_guards_preservation_and_never_certifies_saved_bytes() {
+    let f = Fixture::empty();
+    let capture = |folder: &str, t: u64, selected: usize, created: bool, drift: bool| {
+        let path = f.0.join(folder);
+        super::qc_at(&path, selected as u32, 0, 0);
+        let name = if selected == 6 {
+            "New Voice"
+        } else {
+            "Example"
+        };
+        let grid = fixture_grid(true, name.as_bytes(), true);
+        let mut q = super::parse_binary(&grid).unwrap();
+        q.firmware = Some("4.1.0".into());
+        q.active_scene = Some('A');
+        let mut report = get(&path.join("report.json"));
+        report["qc"] = json!(q);
+        let s = &mut report["session"];
+        s["dirty"] = json!(false);
+        for (i, title) in [(4, "Example"), (6, "New Voice")] {
+            if i == 4 || created {
+                s["directory"]["slots"][i]["name"] = json!(title);
+                s["directory"]["slots"][i]["has_key"] = json!(true);
+            }
+        }
+        let mut records = (0_u32..256)
+            .map(|n| super::digest(&n.to_le_bytes()))
+            .collect::<Vec<_>>();
+        if created {
+            records[6] = super::digest(b"new entry");
+        }
+        if drift {
+            records[13] = super::digest(b"unrelated");
+        }
+        s["binding"] = json!({"observed_us":t,"device":super::digest(b"device"),"setlist":super::digest(b"setlist"),
+            "preset":super::digest(&(selected as u64).to_le_bytes()),"records":records,
+            "directory":super::digest(&[u8::from(created)]),"blank_records":if created{vec![7]}else{vec![6,7]}});
+        save(&path.join("report.json"), report);
+        fs::write(path.join("working.pb"), grid).unwrap();
+        super::manifest(&path, "qc");
+    };
+    capture("one", 1, 4, false, false);
+    capture("two", 2, 4, false, false);
+    capture("post", 3, 6, true, false);
+    capture("away", 4, 4, true, false);
+    capture("recalled", 5, 6, true, false);
+    capture("unrelated", 6, 6, true, true);
+    f.ok(&[
+        "source",
+        "draft",
+        "--qc",
+        "one/working.pb",
+        "--out",
+        "source.json",
+    ]);
+    let args = [
+        "source",
+        "install",
+        "qc-plan",
+        "source.json",
+        "--before",
+        "one",
+        "--check",
+        "two",
+        "--position",
+        "6",
+        "--name",
+        "New Voice",
+    ];
+    let report = f.json(&args);
+    assert_eq!(report["can_stage"], true);
+    assert_eq!(report["device_write_allowed"], false);
+    let id = report["plan_id"].as_str().unwrap();
+    f.fail(
+        &[&args[..], &["--plan-id", "wrong", "--stage", "local"]].concat(),
+        "stale",
+    );
+    assert!(!f.0.join("local").exists());
+    let gated = [&args[..], &["--plan-id", id]].concat();
+    let stage = f.json(&[&gated[..], &["--stage", "local"]].concat());
+    assert_eq!(
+        stage,
+        f.json(&[&gated[..], &["--verify", "local"]].concat())
+    );
+    let after = [
+        &gated[..],
+        &["--after", "post", "--away", "away", "--recalled"],
+    ]
+    .concat();
+    let checked = f.json(&[&after[..], &["recalled"]].concat());
+    assert_eq!(checked["working_grid_match"], true);
+    assert_eq!(checked["preservation"]["unrelated_records_unchanged"], 255);
+    assert_eq!(checked["save_verified"], false);
+    f.fail(
+        &[&after[..], &["unrelated"]].concat(),
+        "record digests changed",
+    );
+    let mut occupied = args;
+    occupied[9] = "4";
+    assert_eq!(f.json(&occupied)["can_stage"], false);
+    let mut collision = args;
+    collision[11] = "Example";
+    assert_eq!(f.json(&collision)["can_stage"], false);
 }
 
 #[test]

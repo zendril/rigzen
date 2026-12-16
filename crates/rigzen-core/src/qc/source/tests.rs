@@ -104,6 +104,56 @@ fn preset() -> preset::Preset {
     p
 }
 
+/// A complete positional catalog fixture for the installation engines.
+/// Use zeroes for discrete selectors, leaving the original scene changes.
+pub(crate) fn install_grid(name: &str) -> Vec<u8> {
+    let mut p = preset();
+    p.name = name.to_string();
+    p.tempo_program_data = vec![block(25000, 24)];
+    let fixed = |id, n| {
+        let mut b = block(id, n);
+        for p in &mut b.params {
+            *p = param([0.; 8], false);
+        }
+        b
+    };
+    for r in &mut p.chains {
+        r.input_control = vec![fixed(28000, 5)];
+        r.output_control = vec![fixed(23000, 5)];
+    }
+    let r = &mut p.chains[0];
+    r.splitter = vec![fixed(10002, 3)];
+    r.mixer = vec![fixed(11000, 8)];
+    p.encode_to_vec()
+}
+
+#[test]
+fn migration_keeps_provenance_changes_separate_from_a_real_parameter_or_midi_change() -> Result<()>
+{
+    let source =
+        crate::source::Source::draft(Some(&install_grid("Control")), None, None, None, None)?;
+    let plan = crate::source::Installer::source(&source, &Default::default(), None)?;
+    let mut observed = preset::Preset::decode(install_grid("Control").as_slice())?;
+    let review = |p: &preset::Preset| plan.qc_migration(&p.encode_to_vec());
+    assert_eq!(review(&observed)?["classification"], "exact");
+    observed.modified_version = vec!["4.1.0".into()];
+    observed.oldest_compatible_version = vec!["4.1.0".into()];
+    let checked = review(&observed)?;
+    assert_eq!(checked["classification"], "version_tags_only");
+    assert_eq!(checked["exact_match"], false);
+    observed.midi_messages[5] = MidiMessage::default();
+    let delta = review(&observed)?;
+    assert_eq!(delta["classification"], "settings_changed");
+    assert_eq!(delta["difference_count_excluding_version_tags"], 1);
+    assert_eq!(delta["differences"][0]["path"], "/qc/midi/on_load/5");
+    observed.modified_version = vec!["4.2.0".into()];
+    assert_eq!(
+        review(&observed)?["classification"],
+        "incompatible_provenance"
+    );
+    Ok(())
+}
+
 pub(crate) fn grid() -> Vec<u8> {
     preset().encode_to_vec()
 }

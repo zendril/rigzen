@@ -306,6 +306,60 @@ fn file_comparison_checks_every_role_and_distinguishes_missing_zero_and_absent()
     assert_eq!(silent["differences"][0]["expected"]["param3"], 0);
 }
 
+#[test]
+fn rehearsal_reloads_every_preset_and_both_pairings_including_shared_zero_pc() -> Result<()> {
+    let i = serde_json::to_vec(&index())?;
+    let mut files = members();
+    for key in ["main.json", "other.json"] {
+        let raw = crate::qc::source::tests::install_grid(key);
+        let d = Source::draft(Some(&raw), None, None, None, None)?;
+        let mut v = serde_json::to_value(d)?;
+        v["qc"]["midi"]["on_load"]["5"]
+            .as_object_mut()
+            .unwrap()
+            .remove("param3");
+        files.insert(key, serde_json::to_vec(&v)?);
+    }
+    let r = Installer::collection(&i, &Default::default(), |n| {
+        files.remove(n).context("extra dependency")
+    })?;
+    ensure!(files.is_empty());
+    let done = r.rehearse(None)?;
+    assert_eq!(done.report["simulation"]["qc_creates"], 2);
+    assert_eq!(done.report["simulation"]["h90_imports"], 2);
+    assert_eq!(done.files.len(), 6);
+    assert_eq!(done.report["hardware_ready"], false);
+    let item = &done.report["qc"]["main"];
+    assert_eq!(item["pairings"]["on_preset_load"]["program_change"], 0);
+    assert_eq!(item["pairings"]["on_preset_load"]["slot"], 1);
+    assert_eq!(item["pairings"]["manual"]["scene"], "F");
+    assert_eq!(item["pairings"]["manual"]["slot"], 12);
+    assert_eq!(
+        done.report["qc"]["other"]["pairings"]["on_preset_load"]["slot"],
+        1
+    );
+    assert_eq!(done.files, r.rehearse(None)?.files);
+    assert!(r.rehearse(Some(0)).is_err());
+    Ok(())
+}
+
+#[test]
+fn installer_checks_profiles_and_requires_a_slot_only_for_standalone_h90() -> Result<()> {
+    let h = Source::draft(None, Some(&program(false, None)), None, None, None)?;
+    assert!(Installer::source(&h, &Default::default(), None).is_err());
+    assert!(Installer::source(&h, &Default::default(), Some(100)).is_err());
+    let new = crate::firmware::Target {
+        h90: "2.0.4-beta".into(),
+        ..Default::default()
+    };
+    assert!(Installer::source(&h, &new, Some(1)).is_err());
+    let ok = Installer::source(&h, &Default::default(), Some(99))?.rehearse(None)?;
+    assert_eq!(ok.report["simulation"]["h90_imports"], 1);
+    assert_eq!(ok.report["simulation"]["qc_creates"], 0);
+    assert!(Installer::source(&draft(), &Default::default(), None).is_err());
+    Ok(())
+}
+
 fn index() -> Value {
     json!({
         "format":"rigzen.collection","version":1,"channel":6,"first_pc":0,

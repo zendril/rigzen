@@ -40,6 +40,40 @@ fn identity(b: &Binding) -> Result<String> {
     ))?))
 }
 
+pub(super) fn unsafe_native_name(name: &str) -> bool {
+    // The QC derives a native filename from this label. Avoid path
+    // components, extension aliases and ambiguous platform names.
+    !name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-' | b'_'))
+        || !name.bytes().any(|b| b.is_ascii_alphanumeric())
+        || matches!(
+            name.to_ascii_uppercase().as_str(),
+            "AUX"
+                | "CON"
+                | "NUL"
+                | "PRN"
+                | "COM1"
+                | "COM2"
+                | "COM3"
+                | "COM4"
+                | "COM5"
+                | "COM6"
+                | "COM7"
+                | "COM8"
+                | "COM9"
+                | "LPT1"
+                | "LPT2"
+                | "LPT3"
+                | "LPT4"
+                | "LPT5"
+                | "LPT6"
+                | "LPT7"
+                | "LPT8"
+                | "LPT9"
+        )
+}
+
 impl Rig {
     pub fn plan_qc_copy(&self, check: &Qc, destination: u32, name: &str) -> Result<CopyPlan> {
         let checked = self.destination_check(check, destination, name, "native_copy_v1")?;
@@ -50,38 +84,7 @@ impl Rig {
             .as_ref()
             .context("use a QC check capture with identity evidence")?;
         let mut blockers = checked.blockers;
-        // The QC derives a native filename from this label. Avoid path
-        // components, extension aliases and ambiguous platform names.
-        if !name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-' | b'_'))
-            || !name.bytes().any(|b| b.is_ascii_alphanumeric())
-            || matches!(
-                name.to_ascii_uppercase().as_str(),
-                "AUX"
-                    | "CON"
-                    | "NUL"
-                    | "PRN"
-                    | "COM1"
-                    | "COM2"
-                    | "COM3"
-                    | "COM4"
-                    | "COM5"
-                    | "COM6"
-                    | "COM7"
-                    | "COM8"
-                    | "COM9"
-                    | "LPT1"
-                    | "LPT2"
-                    | "LPT3"
-                    | "LPT4"
-                    | "LPT5"
-                    | "LPT6"
-                    | "LPT7"
-                    | "LPT8"
-                    | "LPT9"
-            )
-        {
+        if unsafe_native_name(name) {
             blockers.push("unsafe_native_filename");
         }
         let review = Review {

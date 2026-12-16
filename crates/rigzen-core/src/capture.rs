@@ -5,6 +5,7 @@ pub use copy::{CopyCheck, CopyPermit, CopyPlan, check_copy};
 mod edit;
 pub use edit::{EditCheck, EditPermit, EditPlan, check_edit, plan_qc_edit};
 mod guard;
+mod install;
 pub use guard::{Preflight, ReloadCheck};
 mod scene;
 pub use scene::SceneCheck;

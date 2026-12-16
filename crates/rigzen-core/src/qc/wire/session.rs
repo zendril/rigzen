@@ -498,19 +498,7 @@ pub fn copy_to_empty<T: Transport>(
         archive(CopyStep::Before, &before)?;
         session.revalidate(serial, &before)?;
         session.id += 1;
-        let request = Create {
-            action: Some(0),
-            id: session.id,
-            kind: Some(0),
-            folder: NewFile {
-                key: before.folder.clone(),
-                factory: Some(false),
-                record: Target {
-                    index: Some(index as i32),
-                    name: name.to_owned(),
-                },
-            },
-        };
+        let request = create(session.id, &before.folder, index, name);
         // This is the only persistent operation. An acknowledgement alone
         // cannot verify the result. Only fresh, correlated reads count.
         session.send(FILE, &request.encode_to_vec())?;
@@ -578,23 +566,99 @@ pub fn edit_control<T: Transport>(
         archive(CopyStep::Before, &before)?;
         session.revalidate(serial, &before)?;
         session.id += 1;
-        let param = EditedParameter {
-            value: ScalarValue { normalized },
-            index,
-        };
-        let model = EditedModel { param, column };
-        let chain = EditedChain { model, row };
-        let request = GridEdit {
-            action: UPDATE,
-            id: session.id,
-            preset: EditedPreset { chain },
-        };
+        let request = update_scalar(session.id, row, column, index, normalized);
         session.send(super::GRID, &request.encode_to_vec())?;
         session.wait_for_dirty_transition(&before)?;
         let after = session.observe(serial, now_us()?)?;
         archive(CopyStep::After, &after)?;
         permit.assess(&baseline, &after.capture()?)
     })
+}
+
+// Pure codecs shared with the offline receiver. They have no transport and
+// cannot authorize an operation. Live calls continue to require permits.
+fn create(id: u64, key: &str, index: u32, name: &str) -> Create {
+    Create {
+        action: Some(0),
+        id,
+        kind: Some(0),
+        folder: NewFile {
+            key: key.to_owned(),
+            factory: Some(false),
+            record: Target {
+                index: Some(index as i32),
+                name: name.to_owned(),
+            },
+        },
+    }
+}
+
+pub(in crate::qc) fn save_request(id: u64, key: &str, index: u8, name: &str) -> Result<Vec<u8>> {
+    let body = create(id, key, u32::from(index), name).encode_to_vec();
+    ensure!(
+        id != 0 && !key.is_empty() && body.len() <= PAYLOAD - 8,
+        "invalid QC CREATE size or identity"
+    );
+    Ok(body)
+}
+
+pub(in crate::qc) fn read_save(body: &[u8], id: u64, key: &str) -> Result<(u8, String)> {
+    let msg = Create::decode(body)?;
+    let position = u8::try_from(msg.folder.record.index.context("missing QC destination")?)?;
+    let name = msg.folder.record.name;
+    ensure!(
+        body == save_request(id, key, position, &name)?,
+        "unexpected or noncanonical QC save request"
+    );
+    Ok((position, name))
+}
+
+fn update_scalar(id: u64, row: u32, column: u32, index: u32, normalized: f32) -> GridEdit {
+    let param = EditedParameter {
+        value: ScalarValue { normalized },
+        index,
+    };
+    let model = EditedModel { param, column };
+    let chain = EditedChain { model, row };
+    GridEdit {
+        action: UPDATE,
+        id,
+        preset: EditedPreset { chain },
+    }
+}
+
+pub(in crate::qc) fn rehearse_scalar(
+    id: u64,
+    row: u8,
+    column: u8,
+    index: usize,
+    normalized: f32,
+) -> Result<f32> {
+    ensure!(
+        id > 0 && row < 4 && column < 8 && index < 128 && (0.0..=1.0).contains(&normalized),
+        "invalid QC scalar"
+    );
+    let body = update_scalar(
+        id,
+        row.into(),
+        column.into(),
+        u32::try_from(index)?,
+        normalized,
+    )
+    .encode_to_vec();
+    ensure!(body.len() <= PAYLOAD - 8, "oversized QC scalar request");
+    let msg = GridEdit::decode(body.as_slice())?;
+    let chain = msg.preset.chain;
+    ensure!(
+        msg.id == id
+            && msg.action == UPDATE
+            && chain.row == u32::from(row)
+            && chain.model.column == u32::from(column)
+            && chain.model.param.index as usize == index
+            && chain.model.param.value.normalized.to_bits() == normalized.to_bits(),
+        "QC scalar payload changed"
+    );
+    Ok(chain.model.param.value.normalized)
 }
 
 fn connected<T: Transport, R>(

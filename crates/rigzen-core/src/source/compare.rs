@@ -54,6 +54,51 @@ impl Changes {
     }
 }
 
+/// Compare actual native provenance separately from every other source
+/// setting. A newer timestamp or version cannot excuse a musical change.
+pub(super) fn qc_migration(expected: &qc::source::Definition, bytes: &[u8]) -> Result<Value> {
+    let mut old = serde_json::to_value(qc::source::Definition::read(&expected.encode()?)?)?;
+    let mut new = serde_json::to_value(qc::source::Definition::read(bytes)?)?;
+    let tags = old["firmware"].take();
+    let observed = new["firmware"].take();
+    let mut settings = Changes {
+        revision: true,
+        ..Default::default()
+    };
+    settings.walk("/qc", Some(&old), Some(&new));
+    let profile = crate::firmware::COROS;
+    let reason = crate::firmware::check_qc_tags(&observed)
+        .err()
+        .map(|e| e.to_string());
+    let same = tags == observed;
+    let lift = !same
+        && reason.is_none()
+        && matches!(crate::firmware::check_qc_tags(&tags), Ok(true))
+        && observed["created"] == tags["created"]
+        && observed["modified"] == profile
+        && (observed["oldest_compatible"] == tags["oldest_compatible"]
+            || observed["oldest_compatible"] == profile);
+    let classification = if reason.is_some() {
+        "incompatible_provenance"
+    } else if settings.total != 0 {
+        "settings_changed"
+    } else if same {
+        "exact"
+    } else if lift {
+        "version_tags_only"
+    } else {
+        "unrecognized_version_change"
+    };
+    Ok(json!({
+        "format":"rigzen.qc-migration-review","version":1,"offline_only":true,
+        "target_profile":profile,"expected_firmware":tags,"observed_firmware":observed,
+        "classification":classification,"provenance_issue":reason,"exact_match":same && settings.total==0,
+        "settings_outside_version_tags_match":settings.total==0,"difference_count_excluding_version_tags":settings.total,
+        "truncated":settings.total>settings.rows.len(),"differences":settings.rows,
+        "tags_rewritten":false,"device_firmware_detected":false,"save_verified":false,"hardware_ready":false
+    }))
+}
+
 impl Source {
     /// Declared saved slots, when present. Both roles must come from the
     /// same verified playlist observation for a paired comparison.

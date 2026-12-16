@@ -6,6 +6,7 @@ mod directory;
 mod session;
 pub use directory::{Binding, Directory, Slot};
 pub use session::{CopyStep, LiveSnapshot, Transport, copy_to_empty, edit_control, read_snapshot};
+pub(super) use session::{read_save, rehearse_scalar, save_request};
 
 use anyhow::{Context, Result, ensure};
 use flate2::bufread::GzDecoder;

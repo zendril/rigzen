@@ -133,7 +133,7 @@ pub(crate) struct Scalar {
 
 // This allowlist is deliberately narrower than the offline catalog. Do not
 // promote new parameters to hardware access merely by adding a range.
-fn supported(model: u32, index: usize, scene: bool) -> bool {
+pub(super) fn supported(model: u32, index: usize, scene: bool) -> bool {
     match (model, index) {
         (16005, 0) => scene,
         (45, 0)

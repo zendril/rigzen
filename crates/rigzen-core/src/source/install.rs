@@ -13,7 +13,12 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod qc;
+mod rehearsal;
+pub use qc::QcPlan;
+
 pub struct Installer {
+    presets: BTreeMap<String, crate::qc::source::Definition>,
     fingerprint: String,
     firmware: Value,
     programs: BTreeMap<u8, h90::source::Definition>,
@@ -47,12 +52,18 @@ impl Installer {
                 );
             }
         }
+        let presets = source
+            .qc
+            .iter()
+            .map(|q| ("preset".to_string(), q.clone()))
+            .collect();
         let pairings = if source.qc.is_some() {
             json!({"preset":source.pairings})
         } else {
             json!({})
         };
         Ok(Self {
+            presets,
             fingerprint: built.report["definition_sha256"]
                 .as_str()
                 .context("missing definition digest")?
@@ -84,6 +95,19 @@ impl Installer {
                 h90::source::Definition::read(&collection.files[file])?,
             );
         }
+        let mut presets = BTreeMap::new();
+        for (key, item) in collection.report["presets"]
+            .as_object()
+            .context("missing presets")?
+        {
+            let file = item["candidate"]["file"]
+                .as_str()
+                .context("missing QC filename")?;
+            presets.insert(
+                key.clone(),
+                crate::qc::source::Definition::read(&collection.files[file])?,
+            );
+        }
         let pairings = collection.report["presets"]
             .as_object()
             .context("missing presets")?
@@ -91,6 +115,7 @@ impl Installer {
             .map(|(k, v)| (k.clone(), v["pairings"].clone()))
             .collect::<serde_json::Map<_, _>>();
         Ok(Self {
+            presets,
             fingerprint: collection.report["collection_sha256"]
                 .as_str()
                 .context("missing collection digest")?
