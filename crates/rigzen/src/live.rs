@@ -61,17 +61,37 @@ fn record_intent(folder: &Path) -> Result<()> {
     Ok(())
 }
 
+pub fn build_working(permit: rigzen_core::qc::wire::WorkingPermit, folder: &Path) -> Result<Value> {
+    use rigzen_core::qc::wire::WorkingStep;
+    prepare(folder, "build.json", &permit.record()?)?;
+    let step = |n| folder.join(format!("step-{n:03}"));
+    let result = quad::build_working(permit, |s| match s {
+        WorkingStep::Before(v) => save_vacant(v, &folder.join("before")),
+        WorkingStep::Intent(n) => {
+            let path = step(n);
+            crate::stage::create(&path)?;
+            record_intent(&path)
+        }
+        WorkingStep::Readback(n, v) => save_vacant(v, &step(n).join("after")),
+    })
+    .context("QC build stopped. Inspect the grid and journal. Delivery may be unknown. No retry or rollback")?;
+    finish(folder, result).context(
+        "QC working phase verified but receipt failed. Recheck observations offline, do not resend",
+    )
+}
+
 pub fn select(permit: rigzen_core::capture::SelectionPermit, folder: &Path) -> Result<Value> {
     use rigzen_core::qc::wire::SelectionStep;
     prepare(folder, "selection.json", &permit.record()?)?;
-    let result=quad::select(permit,|step|match step{
-        SelectionStep::Before(s)=>{
-            save_qc(s,&folder.join("before"),true)?;
+    let result = quad::select(permit, |step| match step {
+        SelectionStep::Before(s) => {
+            save_qc(s, &folder.join("before"), true)?;
             record_intent(folder)
         }
-        SelectionStep::Named(s)=>save_qc(s,&folder.join("after"),true),
-        SelectionStep::Vacant(s)=>save_vacant(s,&folder.join("after")),
-    }).context("QC selection incomplete. Check the current position and run records before doing anything else. No automatic retry")?;
+        SelectionStep::Named(s) => save_qc(s, &folder.join("after"), true),
+        SelectionStep::Vacant(s) => save_vacant(s, &folder.join("after")),
+    })
+    .context("QC selection incomplete. Inspect the position and run records. No automatic retry")?;
     finish(folder, result).context(
         "QC position verified but result file failed. Verify the archives offline, do not resend",
     )

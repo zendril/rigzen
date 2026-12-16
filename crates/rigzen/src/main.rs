@@ -3,11 +3,18 @@ mod h90_create;
 #[cfg(any(windows, target_os = "macos"))]
 mod live;
 mod profile;
+mod qc_build;
 mod qc_select;
 mod stage;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod live {
     use super::*;
+    pub fn build_working(
+        _: rigzen_core::qc::wire::WorkingPermit,
+        _: &Path,
+    ) -> Result<serde_json::Value> {
+        anyhow::bail!("live working construction requires Windows or macOS")
+    }
     pub fn select(_: rigzen_core::capture::SelectionPermit, _: &Path) -> Result<serde_json::Value> {
         anyhow::bail!("live QC selection requires Windows or macOS")
     }
@@ -201,6 +208,8 @@ enum Command {
     },
     /// Preview one guarded QC position change. No save, edit or automatic return.
     QcSelect(qc_select::Select),
+    /// Preview or apply one verified unsaved QC construction phase. Never saves.
+    QcBuild(qc_build::Build),
     /// Preview one unsaved QC control. Static settings affect all scenes.
     QcEdit(QcEdit),
     /// Compare the full QC working readback against a reviewed edit offline.
@@ -768,6 +777,7 @@ fn dispatch(command: Command) -> Result<()> {
             }
         }
         Command::QcSelect(args) => args.run()?,
+        Command::QcBuild(args) => args.run()?,
         Command::QcEdit(args) => args.run()?,
         Command::QcEditCheck {
             folder,

@@ -554,6 +554,8 @@ pub fn read_vacant(transport: &mut impl Transport, position: u8) -> Result<super
     })
 }
 
+mod working;
+pub use working::{WorkingStep, build_working};
 mod select;
 pub use select::{SelectionStep, select_position};
 

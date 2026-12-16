@@ -1,5 +1,6 @@
-//! Compile positional, typed operations for the offline QC receiver. There
-//! is no full-grid update, native file import, source slot or copy fallback.
+//! Compile typed, positional operations for the offline receiver and a
+//! restricted subset for the guarded unsaved builder. No full-grid
+//! update, native file import, source slot or copy fallback.
 use super::{
     Definition, Expression, Firmware, Model, SCENES, States, flags, parameter_in, plain_expression,
     preset,
@@ -11,6 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod action;
+mod compute;
+mod working;
+pub use working::{WorkingPermit, WorkingPlan};
 mod checkpoint;
 pub(crate) use checkpoint::checkpoint;
 mod grid_requests;
@@ -47,7 +52,7 @@ enum Table {
 
 /// Internal instruction stream. CLI exports it only as a reproducible
 /// receipt. The engine never accepts a caller-supplied instruction file.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "op", deny_unknown_fields)]
 enum Operation {
     Begin {

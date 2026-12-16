@@ -33,6 +33,40 @@ Only the command with `--execute` contacts hardware. It requires exclusive acces
 
 If the attempt stops, preserve the run folder and inspect the current selection. An intent marker alone cannot prove delivery. Do not resend automatically. If needed, obtain a separate authorized observation of the current state. There is no device-side lock against a front-panel change.
 
+## Build an unsaved QC grid
+
+`qc-build` is an experimental standalone command for a full-size Quad Cortex on CorOS 4.1.0. It constructs one **unsaved** working grid from the source definition. Use a disposable blank position, leave monitoring muted throughout and close other editors. Loading a block can put its factory settings in the audio path. The example below uses a synthetic collection and a zero-based position. Choose your own position using the directory evidence.
+
+1. Obtain two [target captures](install.md#target-reads) of the same clean source and review the [QC installation plan](install.md#stage-one-qc-preset). These captures protect the device, original selection and directory. They supply no tone settings to the builder.
+2. Use [guarded selection](#guarded-preset-selection) with `--vacant`, or select the reviewed position yourself and collect a vacant-position archive. The initial observation must show the same device and directory, an unnamed, clean working grid, Scene A, no blocks, no active MIDI, no stomps and a supported starting layout.
+3. Use the original `--vacant` observation for every phase. Keep all source, target and optional H90 evidence arguments unchanged. They affect the review ID. A paired collection can use the saved and working H90 **files** from the installation plan. This command never opens the H90.
+
+Preview the next phase offline. This first example uses the observation from the switch.
+
+```sh
+rigzen qc-build trial/collection.json --preset trial --before first --check second --position 47 --vacant run/after
+```
+
+Review `phase`, `destination`, `catalog_evidence`, `changes`, `planned_midi` and `build_id`. Row, column and parameter addresses in the request list start at zero. Only the next nonempty phase is offered. A phase is one of the following.
+
+- **routing** establishes supported ports and split points. A linked path connects the downstream row first.
+- **models** inserts one model at a time into an empty cell. The device provides the defaults. After each insertion Rigzen checks the model identity, native layout, protected settings and every unrelated field. It checks the resulting layout codes before applying settings. Selectors, including microphones, must agree with the observed defaults. The builder cannot change them.
+- **settings** applies only required changes to supported values, scene and bypass assignments, labels and colors. When writing scene data, Rigzen checks the current scene and visits the remaining scenes, ending on A.
+- **inspect** has no executable requests. Review any outstanding differences, including the name and on-load MIDI. An empty change list cannot certify a complete preset.
+
+After reviewing the specific phase, confirm that external monitoring is muted and supply a new private run folder. Only `--execute` with the full matching ID, `--muted` and `--out` can open the device. The flag confirms that you muted the audio externally. Rigzen cannot mute it for you.
+
+```sh
+rigzen qc-build trial/collection.json --preset trial --before first --check second --position 47 --vacant run/after --execute --muted --build-id REVIEWED_ID --out phase-one
+rigzen qc-build trial/collection.json --preset trial --before first --check second --position 47 --vacant run/after --previous phase-one
+```
+
+The second command replays the recorded observations offline and previews the next phase. Append another `--previous` for each completed run in order. Use the new phase ID and a new output folder for any further authorized work. The CLI regenerates requests from the source. It never imports the command list or staged preset file. Use the last `step-NNN/after` folder with [`--inspect-working`](install.md#stage-one-qc-preset) to see the full differences.
+
+Each exclusive session starts with a new check of the hardware, directory, catalog, scene, dirty flag and exact working bytes. After writing the private preflight and each intent, Rigzen rechecks the current selection and grid immediately before sending one update. It checks the complete directory and two fresh grid reads after each update. The original directory must remain unchanged.
+
+**Stop on any error.** The grid may be partially edited or on another scene. Keep the evidence and inspect the actual selection before doing anything else. An intent is not proof of delivery. Rigzen never retries automatically, restores an older buffer, switches presets, sends a preset MIDI table, names the working grid or saves it. An interrupted phase cannot be replayed as a completed one. Switching away may discard unsaved work.
+
 ## Check a manual preset reload
 
 Use three existing private QC capture folders in the order observed. The middle capture should show another occupied preset in the same setlist. Avoid switching away from unsaved edits to gather evidence.

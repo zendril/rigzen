@@ -202,6 +202,23 @@ impl QcPlan {
         Ok(self)
     }
 
+    /// A separate restricted plan for an unnamed working buffer. The
+    /// install review alone never authorizes a live request.
+    pub fn working(self, initial: crate::qc::wire::VacantGrid) -> Result<install::WorkingPlan> {
+        let reviewed = self.with_vacant(&initial)?;
+        ensure!(
+            reviewed.report()["can_stage"] == true && initial.working_title()?.is_empty(),
+            "QC working construction requires a checked unnamed blank"
+        );
+        install::WorkingPlan::new(
+            reviewed.target,
+            reviewed.later,
+            reviewed.position,
+            reviewed.review,
+            initial,
+        )
+    }
+
     pub fn report(&self) -> &Value {
         &self.review
     }

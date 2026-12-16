@@ -81,10 +81,12 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] Rehearse sparse QC routing, placement, block bypass, scene messages and feedback offline. Trace supported signal paths and [compare a scratch projection](install.md#inspect-a-qc-working-grid-offline) with an independently supplied grid while retaining unknowns.
 - [x] Test [QC staging](install.md#stage-one-qc-preset) against previously installed H90 roles, separate vacancy observations and an unsaved working inspection without simulated fixes. Use synthetic data to exercise conflicting identities, changed records and incomplete settings.
 - [x] Verify two read-only [QC target archives](install.md#target-reads) on Windows. The working grid and directory were byte-identical. Every nonempty model `blob` value changed while the remaining extracted catalog matched. Check required model layouts separately and block other changes.
-- [ ] Verify actual model insertion, licenses and asset availability on the QC. A model listed in the repository may still be unusable.
+- [x] Establish a verified unnamed starting grid and [apply routing and insertions](qc-usb.md#build-an-unsaved-qc-grid) from source on a Windows QC. Check every placed model, the factory defaults, the grid layout and the unchanged directory.
+- [ ] Establish model licensing and external asset availability beyond the tested target. Catalog membership alone cannot establish either.
 - [x] Create two H90 programs from standalone sources on Windows in separate, approved single-slot operations. Verify the first saved result before planning the second. Check each notification, saved bytes, every other slot and the active working reply.
 - [x] Verify both new H90 programs after independent MIDI recalls on Windows. Supported active controls, properties, routing and mappings matched. All 99 saved files and playlist entries matched the final archive after both imports.
-- [ ] Establish a safe QC blank starting point, block and routing operations, assignments, scene changes, MIDI and complete unsaved inspection. Verify the saved result independently after an authorized save and recall.
+- [x] Build and verify supported controls, scene assignments, labels, colors, bypass and a full scene cycle on the unsaved Windows QC grid. End in A and compare every working observation against the reviewed steps. Report missing on-load MIDI separately from the pending name.
+- [ ] Verify full-size QC preset MIDI delivery and a complete working inspection. Verify the saved result independently after an authorized save and recall.
 - [ ] Validate another firmware profile separately, including migration changes to controls, routing, assignments, identities and dependencies. Keep unverified targets blocked.
 
 ## Acceptance test for rebuilding a complete rig

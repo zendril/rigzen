@@ -438,6 +438,32 @@ fn paired_qc_targets_pin_raw_directory_keys_and_the_handshake_data() {
         "--name",
         "Trial",
     ];
+    let build = [&["qc-build"][..], &args[3..], &["--vacant", "later"]].concat();
+    f.fail(&build, "expected a QC vacant-position observation");
+    f.fail(
+        &[
+            &build[..],
+            &["--execute", "--out", "run", "--build-id", "stale"],
+        ]
+        .concat(),
+        "--muted",
+    );
+    f.fail(
+        &[
+            &build[..],
+            &[
+                "--muted",
+                "--execute",
+                "--out",
+                "run",
+                "--build-id",
+                "stale",
+            ],
+        ]
+        .concat(),
+        "expected a QC vacant-position observation",
+    );
+    assert!(!f.0.join("run").exists());
     let report = f.json(&args);
     assert_eq!(report["can_stage"], true);
     assert_eq!(

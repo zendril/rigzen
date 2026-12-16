@@ -77,12 +77,31 @@ impl VacantGrid {
         Ok(result)
     }
 
+    pub(crate) fn scene(&self) -> char {
+        super::super::SCENES[self.state.active_scene as usize]
+    }
+
+    pub(crate) fn dirty(&self) -> bool {
+        self.state.dirty
+    }
+
     pub(crate) fn observed_us(&self) -> u64 {
         self.state.observed_us
     }
 
     pub(crate) fn working_title(&self) -> Result<String> {
         Ok(Preset::decode(self.preset.as_slice())?.name)
+    }
+
+    pub(crate) fn require_successor(&self, after: &Self) -> Result<()> {
+        ensure!(
+            self.state.device == after.state.device
+                && self.state.position == after.state.position
+                && self.observed_us() < after.observed_us()
+                && self.target_data() == after.target_data(),
+            "QC working readback identity, order, directory or session catalog changed"
+        );
+        Ok(())
     }
 
     pub fn working_grid(&self) -> &[u8] {

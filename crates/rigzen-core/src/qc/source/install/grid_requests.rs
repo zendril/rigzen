@@ -1,6 +1,6 @@
-//! File-only checks for topology, grid bypass and scene commands. These
-//! single-operation projections have no path to a USB session. Decode the
-//! framed body before applying it. Never infer a reply from a sent request.
+//! Checked encoders for topology, grid bypass and scene commands. The
+//! offline receiver decodes the framed body. The working-grid builder
+//! can only take one update at a time and requires independent readback.
 use super::{Address, Operation, SCENES, Split};
 use crate::qc::{preset::Flag, wire};
 use anyhow::{Context, Result, ensure};
@@ -378,6 +378,67 @@ fn receive(ops: &mut [Operation], frame: &mut Exchange<'_>) -> Result<Value> {
         "includes_grid_bypass_values":true,"includes_lane_bypass_flags":false,
         "includes_midi":false,"includes_model_defaults":false}),
     )
+}
+
+/// Encode one independently framed operation. No batch or arbitrary
+/// instruction bytes are accepted from the caller.
+pub(super) fn one(id: u64, scene: char, step: &super::action::Action) -> Result<(u16, Vec<u8>)> {
+    use super::action::Action;
+    let mut result = None;
+    let mut frame = |command: u16, data: &[u8]| {
+        ensure!(result.is_none(), "multiple QC working messages");
+        let bytes = wire::check_report(command, data)?;
+        result = Some((command, bytes.clone()));
+        Ok(bytes)
+    };
+    let mut r = Receiver {
+        frame: &mut frame,
+        counts: BTreeMap::new(),
+        selected: None,
+        confirmed: None,
+        last_id: 0,
+        largest: 0,
+    };
+    match step {
+        Action::Ports { row, input, output } => {
+            r.lane("ports", id, *row, Some((*input, *output)), None)?;
+        }
+        Action::Split { row, points } => {
+            ensure!(
+                (1..8).contains(&points.split) && (points.split + 1..8).contains(&points.mix),
+                "unsupported QC split"
+            );
+            r.lane(
+                "split_points",
+                id,
+                *row,
+                None,
+                Some(Part::Points(points.clone())),
+            )?;
+        }
+        Action::Insert { row, column, model } => {
+            ensure!(*column < 8 && *model != 0, "invalid QC insertion");
+            let part = Part::Add(Place {
+                model: *model,
+                column: u32::from(*column),
+            });
+            r.lane("insert", id, *row, None, Some(part))?;
+        }
+        Action::Setting {
+            change:
+                op @ (Operation::Label { .. }
+                | Operation::Color { .. }
+                | Operation::SelectScene { .. }
+                | Operation::Bypass { .. }),
+        } => {
+            if matches!(op, Operation::Bypass { scene: Some(_), .. }) {
+                r.confirmed = Some(scene);
+            }
+            r.apply(id, &mut op.clone())?;
+        }
+        _ => anyhow::bail!("unsupported QC working operation"),
+    }
+    result.context("missing QC working message")
 }
 
 pub(super) fn exercise(ops: &mut [Operation]) -> Result<Value> {

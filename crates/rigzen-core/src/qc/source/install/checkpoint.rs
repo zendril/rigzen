@@ -97,7 +97,7 @@ fn apply_value(p: &mut Param, scene: Option<char>, value: &ParamValue) -> Result
 
 // Returns true only when this individual received setting changes. If the
 // bypass assignment itself isn't supported, leave all of its values alone.
-fn apply(p: &mut Preset, op: &Operation) -> Result<bool> {
+pub(super) fn apply(p: &mut Preset, op: &Operation) -> Result<bool> {
     match op {
         Operation::Parameter {
             at,

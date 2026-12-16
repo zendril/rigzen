@@ -372,34 +372,13 @@ pub(crate) fn read_stage(path: &Path, plan: &Value) -> Result<Staged> {
 #[derive(Args)]
 pub struct QcReview {
     #[command(flatten)]
-    input: Input,
-    /// First complete, clean QC archive with private record bindings.
-    #[arg(long)]
-    before: PathBuf,
-    /// A second, later clean observation of the same grid and selection.
-    #[arg(long)]
-    check: PathBuf,
-    /// Explicit zero-based setlist position.
-    #[arg(long)]
-    position: u8,
-    /// Explicit new display name for the destination only.
-    #[arg(long)]
-    name: Option<String>,
+    inputs: QcInputs,
     /// Check a later working capture at this still-vacant directory position.
     #[arg(long)]
     vacant: Option<PathBuf>,
     /// Compare the actual unsaved buffer with the plan, without simulating any fixes.
     #[arg(long,requires_all=["vacant","plan_id"],conflicts_with_all=["stage","verify","after"])]
     inspect_working: Option<PathBuf>,
-    /// Final H90 target archive after all programs were saved. No imports.
-    #[arg(long, requires = "load_working")]
-    installed_playlist: Option<PathBuf>,
-    /// Separate target observation with the preset-load program active.
-    #[arg(long, requires = "installed_playlist")]
-    load_working: Option<PathBuf>,
-    /// Target observation of the manual program, if declared.
-    #[arg(long, requires = "installed_playlist")]
-    manual_working: Option<PathBuf>,
     /// Exact review identifier. Required for local staging and recall checks.
     #[arg(long)]
     plan_id: Option<String>,
@@ -416,8 +395,35 @@ pub struct QcReview {
     recalled: Option<PathBuf>,
 }
 
-impl QcReview {
-    fn review(self) -> Result<Value> {
+#[derive(Args)]
+pub(crate) struct QcInputs {
+    #[command(flatten)]
+    input: Input,
+    /// First complete, clean QC archive with private record bindings.
+    #[arg(long)]
+    before: PathBuf,
+    /// A second, later clean observation of the same grid and selection.
+    #[arg(long)]
+    check: PathBuf,
+    /// Explicit zero-based setlist position.
+    #[arg(long)]
+    position: u8,
+    /// Explicit new display name for the destination only.
+    #[arg(long)]
+    name: Option<String>,
+    /// Final H90 target archive after all programs were saved. No imports.
+    #[arg(long, requires = "load_working")]
+    installed_playlist: Option<PathBuf>,
+    /// Separate target observation with the preset-load program active.
+    #[arg(long, requires = "installed_playlist")]
+    load_working: Option<PathBuf>,
+    /// Target observation of the manual program, if declared.
+    #[arg(long, requires = "installed_playlist")]
+    manual_working: Option<PathBuf>,
+}
+
+impl QcInputs {
+    pub(crate) fn plan(&self) -> Result<rigzen_core::source::QcPlan> {
         let parse = |p: &Path| archive::checked(p)?.qc();
         let saved = self
             .installed_playlist
@@ -452,6 +458,14 @@ impl QcReview {
             self.name.as_deref(),
             programs,
         )?;
+        Ok(plan)
+    }
+}
+
+impl QcReview {
+    fn review(self) -> Result<Value> {
+        let parse = |p: &Path| archive::checked(p)?.qc();
+        let plan = self.inputs.plan()?;
         let plan = if let Some(path) = self.vacant {
             plan.with_vacant(&archive::checked(&path)?.vacant()?)?
         } else {

@@ -9,7 +9,7 @@ use rigzen_core::{
 };
 use std::{fs, path::PathBuf};
 
-mod install;
+pub(crate) mod install;
 pub(crate) use install::read_stage;
 
 #[derive(Subcommand)]

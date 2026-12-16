@@ -1,6 +1,6 @@
-//! Sparse QC parameter messages for the offline receiver. Native data
-//! outside a verified type and address stays in the source projection.
-//! There is no port, public sender, whole-preset UPDATE, or import here.
+//! Checked sparse QC parameter encodings shared by rehearsal and the
+//! unsaved builder. Native data outside a verified type and address
+//! stays in the source projection and cannot be sent.
 use super::{Address, Operation, ParamValue};
 use crate::qc::{edit, wire};
 use anyhow::{Context, Result, ensure};
@@ -133,6 +133,57 @@ impl Update {
             .action
             .context("missing QC parameter action")
     }
+}
+
+pub(super) fn one(id: u64, op: &Operation) -> Result<Vec<u8>> {
+    // Offline transport rehearsal includes selectors. Live construction
+    // requires them to match the actual defaults until selection and asset
+    // changes have independently verified semantics.
+    if let Operation::Parameter { model, index, .. } | Operation::Value { model, index, .. } = op {
+        ensure!(
+            !matches!(
+                super::super::control_info(*model, *index).1,
+                "selector" | "mic_selector"
+            ),
+            "QC selector differs from the observed default"
+        );
+    }
+    if let Operation::Value { value, .. } = op {
+        value.normalized()?;
+    }
+    let (at, index, action) = match op {
+        Operation::Parameter {
+            at,
+            model,
+            index,
+            scene_assigned: true,
+            ..
+        } if support(*at, *model, *index) => (*at, *index, Action::Assign(true)),
+        Operation::Value {
+            at,
+            model,
+            index,
+            value,
+            ..
+        } if support(*at, *model, *index) => (*at, *index, Action::Set(value.clone())),
+        Operation::AssignBypass {
+            at: at @ Address::Cell { .. },
+            model: 46,
+            scene_assigned: true,
+        } => {
+            let count = crate::qc::evidence::count(46).context("missing pedal bypass index")?;
+            (*at, count + 1, Action::Assign(true))
+        }
+        _ => anyhow::bail!("unsupported QC setting or assignment"),
+    };
+    let original = Update::new(id, at, index, action)?.encode_to_vec();
+    let data = wire::check_grid_report(&original)?;
+    let verified = Update::unpack(&data, id, at, index)?;
+    ensure!(
+        Update::new(id, at, index, verified)?.encode_to_vec() == original,
+        "QC setting changed"
+    );
+    Ok(data)
 }
 
 pub(super) fn support(at: Address, model: u32, index: usize) -> bool {
@@ -276,6 +327,27 @@ fn receive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rehearsed_selectors_and_invalid_scalars_cannot_be_sent_to_the_working_grid() {
+        let request = |model, index, value| {
+            one(
+                1,
+                &Operation::Value {
+                    at: Address::Cell { row: 0, column: 0 },
+                    model,
+                    index,
+                    scene: None,
+                    value: ParamValue::from_float(value),
+                },
+            )
+        };
+        assert!(request(46, 3, 0.).is_err());
+        assert!(request(12079, 1, 0.).is_err());
+        assert!(request(46, 0, 1.1).is_err());
+        assert!(request(46, 0, f32::NAN).is_err());
+        assert!(request(46, 0, 0.).is_ok());
+    }
+
     #[test]
     fn zero_coordinates_and_explicit_false_must_survive_and_cannot_redirect() -> Result<()> {
         let at = Address::Cell { row: 0, column: 0 };

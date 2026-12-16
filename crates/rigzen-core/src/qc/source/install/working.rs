@@ -1,0 +1,246 @@
+//! A working build is not a save permit. Preserve the initial evidence,
+//! enforce the exact phase order, and validate every intermediate grid.
+use super::{action::Action, *};
+use crate::{capture::Qc, digest, qc::wire::VacantGrid};
+
+struct Evidence {
+    source: Definition,
+    baseline: Qc,
+    position: u8,
+    install: Value,
+    current: VacantGrid,
+}
+
+pub struct WorkingPlan {
+    evidence: Evidence,
+    steps: Vec<Action>,
+    review: Value,
+}
+
+pub struct WorkingPermit {
+    plan: WorkingPlan,
+    begun: bool,
+    completed: usize,
+}
+
+fn fingerprint(v: &VacantGrid) -> Result<String> {
+    Ok(digest(&serde_json::to_vec(&v.report(true)?)?))
+}
+
+impl WorkingPlan {
+    pub(crate) fn new(
+        source: Definition,
+        baseline: Qc,
+        position: u8,
+        install: Value,
+        current: VacantGrid,
+    ) -> Result<Self> {
+        let layouts = &install["preflight"]["target_evidence"]["source_models"];
+        ensure!(
+            layouts["listed_layouts_match"] == true
+                && layouts["mic_selector_positions"]
+                    == layouts["mic_selectors_matching_catalog_default"],
+            "QC build requires a parsed matching catalog and known microphone defaults"
+        );
+        compute::check_target(&source)?;
+        Self::preview(Evidence {
+            source,
+            baseline,
+            position,
+            install,
+            current,
+        })
+    }
+
+    fn preview(evidence: Evidence) -> Result<Self> {
+        let Evidence {
+            source,
+            position,
+            install,
+            current,
+            ..
+        } = &evidence;
+        ensure!(
+            current.scene() == 'A' && current.working_title()?.is_empty(),
+            "working QC phase must start on unnamed scene A"
+        );
+        let base = start::decode_working(current.working_grid())?;
+        let (routes, models) = compute::topology(source, &base)?;
+        let edits = compute::settings(source, &base, routes.is_empty() && models.is_empty())?;
+        let (phase, steps) = if !routes.is_empty() {
+            ("routing", routes)
+        } else if !models.is_empty() {
+            ("models", models)
+        } else if !edits.is_empty() {
+            ("settings", edits)
+        } else {
+            ("inspect", vec![])
+        };
+        let mut scene = current.scene();
+        for action in &steps {
+            action.request(u64::MAX, scene)?;
+            scene = action.scene_after(scene);
+        }
+        ensure!(scene == 'A', "QC build would not return to scene A");
+        let mut review = json!({
+            "format":"rigzen.qc-working-phase","version":1,
+            "phase":phase,"destination":position,"firmware":install["firmware"],
+            "source_sha256":install["source_sha256"],"installation_plan_id":install["plan_id"],
+            "installation_name":source.name,"catalog_evidence":install["preflight"]["target_evidence"]["source_models"],"initial_observation_sha256":fingerprint(current)?,
+            "current_grid_sha256":digest(current.working_grid()),"dirty":current.dirty(),
+            "active_scene":current.scene(),"request_count":steps.len(),"changes":steps,
+            "working_only":true,"includes_save":false,"includes_midi_writes":false,
+            "includes_preset_selection":false,"name_on_create_only":true,
+            "midi_matches":json!(source.midi)==json!(base.midi),
+            "planned_midi":source.midi,"observed_midi":base.midi,
+            "requires_muted_outputs":true,"audio_verified":false,"hardware_ready":false,
+            "settings_match_except_name_and_midi":steps.is_empty(),
+        });
+        review["build_id"] = digest(&serde_json::to_vec(&review)?).into();
+        Ok(Self {
+            evidence,
+            steps,
+            review,
+        })
+    }
+
+    pub fn review(&self) -> &Value {
+        &self.review
+    }
+
+    pub fn record(&self) -> Result<Vec<u8>> {
+        Ok(serde_json::to_vec_pretty(&self.review)?)
+    }
+
+    pub fn authorize(self, id: &str) -> Result<WorkingPermit> {
+        ensure!(
+            self.review["build_id"] == id && !self.steps.is_empty(),
+            "stale or empty QC working phase"
+        );
+        Ok(WorkingPermit {
+            plan: self,
+            begun: false,
+            completed: 0,
+        })
+    }
+
+    /// Verify the recorded observations in order, deriving each change
+    /// again. Do not trust a completion flag or deserialize recorded steps.
+    pub fn replay(
+        self,
+        record: &[u8],
+        mut read: impl FnMut(usize) -> Result<VacantGrid>,
+    ) -> Result<Self> {
+        ensure!(
+            self.record()? == record,
+            "QC working review does not match the recorded phase"
+        );
+        let n = self.steps.len();
+        let id = self.review["build_id"]
+            .as_str()
+            .context("missing QC build ID")?
+            .to_owned();
+        let mut run = self.authorize(&id)?;
+        run.begin(read(0)?)?;
+        for i in 1..=n {
+            run.accept(read(i)?)
+                .with_context(|| format!("QC working observation {i}"))?;
+        }
+        run.completed_report()?;
+        Self::preview(run.plan.evidence)
+    }
+}
+
+impl WorkingPermit {
+    pub fn record(&self) -> Result<Vec<u8>> {
+        self.plan.record()
+    }
+    pub(crate) fn position(&self) -> u8 {
+        self.plan.evidence.position
+    }
+    pub(crate) fn current(&self) -> &VacantGrid {
+        &self.plan.evidence.current
+    }
+    pub(crate) fn count(&self) -> usize {
+        self.plan.steps.len()
+    }
+
+    pub(crate) fn begin(&mut self, fresh: VacantGrid) -> Result<()> {
+        ensure!(!self.begun, "QC working phase already started");
+        let e = &self.plan.evidence;
+        e.baseline.check_vacant(&fresh, e.position)?;
+        let last = &e.current;
+        ensure!(
+            fresh.observed_us() > last.observed_us()
+                && fresh.scene() == last.scene()
+                && fresh.dirty() == last.dirty()
+                && fresh.working_grid() == last.working_grid()
+                && fresh.target_data().0 == last.target_data().0,
+            "QC selected grid, scene or directory changed since review"
+        );
+        self.plan.evidence.current = fresh;
+        self.begun = true;
+        Ok(())
+    }
+
+    pub(crate) fn next_scene(&self) -> Result<char> {
+        Ok(self
+            .plan
+            .steps
+            .get(self.completed)
+            .context("no remaining QC step")?
+            .scene_after(self.current().scene()))
+    }
+
+    pub(crate) fn request(&self, id: u64) -> Result<(u16, Vec<u8>)> {
+        ensure!(self.begun, "QC working preflight is missing");
+        self.plan
+            .steps
+            .get(self.completed)
+            .context("no remaining QC step")?
+            .request(id, self.current().scene())
+    }
+
+    pub(crate) fn accept(&mut self, observation: VacantGrid) -> Result<()> {
+        ensure!(self.begun, "missing QC working preflight");
+        let step = self
+            .plan
+            .steps
+            .get(self.completed)
+            .context("no remaining QC step")?;
+        let old = self.current();
+        old.require_successor(&observation)?;
+        ensure!(
+            observation.dirty() && observation.scene() == step.scene_after(old.scene()),
+            "QC dirty flag or active scene differs after working update"
+        );
+        let source = &self.plan.evidence.source;
+        step.compare(old.working_grid(), observation.working_grid(), source)?;
+        if matches!(
+            step,
+            Action::Insert { .. } | Action::Ports { .. } | Action::Split { .. }
+        ) {
+            let base = start::decode_working(observation.working_grid())?;
+            let (ports, models) = compute::topology(source, &base)?;
+            compute::settings(source, &base, ports.is_empty() && models.is_empty())?;
+        }
+        self.completed += 1;
+        self.plan.evidence.current = observation;
+        Ok(())
+    }
+
+    pub(crate) fn completed_report(&self) -> Result<Value> {
+        ensure!(
+            self.begun && self.completed == self.count() && self.current().scene() == 'A',
+            "incomplete QC working phase"
+        );
+        let p = &self.plan.review;
+        Ok(
+            json!({"format":"rigzen.qc-working-result","version":1,"build_id":p["build_id"],
+            "phase":p["phase"],"destination":self.position(),"verified_requests":self.completed,
+            "last_observation_sha256":fingerprint(self.current())?,"active_scene":"A","dirty":self.current().dirty(),
+            "directory_unchanged":true,"saved":false,"preset_switched":false,"midi_written":false,
+            "audio_verified":false,"complete_installation":false}),
+        )
+    }
+}
