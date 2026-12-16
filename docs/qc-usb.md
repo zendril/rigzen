@@ -155,7 +155,7 @@ rigzen qc-edit level.yaml --qc baseline --copy copy-run --copy-id COPY_ID --undo
 
 Only after reviewing the reversed values, original grid hash and new ID, append `--execute --edit-id INVERSE_ID --out inverse-run` to that preview command to send the one original float. The same live precautions apply. The inverse requires the exact dirty edited grid on the same copy and scene. Any other working change blocks it. The QC can still report dirty after the original bytes return. No automatic undo or dirty-flag reset occurs.
 
-On Windows, the first live inverse returned the original working bytes with the dirty flag clear. Immediate verification stopped on a state change, so a separate read-only capture established the result. The revised polling has been tested with simulated replies for both a delayed clean flag and a flag that stays dirty.
+On Windows, the first live inverse returned the original working bytes with the dirty flag clear. Immediate verification stopped on a state change, so a separate read-only capture established the result. With the revised polling, a later Windows test undid three edits in reverse order. Each immediate read matched the preceding working grid. The dirty flag stayed set for the first two steps and cleared after the last. A separate read confirmed the exact original working bytes, all bypass and MIDI data, and the unchanged directory. No save or recall was sent. This verifies working-grid recovery on the tested setup. Independent saved-file bytes remain unknown.
 
 ## Experimental USB read
 

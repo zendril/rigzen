@@ -35,7 +35,7 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] Check delayed dirty flags and a separately reviewed inverse in synthetic USB tests. Verify the inverse preview offline against the independent readback.
 - [x] Send one reviewed inverse on a Windows QC. A separate read after interrupted immediate verification showed the clean flag, exact original grid, unchanged MIDI and unchanged directory records.
 - [x] Verify three ordered Windows QC edits covering an active-scene amp knob, a bypassed pedal control and a shared filter frequency. All immediate checks and a separate final read matched the predicted working bytes, MIDI and directory records.
-- [ ] Verify same-session dirty-to-clean readback and reverse-order recovery on hardware.
+- [x] Undo three verified changes in reverse order on a Windows QC. Each immediate read matched the previous working grid. The final step cleared the dirty flag and an independent read confirmed the original bytes, bypass, MIDI and directory records.
 - [x] Review ordered amp, pedal and EQ controls on a verified copy. Exercise position and index addressing, shared settings, dirty-grid drift, partial updates and reverse-order recovery with simulated USB traffic.
 - [x] Confirm on Windows that a different active preset blocks the edit before the send.
 - [ ] Require an approved plan bound to fresh device state and destination checks. Stop on selection changes, ambiguous responses and partial writes.
