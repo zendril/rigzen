@@ -330,3 +330,40 @@ fn state_proposals_are_source_only_and_reconstruct_a_single_bypass_value() {
     );
     assert_eq!(original, get(&f.0.join("dry.json")));
 }
+
+#[test]
+fn bulk_verification_checks_mapping_evidence_as_well_as_native_files() {
+    let f = Fixture::empty();
+    fs::write(f.0.join("demo.pb"), complete_grid()).unwrap();
+    f.ok(&["source", "draft", "--qc", "demo.pb", "--out", "grid.json"]);
+    fs::remove_file(f.0.join("demo.pb")).unwrap();
+    let mut index = json!({"format":"rigzen.collection","version":1,"channel":2,"first_pc":1,
+        "presets":{"demo":{"file":"grid.json"}},"programs":[]});
+    save(&f.0.join("set.json"), index.clone());
+    let build = ["source", "collection", "set.json", "--build", "result"];
+    let verify = ["source", "collection", "set.json", "--verify", "result"];
+    let out = f.0.join("result");
+    let report = f.json(&build);
+    f.fail(&build, "new candidate directory");
+    assert_eq!(report, f.json(&verify));
+    assert_eq!(report["file_readback_verified"], true);
+    assert_eq!(report["hardware_ready"], false);
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 2);
+    index["channel"] = json!(3);
+    save(&f.0.join("set.json"), index.clone());
+    f.fail(&verify, "report.json differs");
+    index["channel"] = json!(2);
+    save(&f.0.join("set.json"), index.clone());
+    fs::write(out.join("unknown"), b"extra").unwrap();
+    f.fail(&verify, "unexpected files");
+    fs::remove_file(out.join("unknown")).unwrap();
+    fs::write(out.join("qc-001-offline.pb"), b"changed").unwrap();
+    f.fail(&verify, "differs from reconstruction");
+    index["presets"]["later"] = json!({"file":"missing.json"});
+    save(&f.0.join("set.json"), index);
+    f.fail(
+        &["source", "collection", "set.json", "--build", "partial"],
+        "missing adjacent file",
+    );
+    assert!(!f.0.join("partial").exists());
+}

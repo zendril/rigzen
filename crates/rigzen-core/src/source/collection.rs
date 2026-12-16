@@ -35,6 +35,8 @@ struct Preset {
 pub struct CollectionReview {
     pub report: Value,
     pub selected: Option<Source>,
+    /// One reconstructed file per source. Names never use preset keys or paths.
+    pub files: BTreeMap<String, Vec<u8>>,
 }
 
 fn filename(file: &str) -> Result<()> {
@@ -132,27 +134,79 @@ pub fn resolve_collection(
     if let Some(key) = select {
         ensure!(index.presets.contains_key(key), "unknown preset key {key}");
     }
-    let mut member = |file: &str| -> Result<Source> {
+    let mut files = BTreeMap::new();
+    let mut blockers = BTreeSet::new();
+    let mut member = |file: &str, device: &str, output: String| -> Result<(Source, Value)> {
         let source = Source::parse(&read(file)?)?;
         ensure!(source.pairings.is_none(), "expected a single-device source");
-        source.build()?;
-        Ok(source)
+        let mut built = source.build()?;
+        let key = match device {
+            "qc" => "qc-offline.pb",
+            "h90" => "h90-offline.pgm90",
+            _ => unreachable!(),
+        };
+        let data = built
+            .files
+            .remove(key)
+            .with_context(|| format!("expected a {device} source in {file}"))?;
+        let report = &built.report;
+        // The index resolves a load target to one actual source. Checking
+        // the physical channel and playlist remains a separate requirement.
+        for gap in report["blockers"]
+            .as_array()
+            .context("missing source blockers")?
+        {
+            let name = gap.as_str().context("invalid source blocker")?;
+            blockers.insert(if name == "external_preset_load_target" {
+                "device_midi_channel_and_playlist_mapping".to_owned()
+            } else {
+                name.to_owned()
+            });
+        }
+        let coverage = &report[device]["coverage"];
+        let mut candidate = json!({"file":output,"bytes":data.len(),"sha256":crate::digest(&data),
+            "dependencies":report["dependencies"][device],
+            "unresolved":coverage["unresolved"]});
+        if device == "qc" {
+            candidate["rounding_count"] = json!(
+                report["qc"]["rounding"]
+                    .as_array()
+                    .context("missing rounding evidence")?
+                    .len()
+            );
+            candidate["scene_state_proposals"] = coverage["scene_state_proposals"].clone();
+        } else {
+            candidate["performance_proposals"] = coverage["performance_proposals"].clone();
+        }
+        ensure!(
+            files.insert(output, data).is_none(),
+            "repeated candidate filename"
+        );
+        Ok((source, candidate))
     };
     let mut programs = BTreeMap::new();
-    let mut fingerprints = BTreeMap::new();
+    let mut playlist = BTreeMap::new();
     let mut usage = BTreeMap::<u8, Vec<Value>>::new();
     for p in &index.programs {
-        let source = member(&p.file).with_context(|| format!("checking {}", p.file))?;
-        fingerprints.insert(p.slot, crate::digest(&serde_json::to_vec(&source)?));
+        let (source, candidate) =
+            member(&p.file, "h90", format!("h90-{:02}-offline.pgm90", p.slot))
+                .with_context(|| format!("checking {}", p.file))?;
+        let fingerprint = crate::digest(&serde_json::to_vec(&source)?);
         let definition = source
             .h90
             .with_context(|| format!("expected an H90 program in {}", p.file))?;
+        playlist.insert(
+            p.slot,
+            json!({"file":p.file,"name":definition.name,
+            "definition_sha256":fingerprint,"candidate":candidate}),
+        );
         programs.insert(p.slot, definition);
     }
     let mut selected = None;
     let mut presets = BTreeMap::new();
-    for (id, p) in index.presets {
-        let source = member(&p.file).with_context(|| format!("checking {}", p.file))?;
+    for (i, (id, p)) in index.presets.into_iter().enumerate() {
+        let (source, candidate) = member(&p.file, "qc", format!("qc-{:03}-offline.pb", i + 1))
+            .with_context(|| format!("checking {}", p.file))?;
         let qc = source
             .qc
             .with_context(|| format!("expected a QC preset in {}", p.file))?;
@@ -192,24 +246,26 @@ pub fn resolve_collection(
         }
         presets.insert(
             id.clone(),
-            json!({"file":p.file,"pairings":rig.pairings,
+            json!({"file":p.file,"pairings":rig.pairings,"candidate":candidate,
             "definition_sha256":crate::digest(&bytes)}),
         );
         if Some(id.as_str()) == select {
             selected = Some(rig);
         }
     }
-    let mut playlist = BTreeMap::new();
-    for p in index.programs {
-        let users = usage.remove(&p.slot).unwrap_or_default();
-        playlist.insert(
-            p.slot,
-            json!({"file":p.file,"name":programs[&p.slot].name,
-            "definition_sha256":fingerprints[&p.slot],"shared":users.len()>1,"users":users}),
-        );
+    for (&slot, program) in &mut playlist {
+        let users = usage.remove(&slot).unwrap_or_default();
+        program["shared"] = json!(users.len() > 1);
+        program["users"] = json!(users);
     }
-    let report = json!({"format":"rigzen.collection-check","version":1,
+    let mut report = json!({"format":"rigzen.collection-check","version":1,
+        "blockers":blockers,"candidate_count":files.len(),
         "offline_only":true,"hardware_ready":false,
         "channel":index.channel,"first_pc":index.first_pc,"presets":presets,"programs":playlist});
-    Ok(CollectionReview { report, selected })
+    report["collection_sha256"] = json!(crate::digest(&serde_json::to_vec(&report)?));
+    Ok(CollectionReview {
+        report,
+        selected,
+        files,
+    })
 }

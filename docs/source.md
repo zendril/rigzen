@@ -61,6 +61,17 @@ The second command assembles a complete source for one preset after checking the
 - Use a unique preset key. The key is independent of any hardware destination. Omit both pairing fields only for a preset with no MIDI messages. A preset with a load message must declare its slot even for PC 0.
 - Slots run from 1 through 99. Declare a manual pairing only alongside a different on-load slot. The same pairing checks used by `source draft` apply. Slot ownership is logical. Device aliases, physical settings and external dependencies still need verification.
 
+### Rebuild the entire collection
+
+```sh
+rigzen source collection collection.json --build review-all
+rigzen source collection collection.json --verify review-all
+```
+
+The first command checks every definition before creating a new directory. It writes one local QC file per preset and one local H90 file per declared slot, including unreferenced programs. Shared programs appear once. The output also contains `report.json`. The second command reconstructs everything from the index and its members and checks every byte, filename and mapping. Use a fresh directory for a new build.
+
+Read each entry's `candidate` for its output filename, digest, dependencies and unresolved fields. QC filenames use a sequence assigned in sorted preset-key order. The sequence has no meaning on the device. H90 filenames use the declared playlist slot. Only the logical mapping is checked. The `collection_sha256` covers the normalized collection report before the digest and file-verification flag are added. It changes if a manual pairing changes, even when all native candidates are unchanged. A successful verification applies only to this local folder.
+
 ## Build from a clean checkout
 
 Only `rig.json` needs to be present in the collection for this example. A build creates a new output directory. Existing outputs are never overwritten.

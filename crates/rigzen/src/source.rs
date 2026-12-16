@@ -39,6 +39,12 @@ pub enum Action {
     /// Check a collection, or assemble one preset with its declared programs.
     Collection {
         index: PathBuf,
+        /// Reconstruct each program once and all presets into a new folder.
+        #[arg(long,conflicts_with_all=["preset","verify"])]
+        build: Option<PathBuf>,
+        /// Rebuild in memory and check every candidate and the collection report.
+        #[arg(long, conflicts_with = "preset")]
+        verify: Option<PathBuf>,
         /// Return this complete source instead of the collection report.
         #[arg(long)]
         preset: Option<String>,
@@ -253,7 +259,12 @@ fn save(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn collection(index: &std::path::Path, preset: Option<&str>) -> Result<Vec<u8>> {
+fn collection(
+    index: &std::path::Path,
+    preset: Option<&str>,
+    build: Option<PathBuf>,
+    verify: Option<PathBuf>,
+) -> Result<Vec<u8>> {
     ensure!(
         fs::symlink_metadata(index)?.is_file(),
         "expected a collection index file"
@@ -280,8 +291,59 @@ fn collection(index: &std::path::Path, preset: Option<&str>) -> Result<Vec<u8>> 
     })?;
     match result.selected {
         Some(source) => source.json(),
-        None => Ok(serde_json::to_vec_pretty(&result.report)?),
+        None => {
+            let create = build.is_some();
+            let report = candidates(build.or(verify), create, result.report, result.files)?;
+            Ok(serde_json::to_vec_pretty(&report)?)
+        }
     }
+}
+
+fn candidates(
+    dir: Option<PathBuf>,
+    create: bool,
+    mut report: serde_json::Value,
+    files: std::collections::BTreeMap<impl AsRef<str>, Vec<u8>>,
+) -> Result<serde_json::Value> {
+    let Some(folder) = dir else { return Ok(report) };
+    report["file_readback_verified"] = true.into();
+    let bytes = serde_json::to_vec_pretty(&report)?;
+    ensure!(
+        bytes.len() <= super::MAX_INPUT_BYTES,
+        "candidate report exceeds 4 MiB"
+    );
+    if create {
+        fs::create_dir(&folder).context("expected a new candidate directory")?;
+    }
+    ensure!(
+        fs::symlink_metadata(&folder)?.file_type().is_dir(),
+        "expected a candidate directory"
+    );
+    let mut expected = std::collections::BTreeSet::new();
+    let mut check = |name: &str, data: &[u8]| -> Result<()> {
+        let path = folder.join(name);
+        if create {
+            write_new(&path, data)?;
+        }
+        ensure!(
+            fs::symlink_metadata(&path)?.is_file() && read(&path)? == data,
+            "{name} differs from reconstruction"
+        );
+        expected.insert(std::ffi::OsString::from(name));
+        Ok(())
+    };
+    for (name, data) in files {
+        check(name.as_ref(), &data)?;
+    }
+    check("report.json", &bytes)?;
+    let actual = fs::read_dir(&folder)?
+        .map(|e| e.map(|p| p.file_name()))
+        .collect::<std::io::Result<std::collections::BTreeSet<_>>>()?;
+    ensure!(
+        actual == expected,
+        "unexpected files in candidate directory"
+    );
+    Ok(report)
 }
 
 fn emit(path: Option<PathBuf>, bytes: &[u8]) -> Result<()> {
@@ -329,8 +391,14 @@ impl Action {
                 .json()?;
                 return emit(out, &bytes);
             }
-            Self::Collection { index, preset, out } => {
-                return emit(out, &collection(&index, preset.as_deref())?);
+            Self::Collection {
+                index,
+                preset,
+                out,
+                build,
+                verify,
+            } => {
+                return emit(out, &collection(&index, preset.as_deref(), build, verify)?);
             }
             Self::Recipe {
                 selection,
@@ -396,44 +464,7 @@ impl Action {
         };
         let input = read(&source)?;
         let product = Source::parse(&input)?.build()?;
-        let mut report = product.report;
-        if let Some(folder) = dir {
-            if create {
-                fs::create_dir(&folder).context("expected a new candidate directory")?;
-            }
-            ensure!(
-                fs::symlink_metadata(&folder)?.file_type().is_dir(),
-                "expected a candidate directory"
-            );
-            let expected = product.files.len() + 1;
-            for (name, data) in product.files {
-                let path = folder.join(name);
-                if create {
-                    write_new(&path, &data)?;
-                }
-                ensure!(
-                    fs::symlink_metadata(&path)?.file_type().is_file() && read(&path)? == data,
-                    "{name} differs from reconstruction"
-                );
-            }
-            report["file_readback_verified"] = true.into();
-            let path = folder.join("report.json");
-            let bytes = serde_json::to_vec_pretty(&report)?;
-            if create {
-                write_new(&path, &bytes)?;
-            }
-            ensure!(
-                fs::symlink_metadata(&path)?.file_type().is_file() && read(&path)? == bytes,
-                "report.json differs from reconstruction"
-            );
-            ensure!(
-                fs::read_dir(&folder)?
-                    .collect::<std::io::Result<Vec<_>>>()?
-                    .len()
-                    == expected,
-                "unexpected files in candidate directory"
-            );
-        }
+        let report = candidates(dir, create, product.report, product.files)?;
         println!("{}", serde_json::to_string_pretty(&report)?);
         Ok(())
     }

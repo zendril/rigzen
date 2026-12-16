@@ -756,3 +756,53 @@ fn new_mix_assignments_require_complete_distinct_evidence() {
         .replace("\"cc\":21", "\"cc\":20,\"cc\":21");
     assert!(next.plan_document(dup.as_bytes()).is_err());
 }
+
+#[test]
+fn a_collection_build_emits_one_copy_per_shared_program_and_nothing_else() {
+    let mut data = members();
+    let mut input = index();
+    input["presets"]["../unsafe/key"] = input["presets"]["other"].take();
+    input["presets"].as_object_mut().unwrap().remove("other");
+    let index = serde_json::to_vec(&input).unwrap();
+    let checked = resolve_collection(&index, None, |name| {
+        data.remove(name).context("unexpected file")
+    })
+    .unwrap();
+    let report = checked.report;
+    assert_eq!(report["candidate_count"], 4);
+    assert_eq!(report["programs"]["1"]["shared"], true);
+    assert_eq!(checked.files.len(), 4);
+    assert_eq!(checked.files["qc-001-offline.pb"], grid());
+    assert_eq!(checked.files["qc-002-offline.pb"], grid());
+    assert_eq!(checked.files["h90-01-offline.pgm90"], program(false, None));
+    assert_eq!(
+        checked.files["h90-12-offline.pgm90"],
+        program(true, Some(42))
+    );
+    let a = &report["presets"]["../unsafe/key"]["candidate"];
+    assert_eq!(a["file"], "qc-001-offline.pb");
+    assert_eq!(a["sha256"], crate::digest(&grid()));
+    assert_eq!(
+        a["scene_state_proposals"],
+        json!(["R1C1.bypass", "R1C1.param[1]"])
+    );
+    assert_eq!(a["rounding_count"], 0);
+    assert_eq!(
+        report["programs"]["1"]["candidate"]["performance_proposals"],
+        json!(["A.dcay.hot_switch", "routing"])
+    );
+    let blockers = report["blockers"].as_array().unwrap();
+    assert!(blockers.contains(&json!("device_midi_channel_and_playlist_mapping")));
+    assert!(!blockers.contains(&json!("external_preset_load_target")));
+    let mut files = members();
+    input["presets"]["main"]["manual"]["scene"] = json!("D");
+    let altered = resolve_collection(&serde_json::to_vec(&input).unwrap(), None, |name| {
+        Ok(files.remove(name).unwrap())
+    })
+    .unwrap();
+    assert_eq!(altered.files, checked.files);
+    assert_ne!(
+        report["collection_sha256"],
+        altered.report["collection_sha256"]
+    );
+}
