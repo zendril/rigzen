@@ -123,6 +123,25 @@ impl QcPlan {
         })
     }
 
+    pub(super) fn simulate(&self) -> Result<(Definition, Value)> {
+        self.require_plan(
+            self.review["plan_id"]
+                .as_str()
+                .context("missing QC plan ID")?,
+        )?;
+        let mut mirror = install::Setlist::from_directory(&self.later, self.position)?;
+        let result = mirror.install(self.position, &self.target)?;
+        let readback = mirror.recall(self.position)?;
+        ensure!(
+            readback == self.files["qc-working-projection.pb"]
+                && result.operations == self.files["qc-operations.json"],
+            "recalled QC does not match the reviewed reconstruction"
+        );
+        let mut recalled = Definition::read(&readback)?;
+        self.target.check_readback(&mut recalled)?;
+        Ok((recalled, result.review))
+    }
+
     pub fn compare_recall(
         &self,
         expected_id: &str,

@@ -113,6 +113,37 @@ impl Qc {
         Ok(report)
     }
 
+    /// A directory mirror has no access to hardware or saved preset files.
+    pub(crate) fn protected_records(
+        &self,
+        position: u8,
+    ) -> Result<(u8, std::collections::BTreeMap<u8, String>)> {
+        let endpoint = endpoint(&self.state)?;
+        let selected = u8::try_from(endpoint.position)?;
+        let raw = self
+            .state
+            .binding
+            .as_ref()
+            .context("unbound QC directory")?;
+        ensure!(
+            !endpoint.dirty
+                && selected != position
+                && raw.records.len() == 256
+                && raw.blank_records.contains(&u32::from(position))
+                && self
+                    .state
+                    .directory
+                    .as_ref()
+                    .is_some_and(|d| d.slots[usize::from(position)].unmarked()),
+            "the QC simulation needs a clean starting preset and blank destination"
+        );
+        let protected = (0..=255u8)
+            .filter(|&i| i != position)
+            .map(|i| (i, raw.records[usize::from(i)].clone()))
+            .collect();
+        Ok((selected, protected))
+    }
+
     pub(crate) fn working_grid(&self) -> Result<&[u8]> {
         self.snapshot
             .native

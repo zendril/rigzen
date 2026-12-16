@@ -16,6 +16,8 @@ use catalog::{Catalog, EMPTY, codes, fresh_id, synthetic};
 mod delivery;
 pub use delivery::{CaptureStep, Creation, Delivery, Permit, Submission};
 mod device;
+#[cfg(test)]
+pub(crate) use device::tests::guarded_target;
 pub use device::{DeviceProfile, TargetRead, read_target};
 mod inventory;
 use inventory::Entry;
@@ -507,11 +509,51 @@ pub(crate) fn rehearse(source: &str, programs: &BTreeMap<u8, Definition>) -> Res
         plan.create.len() == programs.len(),
         "rehearsal requires independent H90 creates"
     );
+    simulate(
+        &initial,
+        programs,
+        &programs.keys().copied().collect::<Vec<_>>(),
+    )
+}
+
+impl Plan {
+    pub(crate) fn all_new(&self, order: &[u8]) -> bool {
+        self.review["can_stage"] == true
+            && self.before.profile.is_some()
+            && self.before.manifest.is_some()
+            && order.len() == self.create.len()
+            && order.iter().copied().collect::<BTreeSet<_>>()
+                == self.create.keys().copied().collect()
+    }
+
+    pub(crate) fn simulate_creates(&self, order: &[u8]) -> Result<Staged> {
+        ensure!(
+            self.all_new(order),
+            "every paired H90 destination must be a reviewed creation"
+        );
+        self.ready(
+            &self.before,
+            self.review["plan_id"]
+                .as_str()
+                .context("missing H90 plan ID")?,
+        )?;
+        simulate(&self.before, &self.create, order)
+    }
+}
+
+fn simulate(
+    initial: &Playlist,
+    programs: &BTreeMap<u8, Definition>,
+    order: &[u8],
+) -> Result<Staged> {
+    ensure!(!order.is_empty(), "missing H90 import order");
     let mut reserved = initial.reserved();
     let mut state = initial.clone();
+    let archived = state.manifest.take().is_some();
     let mut staged = BTreeMap::new();
     let mut results = BTreeMap::new();
-    for (&slot, d) in programs {
+    for &slot in order {
+        let d = programs.get(&slot).context("missing H90 import")?;
         let candidate = initial.bind(slot, d, true, &mut reserved)?;
         let guard = state.clone();
         receive(&mut state, slot, &candidate.frame, &initial.entries[&slot])?;
@@ -546,10 +588,11 @@ pub(crate) fn rehearse(source: &str, programs: &BTreeMap<u8, Definition>) -> Res
         recalled.insert(slot, raw);
     }
     let report = json!({
-        "receiver":"simulated_empty_playlist","slots":results,"import_count":programs.len(),
-        "unrelated_slots_unchanged":99-programs.len(),"initial_shared_slots":99,
-        "simulated_recall_match":true,"hardware_ready":false,"transmitted":false,
-        "synthetic_references":true,"device_recall_verified":false
+        "receiver":if archived {"simulated_clone_of_target"}else{"simulated_empty_playlist"},
+        "slots":results,"import_count":programs.len(),"import_order":order,
+        "unrelated_slots_unchanged":99-programs.len(),"initial_shared_slots":initial.aliases(order[0]).len(),
+        "simulated_recall_match":true,"hardware_ready":false,"transmitted":false,"working_unchanged":true,
+        "synthetic_references":!archived,"synthetic_program_identities":true,"device_recall_verified":false
     });
     Ok(Staged {
         programs: recalled,

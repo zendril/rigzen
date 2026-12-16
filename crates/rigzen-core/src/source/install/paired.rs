@@ -1,0 +1,182 @@
+//! Bind one QC installation and its H90 dependencies to archived targets.
+//! Only inventories may come from the archives. All settings must be built
+//! from the source. No staged file or device permit is issued by this API.
+use super::super::Pairings;
+use super::{Installer, Playlist, Policy};
+use crate::{capture::Qc, digest};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+
+impl Installer {
+    /// An exact plan identifier runs the local rehearsal. A plan prepared
+    /// against these observations cannot authorize an import or a save.
+    pub fn paired_plan(
+        &self,
+        before: Qc,
+        check: Qc,
+        position: u8,
+        playlist: &Playlist,
+        policy: &Policy,
+        simulate: Option<&str>,
+    ) -> Result<Value> {
+        ensure!(self.presets.len() == 1, "select a single paired preset");
+        let key = self.presets.keys().next().context("missing QC preset")?;
+        let roles: Pairings = serde_json::from_value(self.pairings[key].clone())
+            .context("paired plan requires a preset-load role")?;
+        let mut order = vec![roles.on_preset_load.slot];
+        if let Some(role) = roles.manual {
+            order.push(role.slot);
+        }
+        ensure!(
+            order.len() == self.programs.len()
+                && order.iter().all(|k| self.programs.contains_key(k)),
+            "the selection must contain only the programs used by this preset"
+        );
+        let qc = self.qc_plan(before, check, position, None)?;
+        let h90 = self.h90_plan(playlist, policy)?;
+        let mut blockers = vec![];
+        if qc.report()["can_stage"] != true {
+            blockers.push("qc_destination_blocked");
+        }
+        if h90.report()["firmware_detected"] != true {
+            blockers.push("missing_h90_target_identity");
+        }
+        if h90.report()["can_stage"] != true {
+            blockers.push("h90_destination_blocked");
+        }
+        if !h90.all_new(&order) {
+            blockers.push("requires_new_h90_programs_in_every_role");
+        }
+        let mut review = json!({
+            "format":"rigzen.paired-install-plan","version":1,"offline_only":true,
+            "device_write_allowed":false,"hardware_ready":false,"freshness_proven":false,
+            "source_sha256":self.fingerprint,"pairings":roles,"import_order":order,
+            "qc":qc.report(),"h90":h90.report(),"can_simulate":blockers.is_empty(),"blockers":blockers,
+            "live_sequence_authorized":false,"each_physical_action_needs_a_fresh_individual_review":true
+        });
+        let id = digest(&serde_json::to_vec(&review)?);
+        review["plan_id"] = id.clone().into();
+        if let Some(expected) = simulate {
+            ensure!(expected == id, "stale paired installation plan");
+            ensure!(
+                blockers.is_empty(),
+                "paired installation blocked: {}",
+                review["blockers"]
+            );
+            let programs = h90.simulate_creates(&order)?;
+            let (recalled, preset) = qc.simulate()?;
+            let links = self.exercise_pairing(key, &recalled, &programs.programs)?;
+            ensure!(
+                links["status"] == "simulated",
+                "unresolved paired rehearsal"
+            );
+            review["simulation"] = json!({
+                "qc":preset,"h90":programs.report,"pairings":links,"complete":true,
+                "settings_source":"standalone_definitions","qc_baseline":"protected_directory_digests",
+                "physical_reads":0,"physical_writes":0,"hardware_acceptance_passed":false
+            });
+        }
+        Ok(review)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        firmware, h90, qc,
+        source::{Load, Manual, Source},
+    };
+    use prost::Message;
+
+    fn capture(t: u64) -> Result<Qc> {
+        #[derive(Message)]
+        struct Folder {
+            #[prost(string, tag = "1")]
+            key: String,
+            #[prost(bytes = "vec", repeated, tag = "7")]
+            slots: Vec<Vec<u8>>,
+        }
+        let mut slots = vec![vec![]; 256];
+        slots[0] = b"\x0a\x03one\x1a\x05Prior".to_vec();
+        let directory = Folder {
+            key: "list".into(),
+            slots,
+        }
+        .encode_to_vec();
+        let (listing, binding) =
+            qc::wire::Directory::read_listing(&directory, 0, "Prior", digest(b"device"), t)?;
+        let grid = qc::source::tests::install_grid("Prior");
+        let mut snapshot = qc::parse_binary(&grid)?;
+        snapshot.firmware = Some(firmware::COROS.into());
+        snapshot.active_scene = Some('A');
+        let report = serde_json::to_vec(&json!({"source":"live_working_grid","qc":snapshot,
+            "session":{"device":"Quad Cortex","firmware":firmware::COROS,"position":0,"active_scene":0,
+                 "dirty":false,"directory":listing,"binding":binding}}))?;
+        Qc::decode(digest(&report), &report, &grid)?.with_target(&directory, b"models")
+    }
+
+    #[test]
+    fn paired_target_guards_the_complete_sequence_and_resolves_zero_pc() -> Result<()> {
+        let source = Source::draft(
+            Some(&qc::source::tests::install_grid("New")),
+            Some(&h90::source::tests::program(false, None)),
+            Some(&h90::source::tests::program(true, Some(42))),
+            Some(Load {
+                channel: 6,
+                slot: 1,
+                first_pc: 0,
+            }),
+            Some(Manual {
+                slot: 12,
+                scene: 'F',
+            }),
+        )?;
+        let installer = Installer::source(&source, &Default::default(), None)?;
+        let playlist = h90::install::guarded_target()?;
+        let pin = playlist.inventory()?["init_candidates_by_sha256"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .next()
+            .unwrap()
+            .clone();
+        let policy = Policy {
+            allowed: [1, 12].into(),
+            init_sha256: Some(pin),
+        };
+        let run = |pos, check, policy: &Policy, simulate: Option<&str>| {
+            installer.paired_plan(
+                capture(1)?,
+                capture(check)?,
+                pos,
+                &playlist,
+                policy,
+                simulate,
+            )
+        };
+        let preview = run(255, 2, &policy, None)?;
+        assert_eq!(preview["can_simulate"], true, "{}", preview["blockers"]);
+        assert!(preview.get("simulation").is_none());
+        let id = preview["plan_id"].as_str();
+        let result = run(255, 2, &policy, id)?;
+        let done = &result["simulation"];
+        assert_eq!(done["qc"]["storage"]["protected_directory_digests"], 255);
+        assert_eq!(done["h90"]["import_order"], json!([1, 12]));
+        assert_eq!(done["h90"]["unrelated_slots_unchanged"], 97);
+        assert_eq!(done["pairings"]["on_preset_load"]["program_change"], 0);
+        assert_eq!(done["pairings"]["manual"]["slot"], 12);
+        assert_eq!(done["hardware_acceptance_passed"], false);
+        assert_eq!(run(0, 2, &policy, None)?["can_simulate"], false);
+        assert!(run(254, 2, &policy, id).is_err());
+        assert!(run(255, 3, &policy, id).is_err());
+        let partial = Policy {
+            allowed: [12].into(),
+            ..policy
+        };
+        let blocked = run(255, 2, &partial, None)?;
+        assert_eq!(blocked["can_simulate"], false);
+        assert!(run(255, 2, &partial, blocked["plan_id"].as_str()).is_err());
+        Ok(())
+    }
+}

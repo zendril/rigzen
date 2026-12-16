@@ -117,6 +117,33 @@ pub enum Command {
     /// Bind offline QC staging to two matching archives and a checked empty position.
     QcPlan(Box<QcReview>),
 
+    /// Rehearse one new QC preset and all its H90 roles on copies of target inventories.
+    PairedPlan {
+        #[command(flatten)]
+        input: Input,
+        /// Earlier QC working capture with all directory record digests.
+        #[arg(long)]
+        before: PathBuf,
+        /// Later matching QC capture.
+        #[arg(long)]
+        check: PathBuf,
+        /// Explicit zero-based destination position.
+        #[arg(long)]
+        position: u8,
+        /// H90 target capture including identity, effects and all saved programs.
+        #[arg(long)]
+        playlist: PathBuf,
+        /// Comma-separated permitted simulated H90 slots. Must cover both roles if present.
+        #[arg(long, value_delimiter = ',')]
+        allow_slot: Vec<u8>,
+        /// SHA-256 of the permitted INIT program.
+        #[arg(long)]
+        init_sha256: Option<String>,
+        /// Provide this plan's ID to run the simulation on both inventories.
+        #[arg(long)]
+        simulate: Option<String>,
+    },
+
     /// Install into empty simulated devices, recall all sounds and check both pairing modes.
     Rehearse {
         #[command(flatten)]
@@ -431,6 +458,33 @@ impl Command {
                 )?
             }
             Self::QcPlan(args) => args.review()?,
+            Self::PairedPlan {
+                input,
+                before,
+                check,
+                position,
+                playlist,
+                allow_slot,
+                init_sha256,
+                simulate,
+            } => {
+                let policy = Policy {
+                    allowed: allow_slot.iter().copied().collect(),
+                    init_sha256,
+                };
+                ensure!(
+                    policy.allowed.len() == allow_slot.len(),
+                    "duplicate allowed slot"
+                );
+                input.open()?.paired_plan(
+                    archive::checked(&before)?.qc()?,
+                    archive::checked(&check)?.qc()?,
+                    position,
+                    &playlist_capture(&playlist)?,
+                    &policy,
+                    simulate.as_deref(),
+                )?
+            }
             Self::QcAudit {
                 input,
                 before,

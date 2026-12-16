@@ -17,6 +17,7 @@ struct Record {
 #[derive(Default)]
 pub(crate) struct Setlist {
     records: BTreeMap<u8, Record>,
+    protected: BTreeMap<u8, String>,
     active: Option<u8>,
     draft: Option<Product>,
     issued: usize,
@@ -37,9 +38,30 @@ struct Pending {
 }
 
 impl Setlist {
+    /// Keep all other directory records, including unused ones, opaque.
+    /// Only this simulation's own writes can be recalled as saved presets.
+    pub(crate) fn from_directory(qc: &crate::capture::Qc, slot: u8) -> Result<Self> {
+        let (active, protected) = qc.protected_records(slot)?;
+        ensure!(
+            protected.len() == 255
+                && !protected.contains_key(&slot)
+                && protected.contains_key(&active),
+            "invalid QC protection set"
+        );
+        Ok(Self {
+            active: Some(active),
+            protected,
+            ..Self::default()
+        })
+    }
+
     fn baseline(&self) -> Result<Baseline> {
-        let mut records = BTreeMap::new();
+        let mut records = self.protected.clone();
         for (&slot, r) in &self.records {
+            ensure!(
+                !records.contains_key(&slot),
+                "overlap with a protected QC position"
+            );
             records.insert(
                 slot,
                 digest(&serde_json::to_vec(&(&r.id, &r.name, digest(&r.bytes)))?),
@@ -53,7 +75,9 @@ impl Setlist {
 
     fn free(&self, slot: u8, name: &str) -> Result<()> {
         ensure!(
-            self.active != Some(slot) && !self.records.contains_key(&slot),
+            self.active != Some(slot)
+                && !self.records.contains_key(&slot)
+                && !self.protected.contains_key(&slot),
             "occupied QC position"
         );
         ensure!(
@@ -174,6 +198,7 @@ impl Setlist {
         );
         product.review["storage"] = json!({
             "simulated":true,"position":slot,"name":d.name,"create_request_bytes":request.len(),
+            "protected_directory_digests":self.protected.len(),
             "binary_in_save_request":false,"other_records_unchanged":255,
             "saved_sha256":tx.grid,"recalled_default_scene":decoded.default_scene,
             "simulated_recall_match":true,"real_saved_bytes_verified":false,
@@ -230,6 +255,20 @@ mod tests {
         assert_eq!(state.issued, 1);
         assert!(state.prepare(0, &source).is_err());
         assert!(state.prepare(1, &source).is_err());
+    }
+
+    #[test]
+    fn directory_mirror_refuses_protected_saves_and_drift() {
+        let mut state = Setlist::default();
+        state.protected.insert(10, digest(b"unrelated"));
+        let target = example();
+        assert!(state.prepare(10, &target).is_err());
+        assert!(state.recall(10).is_err());
+        let pending = state.prepare(0, &target).unwrap();
+        let body = wire::save_request(pending.sequence, SETLIST, 0, &target.name).unwrap();
+        state.protected.insert(10, digest(b"changed"));
+        assert!(state.save_once(&pending, &body).is_err());
+        assert_eq!(state.issued, 0);
     }
 
     #[test]

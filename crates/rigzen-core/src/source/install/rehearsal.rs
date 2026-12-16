@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 impl Installer {
-    fn exercise_pairing(
+    pub(super) fn exercise_pairing(
         &self,
         key: &str,
         q: &Definition,

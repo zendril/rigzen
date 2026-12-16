@@ -226,7 +226,7 @@ pub fn read_target(mut exchange: impl FnMut(&[u8]) -> Result<Vec<u8>>) -> Result
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::{Catalog, Policy, builder, synthetic, tests::programs};
     use super::*;
 
@@ -295,10 +295,11 @@ mod tests {
         Ok(())
     }
 
-    fn guarded_target() -> Result<Playlist> {
+    pub(crate) fn guarded_target() -> Result<Playlist> {
         use super::super::receive;
         let mut original = Playlist::simulated()?;
-        let defs = programs();
+        let mut defs = programs();
+        defs.get_mut(&99).unwrap().name = "Existing".into();
         let old = original.entries[&99].clone();
         let c = original.bind(99, &defs[&99], true, &mut original.reserved())?;
         receive(&mut original, 99, &c.frame, &old)?;
