@@ -1,11 +1,11 @@
-//! Source builds consume one definition. No filenames from the document
-//! influence where a candidate is read from or written.
+//! Source builds consume a standalone definition. Only an explicit collection
+//! index can name adjacent JSON files. Output paths always come from the CLI.
 use super::{ConfigFormat, read, write_new};
 use anyhow::{Context, Result, ensure};
 use clap::Subcommand;
 use rigzen_core::{
     recipe::Recipe,
-    source::{Load, Manual, Session, Source},
+    source::{Load, Manual, Session, Source, resolve_collection},
 };
 use std::{fs, path::PathBuf};
 
@@ -34,6 +34,16 @@ pub enum Action {
         manual_slot: Option<u8>,
         /// Create this file exclusively, or print the definition to stdout.
         #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Check a collection, or assemble one preset with its declared programs.
+    Collection {
+        index: PathBuf,
+        /// Return this complete source instead of the collection report.
+        #[arg(long)]
+        preset: Option<String>,
+        /// Create an exclusive source file. Defaults to stdout.
+        #[arg(long, requires = "preset")]
         out: Option<PathBuf>,
     },
     /// Draft schema 1 YAML for a source. Use A or B to select an H90 side.
@@ -237,6 +247,46 @@ fn save(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+fn collection(index: &std::path::Path, preset: Option<&str>) -> Result<Vec<u8>> {
+    ensure!(
+        fs::symlink_metadata(index)?.is_file(),
+        "expected a collection index file"
+    );
+    let index = index.canonicalize()?;
+    let parent = index.parent().context("missing collection directory")?;
+    // Match names exactly even on case-insensitive filesystems.
+    let names = fs::read_dir(parent)?
+        .map(|e| e.map(|p| p.file_name()))
+        .collect::<std::io::Result<std::collections::BTreeSet<_>>>()?;
+    let result = resolve_collection(&read(&index)?, preset, |file| {
+        ensure!(
+            names.contains(std::ffi::OsStr::new(file)),
+            "missing adjacent file {file}"
+        );
+        let path = parent.join(file);
+        ensure!(
+            path != index
+                && fs::symlink_metadata(&path)?.is_file()
+                && path.canonicalize()?.parent() == Some(parent),
+            "expected an adjacent regular source file"
+        );
+        read(&path)
+    })?;
+    match result.selected {
+        Some(source) => source.json(),
+        None => Ok(serde_json::to_vec_pretty(&result.report)?),
+    }
+}
+
+fn emit(path: Option<PathBuf>, bytes: &[u8]) -> Result<()> {
+    if let Some(path) = path {
+        save(&path, bytes)?;
+    } else {
+        println!("{}", std::str::from_utf8(bytes)?);
+    }
+    Ok(())
+}
+
 impl Action {
     pub fn run(self) -> Result<()> {
         let (source, dir, create) = match self {
@@ -271,12 +321,10 @@ impl Action {
                     manual,
                 )?
                 .json()?;
-                if let Some(path) = out {
-                    save(&path, &bytes)?;
-                } else {
-                    println!("{}", std::str::from_utf8(&bytes)?);
-                }
-                return Ok(());
+                return emit(out, &bytes);
+            }
+            Self::Collection { index, preset, out } => {
+                return emit(out, &collection(&index, preset.as_deref())?);
             }
             Self::Recipe {
                 selection,

@@ -14,7 +14,7 @@ type Settings = BTreeMap<String, Scalar>;
 pub(super) type Properties = BTreeMap<u32, Property>;
 pub(super) type Targets = BTreeMap<u32, Target>;
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Definition {
     pub name: String,
@@ -25,7 +25,7 @@ pub(crate) struct Definition {
     pub(super) b: Side,
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
 pub(super) struct Property {
     name: String,
     #[serde(flatten)]
@@ -38,7 +38,7 @@ pub(super) enum PropertyValue {
     Integer(u32),
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Target {
     pub bank: u8,
@@ -46,7 +46,7 @@ pub(super) struct Target {
     pub object: String,
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Side {
     pub label: String,
@@ -54,7 +54,7 @@ pub(super) struct Side {
     pub algorithm: Option<Algorithm>,
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Algorithm {
     pub code: u32,
@@ -89,7 +89,7 @@ impl Scalar {
     }
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Mapping {
     pub knob: u8,

@@ -23,6 +23,44 @@ Omit all three manual options for a single pairing. Combined sources require one
 
 Review the JSON before adding it to private version control. It retains names, labels, settings and asset references. It excludes capture IDs, source paths, native file payloads and device identity fields. Preset text and settings can still identify a musician or a project. Keep sources, reports and outputs outside the Rigzen repository.
 
+## Share programs across a collection
+
+When several presets depend on one saved program, keep one source for that program. A `rigzen.collection` version 1 index covers a single QC setlist and H90 playlist. It references adjacent, single-device JSON sources. Each listed source must pass its own reconstruction checks. A combined source remains self-contained and cannot be a member of the index.
+
+For example, save this as `collection.json` beside four independent source files. Both presets send PC 0 on channel 6. Only the first declares a second pairing.
+
+```json
+{
+  "format": "rigzen.collection",
+  "version": 1,
+  "channel": 6,
+  "first_pc": 0,
+  "programs": [
+    {"slot": 1, "file": "first.json"},
+    {"slot": 12, "file": "alternate.json"}
+  ],
+  "presets": {
+    "main": {"file": "preset.json", "on_load_slot": 1, "manual": {"scene": "F", "slot": 12}},
+    "second": {"file": "another.json", "on_load_slot": 1}
+  }
+}
+```
+
+```sh
+rigzen source collection collection.json
+rigzen source collection collection.json --preset main --out assembled.json
+rigzen source build assembled.json --out trial
+rigzen source verify assembled.json --built trial
+```
+
+The first command shows every program's `users` and `shared` flag. Each use includes its preset key, scene and role. An unreferenced program has an empty list. Review all users of a shared program when changing its source. Each preset's `definition_sha256` covers the assembled definition, including both of its program dependencies. You can compare it with the result of `source check` on an earlier assembly.
+
+The second command assembles a complete source for one preset after checking the entire index. Without `--out` it prints the source. It never writes back into the input files. Keep changes you want to share in the individual sources and reassemble affected presets. Edits to a separate assembly stay local to that assembly.
+
+- Use one slot entry per program and one file per entry. Filenames must match case exactly, use ASCII letters, digits, hyphens or underscores and end in `.json`. Avoid reserved device names. Paths, symlinks and repeated filenames are rejected.
+- Use a unique preset key. The key is independent of any hardware destination. Omit both pairing fields only for a preset with no MIDI messages. A preset with a load message must declare its slot even for PC 0.
+- Slots run from 1 through 99. Declare a manual pairing only alongside a different on-load slot. The same pairing checks used by `source draft` apply. Slot ownership is logical. Device aliases, physical settings and external dependencies still need verification.
+
 ## Build from a clean checkout
 
 Only `rig.json` needs to be present in the collection for this example. A build creates a new output directory. Existing outputs are never overwritten.

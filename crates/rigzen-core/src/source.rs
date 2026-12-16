@@ -6,9 +6,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod collection;
 mod compare;
 mod review;
 mod strict;
+pub use collection::{CollectionReview, resolve_collection};
 pub use review::Session;
 #[cfg(test)]
 mod tests;
@@ -113,6 +115,16 @@ impl Source {
         let qc = qc.map(qc::source::Definition::read).transpose()?;
         let h90 = h90.map(h90::source::Definition::read).transpose()?;
         let manual_h90 = manual_h90.map(h90::source::Definition::read).transpose()?;
+        Self::assemble(qc, h90, manual_h90, load, manual)
+    }
+
+    fn assemble(
+        qc: Option<qc::source::Definition>,
+        h90: Option<h90::source::Definition>,
+        manual_h90: Option<h90::source::Definition>,
+        load: Option<Load>,
+        manual: Option<Manual>,
+    ) -> Result<Self> {
         let pairings = if let Some(load) = load {
             Some(Pairings::from_preset(
                 qc.as_ref().context("paired sources need a QC preset")?,

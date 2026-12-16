@@ -196,3 +196,75 @@ fn local_comparisons_separate_matching_settings_from_capture_state() {
     fs::write(archive.join("working.pb"), b"tampered").unwrap();
     assert!(!f.command(&args).output().unwrap().status.success());
 }
+
+#[test]
+fn collection_resolves_relative_to_index_and_never_writes_a_partial_selection() {
+    let f = Fixture::empty();
+    let dir = f.0.join("set");
+    fs::create_dir(&dir).unwrap();
+    fs::write(f.0.join("input.pb"), complete_grid()).unwrap();
+    f.ok(&[
+        "source",
+        "draft",
+        "--qc",
+        "input.pb",
+        "--out",
+        "set/dry.json",
+    ]);
+    fs::remove_file(f.0.join("input.pb")).unwrap();
+    let mut index = json!({"format":"rigzen.collection","version":1,"channel":9,"first_pc":0,
+        "programs":[],"presets":{"dry":{"file":"dry.json"}}});
+    save(&dir.join("index.json"), index.clone());
+    let report = f.json(&["source", "collection", "set/index.json"]);
+    assert!(report["presets"]["dry"]["pairings"].is_null());
+    assert_eq!(report["programs"], json!({}));
+    let expected = get(&dir.join("dry.json"));
+    assert_eq!(
+        f.json(&["source", "collection", "set/index.json", "--preset", "dry"]),
+        expected
+    );
+    let args = [
+        "source",
+        "collection",
+        "set/index.json",
+        "--preset",
+        "dry",
+        "--out",
+        "ready.json",
+    ];
+    index["presets"]["broken"] = json!({"file":"DRY.json"});
+    save(&dir.join("index.json"), index.clone());
+    f.fail(&args, "reused collection file");
+    index["presets"]["broken"]["file"] = json!("broken.json");
+    save(&dir.join("index.json"), index.clone());
+    f.fail(&args, "missing adjacent file");
+    assert!(!f.0.join("ready.json").exists());
+    fs::create_dir(dir.join("broken.json")).unwrap();
+    f.fail(&args, "adjacent regular source file");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("dry.json", dir.join("alias.json")).unwrap();
+        index["presets"]["broken"]["file"] = json!("alias.json");
+        save(&dir.join("index.json"), index.clone());
+        f.fail(&args, "adjacent regular source file");
+    }
+    index["presets"].as_object_mut().unwrap().remove("broken");
+    save(&dir.join("index.json"), index);
+    f.fail(
+        &[
+            "source",
+            "collection",
+            "set/index.json",
+            "--preset",
+            "other",
+        ],
+        "unknown preset",
+    );
+    f.ok(&args);
+    f.fail(&args, "without overwriting");
+    assert_eq!(get(&f.0.join("ready.json")), expected);
+    assert_eq!(
+        f.json(&["source", "check", "ready.json"])["definition_sha256"],
+        report["presets"]["dry"]["definition_sha256"]
+    );
+}

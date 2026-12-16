@@ -282,3 +282,141 @@ fn file_comparison_checks_every_role_and_distinguishes_missing_zero_and_absent()
     assert_eq!(silent["differences"][0]["kind"], "missing");
     assert_eq!(silent["differences"][0]["expected"]["param3"], 0);
 }
+
+fn index() -> Value {
+    json!({
+        "format":"rigzen.collection","version":1,"channel":6,"first_pc":0,
+        "programs":[{"slot":1,"file":"first.json"},{"slot":12,"file":"second.json"}],
+        "presets":{
+            "main":{"file":"main.json","on_load_slot":1,"manual":{"slot":12,"scene":"F"}},
+            "other":{"file":"other.json","on_load_slot":1}
+        }
+    })
+}
+
+fn members() -> BTreeMap<&'static str, Vec<u8>> {
+    let mut preset =
+        serde_json::to_value(Source::draft(Some(&grid()), None, None, None, None).unwrap())
+            .unwrap();
+    // A sparse PC zero must still select the program at the base slot.
+    preset["qc"]["midi"]["on_load"]["5"]
+        .as_object_mut()
+        .unwrap()
+        .remove("param3");
+    let preset = serde_json::to_vec(&preset).unwrap();
+    let h90 = |v: &[u8]| {
+        Source::draft(None, Some(v), None, None, None)
+            .unwrap()
+            .json()
+            .unwrap()
+    };
+    BTreeMap::from([
+        ("main.json", preset.clone()),
+        ("other.json", preset),
+        ("first.json", h90(&program(false, None))),
+        ("second.json", h90(&program(true, Some(42)))),
+    ])
+}
+
+#[test]
+fn collection_shares_one_program_and_assembles_exactly_the_independent_rig() {
+    let mut files = members();
+    let index = serde_json::to_vec(&index()).unwrap();
+    let review = resolve_collection(&index, Some("main"), |name| {
+        files.remove(name).context("absent or loaded twice")
+    })
+    .unwrap();
+    assert!(files.is_empty());
+    assert_eq!(review.report["hardware_ready"], false);
+    let slots = &review.report["programs"];
+    assert_eq!(slots["1"]["shared"], true);
+    assert_eq!(
+        slots["1"]["users"],
+        json!([
+            {"preset":"main","role":"on_preset_load","scene":"C","program_change":0},
+            {"preset":"other","role":"on_preset_load","scene":"C","program_change":0}
+        ])
+    );
+    assert_eq!(slots["12"]["shared"], false);
+    assert_eq!(
+        slots["12"]["users"],
+        json!([{"preset":"main","role":"manual","scene":"F"}])
+    );
+    let selected = review.selected.unwrap();
+    assert_eq!(selected.json().unwrap(), draft().json().unwrap());
+    assert_eq!(
+        review.report["presets"]["main"]["definition_sha256"],
+        selected.build().unwrap().report["definition_sha256"]
+    );
+    let mut files = members();
+    let mut first: Value = serde_json::from_slice(&files["first.json"]).unwrap();
+    first["h90"]["a"]["algorithm"]["controls"]["dcay"] = json!(2.375);
+    files.insert("first.json", serde_json::to_vec(&first).unwrap());
+    let changed = resolve_collection(&index, None, |name| Ok(files[name].clone())).unwrap();
+    for key in ["main", "other"] {
+        assert_ne!(
+            changed.report["presets"][key]["definition_sha256"],
+            review.report["presets"][key]["definition_sha256"]
+        );
+    }
+    assert_eq!(changed.report["programs"]["12"], slots["12"]);
+}
+
+#[test]
+fn collection_rejects_unsafe_paths_ambiguous_roles_and_broken_unselected_sources() {
+    for name in [
+        "../escape.json",
+        "/root.json",
+        "x:y.json",
+        "sub\\other.json",
+        ".json",
+        "NUL.json",
+        "lpt1.json",
+        "FIRST.json",
+        "input.pb",
+    ] {
+        let mut input = index();
+        input["presets"]["other"]["file"] = json!(name);
+        assert!(
+            resolve_collection(&serde_json::to_vec(&input).unwrap(), None, |_| panic!(
+                "should reject before opening files"
+            ))
+            .is_err(),
+            "{name}"
+        );
+    }
+    let mut files = members();
+    for (pointer, invalid) in [
+        ("/programs/1/slot", json!(1)),
+        ("/presets/main/manual/slot", json!(1)),
+        ("/presets/main/manual/slot", json!(11)),
+        ("/presets/other/on_load_slot", json!(null)),
+        ("/presets/other/on_load_slot", json!(12)),
+        ("/presets/main/manual/scene", json!("Q")),
+        ("/first_pc", json!(1)),
+        ("/channel", json!(0)),
+    ] {
+        let mut input = index();
+        *input.pointer_mut(pointer).unwrap() = invalid;
+        assert!(
+            resolve_collection(&serde_json::to_vec(&input).unwrap(), Some("main"), |name| {
+                Ok(files[name].clone())
+            })
+            .is_err(),
+            "{pointer}"
+        );
+    }
+    let index = serde_json::to_vec(&index()).unwrap();
+    for bad in [
+        draft().json().unwrap(),
+        files["first.json"].clone(),
+        b"{}".to_vec(),
+    ] {
+        files.insert("other.json", bad);
+        assert!(resolve_collection(&index, Some("main"), |name| Ok(files[name].clone())).is_err());
+    }
+    let duplicate = String::from_utf8(index)
+        .unwrap()
+        .replace("\"other\":", "\"other\":{},\"other\":");
+    assert!(resolve_collection(duplicate.as_bytes(), None, |_| panic!("unexpected load")).is_err());
+}
