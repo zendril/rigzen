@@ -178,6 +178,8 @@ rigzen inspect --qc ../private/qc-check/working.pb
 
 The capture includes `working.pb`, `report.json` and `manifest.json`. The working grid can include unsaved edits and private metadata. The report includes the current user setlist name, 256 directory records with preset names and the active zero-based position. Directory keys, serial numbers and cloud IDs are omitted from that summary. A successful archive verification checks local files only. These files do not restore a device.
 
+An optional [target capture](install.md#target-reads) with `--target --out NEW_FOLDER` retains the raw selected setlist and model repository payload from those same reads. These files can contain private identifiers. The [QC installation plan](install.md#stage-one-qc-preset) can compare two such archives for native filename collisions and catalog changes. A setlist listing cannot supply the saved preset bytes.
+
 ### Private capture fingerprints
 
 Starting with 0.2.0-dev.6, new QC archives include `session.binding` in their private `report.json`. It records the host session start time in microseconds, SHA-256 fingerprints of the serial, setlist key, selected preset key and exact directory bytes, and positions with blank directory records. The serial and keys themselves are omitted from the report. Keep the hashes private too. They can link captures of the same rig. The ordinary console report and MCP responses omit this binding.

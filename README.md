@@ -2,7 +2,7 @@
 
 Use one executable to inspect a Quad Cortex preset, trace its possible Eventide H90 program changes, and preview tone edits from a terminal or an AI assistant.
 
-**Development preview.** Offline analysis and local file editing work on Windows, macOS and Linux. The experimental readers passed initial Windows hardware checks on a full-size Quad Cortex running CorOS 4.1.0 and an H90. macOS hardware verification is pending. An explicit `qc-copy --execute` can save an unedited QC working grid to an empty position. The standalone CLI can also [edit supported amp, pedal, EQ and Gain controls](docs/qc-usb.md#guarded-qc-edits) on a verified copy. It cannot overwrite or recall a preset. This independent project is unaffiliated with Neural DSP and Eventide.
+**Development preview.** Offline analysis and local file editing work on Windows, macOS and Linux. The experimental readers passed initial Windows hardware checks on a full-size Quad Cortex running CorOS 4.1.0 and an H90. macOS hardware verification is pending. An explicit `qc-copy --execute` can save an unedited QC working grid to an empty position. The standalone CLI can also [edit supported amp, pedal, EQ and Gain controls](docs/qc-usb.md#guarded-qc-edits) on a verified copy. It cannot overwrite or recall a QC preset. The Windows CLI includes an experimental [H90 creation preview and one-program import](docs/install.md#windows-h90-creation-preview-and-recovery) awaiting physical verification. This independent project is unaffiliated with Neural DSP and Eventide.
 
 ## Try it without a device
 
@@ -58,7 +58,15 @@ rigzen source mcp-config collection.json --preset main
 
 [Review changes across the collection](docs/source.md#review-edits-across-a-collection) and see every affected preset before writing a revision. Separate proposals cover QC [scene](docs/source.md#change-an-assigned-qc-switch-or-bypass) and [shared](docs/source.md#change-a-shared-qc-switch-or-bypass) switches and bypass, [H90 routing and assignments](docs/source.md#review-h90-routing-and-assignments), and [logical program moves](docs/source.md#move-a-logical-h90-slot). Use [`source diff`](docs/source.md#compare-two-source-revisions) to see which settings, mappings and output files changed.
 
-The candidates use local placeholder identities and are for file inspection only. Device installation, save and recall remain [open acceptance work](docs/roadmap.md#acceptance-test-for-rebuilding-a-complete-rig).
+Use a [firmware review and installation rehearsal](docs/install.md) to check the complete collection from its JSON files alone.
+
+```sh
+rigzen source compatibility collection.json --collection --require-supported
+rigzen source install rehearse collection.json --collection --out rehearsal
+rigzen source install rehearse collection.json --collection --verify rehearsal
+```
+
+The rehearsal builds a blank QC grid, simulates H90 imports, saves and recalls in memory, and checks both program roles. Use the [paired plan](docs/install.md#rehearse-against-inventories) to repeat this on copies of actual inventories. Keep all generated files private. Complete device installation, independent saved readback and physical recall remain [open acceptance work](docs/roadmap.md#acceptance-test-for-rebuilding-a-complete-rig).
 
 ## Try edits on local copies
 
@@ -102,7 +110,7 @@ For personal material, replace `--demo` with one or more input flags above and a
 
 | Tool | How to use it |
 | --- | --- |
-| `inspect_rig` | Start with `compact: true` to find scenes, block addresses and effects. Omit it for all fields. |
+| `inspect_rig` | Start with `compact: true` to find scenes, block addresses and effects. For a source session add `rehearse_installation: true` for the [offline simulation](docs/install.md#start-with-the-collection-alone). |
 | `compare_scenes` | Supply `from` and `to` as letters A–H. Reports changes missing from continuous recipes. |
 | `draft_h90_patch` | Read-only saved H90 settings, routing and assignment evidence. Use `{}`. |
 | `draft_qc_patch` | Read-only QC patch with coverage and gaps. Optional `scene` A–H. |
@@ -114,7 +122,7 @@ Try asking “Compare A and B. Draft a change to the final Gain on B only, targe
 
 ## Experimental live inspection
 
-**Hardware access requires `devices`, `read`, `monitor`, `qc-copy --execute` or `qc-edit --execute`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
+**Hardware access requires `devices`, `read`, `monitor`, `qc-copy --execute`, `qc-edit --execute` or `h90-create --execute`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
 
 ```sh
 rigzen devices

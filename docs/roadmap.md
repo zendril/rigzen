@@ -65,6 +65,18 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] Render reviewed local H90 files for Room, Spring and Rotary + Spring v3 layouts. Check readback and preserve unedited data.
 - [x] Share inspection, scene comparison, link analysis, draft and plan logic across the CLI and local read-only MCP tools.
 
+## Firmware and source installation
+
+- [x] [Review firmware and model layouts](install.md#firmware-and-migration) for a full-size QC on CorOS 4.1.0 and the H90 1.13.3.91 profile. Separate version metadata from changed settings and reject unreviewed targets.
+- [x] [Rehearse source installation](install.md#start-with-the-collection-alone) from JSON alone in the CLI and read-only MCP. Exercise typed QC control messages, simulated saves and both pairing modes. Verify all outputs in the CLI.
+- [x] [Create detached trial sources](install.md#prepare-a-detached-trial) and protect all other collection users. Check a paired rehearsal against copies of target inventories, including a changing shared INIT group and 255 unrelated QC directory digests.
+- [x] Check versioned H90 device and effect replies, a recorded import envelope and a separate archived slot transition offline. Test single-use creation, interrupted delivery, reconciliation and refusal of retries with simulated transports.
+- [x] Retain optional private QC directory and model data without extra queries. Check the complete listing, record digests, native key collisions and catalog drift using synthetic replies.
+- [ ] Verify the additional H90 target reads and the optional QC target archive on Windows. Determine which QC models and assets are available on the device.
+- [ ] Validate a separately approved single H90 creation on an expendable INIT slot, all other saved files, working-state preservation and an independent recall. Require separate reviews and fresh observations for each further program.
+- [ ] Establish a safe QC blank starting point, block and routing operations, assignments, scene changes, MIDI and complete unsaved inspection. Verify the saved result independently after an authorized save and recall.
+- [ ] Validate another firmware profile separately, including migration changes to controls, routing, assignments, identities and dependencies. Keep unverified targets blocked.
+
 ## Acceptance test for rebuilding a complete rig
 
 - [ ] From a clean checkout of a versioned collection and a compatible Rigzen installation, rebuild one dual-amp, eight-scene QC preset and two saved H90 programs. Keep this item open until the complete hardware demonstration below passes.

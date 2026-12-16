@@ -4,6 +4,8 @@ Development builds from `0.2.0-dev.14` can reconstruct a QC grid, a saved H90 pr
 
 A [schema 1 recipe](recipes.md) describes selected changes against a baseline. A [QC patch](recipes.md#read-only-qc-patch) or [H90 patch](h90.md#saved-routing-and-assignments) describes observations and gaps. A source carries the settings needed to generate the supported native structures from scratch. These are separate formats.
 
+To check an existing source or a collection without any original exports, start with the [firmware review and installation rehearsal](install.md). This includes a separate path for checking destination inventories from verified archives. The files from `source build` remain inspection outputs.
+
 ## Draft once
 
 Use a raw, unframed QC BinaryPreset and saved H90 program files. The inputs stay local. Check that they represent the material you intend to keep. A working QC grid may contain unsaved edits.

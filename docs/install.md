@@ -1,0 +1,130 @@
+# Rehearse a source installation
+
+The **source** is the portable JSON described in [Rebuild a rig](source.md). A compatible executable and the declared source files are enough for the first rehearsal. It starts with no sounds in its simulated stores. Set aside exports, backups and previous build products.
+
+Every `source` command works offline. MCP cannot contact a device. The separate Windows `h90-create` command has an experimental, explicitly gated persistent action. **Physical installation of a complete rig remains [unverified](roadmap.md#acceptance-test-for-rebuilding-a-complete-rig).** Only the existing [QC copy and limited edit commands](qc-usb.md) can change a Quad Cortex.
+
+## Start with the collection alone
+
+Run these commands in a clean checkout of your private collection. Use a new directory for each output. Substitute your own filenames and keys for the examples throughout this guide.
+
+```sh
+rigzen source compatibility collection.json --collection --require-supported
+rigzen source install rehearse collection.json --collection --out rehearsal
+rigzen source install rehearse collection.json --collection --verify rehearsal
+rigzen source install rehearse collection.json --preset main --qc-position 47
+```
+
+Use `rig.json` by itself for an assembled source. For a single H90 source give an explicit, one-based `--h90-slot`. QC positions range from 0 to 255 and H90 positions from 1 to 99. A simulated position never reserves a destination. Keep all output private, including generated files with placeholders and hashes.
+
+- The QC compiler emits typed instructions for a blank in-memory grid. The receiver checks lane and block placement, assignments, eight confirmed scene passes, bypass, expression metadata, stomp mappings, scene labels and colors, default scene, MIDI tables and a final return to A for inspection. A typed subset of parameter requests goes through the HID codec. Check `parameter_requests` for counts and gaps. Protected native values can survive reconstruction without acquiring a guessed knob range.
+- A simulated QC save uses the current verified grid. Its CREATE message contains the destination and label. There is no full-grid update or binary preset import. The receiver drops its working copy and decodes the saved record again.
+- The H90 receiver starts with a shared INIT program. It checks each compressed import, assigns fresh simulated program and side identities, and reads the saved programs by slot. It preserves the other slots across each transition. `source install h90-rehearse` runs just this part.
+- Rigzen rechecks the QC presets after all saves, including shared H90 dependencies. It resolves the MIDI channel and program from the reconstructed on-load table. An active PC 0 survives omission of the zero value. A manual pairing requires a separate selection. Changing scenes alone cannot prove it occurred.
+
+Inspect `simulation.complete`, `hardware_blockers` and each role. The operation receipts and simulated native files are for inspection only. Verification regenerates and compares the folder. No instruction receipt is accepted as a device command. A selected preset review pins the exact input bytes of the collection. Git line-ending conversion can change that input hash and its review IDs even when every generated sound matches. Review again in the checkout you will use.
+
+With a source already loaded in [MCP](../README.md#use-an-ai-assistant), call `inspect_rig` with `{"compact":true,"rehearse_installation":true}`. The response includes `source.firmware` and `source.installation`. Add `h90_slot` only for a standalone H90 program. Restart the session to load changed sources.
+
+## Firmware and migration
+
+This profile targets a full-size Quad Cortex on CorOS **4.1.0** and the H90 **1.13.3.91** installation layout. Compatibility uses explicit assumptions. The QC session checks the connected model and version. The H90 target reader checks firmware and effect references in the device replies. Regular playlist archives lack that evidence.
+
+```sh
+rigzen source compatibility collection.json --preset main --coros 4.1.0 --h90-firmware 1.13.3.91
+rigzen source install qc-migration collection.json --preset main --capture qc-observed
+rigzen source install qc-migration rig.json --qc observed.pb
+```
+
+An unsupported target, unknown required layout, inconsistent version tags or newer minimum blocks rehearsal. Review `blockers` and `sections`. The compatibility report can succeed with blockers unless you use `--require-supported`. The checks apply to the requested devices. Older source tags remain intact. Model counts and roles cannot establish installed assets or licenses.
+
+A migration comparison separates `exact`, `version_tags_only`, `settings_changed`, `unrecognized_version_change` and `incompatible_provenance`. Review `differences` and `truncated` even when the command succeeds. The comparison covers the source projection. It does not migrate a device, rewrite tags, establish saved state or authorize a downgrade. For a new firmware profile retain independent before and after evidence, check actual setting changes and validate its transport separately.
+
+## Prepare a detached trial
+
+If protected originals already occupy the logical destinations, create a **separate** trial collection. Choose distinct names and logical slots. This example assumes both roles are present. Omit the two manual arguments for a preset with just the on-load role.
+
+```sh
+rigzen source install trial collection.json --preset main --qc-name "Trial Voice" --on-load-slot 73 --on-load-name "Trial One" --manual-slot 74 --manual-name "Trial Two" --out trial
+rigzen source install rehearse trial/collection.json --collection
+```
+
+The new index uses key `trial` with `qc.json`, `on-load.json` and optional `manual.json`. Repeat the trial command with `--verify trial` in place of `--out trial` to check all outputs against the original selection. Review the original shared users, trial names and translated PC. Other settings and the original collection stay intact. No physical vacancy check happens here.
+
+## Rehearse against inventories
+
+Use previously captured folders. See [target reads](#target-reads) for what they contain. In these examples `INIT_SHA` is the full digest of the exact reviewed INIT entry from the inventory. A familiar title alone is insufficient. An unrelated controller or another preset might still rely on that number. Confirm such dependencies separately.
+
+```sh
+rigzen source install h90-inventory pedal
+rigzen source install paired-plan trial/collection.json --preset trial --before first --check second --position 47 --playlist pedal --allow-slot 73,74 --init-sha256 INIT_SHA
+```
+
+Review the paired `plan_id`, both nested plans, destinations, aliases, dependencies and blockers. Append `--simulate PLAN_ID` to that same command to apply the reviewed sequence to **copies** of the inventories. The H90 target must include identity and catalog evidence. Every role must require a new program. The first simulated import changes the baseline for the next. Replaying the QC reconstruction protects all 255 other directory record digests. The simulator has no saved QC files for those other positions. Both pairings are checked against the final simulated stores. Neither a passed review nor a rehearsal authorizes a multi-device write.
+
+## Stage one QC preset
+
+```sh
+rigzen source install qc-plan trial/collection.json --preset trial --before first --check second --position 47
+```
+
+Use two complete, ordered QC observations with the same device, local setlist, selection, working grid, clean state and record digests. Both must support the same kind of target checks. The destination must be demonstrably blank and the name available. `--name` is an optional destination alias for this single-device check. A real filename collision can be checked only when the raw directory is present.
+
+If `can_stage` is true, repeat with `--plan-id PLAN_ID --stage qc-stage`. Use `--plan-id PLAN_ID --verify qc-stage` to compare the receipt and working projection. For separate post-save, away and back evidence use `--plan-id PLAN_ID --after post --away away --recalled back`. Check `working_grid_match`. To audit a prior creation with a single baseline, use `qc-audit` in place of `qc-plan` with `--before`, `--position`, the three later captures and any destination alias. Omit `--check` and `--plan-id` for the audit.
+
+The working-grid comparison and directory records leave independent saved bytes unknown. Hardware still requires a safe blank starting grid, target model and asset discovery, verified topology and parameter operations, scene and MIDI controls, inspection before save and an independent saved read. There is no QC source execution flag.
+
+## Stage one H90 program
+
+Start from the detached standalone program. Each permission applies only to the indicated slot. Replace `INIT_SHA`, `PLAN_ID` and `STAGE_ID` with complete values from your own preceding review. A changed stage or a changed archive requires a new review.
+
+```sh
+rigzen source install h90-plan trial/on-load.json --h90-slot 73 --playlist pedal --allow-slot 73 --init-sha256 INIT_SHA
+rigzen source install h90-plan trial/on-load.json --h90-slot 73 --playlist pedal --allow-slot 73 --init-sha256 INIT_SHA --stage program-stage --plan-id PLAN_ID
+rigzen source install h90-plan trial/on-load.json --h90-slot 73 --playlist pedal --allow-slot 73 --init-sha256 INIT_SHA --verify program-stage
+```
+
+The plan verifies all 99 files, playlist identities, aliases and the saved control comparison for the selected program. It rejects an unknown or occupied destination, a title collision, an active destination or active alias, possible working edits and missing effect references. An exact program already present can be reported as satisfied. It does not count as a creation.
+
+The stage uses three fresh identifiers and the checked target dependencies. It includes native local files and `report.json`. A new stage gets a new `stage_id`. Keep the stage private and unchanged. Do not send a file to an editor. Rigzen regenerates and verifies the request internally.
+
+Use these additions to the `--verify program-stage` command for further **offline** checks.
+
+| Arguments | Evidence |
+| --- | --- |
+| `--simulate-import pedal --stage-id STAGE_ID` | Apply one reviewed import to an in-memory clone. Recheck the baseline and intent, the single transition, the saved program and all 98 other files. |
+| `--after saved` | Compare with a saved playlist. Check all bytes outside the known program and side identities, including repeated references. A semantically equal program with different native serialization can fail this strict check. |
+| `--after saved --response response.syx --recall recalled` | Also check the slot-change response and a later playlist after recall. The comparison verifies saved files and supported working controls. Unobserved working properties, event timing and recall cause remain open. |
+
+For an existing investigation use `--after saved --audit-import input.pgm90` **instead of** `--verify program-stage`. Supply the exact historical input and the original policy and baseline. To check a recorded outgoing request separately, run `rigzen source install h90-audit-request --playlist pedal --slot 73 --request import.syx --program input.pgm90`. This checks the destination, checksums and the entire decoded payload. Valid compression streams may differ. Neither audit replays a recording or proves Rigzen delivered the earlier message.
+
+## Target reads
+
+**These two commands contact hardware.** Run each only for an authorized observation. Close vendor editors and other clients. Keep each rig idle throughout the read, including any external MIDI sources. Keep private backups before testing any device change. Use new folders.
+
+```sh
+rigzen read qc --target --out first
+rigzen read h90 --playlist --target --out pedal
+```
+
+- The [QC read](qc-usb.md#experimental-usb-read) retains the selected local directory (`setlist.pb`) and the opaque model repository payload (`model-repo.bin`) from the normal handshake. It adds no query. The raw setlist can contain private identifiers. A second authorized QC read into `second` is needed for a two-capture destination check. The repository bytes can be compared for drift. Their contents have no proven availability semantics.
+- The [H90 read](h90.md#experimental-midi-read) checks identity and the effect catalog before and after a stable playlist and working read. The target folder adds `identity.syx` and `effects.syx` to the 99 saved files, snapshot, report and manifest. It contains sensitive device data. These extra queries need their first physical validation.
+- `rigzen verify FOLDER` verifies a completed archive offline. For historical analysis, `rigzen source install h90-target --identity identity.syx --effects effects.syx` inspects two recorded replies and `--playlist ARCHIVE` optionally checks them against an ordinary playlist. Combining earlier files cannot prove contemporaneous observation or convert them into a current target.
+
+## Windows H90 creation preview and recovery
+
+**Experimental and pending a physical trial.** Only the single-program Windows CLI implementation can deliver a persistent H90 import. It requires a standalone Room v3 into Thru program in series, one reviewed INIT slot, a separately captured full target and an intact stage. A selected program with known matching working controls must be outside the destination alias group. Keep the rig idle and confirm any downstream use of the destination separately. No device check provides an atomic reservation.
+
+The following preview uses files only.
+
+```sh
+rigzen h90-create trial/on-load.json --playlist pedal --slot 73 --init-sha256 INIT_SHA --stage program-stage
+```
+
+Review the program, previous entry and aliases, target, slot, stage and `create_id`. Without all four additional arguments Rigzen cannot submit the import. The action requires `--execute`, `--confirm-clean`, `--create-id` with the exact preview ID and `--out` with a new private journal directory. The confirmation means there are no unsaved edits, competing clients or ongoing changes. Missing edit markers alone cannot establish that. Limit the first approved physical test to one disposable destination.
+
+One session checks the full target, writes and rereads a backup, records intent, compares a second full observation in memory and can submit one import. It checks the slot-change reply and attempts fresh saved readback even after an uncertain reply. It never sends a second import, selects a program, recalls a preset or attempts automatic restoration. The local attempt marker beside the stage guards against repeating the same reviewed action from that parent folder. It cannot prevent independent clients or copied stages from sending requests.
+
+If interrupted, **do not retry**. Preserve `create.json`, `before/`, `intent.json`, any `changed/`, `response.syx`, `after/` and `result.json`, the stage and its sibling attempt marker. Missing files can indicate an incomplete operation. For a run with a recorded intent, obtain a separately authorized target observation. Append `--check-run JOURNAL --after OBSERVATION` to the preview. This file-only check distinguishes the previous program, a matching saved candidate, changed working state, unrelated changes and unresolved results. The response is checked separately. The checker never authorizes a retry.
+
+Even a successful saved comparison leaves physical recall open. Capture that evidence separately. Replan any second program against the new target, with its own stage and authorization. Preserve the first saved program and confirm both pairings after the QC installation.
