@@ -2,7 +2,7 @@
 
 Use one executable to inspect a Quad Cortex preset, trace its possible Eventide H90 program changes, and preview tone edits from a terminal or an AI assistant.
 
-**Development preview.** Offline analysis and local file editing work on Windows, macOS and Linux. The experimental readers passed initial Windows hardware checks on a full-size Quad Cortex running CorOS 4.1.0 and an H90. macOS hardware verification is pending. An explicit `qc-copy --execute` can save an unedited QC working grid to an empty position. The standalone CLI can also [edit one unsaved Gain level](docs/qc-usb.md#single-unsaved-gain-edit) on a verified copy. It cannot overwrite or recall a preset. This independent project is unaffiliated with Neural DSP and Eventide.
+**Development preview.** Offline analysis and local file editing work on Windows, macOS and Linux. The experimental readers passed initial Windows hardware checks on a full-size Quad Cortex running CorOS 4.1.0 and an H90. macOS hardware verification is pending. An explicit `qc-copy --execute` can save an unedited QC working grid to an empty position. The standalone CLI can also [edit supported amp, pedal, EQ and Gain controls](docs/qc-usb.md#guarded-qc-edits) on a verified copy. It cannot overwrite or recall a preset. This independent project is unaffiliated with Neural DSP and Eventide.
 
 ## Try it without a device
 
@@ -104,9 +104,9 @@ In 0.2.0-dev.6 development builds, [compare three working captures](docs/qc-usb.
 
 **Experimental in 0.2.0-dev.8.** [Review a native copy](docs/qc-usb.md#native-copy-to-an-empty-position) with two verified captures. The standalone CLI previews by default. Execution requires the reviewed copy ID, a new backup directory and an explicit flag. It can permanently create a preset and select it, including any associated MIDI behavior. The command saves the clean working grid as observed. It cannot install a staged file. The MCP server has no hardware access.
 
-## Try one unsaved QC change
+## Try unsaved QC changes
 
-**Experimental in 0.2.0-dev.9.** [Preview one active-scene Gain level](docs/qc-usb.md#single-unsaved-gain-edit) from a clean capture of the native copy. Execution requires a separate edit ID and a new backup directory. Rigzen verifies the entire working grid, leaves the change unsaved and never retries automatically. A separately reviewed inverse can return that level to its original value only while the exact edited grid is still active. A Windows test verified the original working grid in a fresh session after the inverse.
+**Experimental in 0.2.0-dev.11.** [Review one control at a time](docs/qc-usb.md#guarded-qc-edits) on a verified native copy. Scene-assigned controls affect the active scene. Static controls affect every scene. Each command requires a separate edit ID and backup directory to send anything. To continue a recipe, supply each earlier verified run with `--prior`. Rigzen checks the entire working grid, leaves changes unsaved and never retries automatically. Undo steps individually in reverse order.
 
 ## Check a manual scene change
 

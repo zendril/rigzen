@@ -145,32 +145,8 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Preview one unsaved active-scene Gain LEVEL change on a verified QC copy.
-    QcEdit {
-        recipe: PathBuf,
-        /// Clean working capture of the copy, also used for an inverse preview.
-        #[arg(long)]
-        qc: PathBuf,
-        /// Original native copy run and its reviewed ID.
-        #[arg(long)]
-        copy: PathBuf,
-        #[arg(long)]
-        copy_id: String,
-        /// Preview the inverse of a verified edit run. Requires its own edit ID to execute.
-        #[arg(long)]
-        undo: Option<PathBuf>,
-        /// Later matching readback when the edit run lacks an after capture.
-        #[arg(long, requires = "undo")]
-        undo_after: Option<PathBuf>,
-        /// Send one unsaved change. Keep all controls still and mute monitoring.
-        #[arg(long,requires_all=["edit_id","out"])]
-        execute: bool,
-        #[arg(long, requires = "execute")]
-        edit_id: Option<String>,
-        /// New private run folder for the backup, intent and readback.
-        #[arg(long, requires = "execute")]
-        out: Option<PathBuf>,
-    },
+    /// Preview one unsaved QC control. Static settings affect all scenes.
+    QcEdit(QcEdit),
     /// Compare the full QC working readback against a reviewed edit offline.
     QcEditCheck {
         folder: PathBuf,
@@ -485,8 +461,91 @@ fn show_copy(result: &rigzen_core::capture::CopyCheck) -> Result<()> {
     Ok(())
 }
 
+#[derive(Args)]
+struct QcEdit {
+    recipe: PathBuf,
+    /// Clean working capture of the copy, also used for an inverse preview.
+    #[arg(long)]
+    qc: PathBuf,
+    /// Original native copy run and its reviewed ID.
+    #[arg(long)]
+    copy: PathBuf,
+    #[arg(long)]
+    copy_id: String,
+    /// Earlier verified edit run, once per preceding control in recipe order.
+    #[arg(long)]
+    prior: Vec<PathBuf>,
+    /// Preview the inverse of a verified edit run. Requires its own edit ID to execute.
+    #[arg(long)]
+    undo: Option<PathBuf>,
+    /// Later matching readback when the edit run lacks an after capture.
+    #[arg(long, requires = "undo")]
+    undo_after: Option<PathBuf>,
+    /// Send one unsaved change. Keep all controls still and mute monitoring.
+    #[arg(long,requires_all=["edit_id","out"])]
+    execute: bool,
+    #[arg(long, requires = "execute")]
+    edit_id: Option<String>,
+    /// New private run folder for the backup, intent and readback.
+    #[arg(long, requires = "execute")]
+    out: Option<PathBuf>,
+}
+impl QcEdit {
+    fn run(self) -> Result<()> {
+        let Self {
+            recipe,
+            qc,
+            copy,
+            copy_id,
+            prior,
+            undo,
+            undo_after,
+            execute,
+            edit_id,
+            out,
+        } = self;
+        let mut plan = rigzen_core::capture::plan_qc_edit(
+            &archive::member(&copy, "copy.json")
+                .context("opening copy.json in the native copy run")?,
+            &copy_id,
+            &archive::checked(&copy.join("before"))?.qc()?,
+            archive::checked(&qc)?.qc()?,
+            &Recipe::parse(&read(&recipe)?)?,
+        )?;
+        for run in prior {
+            plan = plan.advance(
+                &archive::member(&run, "edit.json")?,
+                &archive::checked(&run.join("before"))?.qc()?,
+                &archive::checked(&run.join("after"))?.qc()?,
+            )?;
+        }
+        if let Some(run) = undo {
+            plan = plan.undo(
+                &archive::member(&run, "edit.json")?,
+                &archive::checked(&run.join("before"))?.qc()?,
+                &archive::checked(&undo_after.unwrap_or_else(|| run.join("after")))?.qc()?,
+            )?;
+        }
+        if execute {
+            let permit = plan.authorize(edit_id.as_deref().context("missing edit ID")?)?;
+            let result = live::edit(permit, out.as_deref().context("missing run folder")?)?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
+        } else {
+            println!("{}", serde_json::to_string_pretty(&plan)?);
+        }
+
+        Ok(())
+    }
+}
+
+// Only the MCP server needs an async runtime. Keep command parsing and
+// synchronous device operations off the runtime's stack.
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
+async fn serve_mcp(inputs: Inputs) -> Result<()> {
+    mcp::serve(inputs.load()?).await
+}
+
+fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Inspect(inputs) => println!("{}", serde_json::to_string_pretty(&inputs.load()?)?),
         Command::Summary(inputs) => println!(
@@ -588,40 +647,7 @@ async fn main() -> Result<()> {
                 print!("{yaml}");
             }
         }
-        Command::QcEdit {
-            recipe,
-            qc,
-            copy,
-            copy_id,
-            undo,
-            undo_after,
-            execute,
-            edit_id,
-            out,
-        } => {
-            let mut plan = rigzen_core::capture::plan_qc_edit(
-                &archive::member(&copy, "copy.json")
-                    .context("opening copy.json in the native copy run")?,
-                &copy_id,
-                &archive::checked(&copy.join("before"))?.qc()?,
-                archive::checked(&qc)?.qc()?,
-                &Recipe::parse(&read(&recipe)?)?,
-            )?;
-            if let Some(run) = undo {
-                plan = plan.undo(
-                    &archive::member(&run, "edit.json")?,
-                    &archive::checked(&run.join("before"))?.qc()?,
-                    &archive::checked(&undo_after.unwrap_or_else(|| run.join("after")))?.qc()?,
-                )?;
-            }
-            if execute {
-                let permit = plan.authorize(edit_id.as_deref().context("missing edit ID")?)?;
-                let result = live::edit(permit, out.as_deref().context("missing run folder")?)?;
-                println!("{}", serde_json::to_string_pretty(&result)?);
-            } else {
-                println!("{}", serde_json::to_string_pretty(&plan)?);
-            }
-        }
+        Command::QcEdit(args) => args.run()?,
         Command::QcEditCheck {
             folder,
             edit_id,
@@ -787,7 +813,7 @@ async fn main() -> Result<()> {
             );
         }
         Command::McpConfig { inputs, format } => println!("{}", inputs.config(format)?),
-        Command::Mcp(inputs) => mcp::serve(inputs.load()?).await?,
+        Command::Mcp(inputs) => serve_mcp(inputs)?,
     }
     Ok(())
 }

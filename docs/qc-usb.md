@@ -78,9 +78,18 @@ rigzen qc-copy-check copy-run --copy-id REVIEWED_ID --after qc-fresh
 
 The first command uses the recorded after capture. The second uses a later capture from `read qc --out qc-fresh`. The comparison is offline and requires the original copy record and verified before capture. It reports success only for the expected copy. A different selection, changed source, unrelated directory changes or missing evidence require inspection. Nothing is written to the device during this check.
 
-## Single unsaved Gain edit
+## Guarded QC edits
 
-**Experimental in 0.2.0-dev.9.** Use a verified native copy on a full-size QC with CorOS 4.1.0. The only supported change is the active scene's LEVEL on an existing scene-assigned Gain block without expression control. Each forward edit starts from the clean copy. Chained edits, scene switching, assignment changes and live file imports are unsupported. The MCP server cannot open USB.
+**Experimental in 0.2.0-dev.11.** Use a verified native copy on a full-size QC with CorOS 4.1.0. Rigzen sends one continuous parameter per execution. The first step starts from the clean copy. The MCP server cannot open USB.
+
+| Family | Supported controls |
+| --- | --- |
+| Amp | CA John's 2C Ch1 gain, master, bass, mid, treble, presence and output. Smooth Operator volume, bass, treble and output. Headroom Hero gain, bass, middle, treble, master and output. |
+| Pedal | Justa Boost volume. Tealbreaker gain, tone and level. |
+| EQ | Low-High Cut filter frequencies and output. Graphic-9 filter frequencies, nine bands and output. |
+| Gain | Existing scene-assigned LEVEL. |
+
+`active_scene` applies only to the current scene. **`all_scenes` changes a static control across the preset**, including scenes you are not listening to. Static values must be uniform. Keep the original assignment. Expression assignments, switches, bypass, scene changes and live file imports are unsupported. A bypassed pedal can retain edits without changing the sound of the current scene. Support in the catalog does not establish hardware validation of every control.
 
 ### Review offline
 
@@ -109,6 +118,24 @@ rigzen qc-edit level.yaml --qc baseline --copy copy-run --copy-id COPY_ID --exec
 Rigzen recomputes the review, opens an exclusive session, verifies the selection and grid, and checks a new backup on disk. After recording intent, it rechecks identity, directory, working bytes, slot, scene and dirty flag. It sends one sparse Grid UPDATE containing a single positional float. The command never sends a full grid, changes scenes, recalls a preset or saves. The QC has no atomic lock on front-panel changes.
 
 The dirty flag can lag the send. Starting in dev.10, Rigzen checks the selection while waiting briefly for either a clean-to-dirty edit or a dirty-to-clean undo, then requires stable reads. A switch of preset or scene during polling stops verification. A verified forward result requires the expected dirty state, all 256 directory records intact and an exact byte match to the candidate, including other scenes, MIDI and unknown fields. Leave the working edit unsaved for inspection. A matched grid cannot establish sound quality or saved bytes.
+
+### Several controls in one recipe
+
+Draft from the original clean capture with `rigzen recipe --qc baseline --out tone.yaml`. Keep the header and only the rows you want to change. Order the rows, then edit their `value` fields. Each row must be a distinct pending change. Rigzen validates the whole recipe before it permits the first step. Keep the recipe and clean capture identical through all forward and inverse reviews.
+
+For a three-control recipe, these commands preview the first, second and third steps respectively. Run each preview only after verifying the preceding step. Each preview is offline.
+
+```sh
+rigzen qc-edit tone.yaml --qc baseline --copy copy-run --copy-id COPY_ID
+rigzen qc-edit tone.yaml --qc baseline --copy copy-run --copy-id COPY_ID --prior first
+rigzen qc-edit tone.yaml --qc baseline --copy copy-run --copy-id COPY_ID --prior first --prior second
+```
+
+Before executing, check `review.control` for the step number, model, zero-based parameter index, units and scope. Check the address and expected grid hashes. To execute one step, append `--execute --edit-id STEP_ID --out RUN` to its preview command using that step's ID. Use new sibling directories named `first`, `second` and `third` for the runs in this example. A single Gain LEVEL recipe retains its earlier dB review format and IDs.
+
+Each prior run must have its original `edit.json`, `before/` and matching `after/` capture. The current grid must match the last verified step exactly and still be dirty. A missing or reordered run, changed recipe, different scene, extra manual edit or partial result stops progression. If a step is interrupted, reconcile it before deciding how to proceed. Never keep sending the remaining rows on a mismatch.
+
+To undo the third step, take its preview command above and append `--undo third`. Review the inverse and execute with its own ID and a fresh output folder. To undo the second, use the second preview command with `--undo second`. Finally use the first with `--undo first`. Each inverse expects the exact grid left by its forward step. Keep earlier edits unsaved throughout the sequence.
 
 ### Reconcile or undo
 

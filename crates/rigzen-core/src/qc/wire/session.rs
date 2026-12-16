@@ -567,19 +567,19 @@ struct EditedModel {
 #[derive(Message)]
 struct EditedParameter {
     #[prost(message, required, tag = "5")]
-    value: Level,
+    value: ScalarValue,
     #[prost(uint32, required, tag = "6")]
     index: u32,
 }
 #[derive(Message)]
-struct Level {
+struct ScalarValue {
     #[prost(float, required, tag = "2")]
     normalized: f32,
 }
 
-/// One unsaved active-scene level. Never retry, recall, save or issue an
+/// One unsaved continuous control. Never retry, recall, save or issue an
 /// inverse automatically, including on an indeterminate transport error.
-pub fn edit_gain<T: Transport>(
+pub fn edit_control<T: Transport>(
     transport: &mut T,
     permit: EditPermit,
     mut archive: impl FnMut(CopyStep, &LiveSnapshot) -> Result<()>,
@@ -587,13 +587,13 @@ pub fn edit_gain<T: Transport>(
     connected(transport, |session, serial, start| {
         let before = session.snapshot(serial, start)?;
         let baseline = before.capture()?;
-        let (row, column, normalized) = permit.scalar(&baseline)?;
+        let (row, column, index, normalized) = permit.scalar(&baseline)?;
         archive(CopyStep::Before, &before)?;
         session.revalidate(serial, &before)?;
         session.id += 1;
         let param = EditedParameter {
-            value: Level { normalized },
-            index: 0,
+            value: ScalarValue { normalized },
+            index,
         };
         let model = EditedModel { param, column };
         let chain = EditedChain { model, row };

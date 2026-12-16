@@ -139,12 +139,81 @@ enum CopyCase {
     PostDirty,
     DelayedDirty,
     DelayedClean,
+    PartialEq,
     Opaque,
     ChangedMidi,
     PostPointer,
 }
+// Synthetic blocks on unrelated rows, including a repeated amp. The
+// active scene is H. Only the EQ is shared across all eight scenes.
+const ADDRESSES: [(u8, u8, u8); 3] = [(0, 0, 6), (1, 4, 2), (2, 2, 1)];
+const START: [f32; 3] = [0.6, 0.4, 0.3];
+
+#[derive(Clone, Copy)]
+struct Tone {
+    values: [f32; 3],
+    expected: usize,
+    expression: bool,
+    wrong_family: bool,
+    partial_eq: bool,
+}
+
+impl Default for Tone {
+    fn default() -> Self {
+        Self {
+            values: START,
+            expected: 0,
+            expression: false,
+            wrong_family: false,
+            partial_eq: false,
+        }
+    }
+}
+
+impl Tone {
+    fn grid(&self) -> Vec<u8> {
+        qc::grid_with_extra(0.6, 8, &[], false, |row, column| {
+            let duplicate = (row, column) == (0, 1);
+            let i = if duplicate {
+                0
+            } else {
+                ADDRESSES
+                    .iter()
+                    .position(|&(r, c, _)| row == r && column == c)?
+            };
+            let model = if self.wrong_family && i == 2 {
+                5005
+            } else {
+                [1183, 46, 4003][i]
+            };
+            let mut block = qc::value(1, model);
+            for _ in 0..ADDRESSES[i].2 {
+                block.extend(qc::bytes(2, &[]));
+            }
+            let mut param = qc::value(4, u32::from(i != 2));
+            if self.expression && i == 1 {
+                param.extend(qc::value(1, 1));
+            }
+            for j in 0..8 {
+                let value = if duplicate || (i != 2 && j != 7) {
+                    0.5
+                } else if i == 2 && self.partial_eq && j != 0 {
+                    START[i]
+                } else {
+                    self.values[i]
+                };
+                let scalar = [vec![21], value.to_le_bytes().to_vec()].concat();
+                param.extend(qc::bytes(5, &scalar));
+            }
+            block.extend(qc::bytes(2, &param));
+            Some(block)
+        })
+    }
+}
+
 #[derive(Default)]
 struct Replay {
+    tone: Option<Tone>,
     case: Option<CopyCase>,
     creates: usize,
     editing: Option<CopyCase>,
@@ -210,7 +279,9 @@ impl Replay {
                         .filter(|&&v| v == 34)
                         .count()
                         == 1;
-                    (self.level.is_some()
+                    (self
+                        .tone
+                        .map_or(self.level.is_some(), |t| t.values != START)
                         && case != PostDirty
                         && !(case == DelayedDirty && first)
                         && (case != DelayedClean || first))
@@ -251,7 +322,9 @@ impl Replay {
                 [vec![24, 0], field(34, &folder)].concat()
             }
             15 => {
-                let mut grid = qc::grid(self.level.unwrap_or(0.6), 8);
+                let mut grid = self
+                    .tone
+                    .map_or_else(|| qc::grid(self.level.unwrap_or(0.6), 8), |t| t.grid());
                 if saved {
                     let mut renamed = field(18, b"Trial");
                     renamed.extend(qc::value(3, 42));
@@ -435,19 +508,25 @@ impl Transport for Replay {
                 assert!(!self.requests.iter().any(|old| old == &body[3..n]));
                 self.requests.push(body[3..n].to_vec());
                 // Decode against independent wire bytes. Exactly one float,
-                // explicit parameter 0, column 6 and row 3, no assignment.
+                // explicit parameter, column and row, no assignment.
+                let (row, col, index) = self.tone.map_or((3, 6, 0), |t| ADDRESSES[t.expected]);
                 let data = &body[n..];
                 let float = f32::from_le_bytes(data[11..15].try_into().unwrap());
                 let scalar = [vec![21], float.to_le_bytes().to_vec()].concat();
-                let param = [field(42, &scalar), vec![48, 0]].concat();
-                let block = [field(18, &param), vec![40, 6]].concat();
-                let chain = [field(42, &block), vec![112, 3]].concat();
+                let param = [field(42, &scalar), vec![48, index]].concat();
+                let block = [field(18, &param), vec![40, col]].concat();
+                let chain = [field(42, &block), vec![112, row]].concat();
                 assert_eq!(data, field(26, &field(90, &chain)));
                 if self.editing == Some(CopyCase::Uncertain) {
                     anyhow::bail!("delivery unknown")
                 }
                 if self.editing != Some(CopyCase::Unchanged) {
-                    self.level = Some(float)
+                    if let Some(tone) = &mut self.tone {
+                        tone.values[tone.expected] = float;
+                        tone.partial_eq = self.editing == Some(CopyCase::PartialEq);
+                    } else {
+                        self.level = Some(float)
+                    }
                 }
             }
             4 if self.case.is_some() && body.starts_with(&[8, 0, 16]) => {
@@ -600,6 +679,188 @@ fn stop_on_disagreement_and_never_retry_or_recall() -> Result<()> {
     Ok(())
 }
 
+fn tone_plan(
+    tone: Tone,
+    change: impl FnOnce(&mut rigzen_core::recipe::Recipe),
+) -> Result<rigzen_core::capture::EditPlan> {
+    use CopyCase::Normal;
+    let source = || -> Result<Qc> {
+        archive_snapshot(&read_snapshot(&mut Replay {
+            tone: Some(tone),
+            ..Replay::copying(Normal)
+        })?)
+    };
+    let copy =
+        Rig::from_captures(vec![source()?], None, None)?.plan_qc_copy(&source()?, 1, "Trial")?;
+    let copy_id = copy.copy_id.clone();
+    let record = copy.authorize(&copy_id)?.record()?;
+    let before = source()?;
+    let baseline = read_snapshot(&mut Replay {
+        tone: Some(tone),
+        ..Replay::editing(Normal)
+    })?;
+    let rig = Rig::from_captures(vec![archive_snapshot(&baseline)?], None, None)?;
+    let mut recipe = rigzen_core::recipe::Recipe::draft(&rig)?;
+    let rows = &mut recipe.qc.as_mut().unwrap().controls;
+    rows.retain(|s| {
+        matches!(
+            s.address.as_str(),
+            "R1C1.param[6]" | "R2C5.param[2]" | "R3C3.param[1]"
+        ) && s.scene.is_none_or(|s| s == 'H')
+    });
+    assert_eq!(rows.len(), 3);
+    for (row, target) in rows.iter_mut().zip([5.5, 3.5, 120.]) {
+        row.value = target
+    }
+    if tone.wrong_family {
+        rows[2].value = 4.;
+    }
+    change(&mut recipe);
+    rigzen_core::capture::plan_qc_edit(
+        &record,
+        &copy_id,
+        &before,
+        archive_snapshot(&baseline)?,
+        &recipe,
+    )
+}
+
+#[test]
+fn static_and_scene_edits_require_verified_prefix_and_reverse_in_order() -> Result<()> {
+    use rigzen_core::qc::wire::edit_control;
+    let mut tone = Tone::default();
+    let mut plan = tone_plan(tone, |_| {})?;
+    let mut inverses = vec![];
+    for step in 0..3 {
+        tone.expected = step;
+        let id = plan.edit_id.clone();
+        let permit = plan.clone().authorize(&id)?;
+        let record = permit.record()?;
+        let review: serde_json::Value = serde_json::from_slice(&record)?;
+        assert_eq!(
+            review["control"]["scope"],
+            if step == 2 {
+                "all_scenes"
+            } else {
+                "active_scene"
+            }
+        );
+        assert_eq!(review["control"]["step"], step + 1);
+        assert_eq!(review["control"]["index"], ADDRESSES[step].2);
+        if step > 0 {
+            // Dirty alone is insufficient. A small unrelated edit blocks the next send.
+            let mut changed = tone;
+            changed.values[0] += 0.02;
+            let mut invalid = Replay {
+                tone: Some(changed),
+                ..Replay::editing(CopyCase::Normal)
+            };
+            assert!(
+                edit_control(&mut invalid, plan.clone().authorize(&id)?, |_, _| Ok(())).is_err()
+            );
+            assert_eq!(invalid.edits, 0);
+        }
+        if step == 2 {
+            let mut partial = Replay {
+                tone: Some(tone),
+                ..Replay::editing(CopyCase::Normal)
+            };
+            partial.editing = Some(CopyCase::PartialEq);
+            assert!(
+                edit_control(&mut partial, plan.clone().authorize(&id)?, |_, _| Ok(())).is_err()
+            );
+            assert_eq!(partial.edits, 1);
+        }
+        let mut replay = Replay {
+            tone: Some(tone),
+            ..Replay::editing(CopyCase::Normal)
+        };
+        let mut journal = Vec::new();
+        let result = edit_control(&mut replay, permit, |_, s| {
+            journal.push(archive_snapshot(s)?);
+            Ok(())
+        })?;
+        assert_eq!(replay.edits, 1);
+        assert!(result.dirty);
+        tone = replay.tone.unwrap();
+        assert_eq!(
+            tone.values[step],
+            [0.55, 0.35, ((120f64 - 20.) / 19980.).powf(0.3) as f32][step]
+        );
+        let mut altered = record.clone();
+        altered.push(b' ');
+        assert!(
+            plan.clone()
+                .advance(&altered, &journal[0], &journal[1])
+                .is_err()
+        );
+        assert!(
+            plan.clone()
+                .advance(&record, &journal[1], &journal[0])
+                .is_err()
+        );
+        inverses.push(plan.clone().undo(&record, &journal[0], &journal[1])?);
+        if step < 2 {
+            plan = plan.advance(&record, &journal[0], &journal[1])?;
+            assert!(plan.clone().authorize(&id).is_err());
+        } else {
+            assert!(
+                plan.clone()
+                    .advance(&record, &journal[0], &journal[1])
+                    .is_err()
+            );
+        }
+    }
+    for (step, inverse) in inverses.into_iter().enumerate().rev() {
+        let id = inverse.edit_id.clone();
+        tone.expected = step;
+        let mut replay = Replay {
+            tone: Some(tone),
+            ..Replay::editing(CopyCase::Normal)
+        };
+        let result = edit_control(&mut replay, inverse.authorize(&id)?, |_, _| Ok(()))?;
+        assert_eq!(result.dirty, step != 0);
+        assert_eq!(replay.edits, 1);
+        tone = replay.tone.unwrap();
+        assert_eq!(tone.values[step], START[step]);
+    }
+    assert_eq!(tone.values, START);
+    Ok(())
+}
+
+#[test]
+fn reject_unsafe_rows_before_the_first_tone_edit() {
+    for tone in [
+        Tone {
+            expression: true,
+            ..Tone::default()
+        },
+        Tone {
+            wrong_family: true,
+            ..Tone::default()
+        },
+    ] {
+        assert!(tone_plan(tone, |_| {}).is_err());
+    }
+    assert!(
+        tone_plan(Tone::default(), |r| r.qc.as_mut().unwrap().controls[2]
+            .scene = Some('H'))
+        .is_err()
+    );
+    assert!(
+        tone_plan(Tone::default(), |r| r.qc.as_mut().unwrap().controls[2]
+            .value = 25_000.)
+        .is_err()
+    );
+    assert!(
+        tone_plan(Tone::default(), |r| {
+            let c = &mut r.qc.as_mut().unwrap().controls[1];
+            c.value = c.base;
+        })
+        .is_err()
+    );
+}
+
 fn edit_plan(
     change: impl FnOnce(&mut rigzen_core::recipe::Recipe),
 ) -> Result<rigzen_core::capture::EditPlan> {
@@ -623,7 +884,7 @@ fn edit_plan(
 #[test]
 fn one_unsaved_level_then_separately_reviewed_inverse() -> Result<()> {
     use CopyCase::Normal;
-    use rigzen_core::{capture::check_edit, qc::wire::edit_gain};
+    use rigzen_core::{capture::check_edit, qc::wire::edit_control};
     let plan = edit_plan(|_| {})?;
     let id = plan.edit_id.clone();
     let original = plan.clone();
@@ -631,7 +892,7 @@ fn one_unsaved_level_then_separately_reviewed_inverse() -> Result<()> {
     let permit = plan.authorize(&id)?;
     let record = permit.record()?;
     let mut journal = Vec::new();
-    let result = edit_gain(&mut live, permit, |_, s| {
+    let result = edit_control(&mut live, permit, |_, s| {
         journal.push(archive_snapshot(s)?);
         Ok(())
     })?;
@@ -660,7 +921,7 @@ fn one_unsaved_level_then_separately_reviewed_inverse() -> Result<()> {
         },
     ] {
         let check = inverse.clone().authorize(&inverse_id)?;
-        assert!(edit_gain(&mut invalid, check, |_, _| Ok(())).is_err());
+        assert!(edit_control(&mut invalid, check, |_, _| Ok(())).is_err());
         assert_eq!(invalid.edits, 0);
     }
     // The first reply may still say dirty while the original value
@@ -671,7 +932,7 @@ fn one_unsaved_level_then_separately_reviewed_inverse() -> Result<()> {
             ..Replay::editing(case)
         };
         let reverse = inverse.clone().authorize(&inverse_id)?;
-        let result = edit_gain(&mut undo, reverse, |_, _| Ok(()))?;
+        let result = edit_control(&mut undo, reverse, |_, _| Ok(()))?;
         assert_eq!(result.dirty, dirty);
         assert!(result.working_bytes_match);
         assert_eq!(undo.level, Some(0.6));
@@ -687,7 +948,7 @@ fn one_unsaved_level_then_separately_reviewed_inverse() -> Result<()> {
             ..Replay::editing(case)
         };
         let reverse = inverse.clone().authorize(&inverse_id)?;
-        assert!(edit_gain(&mut undo, reverse, |_, _| Ok(())).is_err());
+        assert!(edit_control(&mut undo, reverse, |_, _| Ok(())).is_err());
         assert_eq!(undo.edits, 1);
     }
     Ok(())
@@ -713,7 +974,7 @@ fn edit_requires_one_current_scene_and_a_matching_review() -> Result<()> {
 #[test]
 fn edit_refuses_drift_and_never_retries_or_undoes_automatically() -> Result<()> {
     use CopyCase::*;
-    use rigzen_core::qc::wire::edit_gain;
+    use rigzen_core::qc::wire::edit_control;
     let plan = edit_plan(|_| {})?;
     let id = plan.edit_id.clone();
     for case in [
@@ -733,7 +994,7 @@ fn edit_refuses_drift_and_never_retries_or_undoes_automatically() -> Result<()> 
     ] {
         let mut replay = Replay::editing(case);
         let mut archived = 0;
-        let result = edit_gain(&mut replay, plan.clone().authorize(&id)?, |_, _| {
+        let result = edit_control(&mut replay, plan.clone().authorize(&id)?, |_, _| {
             if case == Normal {
                 anyhow::bail!("disk full")
             }
@@ -763,7 +1024,7 @@ fn edit_refuses_drift_and_never_retries_or_undoes_automatically() -> Result<()> 
             ..Replay::editing(Normal)
         },
     ] {
-        assert!(edit_gain(&mut replay, plan.clone().authorize(&id)?, |_, _| Ok(())).is_err());
+        assert!(edit_control(&mut replay, plan.clone().authorize(&id)?, |_, _| Ok(())).is_err());
         assert_eq!(replay.edits, 0);
     }
     Ok(())

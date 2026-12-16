@@ -27,6 +27,16 @@ pub fn grid(gain: f32, count: usize) -> Vec<u8> {
 // A second Gain block with a static level, or an ambiguous scalar that
 // normal protobuf decoding silently resolves using the last field.
 pub fn grid_with_static(gain: f32, count: usize, levels: &[f32], duplicate: bool) -> Vec<u8> {
+    grid_with_extra(gain, count, levels, duplicate, |_, _| None)
+}
+
+pub fn grid_with_extra(
+    gain: f32,
+    count: usize,
+    levels: &[f32],
+    duplicate: bool,
+    extra: impl Fn(u8, u8) -> Option<Vec<u8>>,
+) -> Vec<u8> {
     let mut preset = bytes(2, b"Example");
     preset.extend(value(7, 6));
     preset.extend(bytes(9, b"private-test-id"));
@@ -39,6 +49,12 @@ pub fn grid_with_static(gain: f32, count: usize, levels: &[f32], duplicate: bool
         for column in 0..8 {
             let mut block = vec![];
             let mut flags = vec![];
+            if let Some(extra_block) = extra(row, column) {
+                block = extra_block;
+                for _ in 0..8 {
+                    flags.extend(bytes(1, &[]));
+                }
+            }
             if (row, column) == (3, 5) && !levels.is_empty() {
                 block.extend(value(1, 16005));
                 let mut param = Vec::new();

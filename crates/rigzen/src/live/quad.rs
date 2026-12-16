@@ -52,7 +52,7 @@ pub(super) fn edit(
     permit: rigzen_core::capture::EditPermit,
     journal: impl FnMut(wire::CopyStep, &LiveSnapshot) -> Result<()> + Send,
 ) -> Result<rigzen_core::capture::EditCheck> {
-    exclusive_session(move |queue| wire::edit_gain(queue, permit, journal))
+    exclusive_session(move |queue| wire::edit_control(queue, permit, journal))
 }
 
 pub(super) fn copy(

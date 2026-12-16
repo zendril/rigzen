@@ -68,6 +68,7 @@ fn number(data: &[u8], fields: &[Field], tag: u32) -> Result<u64> {
 
 struct Param {
     model: u64,
+    position: Option<(usize, usize, usize)>,
     span: Range<usize>,
 }
 
@@ -93,7 +94,15 @@ fn addresses(data: &[u8]) -> Result<BTreeMap<String, Param>> {
                 let block = fields(data, block)?;
                 let model = number(data, &block, 1)?;
                 for (i, span) in messages(&block, 2)?.into_iter().enumerate() {
-                    params.insert(format!("{address}.param[{i}]"), Param { model, span });
+                    let position = (tag == 5).then_some((row, n, i));
+                    params.insert(
+                        format!("{address}.param[{i}]"),
+                        Param {
+                            model,
+                            position,
+                            span,
+                        },
+                    );
                 }
             }
         }
@@ -112,28 +121,110 @@ fn float_span(data: &[u8], value: Range<usize>) -> Result<Range<usize>> {
     Ok(leaf.body.clone())
 }
 
-// Live editing uses only an already-assigned Gain LEVEL. Locate the
-// native leaves independently of any display rounding in a recipe.
-pub(crate) fn gain(data: &[u8], key: &str) -> Result<(u32, u32, [f32; 8])> {
-    let (row, column) = (0..4u32)
-        .flat_map(|r| (0..8u32).map(move |c| (r, c)))
-        .find(|(r, c)| key == format!("R{}C{}.param[0]", r + 1, c + 1))
-        .context("expected a positional Gain level")?;
-    let index = addresses(data)?;
-    let param = index.get(key).context("missing Gain level")?;
-    let table = fields(data, param.span.clone())?;
-    ensure!(
-        param.model == 16005 && number(data, &table, 4)? == 1 && number(data, &table, 1)? == 0,
-        "expected scene-assigned Gain LEVEL without expression control"
-    );
-    let spans = messages(&table, 5)?;
-    ensure!(spans.len() == 8, "expected eight Gain values");
-    let mut values = [0.0; 8];
-    for (value, span) in values.iter_mut().zip(spans) {
-        *value = f32::from_le_bytes(data[float_span(data, span)?].try_into()?);
-        ensure!((0.0..=1.0).contains(value), "invalid normalized Gain level");
+pub(crate) struct Scalar {
+    pub row: u32,
+    pub column: u32,
+    pub index: u32,
+    pub model: u32,
+    pub from: f32,
+    pub to: f32,
+    pub after_sha256: String,
+}
+
+// This allowlist is deliberately narrower than the offline catalog. Do not
+// promote new parameters to hardware access merely by adding a range.
+fn supported(model: u32, index: usize, scene: bool) -> bool {
+    match (model, index) {
+        (16005, 0) => scene,
+        (45, 0)
+        | (46, 0..=2)
+        | (1139, 0..=6)
+        | (1181, 0 | 2..=4)
+        | (1183, 3..=8)
+        | (4003, 1 | 3 | 4)
+        | (4005, 0..=10 | 12) => true,
+        _ => false,
     }
-    Ok((row, column, values))
+}
+
+// Derive each intermediate grid directly from the staged float spans.
+// A single send can only target the active scene or a uniform static table.
+pub(crate) fn scalars(
+    pair: &crate::stage::Pair,
+    changes: &[Difference],
+    active: char,
+) -> Result<Vec<Scalar>> {
+    let data = &pair.original;
+    ensure!(data.len() == pair.candidate.len(), "QC grid size changed");
+    let params = addresses(data)?;
+    let mut working = data.clone();
+    let mut result = Vec::new();
+    for change in changes {
+        let setting = &change.setting;
+        let param = params
+            .get(&setting.address)
+            .context("missing QC parameter")?;
+        let (row, col, index) = param.position.context("live edits require a grid model")?;
+        let model = u32::try_from(param.model)?;
+        let scene = setting.scene.is_some();
+        ensure!(
+            row < 4
+                && col < 8
+                && supported(model, index, scene)
+                && super::catalog::range(model, index).is_some(),
+            "unsupported live QC control"
+        );
+        ensure!(
+            setting.scene.is_none_or(|letter| letter == active),
+            "only the active QC scene can be edited"
+        );
+        let table = fields(data, param.span.clone())?;
+        ensure!(
+            number(data, &table, 4)? == u64::from(scene)
+                && number(data, &table, 1)? == 0
+                && table.iter().all(|f| matches!(f.tag, 1..=6))
+                && (!table.iter().any(|f| f.tag == 6) || number(data, &table, 6)? == index as u64),
+            "expression, dynamic or ambiguous QC parameter"
+        );
+        let values = messages(&table, 5)?;
+        ensure!(
+            values.len() == 8 || (!scene && values.len() == 1),
+            "invalid QC value table"
+        );
+        let mut difference = None;
+        for (i, value) in values.into_iter().enumerate() {
+            let span = float_span(data, value)?;
+            let from = f32::from_le_bytes(data[span.clone()].try_into()?);
+            let to = f32::from_le_bytes(pair.candidate[span.clone()].try_into()?);
+            ensure!(
+                (0.0..=1.0).contains(&from) && (0.0..=1.0).contains(&to),
+                "invalid normalized QC control"
+            );
+            if scene && i != active as usize - 'A' as usize {
+                ensure!(from.to_bits() == to.to_bits(), "another QC scene changed");
+                continue;
+            }
+            ensure!(from != to, "no native QC change");
+            let bits = (from.to_bits(), to.to_bits());
+            ensure!(
+                *difference.get_or_insert(bits) == bits,
+                "nonuniform static QC values"
+            );
+            working[span.clone()].copy_from_slice(&pair.candidate[span]);
+        }
+        let (from, to) = difference.context("no selected QC value")?;
+        result.push(Scalar {
+            row: row.try_into()?,
+            column: col.try_into()?,
+            index: index.try_into()?,
+            model,
+            from: f32::from_bits(from),
+            to: f32::from_bits(to),
+            after_sha256: crate::digest(&working),
+        });
+    }
+    ensure!(working == pair.candidate, "unplanned QC changes");
+    Ok(result)
 }
 
 pub(crate) fn render(source: &Snapshot, changes: &[&Difference]) -> Result<Vec<u8>> {
