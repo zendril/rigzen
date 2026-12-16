@@ -84,6 +84,23 @@ rigzen source collection revised-set/collection.json --verify review-revised
 - The new folder contains only the original index and its declared JSON members. Rigzen verifies the assembled revision, reads back each file and keeps untouched members byte for byte. Exports, notes, earlier assembled files and the recipe are excluded. Treat a folder as incomplete if the command fails.
 - Use a portable JSON filename for the index. Collection editing and MCP keep a local snapshot of up to 64 MiB including the index, with the usual 4 MiB limit per input.
 
+### Move a logical H90 slot
+
+A collection can use a different program numbering scheme without changing the sounds. To move the primary program for `main` to slot 15, draft a separate `rigzen.slot-remap` version 1 proposal.
+
+```sh
+rigzen source recipe collection.json --preset main --remap-slot 15 --out move.json
+rigzen source plan collection.json --preset main move.json
+rigzen source apply collection.json --preset main move.json --plan-id REVIEWED_ID --out moved
+rigzen source collection moved/collection.json --build review-moved
+```
+
+Check every `differences` entry before applying. The move includes **all** uses of this program, even if one preset selects it manually and another selects it on load. Each on-load reference updates its existing unbanked PC at the same MIDI index and channel. The example changes PC 0 to PC 14 in both presets. A manual reference changes only in the index. To start from the manual program include `--manual` on recipe, plan and apply. H90 source files and member filenames stay the same. Use the index as the authority for slot numbers.
+
+The new slot must be 1 through 99 and absent from this index. Every resulting PC must be 0 through 127. The request binds the original collection, preset, role and current slot. Re-run the recipe for a different move. In collection MCP sessions use `draft_recipe` with `{"remap_slot":15}` alone, then `plan_changes`.
+
+**No physical slot is checked or reserved.** An undeclared number may be occupied on a device. This proposal writes only a new offline collection when explicitly applied in the CLI.
+
 ### Rebuild the entire collection
 
 ```sh

@@ -108,7 +108,21 @@ impl Session {
     }
 
     fn review_document(&self, bytes: &[u8]) -> Result<(Value, Option<Revision>)> {
-        let (mut plan, output) = self.review_source(bytes)?;
+        crate::check_size(bytes)?;
+        let (mut plan, output) = if bytes.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'{')
+            && let Ok(value) = serde_json::from_slice::<Value>(bytes)
+            && value.get("format").is_some()
+        {
+            let super::strict::Unique(input) = serde_json::from_slice(bytes)?;
+            match value["format"].as_str() {
+                Some(collection::remap::FORMAT) => return self.review_remap(input),
+                Some(states::FORMAT) => self.review_states(input),
+                Some(performance::FORMAT) => self.review_performance(input),
+                _ => anyhow::bail!("unrecognized source proposal"),
+            }?
+        } else {
+            self.review(&Recipe::parse(bytes)?)?
+        };
         let Some(binding) = &self.collection else {
             return Ok((plan, output.map(Revision::Source)));
         };
@@ -123,22 +137,6 @@ impl Session {
             &plan
         ))?));
         Ok((plan, revision))
-    }
-
-    fn review_source(&self, bytes: &[u8]) -> Result<(Value, Option<Vec<u8>>)> {
-        crate::check_size(bytes)?;
-        if bytes.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'{')
-            && let Ok(value) = serde_json::from_slice::<Value>(bytes)
-            && value.get("format").is_some()
-        {
-            let super::strict::Unique(input) = serde_json::from_slice(bytes)?;
-            return match value["format"].as_str() {
-                Some(states::FORMAT) => self.review_states(input),
-                Some(performance::FORMAT) => self.review_performance(input),
-                _ => anyhow::bail!("unrecognized source proposal"),
-            };
-        }
-        self.review(&Recipe::parse(bytes)?)
     }
 
     fn review(&self, recipe: &Recipe) -> Result<(Value, Option<Vec<u8>>)> {

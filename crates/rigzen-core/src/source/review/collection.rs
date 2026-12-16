@@ -6,6 +6,8 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) mod remap;
+
 type Files = BTreeMap<String, Vec<u8>>;
 
 pub enum Revision {
@@ -93,14 +95,12 @@ impl Binding {
         let next = Source::parse(bytes)?;
         let expected = digest(&serde_json::to_vec(&next)?);
         let mut files = self.originals.clone();
-        let mut changed = BTreeSet::new();
         let mut replace = |file: &Value, component: Source| -> Result<()> {
             let name = file.as_str().context("missing collection file")?;
             let original = files.get_mut(name).context("missing collection source")?;
             let before = Source::parse(original)?;
             if serde_json::to_vec(&before)? != serde_json::to_vec(&component)? {
                 *original = component.json()?;
-                changed.insert(name.to_owned());
             }
             Ok(())
         };
@@ -118,6 +118,19 @@ impl Binding {
             let file = &self.report["programs"][slot.to_string()]["file"];
             replace(file, Source::assemble(None, Some(h), None, None, None)?)?;
         }
+        self.checked_revision(files, Some(&expected))
+    }
+
+    fn checked_revision(&self, files: Files, expected: Option<&str>) -> Result<Revision> {
+        ensure!(
+            files.keys().eq(self.originals.keys()),
+            "collection member names changed"
+        );
+        let changed: BTreeSet<_> = files
+            .iter()
+            .filter(|(k, v)| self.originals.get(*k) != Some(*v))
+            .map(|(k, _)| k.clone())
+            .collect();
         ensure!(!changed.is_empty(), "empty collection revision");
         ensure!(
             files.values().map(Vec::len).sum::<usize>() <= 64 * 1024 * 1024,
@@ -127,29 +140,38 @@ impl Binding {
             files.get(n).cloned().context("missing revision member")
         })?;
         let report = &output.report;
-        ensure!(
-            report["presets"][&self.key]["definition_sha256"] == expected,
-            "selected preset failed collection readback"
-        );
+        let result = &report["presets"][&self.key]["definition_sha256"];
+        if let Some(expected) = expected {
+            ensure!(
+                result == expected,
+                "selected preset failed collection readback"
+            );
+        }
         let affected = |section: &str| -> Result<Vec<String>> {
-            let rows = report[section]
+            let before = self.report[section]
                 .as_object()
-                .context("missing collection rows")?;
-            Ok(rows
-                .iter()
-                .filter(|(id, v)| {
-                    v["definition_sha256"] != self.report[section][*id]["definition_sha256"]
+                .context("missing original rows")?;
+            let after = report[section]
+                .as_object()
+                .context("missing revised rows")?;
+            let keys: BTreeSet<_> = before.keys().chain(after.keys()).collect();
+            Ok(keys
+                .into_iter()
+                .filter(|&id| {
+                    report[section][id]["definition_sha256"]
+                        != self.report[section][id]["definition_sha256"]
                 })
-                .map(|(key, _)| key.clone())
+                .cloned()
                 .collect())
         };
         let presets = affected("presets")?;
         ensure!(presets.contains(&self.key), "selection did not change");
-        let slots = affected("programs")?
+        let mut slots = affected("programs")?
             .into_iter()
             .map(|s| s.parse::<u8>())
             .collect::<Result<Vec<_>, _>>()?;
-        let review = json!({"changed_files":changed,"affected_presets":presets,
+        slots.sort_unstable();
+        let review = json!({"result_definition_sha256":result, "changed_files":changed,"affected_presets":presets,
             "affected_program_slots":slots,"output":"new_directory","index":self.index_name,
             "member_count":files.len()-1,"collection_sha256":report["collection_sha256"],
             "output_sha256":set_digest(&files)?});

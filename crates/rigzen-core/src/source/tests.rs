@@ -933,3 +933,174 @@ fn collection_only_rewrites_the_member_containing_the_selected_control() {
         );
     }
 }
+
+fn apply_remap(session: &Session, to: u8) -> (Value, BTreeMap<String, Vec<u8>>) {
+    let proposal = session.remap_slot(to).unwrap();
+    let plan = session.plan_document(&proposal).unwrap();
+    let id = plan["plan_id"].as_str().unwrap();
+    let Revision::Collection { files, review } = session.apply_revision(&proposal, id).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(review, plan["collection_revision"]);
+    assert_eq!(plan["physical_slot_checked"], false);
+    assert_eq!(plan["hardware_ready"], false);
+    (plan, files)
+}
+
+#[test]
+fn remap_shared_on_load_and_back_preserves_active_zero_at_sparse_index() {
+    let original = members();
+    let session = open_set(false, &original);
+    let (plan, changed) = apply_remap(&session, 15);
+    assert_eq!(plan["changes"], 2);
+    let revision = &plan["collection_revision"];
+    assert_eq!(revision["affected_presets"], json!(["main", "other"]));
+    assert_eq!(revision["affected_program_slots"], json!([1, 15]));
+    assert_eq!(
+        revision["changed_files"],
+        json!(["index.json", "main.json", "other.json"])
+    );
+    for (name, bytes) in original {
+        if name == "first.json" || name == "second.json" {
+            assert_eq!(changed[name], bytes);
+        } else {
+            let mut expected = Source::parse(&bytes).unwrap();
+            expected
+                .qc
+                .as_mut()
+                .unwrap()
+                .midi
+                .on_load
+                .get_mut(&5)
+                .unwrap()
+                .param3 = 14;
+            expected.protected_sha256 = expected.protected().unwrap();
+            assert_eq!(changed[name], expected.json().unwrap());
+        }
+    }
+    let revised =
+        Session::from_collection("index.json", &changed["index.json"], "other", false, |n| {
+            Ok(changed[n].clone())
+        })
+        .unwrap();
+    assert_eq!(revised.info()["pairings"]["program_change"], 14);
+    let (back, files) = apply_remap(&revised, 1);
+    assert_eq!(back["differences"][0]["old_pc"], 14);
+    assert_eq!(back["differences"][0]["new_pc"], 0);
+    let restored =
+        resolve_collection(&files["index.json"], Some("main"), |n| Ok(files[n].clone())).unwrap();
+    assert_eq!(
+        restored.report["collection_sha256"],
+        session.info()["collection"]["collection_sha256"]
+    );
+    let pair = restored.selected.unwrap().build().unwrap();
+    assert_eq!(pair.files["qc-offline.pb"], grid());
+    assert_eq!(pair.report["pairings"]["program_change"], 0);
+    assert_eq!(pair.report["pairings"]["midi_index"], 5);
+}
+
+#[test]
+fn remap_only_manual_program_leaves_all_device_definitions_identical() {
+    let original = members();
+    let (plan, files) = apply_remap(&open_set(true, &original), 7);
+    assert_eq!(plan["changes"], 1);
+    assert_eq!(plan["differences"][0]["preset_midi_changed"], false);
+    assert_eq!(
+        plan["collection_revision"]["affected_program_slots"],
+        json!([7, 12])
+    );
+    assert_eq!(
+        plan["collection_revision"]["affected_presets"],
+        json!(["main"])
+    );
+    for (n, bytes) in original {
+        assert_eq!(files[n], bytes);
+    }
+    let mut expected = index();
+    expected["presets"]["main"]["manual"]["slot"] = json!(7);
+    expected["programs"][1]["slot"] = json!(7);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&files["index.json"]).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn remap_refuses_bad_bindings_collisions_ambiguous_edits_and_program_overflow() {
+    let mut orig = members();
+    let session = open_set(false, &orig);
+    for slot in [0, 1, 12, 100, 255] {
+        assert!(session.remap_slot(slot).is_err());
+    }
+    let recipe = session.remap_slot(2).unwrap();
+    assert!(
+        draft()
+            .session(false)
+            .unwrap()
+            .plan_document(&recipe)
+            .is_err()
+    );
+    assert!(open_set(true, &orig).plan_document(&recipe).is_err());
+    let mut doc: Value = serde_json::from_slice(&recipe).unwrap();
+    let plan = session.plan_document(&recipe).unwrap();
+    doc["to"] = json!(3);
+    assert!(
+        session
+            .apply_revision(
+                &serde_json::to_vec(&doc).unwrap(),
+                plan["plan_id"].as_str().unwrap()
+            )
+            .is_err()
+    );
+    for (k, v) in [
+        ("device", json!("ignored")),
+        ("from", json!(12)),
+        ("preset", json!("other")),
+        ("version", json!(2)),
+        ("to", json!(12)),
+    ] {
+        let mut bad = doc.clone();
+        bad[k] = v;
+        assert!(
+            session
+                .plan_document(&serde_json::to_vec(&bad).unwrap())
+                .is_err(),
+            "{k}"
+        );
+    }
+    orig.get_mut("second.json").unwrap().push(b' ');
+    assert!(open_set(false, &orig).plan_document(&recipe).is_err());
+
+    // Select the program via a manual reference while another preset
+    // triggers it automatically. The on-load MIDI limit still applies.
+    let mut idx = index();
+    idx["first_pc"] = json!(115);
+    idx["presets"]["other"]["on_load_slot"] = json!(12);
+    for (n, pc) in [("main.json", 115), ("other.json", 126)] {
+        let mut s = Source::parse(&orig[n]).unwrap();
+        s.qc.as_mut()
+            .unwrap()
+            .midi
+            .on_load
+            .get_mut(&5)
+            .unwrap()
+            .param3 = pc;
+        s.protected_sha256 = s.protected().unwrap();
+        orig.insert(n, s.json().unwrap());
+    }
+    let manual = Session::from_collection(
+        "index.json",
+        &serde_json::to_vec(&idx).unwrap(),
+        "main",
+        true,
+        |name| Ok(orig[name].clone()),
+    )
+    .unwrap();
+    assert!(manual.remap_slot(14).is_err());
+    let (plan, files) = apply_remap(&manual, 13);
+    assert_eq!(plan["differences"][0]["role"], "manual");
+    assert_eq!(plan["differences"][1]["new_pc"], 127);
+    assert_eq!(files["main.json"], orig["main.json"]);
+    assert_ne!(files["other.json"], orig["other.json"]);
+}

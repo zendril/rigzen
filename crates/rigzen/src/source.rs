@@ -66,6 +66,9 @@ pub enum Action {
         /// Reviewable H90 assignment and routing settings in the selected program.
         #[arg(long,conflicts_with_all=["scene_states","scene"])]
         h90_performance: bool,
+        /// Move this program and all its references to an undeclared logical slot.
+        #[arg(long,requires="preset",conflicts_with_all=["block","scene","scene_states","h90_performance"])]
+        remap_slot: Option<u8>,
         #[arg(long)]
         out: Option<PathBuf>,
     },
@@ -455,9 +458,13 @@ impl Action {
                 scene,
                 scene_states,
                 h90_performance,
+                remap_slot,
                 out,
             } => {
                 let session = selection.open()?;
+                if let Some(to) = remap_slot {
+                    return emit(out, &session.remap_slot(to)?);
+                }
                 if scene_states {
                     return emit(out, &session.scene_states(block.as_deref(), scene)?);
                 }
