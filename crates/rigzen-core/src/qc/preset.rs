@@ -256,7 +256,7 @@ pub(super) struct Bypass {
     #[prost(message, repeated, tag = "1")]
     pub scenes: Vec<Flag>,
 }
-#[derive(Clone, Deserialize, Message)]
+#[derive(Clone, Deserialize, Message, PartialEq)]
 pub(super) struct Flag {
     // An existing empty record encodes false in proto3.
     #[serde(default)]

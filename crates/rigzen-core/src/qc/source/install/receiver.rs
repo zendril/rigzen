@@ -81,7 +81,7 @@ impl Grid {
     pub(super) fn execute(steps: Vec<Operation>) -> Result<Vec<u8>> {
         let mut grid = Self::default();
         for (i, step) in steps.into_iter().enumerate() {
-            grid.apply(step, i as u64 + 1)
+            grid.apply(step, super::request_id(i))
                 .with_context(|| format!("QC instruction {}", i + 1))?;
         }
         ensure!(grid.inspected, "QC working grid was not inspected");

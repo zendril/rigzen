@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod grid_requests;
+mod paths;
 mod receiver;
 mod setlist;
 mod sparse;
@@ -133,6 +135,12 @@ enum Operation {
         scene: char,
     },
     InspectUnsaved,
+}
+
+// A route may require two distinct messages. Keep the second ID
+// reserved even for a row without a split point.
+fn request_id(index: usize) -> u64 {
+    2 * index as u64 + 1
 }
 
 #[derive(Default)]
@@ -396,6 +404,7 @@ pub(crate) fn assemble(d: &Definition) -> Result<Product> {
     // receiver. Unsupported fields stay separate in the operation stream.
     drop(steps);
     let mut inbound: Vec<Operation> = serde_json::from_slice(&operations)?;
+    review["grid_requests"] = grid_requests::exercise(&mut inbound)?;
     review["parameter_requests"] = sparse::exercise(&mut inbound)?;
     ensure!(
         review["parameter_requests"]["matches_existing_edit_encoder"]
@@ -410,6 +419,7 @@ pub(crate) fn assemble(d: &Definition) -> Result<Product> {
     let mut recovered = Definition::read(&bytes)?;
     let rounding = d.check_readback(&mut recovered)?;
     review["rounding"] = json!(rounding);
+    review["signal_path"] = paths::audit(&recovered);
     review["unsaved_grid_verified"] = true.into();
     review["finish_scene"] = "A".into();
     review["default_scene"] = json!(d.default_scene);

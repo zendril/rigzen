@@ -163,7 +163,7 @@ fn receive(
     let mut skipped = BTreeMap::new();
     let mut largest = 0;
     for (n, op) in steps.iter_mut().enumerate() {
-        let id = n as u64 + 1;
+        let id = super::request_id(n);
         // For this one model, a scene bypass assignment uses the index
         // immediately following the complete parameter table. This is
         // neither the last visible knob nor a bypass value message.
@@ -268,7 +268,8 @@ fn receive(
         "hid_roundtrips":checked,"by_type":counts,"model_parameter_operations_skipped":skipped,
         "matches_existing_edit_encoder":unchanged_scope,"largest_body_bytes":largest,
         "received_by_simulated_grid":true,"additional_bypass_assignment_hid_roundtrips":bypass_assignments,
-        "bypass_values_transported":false,"includes_expression_metadata":false}),
+        "bypass_values_transported":false,"includes_expression_metadata":false,
+        "scope":"parameter_requests_only"}),
     )
 }
 
@@ -320,7 +321,11 @@ mod tests {
                     _ => Action::Set(ParamValue::from_float(0.25)),
                 };
                 Ok(Update::new(
-                    if case == "repeat" { 1 } else { 2 },
+                    if case == "repeat" {
+                        1
+                    } else {
+                        super::super::request_id(1)
+                    },
                     a,
                     if case == "redirect" { 0 } else { 1 },
                     action,
@@ -360,10 +365,10 @@ mod tests {
         })?;
         assert_eq!(report["additional_bypass_assignment_hid_roundtrips"], 1);
         assert!(matches!(
-            Update::unpack(&last, 6, at, 5)?,
+            Update::unpack(&last, super::super::request_id(5), at, 5)?,
             Action::Assign(true)
         ));
-        assert!(Update::unpack(&last, 6, at, 4).is_err());
+        assert!(Update::unpack(&last, super::super::request_id(5), at, 4).is_err());
         for n in [0, 4, 6] {
             assert!(exercise(&mut packet(n)).is_err());
         }

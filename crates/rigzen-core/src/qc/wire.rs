@@ -21,11 +21,13 @@ const LAST: u8 = 0x80;
 const PAYLOAD: usize = 126;
 const MAX_MESSAGES: usize = 4096;
 
-const GRID: u16 = 1;
+pub(super) const GRID: u16 = 1;
 const POSITION: u16 = 2;
 const FILE: u16 = 4;
 const VERSION: u16 = 10;
-const SCENE: u16 = 13;
+pub(super) const SCENE: u16 = 13;
+pub(super) const SCENE_LABEL: u16 = 23;
+pub(super) const SCENE_COLOR: u16 = 48;
 const PRESET: u16 = 15;
 const KEEP_ALIVE: u16 = 32;
 const DIRTY: u16 = 34;
@@ -44,7 +46,7 @@ fn host_report(command: u16, body: &[u8]) -> Result<[u8; 129]> {
     Ok(packet)
 }
 
-fn check_report(command: u16, body: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn check_report(command: u16, body: &[u8]) -> Result<Vec<u8>> {
     let packet = host_report(command, body)?;
     ensure!(packet[0] == HOST, "expected a QC host request");
     let mut budget = PAYLOAD;
@@ -73,6 +75,8 @@ fn command_name(command: u16) -> Option<&'static str> {
         9 => "GeneralSettings",
         VERSION => "Version",
         SCENE => "Scene",
+        SCENE_LABEL => "SceneLabel",
+        SCENE_COLOR => "SceneColor",
         14 => "Mode",
         PRESET => "RecallPreset",
         17 => "MasterVolume",
