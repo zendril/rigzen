@@ -92,6 +92,43 @@ pub(super) fn decode(frame: &[u8], expected_list: &str, expected_slot: u8) -> Re
     Ok(native.to_vec())
 }
 
+impl super::Playlist {
+    /// Independently check a recorded import against its native input and
+    /// playlist. Deflate streams can differ. Compare every byte *inside*
+    /// compression as well as verifying both H90 checksums and headers.
+    /// This has no stage, permit or transport path, even for an empty slot.
+    pub fn audit_request(
+        &self,
+        slot: u8,
+        native: &[u8],
+        recorded: &[u8],
+    ) -> Result<serde_json::Value> {
+        let data = decode(recorded, &self.list, slot)?;
+        ensure!(
+            native == data,
+            "recorded H90 import and native input disagree"
+        );
+        let item = super::Entry::decode(data.into())?;
+        self.catalog.check(&item.ids, item.codes)?;
+        let encoded = encode(&self.list, slot, native)?;
+        let mut budget = crate::MAX_INPUT_BYTES;
+        let (_, expected) = wire::decode(recorded, &mut budget)?;
+        let (_, observed) = wire::decode(&encoded, &mut budget)?;
+        ensure!(
+            expected == observed,
+            "H90 import wrapper differs from the recording"
+        );
+        Ok(serde_json::json!({
+            "format":"rigzen.h90-request-audit","version":1,"slot":slot,"offline_only":true,
+            "native_bytes_match":true,"decoded_envelope_matches":true,"checksum_verified":true,
+            "identical_compressed_frame":recorded==encoded,"decoded_length":observed.len(),
+            "recorded_length":recorded.len(),"encoded_length":encoded.len(),
+            "input_sha256":crate::digest(native),"recording_sha256":crate::digest(recorded),
+            "device_write_allowed":false,"device_delivery_verified":false,"save_verified":false
+        }))
+    }
+}
+
 // A slot change describes a transition, not a durable save or a recall.
 // Accept exactly one message and verify it against an independently read
 // playlist, including the old identity of the (possibly shared) INIT.

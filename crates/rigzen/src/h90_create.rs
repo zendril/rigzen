@@ -35,7 +35,7 @@ pub(crate) struct Create {
     /// Confirm the pedal has no unsaved edits, other clients are closed and the rig will stay idle.
     #[arg(long, requires = "execute")]
     confirm_clean: bool,
-    /// New private journal folder for the before, check and after captures.
+    /// New private journal folder for the operation, before and after captures.
     #[arg(long, requires = "execute")]
     out: Option<PathBuf>,
 }

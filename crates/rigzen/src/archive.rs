@@ -75,7 +75,7 @@ impl Kind {
 const MANIFEST: &str = "manifest.json";
 
 #[cfg(any(test, windows, target_os = "macos"))]
-pub fn save(folder: &Path, kind: Kind, files: &BTreeMap<String, &[u8]>) -> Result<()> {
+pub fn save(folder: &Path, kind: Kind, files: &BTreeMap<String, &[u8]>) -> Result<Checked> {
     use crate::write_new;
     use rigzen_core::MAX_INPUT_BYTES;
     let names = kind.files();
@@ -101,12 +101,14 @@ pub fn save(folder: &Path, kind: Kind, files: &BTreeMap<String, &[u8]>) -> Resul
         );
         manifest.sha256.insert(name.clone(), digest(bytes));
     }
-    write_new(
-        &folder.join(MANIFEST),
-        &serde_json::to_vec_pretty(&manifest)?,
-    )?;
-    checked(folder)?;
-    Ok(())
+    let record = serde_json::to_vec_pretty(&manifest)?;
+    write_new(&folder.join(MANIFEST), &record)?;
+    let verified = checked(folder)?;
+    ensure!(
+        verified.fingerprint == digest(&record) && verified.matches(kind, files),
+        "written archive differs from original observation"
+    );
+    Ok(verified)
 }
 
 pub struct Checked {
@@ -116,6 +118,16 @@ pub struct Checked {
 }
 
 impl Checked {
+    #[cfg(any(test, windows, target_os = "macos"))]
+    pub(super) fn matches(&self, kind: Kind, observed: &BTreeMap<String, &[u8]>) -> bool {
+        self.manifest.kind == kind
+            && self.files.len() == observed.len()
+            && self
+                .files
+                .iter()
+                .all(|(file, data)| observed.get(file).copied() == Some(data.as_slice()))
+    }
+
     pub fn qc(self) -> Result<Qc> {
         ensure!(self.manifest.kind == Kind::Qc, "expected a QC capture");
         Qc::decode(
@@ -156,6 +168,10 @@ pub fn fingerprint(folder: &Path) -> Result<String> {
 }
 
 pub fn checked(folder: &Path) -> Result<Checked> {
+    ensure!(
+        folder.symlink_metadata()?.is_dir(),
+        "expected a regular capture directory"
+    );
     // The same buffers are used for the hash check and for decoding.
     let bytes = member(folder, MANIFEST)?;
     let manifest: Manifest = serde_json::from_slice(&bytes)?;
@@ -238,7 +254,17 @@ mod tests {
             ("working.pb".into(), b"sample".as_slice()),
             ("report.json".into(), b"{}".as_slice()),
         ]);
-        save(&folder, Kind::Qc, &files)?;
+        let baseline = save(&folder, Kind::Qc, &files)?;
+        assert!(baseline.matches(Kind::Qc, &files));
+        assert!(!baseline.matches(Kind::H90, &files));
+        let mut observed = files.clone();
+        observed.insert("working.pb".into(), b"other");
+        assert!(!baseline.matches(Kind::Qc, &observed));
+        observed.remove("working.pb");
+        assert!(!baseline.matches(Kind::Qc, &observed));
+        observed = files.clone();
+        observed.insert("extra".into(), b"unknown");
+        assert!(!baseline.matches(Kind::Qc, &observed));
         assert!(save(&folder, Kind::Qc, &files).is_err());
         checked(&folder)?;
         // Matching file digests are insufficient to verify invalid device data.

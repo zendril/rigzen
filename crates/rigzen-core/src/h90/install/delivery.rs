@@ -26,7 +26,8 @@ impl<'a> Submission<'a> {
 }
 
 pub trait Delivery {
-    /// Save and reread each complete device-bound archive before returning.
+    /// Save and reread the before and after archives. Compare the final
+    /// preflight directly with the complete in-memory baseline.
     fn observe(&mut self, step: CaptureStep) -> Result<Playlist>;
     /// Persist the attempt before submitting. A journal error stops delivery.
     fn journal(&mut self, intent: &Value) -> Result<()>;

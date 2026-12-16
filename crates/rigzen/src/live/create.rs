@@ -9,25 +9,43 @@ struct Journal<'a> {
     midi: MidiSession,
     run: &'a Path,
     attempt: &'a Path,
+    prior: Option<(archive::Checked, Playlist)>,
 }
 
 fn persist(path: &Path, bytes: &[u8]) -> Result<()> {
     crate::write_new(path, bytes)?;
-    ensure!(crate::read(path)? == bytes, "H90 journal readback mismatch");
+    ensure!(
+        path.symlink_metadata()?.is_file() && crate::read(path)? == bytes,
+        "H90 journal readback mismatch"
+    );
     Ok(())
 }
 
 impl Delivery for Journal<'_> {
     fn observe(&mut self, step: CaptureStep) -> Result<Playlist> {
-        let name = match step {
-            CaptureStep::Before => "before",
-            CaptureStep::Check => "check",
-            CaptureStep::After => "after",
-        };
-        let observation = self.midi.read(true, true)?;
-        let path = self.run.join(name);
-        observation.save(&path)?;
-        archive::checked(&path)?.installation_playlist()
+        let fresh = self.midi.read(true, true)?;
+        match step {
+            CaptureStep::Before => {
+                let verified = fresh.save(&self.run.join("before"))?;
+                let playlist = verified.installation_playlist()?;
+                self.prior = Some((verified, playlist.clone()));
+                Ok(playlist)
+            }
+            CaptureStep::Check => {
+                // Compare all files in memory after the durable journal, so
+                // no second disk write or disk-sourced data can intervene
+                // between the final device check and a submission.
+                let (before, playlist) = self.prior.take().context("missing H90 baseline")?;
+                let data = serde_json::to_vec_pretty(&fresh.report())?;
+                let (kind, files) = fresh.members(&data);
+                if !before.matches(kind, &files) {
+                    fresh.save(&self.run.join("changed"))?;
+                    anyhow::bail!("H90 changed after intent, import cancelled");
+                }
+                Ok(playlist)
+            }
+            CaptureStep::After => fresh.save(&self.run.join("after"))?.installation_playlist(),
+        }
     }
 
     fn journal(&mut self, intent: &Value) -> Result<()> {
@@ -57,6 +75,7 @@ pub(crate) fn h90_create(permit: Permit, run: &Path, attempt: &Path) -> Result<V
         midi: MidiSession::open()?,
         run,
         attempt,
+        prior: None,
     };
     let result=permit.deliver(&mut session).context(
         "H90 creation incomplete. Do not retry. Inspect the journal and verify the saved playlist separately"

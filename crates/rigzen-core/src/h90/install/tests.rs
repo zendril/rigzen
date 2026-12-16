@@ -38,6 +38,10 @@ fn independent_packet_checks_reject_redirects_damage_and_replay() {
     let c = state
         .bind(1, &programs()[&1], true, &mut state.reserved())
         .unwrap();
+    let report = state.audit_request(1, &c.entry.raw, &c.frame).unwrap();
+    assert_eq!(report["device_delivery_verified"], false);
+    assert!(state.audit_request(1, &first.raw, &c.frame).is_err());
+    assert!(state.audit_request(99, &c.entry.raw, &c.frame).is_err());
     assert!(packet::decode(&c.frame, &state.list, 99).is_err());
     assert!(packet::decode(&c.frame, &synthetic("foreign"), 1).is_err());
     for i in [0, 4, 5, 7, 17, c.frame.len() - 1] {

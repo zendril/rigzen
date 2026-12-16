@@ -134,6 +134,17 @@ pub enum Command {
         #[command(flatten)]
         output: Output,
     },
+    /// Audit one historical import frame against its exact historical input. Never replay it.
+    H90AuditRequest {
+        #[arg(long)]
+        playlist: PathBuf,
+        #[arg(long)]
+        slot: u8,
+        #[arg(long)]
+        request: PathBuf,
+        #[arg(long)]
+        program: PathBuf,
+    },
     /// Check archived identity and effects replies with optional playlist cross-checks.
     H90Target {
         #[arg(long)]
@@ -470,6 +481,16 @@ impl Command {
                     saved.files,
                 )?
             }
+            Self::H90AuditRequest {
+                playlist,
+                slot,
+                request,
+                program,
+            } => playlist_capture(&playlist)?.audit_request(
+                slot,
+                &read(&program)?,
+                &read(&request)?,
+            )?,
             Self::H90Target {
                 identity,
                 effects,

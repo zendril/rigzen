@@ -27,8 +27,8 @@ fn save_qc(session: &LiveSnapshot, folder: &Path) -> Result<()> {
             ("report.json".into(), data.as_slice()),
             ("working.pb".into(), session.preset.as_slice()),
         ]),
-    )?;
-    archive::checked(folder)?.qc()?;
+    )?
+    .qc()?;
     Ok(())
 }
 
@@ -134,10 +134,9 @@ impl midi::Observation {
                 "saved_files":self.collection.programs.len()})
     }
 
-    fn save(&self, folder: &Path) -> Result<()> {
-        let data = serde_json::to_vec_pretty(&self.report())?;
+    fn members<'a>(&'a self, data: &'a [u8]) -> (Kind, BTreeMap<String, &'a [u8]>) {
         let mut files = BTreeMap::from([
-            ("report.json".into(), data.as_slice()),
+            ("report.json".into(), data),
             ("snapshot.syx".into(), self.snapshot.as_slice()),
         ]);
         for (slot, bytes) in &self.collection.programs {
@@ -152,6 +151,12 @@ impl midi::Observation {
         } else {
             Kind::H90Playlist
         };
+        (kind, files)
+    }
+
+    fn save(&self, folder: &Path) -> Result<archive::Checked> {
+        let data = serde_json::to_vec_pretty(&self.report())?;
+        let (kind, files) = self.members(&data);
         archive::save(folder, kind, &files)
     }
 }
