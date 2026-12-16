@@ -306,6 +306,42 @@ pub(super) fn empty(ids: &Ids) -> Result<Vec<u8>> {
     finish(writer, meta, general, a, b)
 }
 
+/// Build only the slot-change notification used by the simulated receiver.
+/// No reserved identities or sample packets are embedded in the format.
+pub(super) fn slot_change(
+    previous: &str,
+    list: &str,
+    slot: u8,
+    ids: &Ids,
+    name: &str,
+) -> Result<Vec<u8>> {
+    ensure!((1..=99).contains(&slot), "invalid H90 slot");
+    let mut w = Writer::default();
+    let program = w.text(&ids.program);
+    let title = w.text(name);
+    let a = w.text(&ids.references[0]);
+    let b = w.text(&ids.references[1]);
+    let playlist = w.text(list);
+    let mut fields = vec![4, 8, 12, 16, 20];
+    let mut body = vec![0; 20];
+    if slot > 1 {
+        fields.push(24);
+        body.extend(u32::from(slot - 1).to_le_bytes());
+    }
+    let row = w.table(
+        &fields,
+        body,
+        &[(4, program), (8, title), (12, a), (16, b), (20, playlist)],
+    );
+    let prior = w.text(previous);
+    let payload = w.table(&[4, 8], vec![0; 8], &[(4, prior), (8, row)]);
+    let root = w.table(&[7, 8], vec![0, 0, 0, 0x3e, 0, 0, 0, 0], &[(8, payload)]);
+    let offset = w.reversed.len() + 4 - root;
+    w.push(&(offset as u32).to_le_bytes());
+    w.reversed.reverse();
+    Ok(w.reversed)
+}
+
 fn finish(mut writer: Writer, meta: usize, general: usize, a: usize, b: usize) -> Result<Vec<u8>> {
     let root = writer.table(
         &[4, 8, 12, 16],

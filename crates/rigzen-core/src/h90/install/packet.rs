@@ -91,3 +91,67 @@ pub(super) fn decode(frame: &[u8], expected_list: &str, expected_slot: u8) -> Re
     );
     Ok(native.to_vec())
 }
+
+// A slot change describes a transition, not a durable save or a recall.
+// Accept exactly one message and verify it against an independently read
+// playlist, including the old identity of the (possibly shared) INIT.
+pub(super) fn check_response(
+    frame: &[u8],
+    list: &str,
+    slot: u8,
+    old: &super::Entry,
+    saved: &super::Entry,
+) -> Result<()> {
+    let mut budget = 4096;
+    ensure!(frame.len() <= 8192, "H90 response too large");
+    let (kind, data) = wire::decode(frame, &mut budget)?;
+    ensure!(
+        kind == 0x3e && frame[4] == 3,
+        "expected one compressed H90 slot change"
+    );
+    let b = Buffer(&data);
+    let root = b.follow(0)?;
+    let payload = b.required(root, 1)?;
+    let row = b.required(payload, 1)?;
+    let row_shape: &[u16] = if slot == 1 {
+        &[14, 24, 4, 8, 12, 16, 20]
+    } else {
+        &[16, 28, 4, 8, 12, 16, 20, 24]
+    };
+    ensure!(
+        root == 12
+            && b.byte(root, 0)? == kind
+            && b.has_shape(root, &[8, 12, 7, 8])?
+            && b.has_shape(payload, &[8, 12, 4, 8])?
+            && b.has_shape(row, row_shape)?,
+        "unrecognized H90 slot change layout"
+    );
+    ensure!(
+        b.text(payload, 0)? == old.ids.program
+            && old.ids.program != saved.ids.program
+            && b.uint(row, 5)?.checked_add(1) == Some(u32::from(slot))
+            && b.text(row, 0)? == saved.ids.program
+            && b.name(row)? == saved.name
+            && b.text(row, 2)? == saved.ids.references[0]
+            && b.text(row, 3)? == saved.ids.references[1]
+            && b.text(row, 4)? == list,
+        "H90 response does not match the destination transition"
+    );
+    ensure!(
+        data == super::builder::slot_change(&old.ids.program, list, slot, &saved.ids, &saved.name)?,
+        "unexpected data in H90 slot change"
+    );
+    Ok(())
+}
+
+pub(super) fn simulated_response(
+    list: &str,
+    slot: u8,
+    old: &super::Entry,
+    saved: &super::Entry,
+) -> Result<Vec<u8>> {
+    let data = super::builder::slot_change(&old.ids.program, list, slot, &saved.ids, &saved.name)?;
+    let mut out = ZlibEncoder::new(Vec::new(), Compression::default());
+    out.write_all(&data)?;
+    Ok(wire::frame_body(3, 0x3e, out.finish()?))
+}

@@ -19,6 +19,7 @@ pub use inventory::Playlist;
 mod packet;
 #[cfg(test)]
 mod tests;
+mod transaction;
 
 #[derive(Default)]
 pub struct Policy {
@@ -159,6 +160,10 @@ impl Playlist {
             "actions":actions,"can_stage":blockers.is_empty(),"blockers":blockers,
             "unverified":["device_firmware","working_state_clean","device_import","device_save","device_recall"]
         });
+        if create.is_empty() && blockers.is_empty() {
+            review["can_stage"] = false.into();
+            review["already_satisfied"] = true.into();
+        }
         review["plan_id"] = digest(&serde_json::to_vec(&review)?).into();
         Ok(Plan {
             before: self.clone(),
@@ -271,6 +276,10 @@ impl Plan {
     }
 
     fn ready(&self, current: &Playlist, expected_id: &str) -> Result<()> {
+        ensure!(
+            self.review["already_satisfied"] != true,
+            "all requested H90 programs are already present"
+        );
         ensure!(
             self.review["can_stage"] == true,
             "H90 installation blocked: {}",
@@ -477,9 +486,22 @@ pub(crate) fn rehearse(source: &str, programs: &BTreeMap<u8, Definition>) -> Res
         let guard = state.clone();
         receive(&mut state, slot, &candidate.frame, &initial.entries[&slot])?;
         guard.check_others(&state, &BTreeSet::from([slot]))?;
+        let reply = packet::simulated_response(
+            &guard.list,
+            slot,
+            &guard.entries[&slot],
+            &state.entries[&slot],
+        )?;
+        packet::check_response(
+            &reply,
+            &guard.list,
+            slot,
+            &guard.entries[&slot],
+            &state.entries[&slot],
+        )?;
         staged.insert(slot, candidate.entry.raw.to_vec());
         results.insert(slot,json!({"name":d.name,"dependencies":d.dependencies(),"frame_bytes":candidate.frame.len(),
-            "frame_decoded":true,"independent_saved_identities":3,"other_slots_unchanged":98,
+            "frame_decoded":true,"slot_change_checked":true,"independent_saved_identities":3,"other_slots_unchanged":98,
             "saved_sha256":digest(&state.entries[&slot].raw)}));
     }
     initial.verify_saved(&state, programs, &staged)?;

@@ -124,36 +124,126 @@ pub enum Command {
     #[command(name = "h90-inventory")]
     Inventory { playlist: PathBuf },
     /// Review offline create-only operations, stage local files or verify a staged set.
-    H90Plan {
-        #[command(flatten)]
-        input: Input,
-        /// Verified H90 playlist capture. Original read-only evidence.
-        #[arg(long)]
-        playlist: PathBuf,
-        /// Explicit permitted new slots for offline staging. Other slots stay protected.
-        #[arg(long, value_delimiter = ',')]
-        allow_slot: Vec<u8>,
-        /// Full native SHA-256 of the reviewed empty program.
-        #[arg(long)]
-        init_sha256: Option<String>,
-        /// Create independently bound programs in a new private folder.
-        #[arg(long, requires = "plan_id", conflicts_with = "verify")]
-        stage: Option<PathBuf>,
-        #[arg(long, requires = "stage")]
-        plan_id: Option<String>,
-        /// Verify an existing staging folder with the same baseline and policy.
-        #[arg(long)]
-        verify: Option<PathBuf>,
-        /// Compare an independent saved playlist archive against verified staging.
-        #[arg(long, conflicts_with = "stage")]
-        after: Option<PathBuf>,
-        /// Audit one previous import using its exact input, never as a source template.
-        #[arg(long,requires="after",conflicts_with_all=["verify","stage"])]
-        audit_import: Option<PathBuf>,
-        /// Also check saved files and working controls in a subsequent playlist capture.
-        #[arg(long, requires = "after")]
-        recall: Vec<PathBuf>,
-    },
+    H90Plan(Box<H90Review>),
+}
+
+#[derive(Args)]
+pub struct H90Review {
+    #[command(flatten)]
+    input: Input,
+    /// Verified H90 playlist capture. Original read-only evidence.
+    #[arg(long)]
+    playlist: PathBuf,
+    /// Explicit permitted new slots for offline staging. Other slots stay protected.
+    #[arg(long, value_delimiter = ',')]
+    allow_slot: Vec<u8>,
+    /// Full native SHA-256 of the reviewed empty program.
+    #[arg(long)]
+    init_sha256: Option<String>,
+    /// Create independently bound programs in a new private folder.
+    #[arg(long, requires = "plan_id", conflicts_with = "verify")]
+    stage: Option<PathBuf>,
+    #[arg(long, requires = "stage")]
+    plan_id: Option<String>,
+    /// Verify an existing staging folder with the same baseline and policy.
+    #[arg(long)]
+    verify: Option<PathBuf>,
+    /// Rehearse exactly one staged import in memory against a matching playlist.
+    #[arg(long,requires_all=["verify","stage_id"],conflicts_with="after")]
+    simulate_import: Option<PathBuf>,
+    /// Reviewed staging identifier for a single in-memory import.
+    #[arg(long, requires = "simulate_import")]
+    stage_id: Option<String>,
+    /// Check a single archived H90 slot-change response against the saved playlist.
+    #[arg(long, requires = "after")]
+    response: Option<PathBuf>,
+    /// Compare an independent saved playlist archive against verified staging.
+    #[arg(long, conflicts_with = "stage")]
+    after: Option<PathBuf>,
+    /// Audit one previous import using its exact input, never as a source template.
+    #[arg(long,requires="after",conflicts_with_all=["verify","stage"])]
+    audit_import: Option<PathBuf>,
+    /// Also check saved files and working controls in a subsequent playlist capture.
+    #[arg(long, requires = "after")]
+    recall: Vec<PathBuf>,
+}
+
+impl H90Review {
+    fn review(self) -> Result<Value> {
+        let Self {
+            input,
+            playlist,
+            allow_slot,
+            init_sha256,
+            stage,
+            plan_id,
+            verify,
+            simulate_import,
+            stage_id,
+            response,
+            after,
+            audit_import,
+            recall,
+        } = self;
+        let base = playlist_capture(&playlist)?;
+        let policy = Policy {
+            allowed: allow_slot.iter().copied().collect(),
+            init_sha256,
+        };
+        ensure!(
+            policy.allowed.len() == allow_slot.len(),
+            "duplicate allowed slot"
+        );
+        let plan = input.open()?.h90_plan(&base, &policy)?;
+        let after = after.as_deref().map(playlist_capture).transpose()?;
+        let mut result = if let Some(candidate) = audit_import {
+            let saved = after.as_ref().context("missing post-import playlist")?;
+            plan.audit_import(&read(&candidate)?, saved)?
+        } else if let Some(path) = stage.or(verify) {
+            if let Some(id) = plan_id {
+                let staged = plan.stage(&playlist_capture(&playlist)?, &id)?;
+                plan.verify_stage(&staged)?;
+                write_stage(&path, &staged)?;
+            }
+            let prepared = read_stage(&path, plan.report())?;
+            let binding = plan.stage_id(&prepared)?;
+            if let Some(check) = simulate_import {
+                plan.simulate_import(
+                    &prepared,
+                    &playlist_capture(&check)?,
+                    stage_id.as_deref().context("missing stage ID")?,
+                )?
+            } else if let Some(saved) = &after {
+                plan.compare_saved(&prepared, saved)?
+            } else {
+                json!({"staging":prepared.report,"stage_id":binding,"file_readback_verified":true,"hardware_ready":false})
+            }
+        } else {
+            ensure!(
+                after.is_none(),
+                "--after requires --verify or --audit-import"
+            );
+            plan.report().clone()
+        };
+        if let Some(response) = response {
+            let saved = after.as_ref().context("missing post-import playlist")?;
+            result["response"] = plan.check_response(&read(&response)?, saved)?;
+        }
+        if !recall.is_empty() {
+            let saved = after.as_ref().context("missing post-import playlist")?;
+            let mut checks = BTreeMap::new();
+            for folder in recall {
+                let check = plan.compare_recall(saved, &playlist_capture(&folder)?)?;
+                let slot = check["slot"].as_u64().context("missing recalled slot")?;
+                ensure!(
+                    checks.insert(slot, check).is_none(),
+                    "duplicate H90 recall slot"
+                );
+            }
+            result["recall_observations"] = json!(checks);
+        }
+        Ok(result)
+    }
 }
 
 fn playlist_capture(path: &Path) -> Result<Playlist> {
@@ -329,67 +419,7 @@ impl Command {
                 )?
             }
             Self::Inventory { playlist } => playlist_capture(&playlist)?.inventory()?,
-            Self::H90Plan {
-                input,
-                playlist,
-                allow_slot,
-                init_sha256,
-                stage,
-                plan_id,
-                verify,
-                after,
-                audit_import,
-                recall,
-            } => {
-                let base = playlist_capture(&playlist)?;
-                let policy = Policy {
-                    allowed: allow_slot.iter().copied().collect(),
-                    init_sha256,
-                };
-                ensure!(
-                    policy.allowed.len() == allow_slot.len(),
-                    "duplicate allowed slot"
-                );
-                let plan = input.open()?.h90_plan(&base, &policy)?;
-                let after = after.as_deref().map(playlist_capture).transpose()?;
-                let mut result = if let Some(candidate) = audit_import {
-                    let saved = after.as_ref().context("missing post-import playlist")?;
-                    plan.audit_import(&read(&candidate)?, saved)?
-                } else if let Some(path) = stage.or(verify) {
-                    if let Some(id) = plan_id {
-                        let staged = plan.stage(&playlist_capture(&playlist)?, &id)?;
-                        plan.verify_stage(&staged)?;
-                        write_stage(&path, &staged)?;
-                    }
-                    let prepared = read_stage(&path, plan.report())?;
-                    plan.verify_stage(&prepared)?;
-                    if let Some(saved) = &after {
-                        plan.compare_saved(&prepared, saved)?
-                    } else {
-                        json!({"staging":prepared.report,"file_readback_verified":true,"hardware_ready":false})
-                    }
-                } else {
-                    ensure!(
-                        after.is_none(),
-                        "--after requires --verify or --audit-import"
-                    );
-                    plan.report().clone()
-                };
-                if !recall.is_empty() {
-                    let saved = after.as_ref().context("missing post-import playlist")?;
-                    let mut checks = BTreeMap::new();
-                    for folder in recall {
-                        let check = plan.compare_recall(saved, &playlist_capture(&folder)?)?;
-                        let slot = check["slot"].as_u64().context("missing recalled slot")?;
-                        ensure!(
-                            checks.insert(slot, check).is_none(),
-                            "duplicate H90 recall slot"
-                        );
-                    }
-                    result["recall_observations"] = json!(checks);
-                }
-                result
-            }
+            Self::H90Plan(args) => args.review()?,
         };
         println!("{}", serde_json::to_string_pretty(&result)?);
         Ok(())

@@ -1,7 +1,7 @@
 use super::*;
 use crate::h90::source::tests::program;
 
-fn programs() -> BTreeMap<u8, Definition> {
+pub(super) fn programs() -> BTreeMap<u8, Definition> {
     BTreeMap::from([
         (1, Definition::read(&program(false, None)).unwrap()),
         (99, Definition::read(&program(true, Some(0))).unwrap()),
@@ -107,6 +107,14 @@ fn accept_only_exact_created_content_preserve_the_other_slots_and_detect_bad_bin
     let good = plan.compare_saved(&stage, &after).unwrap();
     assert_eq!(good["other_slots_unchanged"], 97);
     assert_eq!(good["recall_verified"], false);
+    let complete = after.plan("a", &d, &Policy::default()).unwrap();
+    assert_eq!(complete.report()["already_satisfied"], true);
+    assert_eq!(complete.report()["can_stage"], false);
+    assert!(
+        complete
+            .stage(&after, complete.report()["plan_id"].as_str().unwrap())
+            .is_err()
+    );
     let mut recall = after.clone();
     recall.working = Some(99);
     assert!(plan.compare_recall(&after, &recall).is_err());
