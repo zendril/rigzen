@@ -9,7 +9,12 @@ use serde_json::Value;
 impl Definition {
     pub(crate) fn installation_layout_gaps(&self) -> Vec<String> {
         let mut gaps = vec![];
-        inspect(&mut gaps, "tempo", &self.tempo_program, Some(25000));
+        self.visit_layout(|at, m, role| inspect(&mut gaps, &at, m, role));
+        gaps
+    }
+
+    pub(super) fn visit_layout(&self, mut visit: impl FnMut(String, &Model, Option<u32>)) {
+        visit("tempo".into(), &self.tempo_program, Some(25000));
         for (r, row) in self.rows.iter().enumerate() {
             for (role, model, expected) in [
                 ("input", Some(&row.input), 28000),
@@ -19,26 +24,15 @@ impl Definition {
                 ("mixer", row.mixer.as_ref(), 11000),
             ] {
                 if let Some(model) = model {
-                    inspect(
-                        &mut gaps,
-                        &format!("R{}.{role}", r + 1),
-                        model,
-                        Some(expected),
-                    );
+                    visit(format!("R{}.{role}", r + 1), model, Some(expected));
                 }
             }
             for (c, cell) in row.cells.iter().enumerate() {
                 if let Some(cell) = cell {
-                    inspect(
-                        &mut gaps,
-                        &format!("R{}C{}", r + 1, c + 1),
-                        &cell.model,
-                        None,
-                    );
+                    visit(format!("R{}C{}", r + 1, c + 1), &cell.model, None);
                 }
             }
         }
-        gaps
     }
 }
 

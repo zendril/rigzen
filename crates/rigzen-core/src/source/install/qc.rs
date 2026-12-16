@@ -157,7 +157,7 @@ impl Installer {
         }
         self.annotate(&mut review);
         let binding = digest(&serde_json::to_vec(&review)?);
-        let guard = before.installation_baseline(&later, position, &target.name, &binding)?;
+        let guard = before.installation_baseline(&later, position, &target, &binding)?;
         review["can_stage"] = json!(guard["blockers"] == json!([]));
         review["preflight"] = guard;
         review["plan_id"] = digest(&serde_json::to_vec(&review)?).into();

@@ -81,6 +81,14 @@ rigzen source install qc-plan trial/collection.json --preset trial --before firs
 
 Use two complete, ordered QC observations with the same device, local setlist, selection, working grid, clean state and record digests. Both must support the same kind of target checks. The destination must be demonstrably blank and the name available. `--name` is an optional destination alias for this single-device check. A real filename collision can be checked only when the raw directory is present.
 
+For two QC target archives, examine `preflight.target_evidence`.
+
+- `model_repository_bytes_match` compares the original payloads. The review binds both raw digests even if the extracted definitions match.
+- `repository` compares one bounded gzip stream containing one regular tar member, `ModelRepo.xml`, in the recognized catalog format. The offline review accepts identical contents with different compression or timestamps. It also recognizes the observed pattern where every nonempty model `blob` changes to a different lowercase string of the same length, with at least two such fields and all other unpacked bytes identical. The meaning of those fields remains unknown. Partial changes, different lengths, other catalog changes and malformed gzip archives block review. Older opaque payloads require a byte match and provide no layout evidence.
+- `source_models` checks required IDs, inherited parameter positions, supported labels and control types against a recognized catalog. Missing entries, uncertain inheritance or incompatible layouts block staging. Mic defaults and plugin requirements are reported separately. A catalog entry cannot establish a license, an installed asset or a successful model insertion.
+
+These rules also apply to catalog comparisons during vacant and subsequent working observations. They never grant a hardware operation.
+
 For a QC preset whose H90 programs have already been installed, include the final saved target and one working target archive per declared role. Omit `--manual-working` when the preset has only a load role.
 
 ```sh
@@ -91,7 +99,7 @@ Each working archive must agree with the final playlist across all 99 saved entr
 
 Keep the same options for each step. When you have a separate [vacant-position observation](qc-usb.md#experimental-usb-read), add `--vacant start` and obtain a new plan ID. This requires two raw target baselines and a later matching observation of the requested blank position, in Scene A with a clean, structurally empty grid. A blank directory record alone cannot establish the contents of the working grid.
 
-To inspect subsequent unsaved work, repeat that plan with `--plan-id PLAN_ID --inspect-working edited` using a later vacant-position archive. Review `unsaved_inspection_passed`, `working_settings` and `blockers`. This step checks the observed dirty buffer in Scene A without simulating corrections. The initial working title may remain until CREATE supplies the final name. The target must still be vacant and the directory and model data unchanged. A pass does not establish physical freshness or saved state.
+To inspect subsequent unsaved work, repeat that plan with `--plan-id PLAN_ID --inspect-working edited` using a later vacant-position archive. Review `unsaved_inspection_passed`, `working_settings` and `blockers`. This step checks the observed dirty buffer in Scene A without simulating corrections. The initial working title may remain until CREATE supplies the final name. The target must still be vacant, the directory unchanged and the catalog comparison compatible. A pass does not establish physical freshness or saved state.
 
 If `can_stage` is true, repeat with `--plan-id PLAN_ID --stage qc-stage`. Use `--plan-id PLAN_ID --verify qc-stage` to compare the receipt and working projection. For separate post-save, away and back evidence use `--plan-id PLAN_ID --after post --away away --recalled back`. Check `working_grid_match`. To audit a prior creation with a single baseline, use `qc-audit` in place of `qc-plan` with `--before`, `--position`, the three later captures and any destination alias. Omit `--check` and `--plan-id` for the audit.
 
@@ -132,7 +140,7 @@ rigzen read qc --target --out first
 rigzen read h90 --playlist --target --out pedal
 ```
 
-- The [QC read](qc-usb.md#experimental-usb-read) retains the selected local directory (`setlist.pb`) and the opaque model repository payload (`model-repo.bin`) from the normal handshake. It adds no query. The raw setlist can contain private identifiers. A second authorized QC read into `second` is needed for a two-capture destination check. The repository bytes can be compared for drift. Their contents have no proven availability semantics.
+- The [QC read](qc-usb.md#experimental-usb-read) retains the selected local directory (`setlist.pb`) and the original model repository payload (`model-repo.bin`) from the normal handshake. It adds no query. The raw setlist can contain private identifiers. A second authorized QC read into `second` is needed for a two-capture destination check. Review [the catalog and source layout checks](#stage-one-qc-preset) separately from actual availability on the device.
 - The [H90 read](h90.md#experimental-midi-read) checks identity and the effect catalog before and after a stable playlist and working read. The target folder adds `identity.syx` and `effects.syx` to the 99 saved files, snapshot, report and manifest. It contains sensitive device data. One Windows read on H90 firmware 1.13.3.91 passed the stability, reference and archive checks. The separate tests below verified saved files and subsequent independent recalls.
 - `rigzen verify FOLDER` verifies a completed archive offline. For historical analysis, `rigzen source install h90-target --identity identity.syx --effects effects.syx` inspects two recorded replies and `--playlist ARCHIVE` optionally checks them against an ordinary playlist. Combining earlier files cannot prove contemporaneous observation or convert them into a current target.
 

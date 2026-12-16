@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod install;
 mod layout;
+pub(crate) mod repository;
 mod states;
 #[cfg(test)]
 pub(crate) mod tests;

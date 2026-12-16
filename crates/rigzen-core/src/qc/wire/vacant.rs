@@ -2,6 +2,7 @@
 //! This evidence is intentionally not convertible into a LiveSnapshot,
 //! a regular QC capture, an edit permit, or a source for native copy.
 use super::directory;
+use crate::qc::source::repository::Repository;
 use crate::{digest, firmware, qc::preset::Preset};
 use anyhow::{Result, ensure};
 use prost::Message;
@@ -142,7 +143,7 @@ impl VacantGrid {
     pub(crate) fn check_against(
         &self,
         base: &directory::Binding,
-        catalog_sha256: &str,
+        catalog: &Repository,
         position: u8,
     ) -> Result<Value> {
         let s = &self.state;
@@ -152,13 +153,16 @@ impl VacantGrid {
                 && s.device == base.device
                 && directory::vacant(&self.listing, position)? == base.setlist
                 && base.directory == digest(&self.listing)
-                && base.blank_records.contains(&u32::from(position))
-                && digest(&self.catalog) == catalog_sha256,
+                && base.blank_records.contains(&u32::from(position)),
             "vacant QC evidence is stale or the device, destination, directory or catalog changed"
         );
+        let comparison = catalog.compare(&Repository::read(&self.catalog));
+        ensure!(comparison.compatible, "vacant QC catalog changed");
         let mut summary = self.report(false)?;
+        summary["repository"] = comparison.report;
+        summary["directory_unchanged"] = true.into();
         summary["observation_sha256"] = digest(&serde_json::to_vec(&self.report(true)?)?).into();
-        summary["directory_and_catalog_unchanged"] = true.into();
+        summary["directory_and_catalog_unchanged"] = comparison.bytes_match.into();
         Ok(summary)
     }
 }

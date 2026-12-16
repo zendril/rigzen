@@ -1,18 +1,21 @@
 //! Bind offline source staging and later independent observations to one
 //! full-size QC and setlist. A working grid never establishes saved bytes.
 use super::{Qc, guard::endpoint};
-use crate::{Rig, digest};
+use crate::{
+    Rig, digest,
+    qc::source::{Definition, repository::Repository},
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
 pub(super) struct Target {
-    catalog_sha256: String,
+    catalog: Repository,
     listing: Vec<u8>,
 }
 
 impl Qc {
     /// Validate a selected setlist and retain its filenames privately.
-    /// The model repository remains opaque until its format is established.
+    /// Catalog layout evidence is private and never grants device access.
     pub fn with_target(mut self, listing: &[u8], catalog: &[u8]) -> Result<Self> {
         ensure!(self.target.is_none(), "QC target already bound");
         crate::check_size(listing)?;
@@ -38,7 +41,7 @@ impl Qc {
             "QC listing disagrees with capture"
         );
         self.target = Some(Target {
-            catalog_sha256: digest(catalog),
+            catalog: Repository::read(catalog),
             listing: listing.to_vec(),
         });
         Ok(self)
@@ -58,16 +61,28 @@ impl Qc {
             .binding
             .as_ref()
             .context("missing baseline QC binding")?;
-        observation.check_against(base, &target.catalog_sha256, position)
+        observation.check_against(base, &target.catalog, position)
     }
 
-    fn check_targets(&self, other: &Qc, name: &str) -> (Value, Vec<&'static str>) {
+    fn check_targets(&self, other: &Qc, source: &Definition) -> (Value, Vec<&'static str>) {
+        let name = &source.name;
         let mut issues = Vec::new();
+        let mut details = Value::Null;
+        let mut layouts = Value::Null;
+        let mut same = None;
         let both = match (&self.target, &other.target) {
             (None, None) => false,
             (Some(a), Some(b)) => {
-                if a.catalog_sha256 != b.catalog_sha256 {
+                let comparison = a.catalog.compare(&b.catalog);
+                same = Some(comparison.bytes_match);
+                details = comparison.report;
+                if !comparison.compatible {
                     issues.push("model_repository_changed");
+                } else if let Some((ok, review)) = a.catalog.requirements(source) {
+                    layouts = review;
+                    if !ok {
+                        issues.push("model_layout_mismatch");
+                    }
                 }
                 if [&a.listing, &b.listing]
                     .into_iter()
@@ -84,7 +99,7 @@ impl Qc {
         };
         (
             json!({"raw_directories_checked":both,"native_filenames_checked":both,
-            "model_repository_bytes_match":both.then(||!issues.contains(&"model_repository_changed")),
+            "model_repository_bytes_match":same,"repository":details,"source_models":layouts,
             "model_availability_verified":false,"independent_saved_file":false}),
             issues,
         )
@@ -94,9 +109,10 @@ impl Qc {
         self,
         check: &Qc,
         destination: u8,
-        name: &str,
+        source: &Definition,
         content: &str,
     ) -> Result<Value> {
+        let name = &source.name;
         let binding = |q: &Qc| {
             q.state
                 .binding
@@ -115,7 +131,7 @@ impl Qc {
             content,
             &self.fingerprint,
         ))?);
-        let (targets, issues) = self.check_targets(check, name);
+        let (targets, issues) = self.check_targets(check, source);
         let rig = Rig::from_captures(vec![self], None, None)?;
         let mut result = rig.destination_check(check, destination.into(), name, &id)?;
         if !same {
@@ -208,12 +224,20 @@ impl Qc {
             .context("missing QC after directory")?;
         let pos = usize::from(destination);
         let initial = endpoint(&self.state)?;
+        let mut comparisons = Vec::new();
         for observed in [after, away, recalled] {
-            ensure!(
-                self.target.as_ref().map(|t| &t.catalog_sha256)
-                    == observed.target.as_ref().map(|t| &t.catalog_sha256),
-                "QC target evidence missing or model repository changed"
-            );
+            match (&self.target, &observed.target) {
+                (None, None) => {}
+                (Some(a), Some(b)) => {
+                    let comparison = a.catalog.compare(&b.catalog);
+                    ensure!(
+                        comparison.compatible,
+                        "QC target evidence missing or model repository changed"
+                    );
+                    comparisons.push(comparison.report);
+                }
+                _ => anyhow::bail!("QC target evidence missing or model repository changed"),
+            }
         }
         if let Some(target) = &self.target {
             crate::qc::wire::check_keys(&target.listing, name)?;
@@ -280,10 +304,12 @@ impl Qc {
                 "QC record digests changed during reload"
             );
         }
-        Ok(json!({"unrelated_records_unchanged":255,"reload":check,
+        Ok(
+            json!({"unrelated_records_unchanged":255,"reload":check,"repository_comparisons":comparisons,
             "archive_sha256":{"before":self.fingerprint,"after":after.fingerprint,
                 "away":away.fingerprint,"recalled":recalled.fingerprint},
             "evidence":"working_grid_and_directory_records","independent_saved_bytes_verified":false,
-            "save_verified":false,"hardware_ready":false}))
+            "save_verified":false,"hardware_ready":false}),
+        )
     }
 }

@@ -107,6 +107,10 @@ mod tests {
     }
 
     fn capture(t: u64) -> Result<Qc> {
+        capture_with(t, b"models")
+    }
+
+    fn capture_with(t: u64, catalog: &[u8]) -> Result<Qc> {
         let directory = listing();
         let (listing, binding) =
             qc::wire::Directory::read_listing(&directory, 0, "Prior", digest(b"device"), t)?;
@@ -117,7 +121,69 @@ mod tests {
         let report = serde_json::to_vec(&json!({"source":"live_working_grid","qc":snapshot,
             "session":{"device":"Quad Cortex","firmware":firmware::COROS,"position":0,"active_scene":0,
                  "dirty":false,"directory":listing,"binding":binding}}))?;
-        Qc::decode(digest(&report), &report, &grid)?.with_target(&directory, b"models")
+        Qc::decode(digest(&report), &report, &grid)?.with_target(&directory, catalog)
+    }
+
+    #[test]
+    fn offline_plans_bind_raw_catalogs_but_accept_complete_token_rotation() -> Result<()> {
+        use crate::qc::source::repository::tests::example;
+        let source = Source::draft(
+            Some(&qc::source::tests::install_grid("New")),
+            None,
+            None,
+            None,
+            None,
+        )?;
+        let installer = Installer::source(&source, &Default::default(), None)?;
+        let plan = |a, b| installer.qc_plan(capture_with(1, a)?, capture_with(2, b)?, 7, None);
+        let a = example("abc", false);
+        let b = example("def", false);
+        let c = example("uvw", false);
+        let missing = example("uvw", true);
+        let prior = plan(&a, &a)?;
+        let fresh = plan(&a, &b)?;
+        assert_eq!(fresh.report()["can_stage"], true);
+        assert_eq!(
+            fresh.report()["preflight"]["target_evidence"]["model_repository_bytes_match"],
+            false
+        );
+        assert_eq!(
+            fresh.report()["preflight"]["target_evidence"]["source_models"]["listed_layouts_match"],
+            true
+        );
+        assert_ne!(prior.report()["plan_id"], fresh.report()["plan_id"]);
+        assert!(
+            fresh
+                .stage(prior.report()["plan_id"].as_str().unwrap())
+                .is_err()
+        );
+        let bad = plan(&missing, &missing)?;
+        assert_eq!(
+            bad.report()["preflight"]["blockers"],
+            json!(["model_layout_mismatch"])
+        );
+        assert_eq!(plan(&a, &missing)?.report()["can_stage"], false);
+        let vacant = |catalog: &[u8]| {
+            qc::wire::VacantGrid::example(
+                3,
+                7,
+                false,
+                listing(),
+                catalog,
+                qc::source::tests::neutral_grid()?,
+            )
+        };
+        assert!(plan(&a, &b)?.with_vacant(&vacant(&missing)?).is_err());
+        let result = plan(&a, &b)?.with_vacant(&vacant(&c)?)?;
+        let checked = &result.report()["vacant_position"];
+        assert_eq!(checked["structural_checks_passed"], true);
+        assert_eq!(
+            checked["repository"]["comparison"],
+            "all_model_blobs_changed"
+        );
+        assert_eq!(checked["directory_and_catalog_unchanged"], false);
+        assert_eq!(result.report()["device_write_allowed"], false);
+        Ok(())
     }
 
     #[test]
