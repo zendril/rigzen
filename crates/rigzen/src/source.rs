@@ -46,7 +46,7 @@ pub enum Action {
         #[arg(long, requires = "preset")]
         out: Option<PathBuf>,
     },
-    /// Draft schema 1 YAML or a QC scene-state JSON proposal for this source.
+    /// Draft schema 1 YAML or a source-only JSON proposal.
     Recipe {
         #[command(flatten)]
         selection: Selection,
@@ -57,10 +57,13 @@ pub enum Action {
         /// Only existing supported QC switch and bypass scene assignments.
         #[arg(long)]
         scene_states: bool,
+        /// Reviewable H90 assignment and routing settings in the selected program.
+        #[arg(long,conflicts_with_all=["scene_states","scene"])]
+        h90_performance: bool,
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Review a recipe or a scene-state proposal against this source and role.
+    /// Review a recipe or typed proposal against this source and role.
     Plan {
         #[command(flatten)]
         selection: Selection,
@@ -334,11 +337,15 @@ impl Action {
                 block,
                 scene,
                 scene_states,
+                h90_performance,
                 out,
             } => {
                 let session = selection.open()?;
                 if scene_states {
                     return emit(out, &session.scene_states(block.as_deref(), scene)?);
+                }
+                if h90_performance {
+                    return emit(out, &session.h90_performance(block.as_deref())?);
                 }
                 let yaml = Recipe::focused(session.rig(), block.as_deref(), scene)?.yaml()?;
                 if let Some(path) = out {

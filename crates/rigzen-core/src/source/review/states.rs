@@ -1,13 +1,13 @@
 //! Standalone source proposals for existing QC scene switch assignments.
 //! No numeric recipe, staging, live edit or assignment changes use this path.
 use super::{Session, Source, selected};
-use crate::{digest, source::strict};
+use crate::digest;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-const FORMAT: &str = "rigzen.scene-states";
+pub(super) const FORMAT: &str = "rigzen.scene-states";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -71,9 +71,12 @@ impl Session {
         Ok(serde_json::to_vec_pretty(&draft)?)
     }
 
-    pub(super) fn review_states(&self, bytes: &[u8]) -> Result<(Value, Option<Vec<u8>>)> {
-        let strict::Unique(value) = serde_json::from_slice(bytes)?;
-        let input: Proposal = serde_json::from_value(value)?;
+    pub(super) fn review_states(&self, value: Value) -> Result<(Value, Option<Vec<u8>>)> {
+        let input: Proposal = serde_json::from_value(value.clone())?;
+        ensure!(
+            value == serde_json::to_value(&input)?,
+            "invalid scene state fields"
+        );
         ensure!(
             input.format == FORMAT && input.version == 1 && !input.controls.is_empty(),
             "invalid scene state proposal"

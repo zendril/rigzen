@@ -169,3 +169,62 @@ fn conflicting_endpoints_unknown_metadata_and_unresolved_targets_fail_closed() {
     def.a.algorithm.as_mut().unwrap().assignments[0].hot_switch = Some(1);
     assert!(def.encode().is_err());
 }
+
+pub(crate) fn effects(pair: bool) -> Vec<u8> {
+    use crate::h90::effects::{ROTARY, SPRING};
+    let mut d = room(false, None);
+    d.name = "Synthetic combination".into();
+    for (owner, side) in [('A', &mut d.a), ('B', &mut d.b)] {
+        if !pair && owner == 'B' {
+            continue;
+        }
+        let rotary = pair && owner == 'A';
+        let (name, product, code, specs) = if rotary {
+            ("Rotary", "com.eventide.h9.rotary", 6030860, ROTARY)
+        } else {
+            ("Spring", "com.eventide.h9.spring", 6161409, SPRING)
+        };
+        let curve = |knob, control: &str| Mapping {
+            knob,
+            control: control.into(),
+            kind: "expression".into(),
+            hot_switch: None,
+            source_code: Some(u8::from(owner == 'B')),
+            cc: None,
+            start: Scalar::Float(0.125),
+            end: Scalar::Float(0.75),
+        };
+        let assignments = if rotary {
+            vec![curve(8, "rspd"), curve(7, "hspd")]
+        } else {
+            vec![
+                Mapping {
+                    knob: 1,
+                    control: "tint".into(),
+                    kind: "hot_switch".into(),
+                    hot_switch: Some(2),
+                    source_code: None,
+                    cc: None,
+                    start: Scalar::Float(0.),
+                    end: Scalar::Float(0.375),
+                },
+                curve(2, "tspd"),
+            ]
+        };
+        side.label = name.into();
+        side.algorithm = Some(Algorithm {
+            code,
+            name: name.into(),
+            product: product.into(),
+            version: "3".into(),
+            preset_name: "Setting".into(),
+            controls: specs
+                .iter()
+                .map(|f| (f.key.into(), Scalar::Float(f.min)))
+                .collect(),
+            auxiliary: Settings::new(),
+            assignments,
+        });
+    }
+    d.encode().unwrap()
+}

@@ -26,6 +26,8 @@ struct Focus {
     scene: Option<char>,
     /// Source sessions only. Propose supported QC scene switch and bypass states as JSON.
     scene_states: Option<bool>,
+    /// Source sessions only. Select H90 performance JSON. Use block A or B to restrict to one side.
+    h90_performance: Option<bool>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -58,7 +60,7 @@ struct Scenes {
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Intent {
-    /// Version 1 recipe or source scene-state JSON from draft_recipe. Keep base values unchanged.
+    /// A version 1 recipe or typed source proposal from draft_recipe. Keep base values unchanged.
     recipe: String,
 }
 
@@ -102,21 +104,32 @@ impl Server {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Draft YAML for supported QC and H90 controls. In source sessions use scene_states=true for assigned QC switches and bypass as JSON. Change only value and preserve base. No files written."
+        description = "Draft YAML for supported QC and H90 controls. In source sessions use scene_states=true for QC switches and bypass, or h90_performance=true for H90 routing and assignments. Change only value and preserve base. No files written."
     )]
     fn draft_recipe(
         &self,
         Parameters(filter): Parameters<Focus>,
     ) -> Result<CallToolResult, ErrorData> {
-        if filter.scene_states == Some(true) {
-            return Ok(reply(match &self.startup {
+        let states = filter.scene_states == Some(true);
+        let performance = filter.h90_performance == Some(true);
+        if states || performance {
+            let bytes = match &self.startup {
                 Startup::Files(_) => Err(anyhow::anyhow!(
-                    "scene state edits require a standalone source"
+                    "typed proposals require a standalone source"
                 )),
-                Startup::Source(session) => session
-                    .scene_states(filter.block.as_deref(), filter.scene)
-                    .and_then(|b| Ok(self.with_context(json!({"recipe":String::from_utf8(b)?})))),
-            }));
+                Startup::Source(_) if performance && (states || filter.scene.is_some()) => {
+                    Err(anyhow::anyhow!("H90 performance cannot target a QC scene"))
+                }
+                Startup::Source(session) if performance => {
+                    session.h90_performance(filter.block.as_deref())
+                }
+                Startup::Source(session) => {
+                    session.scene_states(filter.block.as_deref(), filter.scene)
+                }
+            };
+            return Ok(reply(bytes.and_then(|b| {
+                Ok(self.with_context(json!({"recipe":String::from_utf8(b)?})))
+            })));
         }
         Ok(reply(
             Recipe::focused(self.rig(), filter.block.as_deref(), filter.scene)
@@ -154,7 +167,10 @@ impl Server {
         &self,
         Parameters(_): Parameters<NoArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(reply(self.rig().h90_patch().map(|v| self.with_context(v))))
+        Ok(reply(match &self.startup {
+            Startup::Files(rig) => rig.h90_patch(),
+            Startup::Source(session) => session.h90_patch(),
+        }))
     }
 
     #[tool(
@@ -163,7 +179,7 @@ impl Server {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Preview a recipe against startup files, including scene-state JSON in source sessions. Standalone sources produce source plans only. Review program selection, conflicts and blockers. This tool cannot write files or contact devices."
+        description = "Preview a recipe against startup files, including QC scene or H90 performance JSON in source sessions. Standalone sources produce source plans only. Review program selection, conflicts and blockers. This tool cannot write files or contact devices."
     )]
     fn plan_changes(
         &self,

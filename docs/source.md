@@ -117,6 +117,34 @@ rigzen source check revised.json
 - A proposal cannot add assignments, change shared states, edit expression assignments, or set arbitrary controls to 0 or 1. Input duplication, an altered base or another source fails the review. The plan binds the exact proposal, source and program selection. Only a verified revision refreshes the protection checksum for these edits.
 - Use `source plan` and `source apply` for these proposals. Schema 1, file staging and live editing do not accept them. In a source MCP session use `draft_recipe` with `{"scene_states":true}` and pass its `recipe` string to `plan_changes`. The server can only preview changes.
 
+### Review H90 routing and assignments
+
+Choose the intended program first. This example reviews the manual pairing. Omit `--manual` throughout for the primary program or a standalone H90 source.
+
+```sh
+rigzen source recipe rig.json --manual --h90-performance --out performance.json
+```
+
+In the resulting `rigzen.h90-performance` version 1 proposal, edit only `value` under the desired keys in `controls`. Keep the digest, program role and `base` unchanged. For example, where the draft contains an existing Room Mix mapping, change `{"cc":20}` to `{"cc":21}`. Review the effective settings before applying.
+
+```sh
+rigzen source plan rig.json performance.json --manual
+rigzen source apply rig.json performance.json --manual --plan-id REVIEWED_ID --out next.json
+rigzen source check next.json
+```
+
+| Supported setting | Proposal value | Preservation rule |
+| --- | --- | --- |
+| Room program routing | `"series"` or `"parallel"` | Leaves physical routing, insert settings and global configuration alone. |
+| Existing HS2 on Room Decay or Spring Tremolo Intensity | `{"normalized_end":0.625}` | Retains the target, switch and starting endpoint. |
+| Assigned Spring Tremolo Speed and Rotary rotor and horn speeds | `{"start":0.75,"end":0.125}` | Each range is independent. Either direction is allowed. |
+| Existing Room A Mix CC 20 or 21 | `{"cc":20}` or `{"cc":21}` | Updates both CC fields and preserves the endpoints. |
+| Spring or Rotary A Mix | `{"cc":20,"start":0.1,"end":0.5}` | Requires all three fields. Use CC 20 or 21. A null base indicates an absent mapping that can be added. |
+
+HS2 and expression values are normalized from 0 to 1. Do not enter seconds, MIDI input numbers or knob display values as endpoints. Compare the requested `value` with `reconstructed` in the plan for float32 rounding. Rigzen rebuilds the selected saved program and checks the binary records against any corresponding algorithm fields. It preserves unchanged endpoints at their original precision. It cannot remove assignments, change a physical expression source, add an absent Room Mix CC or edit Room Diffusion endpoints. CC 0 remains distinct from no CC.
+
+In `source check`, see `coverage.performance_proposals` under each H90 program. This list is separate from schema 1 editability and the [observation report](h90.md#saved-routing-and-assignments). For a source MCP session, use `draft_recipe` with `{"h90_performance":true}`, then `plan_changes`. The same list appears in `draft_h90_patch` under `coverage`. The optional `--block A` or `--block B` filter restricts a draft to one effect and omits program routing. QC scene filters cannot be combined with H90 performance.
+
 ### Read-only AI session
 
 ```sh
@@ -173,6 +201,6 @@ Neither an earlier blank record nor a preservation report establishes a safe des
 
 QC parameter indices are zero-based within each model. A control has one `values.shared` or a `values.scenes` table keyed A–H. The `scene` in a recipe refers to the same letter. Empty slots retain their position. Mic selectors and uncalibrated levels are distinct. Native values with unresolved display conversions keep their types. Check `qc.coverage.protected_controls` for reasons. A preserved value can still lack an approved edit conversion.
 
-Only catalog-backed continuous QC parameters and recognized H90 algorithm `controls` may be edited directly in a copy of the source. Keep the checksum in place. Re-run `check` to validate ranges and inspect `qc.rounding` for differences caused by native float precision. The requested and reconstructed values must encode to the same QC value. For eligible scene switches and bypass, use a [reviewed scene proposal](#change-an-assigned-qc-switch-or-bypass). Routing, assignments, unverified scales and other protected fields require a fresh supported draft. The checksum catches accidental changes. It is neither a signature nor authorization to write devices.
+Only catalog-backed continuous QC parameters and recognized H90 algorithm `controls` may be edited directly in a copy of the source. Keep the checksum in place. Re-run `check` to validate ranges and inspect `qc.rounding` for differences caused by native float precision. The requested and reconstructed values must encode to the same QC value. For eligible scene switches and bypass, use a [reviewed scene proposal](#change-an-assigned-qc-switch-or-bypass). Some [H90 routing and assignment changes](#review-h90-routing-and-assignments) also support reviewed proposals. Other protected fields require a fresh supported draft. The checksum catches accidental changes. It is neither a signature nor authorization to write devices.
 
 The [complete rebuild acceptance test](roadmap.md#acceptance-test-for-rebuilding-a-complete-rig) also requires installation on authorized targets, save, recall, fresh device readback, verification of both pairings and preservation of unrelated material. Offline verification covers only the file portion.

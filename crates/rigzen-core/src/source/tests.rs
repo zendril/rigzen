@@ -542,3 +542,217 @@ fn state_proposals_reject_unassigned_controls_guessed_values_and_unreviewed_fiel
         .replace("\"value\":", "\"value\":false,\"value\":");
     assert!(session.plan_document(repeated.as_bytes()).is_err());
 }
+
+#[test]
+fn reviewed_room_performance_is_bound_to_the_program_role_and_stored_twice() {
+    fn session(manual: bool) -> Session {
+        Source::draft(
+            Some(&grid()),
+            Some(&program(false, None)),
+            Some(&program(true, Some(20))),
+            Some(LOAD),
+            Some(MANUAL),
+        )
+        .unwrap()
+        .session(manual)
+        .unwrap()
+    }
+    let primary = session(false);
+    let scope = primary.h90_patch().unwrap();
+    assert_eq!(
+        scope["coverage"]["performance_proposals"],
+        json!(["A.dcay.hot_switch", "routing"])
+    );
+    assert_eq!(
+        scope["h90"]["assignments"]["A.mmix.midi_cc"]["status"],
+        "absent"
+    );
+    let selected = session(true);
+    let mut proposal: Value =
+        serde_json::from_slice(&selected.h90_performance(None).unwrap()).unwrap();
+    assert_eq!(proposal["program"], "manual_h90");
+    assert_eq!(proposal["controls"]["routing"]["base"], "parallel");
+    assert_eq!(
+        proposal["controls"]["A.mmix.midi_cc"]["value"],
+        json!({"cc":20})
+    );
+    proposal["controls"]["A.mmix.midi_cc"]["value"] = json!({"cc":21});
+    proposal["controls"]["routing"]["value"] = json!("series");
+    proposal["controls"]["A.dcay.hot_switch"]["value"] = json!({"normalized_end":0.5625});
+    let bytes = serde_json::to_vec(&proposal).unwrap();
+    assert!(primary.plan_document(&bytes).is_err());
+    let plan = selected.plan_document(&bytes).unwrap();
+    assert_eq!(plan["changes"], 3);
+    let id = plan["plan_id"].as_str().unwrap();
+    let result = selected.apply_document(&bytes, id).unwrap();
+    let source = Source::parse(&result).unwrap();
+    let rebuilt = source.build().unwrap();
+    assert_eq!(rebuilt.files["qc-offline.pb"], grid());
+    assert_eq!(rebuilt.files["h90-offline.pgm90"], program(false, None));
+    let manual = &rebuilt.report["manual_h90"];
+    assert_eq!(manual["routing"]["value"], "series");
+    assert_eq!(manual["assignments"]["A.mmix.midi_cc"]["cc"], 21);
+    assert_eq!(
+        manual["assignments"]["A.mmix.midi_cc"]["raw_endpoints"],
+        json!([0., 1.])
+    );
+    assert_eq!(
+        manual["assignments"]["A.dcay.hot_switch"]["raw_endpoints"],
+        json!([0., 0.5625])
+    );
+    let decoded = crate::h90::parse(&rebuilt.files["manual-h90-offline.pgm90"]).unwrap();
+    let alg = &decoded.algorithm_data[&'A'];
+    assert_eq!(alg["dcay_hot_switch"], 0.5625);
+    assert_eq!(alg["diff_start_exp"], 0.875);
+    assert_eq!(alg["diff_end_exp"], 0);
+    assert!(source.session(true).unwrap().plan_document(&bytes).is_err());
+    proposal["controls"]["routing"]["value"] = json!("parallel");
+    assert!(
+        selected
+            .apply_document(&serde_json::to_vec(&proposal).unwrap(), id)
+            .is_err()
+    );
+}
+
+#[test]
+fn spring_and_rotary_assignments_keep_independent_ranges_and_can_add_mix() {
+    for pair in [false, true] {
+        let native = crate::h90::source::tests::effects(pair);
+        let session = Source::draft(None, Some(&native), None, None, None)
+            .unwrap()
+            .session(false)
+            .unwrap();
+        let draft = session.h90_performance(None).unwrap();
+        let mut doc: Value = serde_json::from_slice(&draft).unwrap();
+        assert_eq!(session.plan_document(&draft).unwrap()["can_apply"], false);
+        assert!(doc["controls"].get("routing").is_none());
+        let (mix, speed, hot) = if pair {
+            ("A.mmis.midi_cc", "B.tspd.expression", "B.tint.hot_switch")
+        } else {
+            ("A.mmix.midi_cc", "A.tspd.expression", "A.tint.hot_switch")
+        };
+        assert_eq!(doc["controls"][mix], json!({"base":null,"value":null}));
+        doc["controls"][mix]["value"] = json!({"cc":20,"start":0.625,"end":0.125});
+        doc["controls"][speed]["value"] = json!({"start":0.2,"end":0.5});
+        doc["controls"][hot]["value"] = json!({"normalized_end":0.75});
+        if pair {
+            doc["controls"]["A.rspd.expression"]["value"] = json!({"start":0.25,"end":0.625});
+            doc["controls"]["A.hspd.expression"]["value"] = json!({"start":0.75,"end":0.5});
+        }
+        let bytes = serde_json::to_vec(&doc).unwrap();
+        let plan = session.plan_document(&bytes).unwrap();
+        assert_eq!(plan["changes"], if pair { 5 } else { 3 });
+        let output = session
+            .apply_document(&bytes, plan["plan_id"].as_str().unwrap())
+            .unwrap();
+        let built = Source::parse(&output).unwrap().build().unwrap();
+        let assignments = &built.report["h90"]["assignments"];
+        assert_eq!(assignments[mix]["cc"], 20);
+        assert_eq!(assignments[mix]["raw_endpoints"], json!([0.625, 0.125]));
+        assert_eq!(assignments[speed]["raw_endpoints"], json!([0.2_f32, 0.5]));
+        assert_eq!(assignments[hot]["raw_endpoints"], json!([0., 0.75]));
+        if pair {
+            assert_eq!(
+                assignments["A.rspd.expression"]["raw_endpoints"],
+                json!([0.25, 0.625])
+            );
+            assert_eq!(
+                assignments["A.hspd.expression"]["raw_endpoints"],
+                json!([0.75, 0.5])
+            );
+            assert_eq!(assignments["B.tspd.expression"]["source_code"], 1);
+        }
+    }
+}
+
+#[test]
+fn performance_edits_cannot_guess_mappings_or_erase_other_settings() {
+    let s = Source::draft(None, Some(&program(false, Some(21))), None, None, None)
+        .unwrap()
+        .session(false)
+        .unwrap();
+    let old: Value = serde_json::from_slice(&s.h90_performance(None).unwrap()).unwrap();
+    assert!(s.h90_performance(Some("B")).is_err());
+    for (key, v) in [
+        ("routing", json!("unknown")),
+        ("A.mmix.midi_cc", json!({"cc":128})),
+        ("A.mmix.midi_cc", json!({"cc":0})),
+        ("A.mmix.midi_cc", json!({"cc":20,"start":0.5,"end":1})),
+        ("A.mmix.midi_cc", json!([20])),
+        ("A.mmix.midi_cc", Value::Null),
+        ("A.dcay.hot_switch", json!({"normalized_end":-0.01})),
+        ("A.dcay.hot_switch", json!({"normalized_end":1.1})),
+        (
+            "A.dcay.hot_switch",
+            json!({"normalized_end":0.75,"hot_switch":1}),
+        ),
+        ("A.diff.expression", json!({"start":1,"end":0})),
+        ("B.mmix.midi_cc", json!({"cc":21})),
+    ] {
+        let mut next = old.clone();
+        if next["controls"].get(key).is_none() {
+            next["controls"][key] = json!({"base":null})
+        }
+        next["controls"][key]["value"] = v;
+        assert!(
+            s.plan_document(&serde_json::to_vec(&next).unwrap())
+                .is_err(),
+            "{key}"
+        );
+    }
+    for cc in [None, Some(0), Some(42)] {
+        let s = Source::draft(None, Some(&program(false, cc)), None, None, None)
+            .unwrap()
+            .session(false)
+            .unwrap();
+        let doc: Value = serde_json::from_slice(&s.h90_performance(None).unwrap()).unwrap();
+        assert!(doc["controls"].get("A.mmix.midi_cc").is_none());
+    }
+}
+
+#[test]
+fn new_mix_assignments_require_complete_distinct_evidence() {
+    let native = crate::h90::source::tests::effects(true);
+    let s = Source::draft(None, Some(&native), None, None, None)
+        .unwrap()
+        .session(false)
+        .unwrap();
+    let mut draft: Value = serde_json::from_slice(&s.h90_performance(Some("A")).unwrap()).unwrap();
+    assert_eq!(draft["controls"].as_object().unwrap().len(), 3);
+    assert!(draft["controls"].get("B.tspd.expression").is_none());
+    for value in [
+        json!({"cc":20,"start":0}),
+        json!({"cc":20,"start":0,"end":1.01}),
+        json!({"cc":42,"start":0,"end":1}),
+        json!({"cc":20,"start":false,"end":1}),
+    ] {
+        draft["controls"]["A.mmis.midi_cc"]["value"] = value;
+        assert!(
+            s.plan_document(&serde_json::to_vec(&draft).unwrap())
+                .is_err()
+        );
+    }
+    draft["controls"]["A.mmis.midi_cc"]["value"] = json!({"cc":20,"start":0,"end":1});
+    let proposal = serde_json::to_vec(&draft).unwrap();
+    let plan = s.plan_document(&proposal).unwrap();
+    let changed = s
+        .apply_document(&proposal, plan["plan_id"].as_str().unwrap())
+        .unwrap();
+    let next = Source::parse(&changed).unwrap().session(false).unwrap();
+    let mut again: Value =
+        serde_json::from_slice(&next.h90_performance(Some("A")).unwrap()).unwrap();
+    let m = &mut again["controls"]["A.mmis.midi_cc"];
+    assert_eq!(m["base"], json!({"cc":20,"start":0.,"end":1.}));
+    m["value"]["cc"] = json!(21);
+    let update = serde_json::to_vec(&again).unwrap();
+    assert_eq!(next.plan_document(&update).unwrap()["changes"], 1);
+    again["controls"]["A.mmis.midi_cc"]["value"] = Value::Null;
+    assert!(
+        next.plan_document(&serde_json::to_vec(&again).unwrap())
+            .is_err()
+    );
+    let dup = String::from_utf8(update)
+        .unwrap()
+        .replace("\"cc\":21", "\"cc\":20,\"cc\":21");
+    assert!(next.plan_document(dup.as_bytes()).is_err());
+}

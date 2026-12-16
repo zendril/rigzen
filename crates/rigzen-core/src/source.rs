@@ -299,6 +299,7 @@ impl Source {
             "routing":patch["h90"]["routing"],"assignments":patch["h90"]["assignments"],
             "coverage":{"schema_1":coverage["schema_1"],"protected_algorithm_fields":coverage["schema_1_extra_fields"],
                 "observed_assignments":coverage["observed_assignments"],"editable_assignments":0,
+                "performance_proposals":definition.performance_controls().into_keys().collect::<Vec<_>>(),
                 "unresolved":coverage["unresolved"],"protected":["routing","properties","targets","assignments"]
             }});
             files.insert(name, data);

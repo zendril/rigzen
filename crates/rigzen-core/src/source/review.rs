@@ -9,6 +9,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod performance;
 mod states;
 
 /// An immutable, validated view for local commands or read-only MCP.
@@ -88,7 +89,12 @@ impl Session {
             && let Ok(value) = serde_json::from_slice::<Value>(bytes)
             && value.get("format").is_some()
         {
-            return self.review_states(bytes);
+            let super::strict::Unique(input) = serde_json::from_slice(bytes)?;
+            return match value["format"].as_str() {
+                Some(states::FORMAT) => self.review_states(input),
+                Some(performance::FORMAT) => self.review_performance(input),
+                _ => anyhow::bail!("unrecognized source proposal"),
+            };
         }
         self.review(&Recipe::parse(bytes)?)
     }
