@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use clap::Subcommand;
 use rigzen_core::{
     recipe::Recipe,
-    source::{Load, Manual, Session, Source, resolve_collection},
+    source::{Load, Manual, Revision, Session, Source, resolve_collection},
 };
 use std::{fs, path::PathBuf};
 
@@ -82,6 +82,7 @@ pub enum Action {
         recipe: PathBuf,
         #[arg(long)]
         plan_id: String,
+        /// New source file, or a new collection directory with --preset.
         #[arg(long)]
         out: PathBuf,
     },
@@ -223,6 +224,9 @@ impl Observations {
 #[derive(clap::Args)]
 pub struct Selection {
     source: PathBuf,
+    /// Select a key when the input is a collection index.
+    #[arg(long)]
+    preset: Option<String>,
     /// Use the manually selected H90 program. QC controls are unchanged.
     #[arg(long)]
     manual: bool,
@@ -230,7 +234,17 @@ pub struct Selection {
 
 impl Selection {
     fn open(&self) -> Result<Session> {
-        Source::parse(&read(&self.source)?)?.session(self.manual)
+        if let Some(key) = &self.preset {
+            let name = self
+                .source
+                .file_name()
+                .and_then(|n| n.to_str())
+                .context("expected a portable collection index filename")?;
+            let index = IndexFiles::open(&self.source)?;
+            Session::from_collection(name, &index.bytes, key, self.manual, |n| index.member(n))
+        } else {
+            Source::parse(&read(&self.source)?)?.session(self.manual)
+        }
     }
 
     fn config(&self, format: ConfigFormat) -> Result<String> {
@@ -241,6 +255,9 @@ impl Selection {
             "mcp".into(),
             path.to_str().context("MCP paths must be UTF-8")?.to_owned(),
         ];
+        if let Some(preset) = &self.preset {
+            args.push(format!("--preset={preset}"));
+        }
         if self.manual {
             args.push("--manual".into());
         }
@@ -259,36 +276,56 @@ fn save(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+struct IndexFiles {
+    bytes: Vec<u8>,
+    path: PathBuf,
+    names: std::collections::BTreeSet<std::ffi::OsString>,
+}
+
+impl IndexFiles {
+    fn open(index: &std::path::Path) -> Result<Self> {
+        ensure!(
+            fs::symlink_metadata(index)?.is_file(),
+            "expected a collection index file"
+        );
+        let index = index.canonicalize()?;
+        let parent = index.parent().context("missing collection directory")?;
+        // Match names exactly even on case-insensitive filesystems.
+        let names = fs::read_dir(parent)?
+            .map(|e| e.map(|p| p.file_name()))
+            .collect::<std::io::Result<std::collections::BTreeSet<_>>>()?;
+        Ok(Self {
+            bytes: read(&index)?,
+            path: index,
+            names,
+        })
+    }
+
+    fn member(&self, file: &str) -> Result<Vec<u8>> {
+        let parent = self.path.parent().context("missing collection directory")?;
+        ensure!(
+            self.names.contains(std::ffi::OsStr::new(file)),
+            "missing adjacent file {file}"
+        );
+        let path = parent.join(file);
+        ensure!(
+            path != self.path
+                && fs::symlink_metadata(&path)?.is_file()
+                && path.canonicalize()?.parent() == Some(parent),
+            "expected an adjacent regular source file"
+        );
+        read(&path)
+    }
+}
+
 fn collection(
     index: &std::path::Path,
     preset: Option<&str>,
     build: Option<PathBuf>,
     verify: Option<PathBuf>,
 ) -> Result<Vec<u8>> {
-    ensure!(
-        fs::symlink_metadata(index)?.is_file(),
-        "expected a collection index file"
-    );
-    let index = index.canonicalize()?;
-    let parent = index.parent().context("missing collection directory")?;
-    // Match names exactly even on case-insensitive filesystems.
-    let names = fs::read_dir(parent)?
-        .map(|e| e.map(|p| p.file_name()))
-        .collect::<std::io::Result<std::collections::BTreeSet<_>>>()?;
-    let result = resolve_collection(&read(&index)?, preset, |file| {
-        ensure!(
-            names.contains(std::ffi::OsStr::new(file)),
-            "missing adjacent file {file}"
-        );
-        let path = parent.join(file);
-        ensure!(
-            path != index
-                && fs::symlink_metadata(&path)?.is_file()
-                && path.canonicalize()?.parent() == Some(parent),
-            "expected an adjacent regular source file"
-        );
-        read(&path)
-    })?;
+    let index = IndexFiles::open(index)?;
+    let result = resolve_collection(&index.bytes, preset, |name| index.member(name))?;
     match result.selected {
         Some(source) => source.json(),
         None => {
@@ -312,6 +349,16 @@ fn candidates(
         bytes.len() <= super::MAX_INPUT_BYTES,
         "candidate report exceeds 4 MiB"
     );
+    directory(folder, create, files, Some(&bytes))?;
+    Ok(report)
+}
+
+fn directory(
+    folder: PathBuf,
+    create: bool,
+    files: std::collections::BTreeMap<impl AsRef<str>, Vec<u8>>,
+    report: Option<&[u8]>,
+) -> Result<()> {
     if create {
         fs::create_dir(&folder).context("expected a new candidate directory")?;
     }
@@ -335,7 +382,9 @@ fn candidates(
     for (name, data) in files {
         check(name.as_ref(), &data)?;
     }
-    check("report.json", &bytes)?;
+    if let Some(data) = report {
+        check("report.json", data)?;
+    }
     let actual = fs::read_dir(&folder)?
         .map(|e| e.map(|p| p.file_name()))
         .collect::<std::io::Result<std::collections::BTreeSet<_>>>()?;
@@ -343,7 +392,7 @@ fn candidates(
         actual == expected,
         "unexpected files in candidate directory"
     );
-    Ok(report)
+    Ok(())
 }
 
 fn emit(path: Option<PathBuf>, bytes: &[u8]) -> Result<()> {
@@ -442,15 +491,21 @@ impl Action {
                 out,
             } => {
                 let session = selection.open()?;
-                let next = session.apply_document(&read(&recipe)?, &plan_id)?;
-                save(&out, &next)?;
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({
-                        "plan_id":plan_id,"offline_only":true,"hardware_ready":false,
-                        "file_readback_verified":true,"file_sha256":rigzen_core::digest(&next)
-                    }))?
-                );
+                let mut result = serde_json::json!({
+                    "plan_id":plan_id,"offline_only":true,"hardware_ready":false,
+                    "file_readback_verified":true
+                });
+                match session.apply_revision(&read(&recipe)?, &plan_id)? {
+                    Revision::Source(next) => {
+                        save(&out, &next)?;
+                        result["file_sha256"] = rigzen_core::digest(&next).into();
+                    }
+                    Revision::Collection { files, review } => {
+                        directory(out, true, files, None)?;
+                        result["collection_revision"] = review;
+                    }
+                }
+                println!("{}", serde_json::to_string_pretty(&result)?);
                 return Ok(());
             }
             Self::Mcp(selection) => return serve(selection),

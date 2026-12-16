@@ -806,3 +806,130 @@ fn a_collection_build_emits_one_copy_per_shared_program_and_nothing_else() {
         altered.report["collection_sha256"]
     );
 }
+
+fn open_set(manual: bool, files: &BTreeMap<&str, Vec<u8>>) -> Session {
+    Session::from_collection(
+        "index.json",
+        &serde_json::to_vec(&index()).unwrap(),
+        "main",
+        manual,
+        |name| Ok(files[name].clone()),
+    )
+    .unwrap()
+}
+
+#[test]
+fn shared_mix_review_names_every_affected_preset_and_preserves_untouched_documents() {
+    let original = members();
+    let session = open_set(false, &original);
+    assert_eq!(
+        session.info()["collection"]["on_preset_load"]["shared"],
+        true
+    );
+    let mut recipe = crate::recipe::Recipe::focused(session.rig(), Some("A"), None).unwrap();
+    recipe
+        .h90
+        .as_mut()
+        .unwrap()
+        .controls
+        .iter_mut()
+        .find(|row| row.address == "A.mmix")
+        .unwrap()
+        .value = 33.;
+    let bytes = recipe.yaml().unwrap();
+    let plan = session.plan_document(bytes.as_bytes()).unwrap();
+    assert_eq!(session.plan(&recipe).unwrap(), plan);
+    let revision = &plan["collection_revision"];
+    assert_eq!(revision["affected_presets"], json!(["main", "other"]));
+    assert_eq!(revision["affected_program_slots"], json!([1]));
+    assert_eq!(revision["changed_files"], json!(["first.json"]));
+    let id = plan["plan_id"].as_str().unwrap();
+    assert!(session.apply_document(bytes.as_bytes(), id).is_err());
+    let Revision::Collection { files, review } =
+        session.apply_revision(bytes.as_bytes(), id).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(review, *revision);
+    assert_eq!(files.len(), 5);
+    assert_ne!(files["first.json"], original["first.json"]);
+    for path in ["main.json", "other.json", "second.json"] {
+        assert_eq!(files[path], original[path]);
+    }
+    assert_eq!(files["index.json"], serde_json::to_vec(&index()).unwrap());
+    let after = resolve_collection(&files["index.json"], Some("other"), |path| {
+        Ok(files[path].clone())
+    })
+    .unwrap();
+    assert_eq!(
+        after.report["collection_sha256"],
+        revision["collection_sha256"]
+    );
+    let rebuilt = after.selected.unwrap().build().unwrap();
+    let alg = crate::h90::parse(&rebuilt.files["h90-offline.pgm90"])
+        .unwrap()
+        .algorithm_data;
+    assert_eq!(alg[&'A']["mmix"], 33.);
+    let mut altered = members();
+    altered.get_mut("other.json").unwrap().push(b' ');
+    let stale = open_set(false, &altered);
+    assert_ne!(
+        stale.info()["collection"]["input_sha256"],
+        session.info()["collection"]["input_sha256"]
+    );
+    assert!(stale.apply_revision(bytes.as_bytes(), id).is_err());
+    assert!(
+        open_set(true, &original)
+            .apply_revision(bytes.as_bytes(), id)
+            .is_err()
+    );
+    assert!(
+        draft()
+            .session(false)
+            .unwrap()
+            .apply_revision(bytes.as_bytes(), id)
+            .is_err()
+    );
+}
+
+#[test]
+fn collection_only_rewrites_the_member_containing_the_selected_control() {
+    let original = members();
+    let session = open_set(true, &original);
+    let mut scene: Value =
+        serde_json::from_slice(&session.scene_states(None, Some('D')).unwrap()).unwrap();
+    scene["controls"][0]["value"] = json!(false);
+    let mut program: Value =
+        serde_json::from_slice(&session.h90_performance(None).unwrap()).unwrap();
+    program["controls"]["routing"]["value"] = json!("series");
+    for (doc, changed, slots) in [
+        (scene, "main.json", json!([])),
+        (program, "second.json", json!([12])),
+    ] {
+        let intent = serde_json::to_vec(&doc).unwrap();
+        let plan = session.plan_document(&intent).unwrap();
+        let id = plan["plan_id"].as_str().unwrap();
+        let Revision::Collection { files, review } = session.apply_revision(&intent, id).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(review["affected_presets"], json!(["main"]));
+        assert_eq!(review["affected_program_slots"], slots);
+        assert_eq!(review["changed_files"], json!([changed]));
+        for (&name, bytes) in &original {
+            assert_eq!(files[name] != *bytes, name == changed);
+        }
+        let verified = resolve_collection(&files["index.json"], Some("main"), |name| {
+            Ok(files[name].clone())
+        })
+        .unwrap();
+        assert_eq!(
+            verified.report["presets"]["main"]["definition_sha256"],
+            plan["result_definition_sha256"]
+        );
+        assert_eq!(
+            verified.report["collection_sha256"],
+            review["collection_sha256"]
+        );
+    }
+}

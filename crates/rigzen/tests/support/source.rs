@@ -367,3 +367,83 @@ fn bulk_verification_checks_mapping_evidence_as_well_as_native_files() {
     );
     assert!(!f.0.join("partial").exists());
 }
+
+#[test]
+fn a_collection_edit_writes_only_the_index_and_declared_members_to_a_new_directory() {
+    let f = Fixture::empty();
+    let index = json!({"format":"rigzen.collection","version":1,"channel":6,"first_pc":0,
+        "programs":[],"presets":{"test rig":{"file":"one.json"},"spare":{"file":"two.json"}}});
+    save(&f.0.join("set.json"), index);
+    fs::write(f.0.join("original.pb"), grid_with_bypass(true)).unwrap();
+    for file in ["one.json", "two.json"] {
+        f.ok(&["source", "draft", "--qc", "original.pb", "--out", file]);
+    }
+    let original = fs::read(f.0.join("one.json")).unwrap();
+    let config = f.json(&["source", "mcp-config", "set.json", "--preset", "test rig"]);
+    assert_eq!(
+        config["mcpServers"]["rigzen"]["args"][3],
+        "--preset=test rig"
+    );
+    let mut request = f.json(&[
+        "source",
+        "recipe",
+        "set.json",
+        "--preset",
+        "test rig",
+        "--scene-states",
+        "--scene",
+        "B",
+    ]);
+    request["controls"][0]["value"] = json!(true);
+    save(&f.0.join("change.json"), request);
+    let plan = f.json(&[
+        "source",
+        "plan",
+        "set.json",
+        "change.json",
+        "--preset",
+        "test rig",
+    ]);
+    let id = plan["plan_id"].as_str().unwrap();
+    let args = [
+        "source",
+        "apply",
+        "set.json",
+        "change.json",
+        "--preset",
+        "test rig",
+        "--plan-id",
+        id,
+        "--out",
+        "revision",
+    ];
+    fs::write(f.0.join("two.json"), [original.as_slice(), b" "].concat()).unwrap();
+    f.fail(&args, "since review");
+    let out = f.0.join("revision");
+    assert!(!out.exists());
+    fs::write(f.0.join("two.json"), &original).unwrap();
+    let result = f.json(&args);
+    assert_eq!(result["collection_revision"], plan["collection_revision"]);
+    assert_eq!(
+        result["collection_revision"]["changed_files"],
+        json!(["one.json"])
+    );
+    assert_eq!(result["file_readback_verified"], true);
+    f.fail(&args, "new candidate directory");
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 3);
+    assert_eq!(fs::read(f.0.join("one.json")).unwrap(), original);
+    assert_eq!(fs::read(out.join("two.json")).unwrap(), original);
+    assert_eq!(
+        fs::read(out.join("set.json")).unwrap(),
+        fs::read(f.0.join("set.json")).unwrap()
+    );
+    let recomputed = f.json(&["source", "collection", "revision/set.json"]);
+    assert_eq!(
+        recomputed["collection_sha256"],
+        result["collection_revision"]["collection_sha256"]
+    );
+    assert_eq!(
+        recomputed["presets"]["test rig"]["definition_sha256"],
+        plan["result_definition_sha256"]
+    );
+}

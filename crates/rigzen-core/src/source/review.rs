@@ -9,8 +9,10 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod collection;
 mod performance;
 mod states;
+pub use collection::Revision;
 
 /// An immutable, validated view for local commands or read-only MCP.
 pub struct Session {
@@ -18,6 +20,7 @@ pub struct Session {
     manual: bool,
     rig: Rig,
     report: Value,
+    collection: Option<Box<collection::Binding>>,
 }
 
 fn selected(built: &Built, manual: bool) -> Result<Rig> {
@@ -42,6 +45,7 @@ impl Source {
             source: Box::new(self),
             manual,
             report: built.report,
+            collection: None,
         })
     }
 }
@@ -52,11 +56,15 @@ impl Session {
     }
 
     pub fn info(&self) -> Value {
-        json!({"format":"rigzen.source","version":1,"offline_only":true,"hardware_ready":false,
+        let mut info = json!({"format":"rigzen.source","version":1,"offline_only":true,"hardware_ready":false,
             "definition_sha256":self.report["definition_sha256"],
             "selected_h90":if self.manual {Some("manual_h90")} else if self.source.h90.is_some() {Some("h90")} else {None},
             "pairings":self.report["pairings"],"dependencies":self.report["dependencies"],
-            "blockers":self.report["blockers"]})
+            "blockers":self.report["blockers"]});
+        if let Some(binding) = &self.collection {
+            info["collection"] = binding.info();
+        }
+        info
     }
 
     pub fn qc_patch(&self, scene: Option<char>) -> Result<Value> {
@@ -68,11 +76,11 @@ impl Session {
     }
 
     pub fn plan(&self, recipe: &Recipe) -> Result<Value> {
-        self.review(recipe).map(|(review, _)| review)
+        self.plan_document(&serde_json::to_vec(recipe)?)
     }
 
     pub fn apply(&self, recipe: &Recipe, expected: &str) -> Result<Vec<u8>> {
-        Self::approved(self.review(recipe)?, expected)
+        self.apply_document(&serde_json::to_vec(recipe)?, expected)
     }
 
     pub fn plan_document(&self, bytes: &[u8]) -> Result<Value> {
@@ -80,10 +88,44 @@ impl Session {
     }
 
     pub fn apply_document(&self, bytes: &[u8], expected: &str) -> Result<Vec<u8>> {
-        Self::approved(self.review_document(bytes)?, expected)
+        ensure!(
+            self.collection.is_none(),
+            "use apply_revision for a collection"
+        );
+        match self.apply_revision(bytes, expected)? {
+            Revision::Source(bytes) => Ok(bytes),
+            Revision::Collection { .. } => anyhow::bail!("expected an individual source"),
+        }
     }
 
-    fn review_document(&self, bytes: &[u8]) -> Result<(Value, Option<Vec<u8>>)> {
+    pub fn apply_revision(&self, bytes: &[u8], expected: &str) -> Result<Revision> {
+        let (plan, result) = self.review_document(bytes)?;
+        ensure!(
+            plan["plan_id"] == expected,
+            "source, program selection or recipe changed since review"
+        );
+        result.context("review requires at least one change and no conflicts")
+    }
+
+    fn review_document(&self, bytes: &[u8]) -> Result<(Value, Option<Revision>)> {
+        let (mut plan, output) = self.review_source(bytes)?;
+        let Some(binding) = &self.collection else {
+            return Ok((plan, output.map(Revision::Source)));
+        };
+        let revision = output
+            .map(|bytes| binding.revision(&bytes, self.manual))
+            .transpose()?;
+        if let Some(Revision::Collection { review, .. }) = &revision {
+            plan["collection_revision"] = review.clone();
+        }
+        plan["plan_id"] = json!(digest(&serde_json::to_vec(&(
+            "rigzen.collection-plan.v1",
+            &plan
+        ))?));
+        Ok((plan, revision))
+    }
+
+    fn review_source(&self, bytes: &[u8]) -> Result<(Value, Option<Vec<u8>>)> {
         crate::check_size(bytes)?;
         if bytes.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'{')
             && let Ok(value) = serde_json::from_slice::<Value>(bytes)
@@ -97,14 +139,6 @@ impl Session {
             };
         }
         self.review(&Recipe::parse(bytes)?)
-    }
-
-    fn approved((plan, result): (Value, Option<Vec<u8>>), expected: &str) -> Result<Vec<u8>> {
-        ensure!(
-            plan["plan_id"] == expected,
-            "source, program selection or recipe changed since review"
-        );
-        result.context("review requires at least one change and no conflicts")
     }
 
     fn review(&self, recipe: &Recipe) -> Result<(Value, Option<Vec<u8>>)> {

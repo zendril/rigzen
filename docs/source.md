@@ -61,6 +61,29 @@ The second command assembles a complete source for one preset after checking the
 - Use a unique preset key. The key is independent of any hardware destination. Omit both pairing fields only for a preset with no MIDI messages. A preset with a load message must declare its slot even for PC 0.
 - Slots run from 1 through 99. Declare a manual pairing only alongside a different on-load slot. The same pairing checks used by `source draft` apply. Slot ownership is logical. Device aliases, physical settings and external dependencies still need verification.
 
+### Review edits across a collection
+
+You can point the recipe, plan, apply and MCP commands at the index with `--preset`. The key selects one QC preset and its program dependencies. The output of a collection apply is a **new directory**. Keep the original collection intact for comparison.
+
+```sh
+rigzen source recipe collection.json --preset main --block A --out change.yaml
+```
+
+Edit the desired `value` in the recipe. Run the plan and inspect `source.collection` and `collection_revision` before using the plan ID.
+
+```sh
+rigzen source plan collection.json --preset main change.yaml
+rigzen source apply collection.json --preset main change.yaml --plan-id REVIEWED_ID --out revised-set
+rigzen source collection revised-set/collection.json --build review-revised
+rigzen source collection revised-set/collection.json --verify review-revised
+```
+
+- `source.collection` identifies both roles and every use of each linked program. In this example, changing the primary program affects both `main` and `second`. A QC-only edit affects just the selected preset. Review `affected_presets`, `affected_program_slots` and `changed_files` under `collection_revision`. This section appears only for an applicable change.
+- Include `--manual` throughout to address the manual program. The [scene](#change-an-assigned-qc-switch-or-bypass) and [performance](#review-h90-routing-and-assignments) proposals work here too. To review the same set in an AI client, generate configuration with `rigzen source mcp-config collection.json --preset main`.
+- The plan binds the index, the exact bytes of every listed file, the selected preset, the role and the proposal. A change to any member requires fresh review. Reopen an MCP session to see changes on disk.
+- The new folder contains only the original index and its declared JSON members. Rigzen verifies the assembled revision, reads back each file and keeps untouched members byte for byte. Exports, notes, earlier assembled files and the recipe are excluded. Treat a folder as incomplete if the command fails.
+- Use a portable JSON filename for the index. Collection editing and MCP keep a local snapshot of up to 64 MiB including the index, with the usual 4 MiB limit per input.
+
 ### Rebuild the entire collection
 
 ```sh
@@ -163,7 +186,7 @@ rigzen source mcp-config rig.json --manual --format toml
 rigzen source mcp rig.json --manual
 ```
 
-Use the first command to generate client configuration. Omit `--format toml` for JSON. The second runs the local server over stdio. Use `inspect_links` with `{}` to see the declared pairing, `draft_recipe` to get YAML and `plan_changes` to review it. Source plans are identical in the CLI and MCP. The assistant sees the startup definition only. Restart the server to change sources or program selection. No MCP tool can accept a file path for saving, write files or access hardware.
+Use the first command to generate client configuration. Omit `--format toml` for JSON. The second runs the local server over stdio. Use `inspect_links` with `{}` to see the declared pairing, `draft_recipe` to get YAML and `plan_changes` to review it. Source plans are identical in the CLI and MCP. The assistant sees the startup definition and, for a collection, the declared sharing context. Restart the server to change sources or program selection. No MCP tool can accept a file path for saving, write files or access hardware.
 
 ## Compare independent observations
 

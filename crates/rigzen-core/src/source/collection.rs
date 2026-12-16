@@ -39,7 +39,7 @@ pub struct CollectionReview {
     pub files: BTreeMap<String, Vec<u8>>,
 }
 
-fn filename(file: &str) -> Result<()> {
+pub(super) fn filename(file: &str) -> Result<()> {
     let stem = file
         .strip_suffix(".json")
         .context("expected an adjacent .json file")?;

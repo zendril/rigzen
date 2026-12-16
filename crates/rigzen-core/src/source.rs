@@ -11,7 +11,7 @@ mod compare;
 mod review;
 mod strict;
 pub use collection::{CollectionReview, resolve_collection};
-pub use review::Session;
+pub use review::{Revision, Session};
 #[cfg(test)]
 mod tests;
 
