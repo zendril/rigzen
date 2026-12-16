@@ -353,3 +353,75 @@ fn finish(mut writer: Writer, meta: usize, general: usize, a: usize, b: usize) -
     writer.reversed.reverse();
     Ok(writer.reversed)
 }
+
+#[cfg(test)]
+pub(super) fn target_example(
+    firmware: &str,
+    serial: &str,
+    scope: &str,
+    effects: &[(u8, &str, String)],
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    use super::sysex::wire;
+    use flate2::{Compression, write::ZlibEncoder};
+    use std::io::Write;
+    let finish = |mut w: Writer, child: usize, kind: u8| {
+        let outer = w.table(&[4], vec![0; 4], &[(4, child)]);
+        let root = w.table(&[7, 8], vec![0, 0, 0, kind, 0, 0, 0, 0], &[(8, outer)]);
+        let offset = w.reversed.len() + 4 - root;
+        w.push(&(offset as u32).to_le_bytes());
+        w.reversed.reverse();
+        w.reversed
+    };
+    let mut w = Writer::default();
+    let id = w.text(scope);
+    let title = w.text("Example");
+    let mut s = vec![0; 16];
+    s[3] = 4;
+    let row = w.table(&[8, 7, 12, 16], s, &[(8, id), (16, title)]);
+    let rows = w.pointers(&[row]);
+    let serial = w.text(serial);
+    let version = w.text(firmware);
+    let meta = w.text("Synthetic");
+    let profile = w.table(
+        &[4, 8, 12, 16, 20, 24, 28],
+        vec![0; 28],
+        &[
+            (4, serial),
+            (8, version),
+            (12, meta),
+            (16, meta),
+            (20, rows),
+        ],
+    );
+    let identity = wire::frame_body(1, 4, finish(w, profile, 4));
+    let mut w = Writer::default();
+    let mut items = vec![];
+    for (group, label, id) in effects {
+        let reference = w.text(id);
+        let name = w.text(label);
+        let preset = if *group == 10 {
+            String::new()
+        } else {
+            format!(
+                "00000000-0000-4000-8000-{}",
+                &digest(label.as_bytes())[..12]
+            )
+        };
+        let default = w.text(&preset);
+        let mut data = vec![0; 16];
+        data[3] = *group;
+        items.push(w.table(
+            &[8, 12, 7, 16],
+            data,
+            &[(8, reference), (12, name), (16, default)],
+        ));
+    }
+    // The two catalog wrappers reuse a single-field vtable present in
+    // the full catalog. Keep that alignment in the small test fixture.
+    w.table(&[4], vec![0; 4], &[]);
+    let rows = w.pointers(&items);
+    let catalog = w.table(&[4], vec![0; 4], &[(4, rows)]);
+    let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
+    z.write_all(&finish(w, catalog, 0x21))?;
+    Ok((identity, wire::frame_body(3, 0x21, z.finish()?)))
+}

@@ -1,0 +1,336 @@
+//! A target-specific catalog for the pinned H90 release. Neither an INIT
+//! template nor any existing sound supplies effect references. The source
+//! contains no device IDs. Raw replies and their hashes are private evidence.
+use super::{Buffer, EMPTY, Playlist, canonical_id, catalog};
+use crate::{digest, firmware, h90::sysex::wire};
+use anyhow::{Result, ensure};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+const IDENTITY: u8 = 0x04;
+const EFFECTS: u8 = 0x21;
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct DeviceProfile {
+    pub(super) fingerprint: String,
+    scopes: BTreeSet<String>,
+    references: BTreeMap<u32, String>,
+    reserved: BTreeSet<String>,
+    algorithms: usize,
+}
+
+fn envelope(frame: &[u8], kind: u8, mode: u8) -> Result<Vec<u8>> {
+    let mut budget = 512 * 1024;
+    ensure!(frame.len() <= budget, "oversized H90 target reply");
+    let (header, data) = wire::decode(frame, &mut budget)?;
+    let b = Buffer(&data);
+    let root = b.follow(0)?;
+    ensure!(
+        header == kind && frame[4] == mode && b.byte(root, 0)? == kind,
+        "unexpected H90 target reply"
+    );
+    Ok(data)
+}
+
+fn identity(frame: &[u8]) -> Result<BTreeSet<String>> {
+    let data = envelope(frame, IDENTITY, 1)?;
+    let b = Buffer(&data);
+    let root = b.follow(0)?;
+    let payload = b.required(root, 1)?;
+    let info = b.required(payload, 0)?;
+    ensure!(
+        b.has_shape(root, &[8, 14, 7, 8])?
+            && b.has_shape(payload, &[6, 10, 4])?
+            && b.has_shape(info, &[18, 32, 4, 8, 12, 16, 20, 24, 28])?,
+        "unsupported H90 identity layout"
+    );
+    let serial = b.text(info, 0)?;
+    ensure!(
+        serial.len() == 8
+            && serial.as_bytes()[..2].iter().all(u8::is_ascii_uppercase)
+            && serial.as_bytes()[2] == b'-'
+            && serial.as_bytes()[3..].iter().all(u8::is_ascii_digit),
+        "missing or unexpected H90 device identity"
+    );
+    ensure!(b.name(info)? == firmware::H90, "unreviewed H90 firmware");
+    let mut scopes = BTreeSet::new();
+    for entry in b.tables(info, 4, 32)? {
+        ensure!(
+            b.has_shape(entry, &[12, 20, 8, 7, 12, 16])?,
+            "unrecognized H90 scope metadata"
+        );
+        let id = b.text(entry, 0)?;
+        ensure!(
+            canonical_id(&id) && id != EMPTY && scopes.insert(id),
+            "invalid or repeated H90 scope"
+        );
+    }
+    Ok(scopes)
+}
+
+impl DeviceProfile {
+    pub fn decode(device: &[u8], effects: &[u8]) -> Result<Self> {
+        let scopes = identity(device)?;
+        let data = envelope(effects, EFFECTS, 3)?;
+        let b = Buffer(&data);
+        let root = b.follow(0)?;
+        let payload = b.required(root, 1)?;
+        let table = b.required(payload, 0)?;
+        ensure!(
+            b.has_shape(root, &[8, 12, 7, 8])?
+                && b.has_shape(payload, &[6, 8, 4])?
+                && b.has_shape(table, &[6, 8, 4])?,
+            "unrecognized H90 catalog"
+        );
+        let mut references = BTreeMap::new();
+        let mut reserved = scopes.clone();
+        let mut labels = BTreeSet::new();
+        let mut defaults = BTreeSet::new();
+        let rows = b.tables(table, 0, 256)?;
+        let algorithms = rows.len();
+        for row in rows {
+            let basic = b.has_shape(row, &[12, 20, 8, 12, 7, 16])?;
+            ensure!(
+                basic
+                    || b.has_shape(row, &[14, 24, 8, 12, 7, 16, 20])?
+                    || b.has_shape(row, &[12, 16, 4, 8, 0, 12])?
+                    || b.has_shape(row, &[14, 20, 4, 8, 0, 12, 16])?,
+                "unknown H90 catalog entry"
+            );
+            let id = b.text(row, 0)?;
+            let label = b.name(row)?;
+            let class = b.byte(row, 2)?;
+            let default = b.text(row, 3)?;
+            ensure!(
+                canonical_id(&id)
+                    && id != EMPTY
+                    && reserved.insert(id.clone())
+                    && !label.trim().is_empty()
+                    && !label.chars().any(char::is_control)
+                    && labels.insert(label.trim().to_lowercase()),
+                "ambiguous H90 effect entry"
+            );
+            if !default.is_empty() {
+                ensure!(
+                    canonical_id(&default) && default != EMPTY,
+                    "invalid H90 effect default"
+                );
+                defaults.insert(default.clone());
+            }
+            // The wire catalog identifies effects by class and name.
+            // Numeric codes are from the verified saved layouts, not row order.
+            let pair = match label.as_str() {
+                "Thru" => (0, 10),
+                "Room" => (catalog::ROOM, 4),
+                "Spring" => (catalog::SPRING, 4),
+                "Rotary" => (catalog::ROTARY, 1),
+                _ => continue,
+            };
+            ensure!(
+                basic && class == pair.1 && default.is_empty() == (pair.0 == 0),
+                "unrecognized supported H90 effect reference"
+            );
+            references.insert(pair.0, id);
+        }
+        ensure!(
+            references.len() == 4 && reserved.is_disjoint(&defaults),
+            "incomplete or inconsistent H90 effect catalog"
+        );
+        reserved.extend(defaults);
+        let fingerprint = digest(&serde_json::to_vec(&(
+            "rigzen.h90-target-v1",
+            digest(device),
+            digest(effects),
+        ))?);
+        Ok(Self {
+            fingerprint,
+            scopes,
+            references,
+            reserved,
+            algorithms,
+        })
+    }
+
+    /// Only non-identifying structure can leave a standalone inspection.
+    pub fn overview(&self) -> Value {
+        json!({"format":"rigzen.h90-target","version":1,"firmware":firmware::H90,
+            "device_identity_present":true,"effect_entries":self.algorithms,
+            "supported":self.references.keys().filter_map(|i| catalog::symbol(*i).ok()).collect::<Vec<_>>(),
+            "device_write_allowed":false,"freshness_proven":false})
+    }
+
+    pub(super) fn reserve(&self, ids: &mut BTreeSet<String>) {
+        ids.extend(self.reserved.iter().cloned());
+    }
+}
+
+impl Playlist {
+    pub fn with_profile(mut self, profile: DeviceProfile) -> Result<Self> {
+        ensure!(self.profile.is_none(), "H90 target already bound");
+        ensure!(
+            !profile.reserved.contains(&self.list),
+            "H90 playlist and reference collision"
+        );
+        for row in self.entries.values() {
+            ensure!(
+                profile.scopes.contains(&row.ids.scope),
+                "H90 program scope missing from device identity"
+            );
+            ensure!(
+                !row.ids
+                    .identities()
+                    .iter()
+                    .any(|id| profile.reserved.contains(*id)),
+                "H90 program or side identity collides with a target dependency"
+            );
+        }
+        self.catalog.merge_references(&profile.references)?;
+        self.profile = Some(profile);
+        Ok(self)
+    }
+}
+
+// Both queries have an empty body. Only these fixed, read-only types are
+// available. No input file or arbitrary message type can reach the callback.
+fn query(kind: u8) -> Vec<u8> {
+    wire::frame_body(
+        1,
+        kind,
+        vec![
+            12, 0, 0, 0, 8, 0, 12, 0, 7, 0, 8, 0, 8, 0, 0, 0, 0, 0, 0, kind, 8, 0, 0, 0, 4, 0, 4,
+            0, 4, 0, 0, 0,
+        ],
+    )
+}
+
+pub struct TargetRead {
+    pub identity: Vec<u8>,
+    pub effects: Vec<u8>,
+}
+
+impl TargetRead {
+    pub fn profile(&self) -> Result<DeviceProfile> {
+        DeviceProfile::decode(&self.identity, &self.effects)
+    }
+}
+
+pub fn read_target(mut exchange: impl FnMut(&[u8]) -> Result<Vec<u8>>) -> Result<TargetRead> {
+    let info = exchange(&query(0x03))?;
+    identity(&info)?;
+    let target = TargetRead {
+        identity: info,
+        effects: exchange(&query(0x20))?,
+    };
+    target.profile()?;
+    Ok(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Catalog, Policy, builder, synthetic, tests::programs};
+    use super::*;
+
+    fn sample(version: &str, key: &str, scope: &str, duplicate: bool) -> TargetRead {
+        let mut values = vec![
+            (4, "Room", synthetic(&format!("effect/{}", catalog::ROOM))),
+            (10, "Thru", synthetic("effect/0")),
+            (
+                1,
+                "Rotary",
+                synthetic(&format!("effect/{}", catalog::ROTARY)),
+            ),
+            (
+                4,
+                "Spring",
+                synthetic(&format!("effect/{}", catalog::SPRING)),
+            ),
+        ];
+        if duplicate {
+            values[3].2 = values[2].2.clone();
+        }
+        let (identity, effects) = builder::target_example(version, key, scope, &values).unwrap();
+        TargetRead { identity, effects }
+    }
+
+    #[test]
+    fn pinned_target_uses_only_two_read_queries_stops_on_version_or_layout_drift() -> Result<()> {
+        let scope = synthetic("scope");
+        let ok = sample(firmware::H90, "ZZ-00001", &scope, false);
+        let mut sent = vec![];
+        let result = read_target(|bytes| {
+            let (kind, data) = wire::decode(bytes, &mut 512)?;
+            sent.push(kind);
+            assert_eq!(data.len(), 32);
+            assert_eq!(data[19], kind);
+            Ok(match kind {
+                3 => ok.identity.clone(),
+                0x20 => ok.effects.clone(),
+                _ => panic!("unexpected request"),
+            })
+        })?;
+        assert_eq!(sent, [3, 0x20]);
+        let report = result.profile()?.overview();
+        assert_eq!(report["effect_entries"], 4);
+        assert!(!report.to_string().contains("ZZ-00001") && !report.to_string().contains(&scope));
+        for wrong in [
+            sample("2.0.4", "ZZ-00001", &scope, false),
+            sample(firmware::H90, "?", &scope, false),
+        ] {
+            let mut reads = 0;
+            assert!(
+                read_target(|_| {
+                    reads += 1;
+                    Ok(wrong.identity.clone())
+                })
+                .is_err()
+            );
+            assert_eq!(reads, 1);
+        }
+        assert!(
+            sample(firmware::H90, "ZZ-00001", &scope, true)
+                .profile()
+                .is_err()
+        );
+        assert!(DeviceProfile::decode(&ok.effects, &ok.identity).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn an_init_only_playlist_can_resolve_without_a_donor_program() -> Result<()> {
+        let mut playlist = Playlist::simulated()?;
+        playlist.manifest = Some(digest(b"example"));
+        playlist.catalog = Catalog::default();
+        let blank = &playlist.entries[&1];
+        playlist.catalog.register(&blank.ids, blank.codes)?;
+        let policy = Policy {
+            allowed: [1, 99].into(),
+            init_sha256: Some(digest(&blank.raw)),
+        };
+        let make = |key: &str, scope: &str| sample(firmware::H90, key, scope, false).profile();
+        let scope = synthetic("scope");
+        assert!(
+            playlist
+                .clone()
+                .with_profile(make("ZZ-00001", &synthetic("wrong"))?)
+                .is_err()
+        );
+        let mut conflict = make("ZZ-00001", &scope)?;
+        conflict.references.insert(0, synthetic("wrong"));
+        assert!(playlist.clone().with_profile(conflict).is_err());
+        let defs = programs();
+        assert_eq!(
+            playlist.plan("standalone", &defs, &policy)?.report()["can_stage"],
+            false
+        );
+        let one = playlist.clone().with_profile(make("ZZ-00001", &scope)?)?;
+        let two = playlist.with_profile(make("ZZ-00002", &scope)?)?;
+        let plan = one.plan("standalone", &defs, &policy)?;
+        let id = plan.report()["plan_id"].as_str().unwrap();
+        assert_eq!(plan.report()["firmware_detected"], true);
+        let fresh = plan.stage(&one, id)?;
+        assert_eq!(fresh.programs.len(), 2);
+        plan.verify_stage(&fresh)?;
+        assert!(plan.stage(&two, id).is_err());
+        Ok(())
+    }
+}

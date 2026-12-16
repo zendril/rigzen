@@ -7,9 +7,9 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const EMPTY: &str = "00000000-0000-0000-0000-000000000000";
-const ROOM: u32 = 6160897;
-const SPRING: u32 = 6161409;
-const ROTARY: u32 = 6030860;
+pub(super) const ROOM: u32 = 6160897;
+pub(super) const SPRING: u32 = 6161409;
+pub(super) const ROTARY: u32 = 6030860;
 
 pub(super) fn symbol(code: u32) -> Result<&'static str> {
     Ok(match code {
@@ -100,6 +100,22 @@ pub(super) struct Catalog {
 }
 
 impl Catalog {
+    pub(super) fn merge_references(&mut self, independent: &BTreeMap<u32, String>) -> Result<()> {
+        for (&code, id) in independent {
+            ensure!(
+                self.entries
+                    .get(&code)
+                    .is_none_or(|existing| existing == id)
+                    && !self
+                        .entries
+                        .iter()
+                        .any(|(c, value)| *c != code && value == id),
+                "H90 effect catalog conflicts with the saved playlist"
+            );
+        }
+        self.entries.extend(independent.clone());
+        Ok(())
+    }
     pub(super) fn check(&self, ids: &Ids, codes: [u32; 2]) -> Result<()> {
         ensure!(self.scope.as_ref() == Some(&ids.scope), "H90 scope changed");
         for (code, value) in codes.into_iter().zip(&ids.references) {

@@ -90,7 +90,8 @@ pub fn devices() -> Result<Value> {
         "h90_pedal_inputs":inputs,"h90_pedal_outputs":outputs}))
 }
 
-pub fn read(device: Device, folder: Option<&Path>, playlist: bool) -> Result<Value> {
+pub fn read(device: Device, folder: Option<&Path>, playlist: bool, target: bool) -> Result<Value> {
+    ensure!(!target || playlist, "--target requires --playlist");
     ensure!(
         !playlist || (matches!(device, Device::H90) && folder.is_some()),
         "--playlist requires read h90 --out NEW_FOLDER"
@@ -113,29 +114,40 @@ pub fn read(device: Device, folder: Option<&Path>, playlist: bool) -> Result<Val
             session.report(false)
         }
         Device::H90 => {
-            let (collection, raw) = midi::read(playlist)?;
-            let report = json!({"source":"live_working_program","sysex":collection.report,
-                "saved_files":collection.programs.len()});
+            let observation = midi::MidiSession::open()?.read(playlist, target)?;
+            let report = observation.report();
             if let Some(folder) = folder {
-                let data = serde_json::to_vec_pretty(&report)?;
-                let mut files = BTreeMap::from([
-                    ("report.json".into(), data.as_slice()),
-                    ("snapshot.syx".into(), raw.as_slice()),
-                ]);
-                for (slot, bytes) in &collection.programs {
-                    files.insert(format!("{slot:02}.pgm90"), bytes.as_ref());
-                }
-                archive::save(
-                    folder,
-                    if playlist {
-                        Kind::H90Playlist
-                    } else {
-                        Kind::H90
-                    },
-                    &files,
-                )?;
+                observation.save(folder)?;
             }
             Ok(report)
         }
+    }
+}
+
+impl midi::Observation {
+    fn report(&self) -> Value {
+        json!({"source":"live_working_program","sysex":self.collection.report,
+                "saved_files":self.collection.programs.len()})
+    }
+
+    fn save(&self, folder: &Path) -> Result<()> {
+        let data = serde_json::to_vec_pretty(&self.report())?;
+        let mut files = BTreeMap::from([
+            ("report.json".into(), data.as_slice()),
+            ("snapshot.syx".into(), self.snapshot.as_slice()),
+        ]);
+        for (slot, bytes) in &self.collection.programs {
+            files.insert(format!("{slot:02}.pgm90"), bytes.as_ref());
+        }
+        let kind = if let Some(extra) = &self.target {
+            files.insert("identity.syx".into(), extra.identity.as_slice());
+            files.insert("effects.syx".into(), extra.effects.as_slice());
+            Kind::H90Target
+        } else if self.collection.programs.is_empty() {
+            Kind::H90
+        } else {
+            Kind::H90Playlist
+        };
+        archive::save(folder, kind, &files)
     }
 }

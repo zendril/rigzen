@@ -24,7 +24,7 @@ mod live {
     pub fn monitor(_: Option<&str>, _: u8) -> Result<serde_json::Value> {
         devices()
     }
-    pub fn read(_: Device, _: Option<&Path>, _: bool) -> Result<serde_json::Value> {
+    pub fn read(_: Device, _: Option<&Path>, _: bool, _: bool) -> Result<serde_json::Value> {
         devices()
     }
 }
@@ -162,6 +162,9 @@ enum Command {
         /// Include all 99 saved H90 files. Requires a new output folder.
         #[arg(long, requires = "out")]
         playlist: bool,
+        /// Include private H90 device identity and effect catalog reads before and after.
+        #[arg(long, requires = "playlist")]
+        target: bool,
     },
     /// Verify capture checksums, report consistency and saved program identities.
     Verify { folder: PathBuf },
@@ -713,9 +716,10 @@ fn dispatch(command: Command) -> Result<()> {
             device,
             out,
             playlist,
+            target,
         } => println!(
             "{}",
-            serde_json::to_string_pretty(&live::read(device, out.as_deref(), playlist)?)?
+            serde_json::to_string_pretty(&live::read(device, out.as_deref(), playlist, target)?)?
         ),
         Command::Profile(options) => {
             println!("{}", serde_json::to_string_pretty(&options.save()?)?)

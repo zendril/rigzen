@@ -14,6 +14,7 @@ pub enum Kind {
     Qc,
     H90,
     H90Playlist,
+    H90Target,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -41,7 +42,7 @@ fn unique_digests<'de, D: serde::Deserializer<'de>>(
         ) -> std::result::Result<Self::Value, M::Error> {
             let mut hashes = BTreeMap::new();
             while let Some((name, hash)) = map.next_entry()? {
-                if hashes.len() >= 101 || hashes.insert(name, hash).is_some() {
+                if hashes.len() >= 103 || hashes.insert(name, hash).is_some() {
                     return Err(M::Error::custom("duplicate or excessive capture entries"));
                 }
             }
@@ -52,13 +53,19 @@ fn unique_digests<'de, D: serde::Deserializer<'de>>(
 }
 
 impl Kind {
+    pub(crate) fn playlist(self) -> bool {
+        matches!(self, Kind::H90Playlist | Kind::H90Target)
+    }
     fn files(self) -> Vec<String> {
         let mut names = vec!["report.json".into()];
         match self {
             Kind::Qc => names.push("working.pb".into()),
-            Kind::H90 | Kind::H90Playlist => names.push("snapshot.syx".into()),
+            Kind::H90 | Kind::H90Playlist | Kind::H90Target => names.push("snapshot.syx".into()),
         }
-        if self == Kind::H90Playlist {
+        if self == Kind::H90Target {
+            names.extend(["identity.syx".into(), "effects.syx".into()]);
+        }
+        if self.playlist() {
             names.extend((1..=99).map(|i| format!("{i:02}.pgm90")));
         }
         names
@@ -119,7 +126,7 @@ impl Checked {
     }
     pub fn installation_playlist(&self) -> Result<rigzen_core::h90::install::Playlist> {
         ensure!(
-            self.manifest.kind == Kind::H90Playlist,
+            self.manifest.kind.playlist(),
             "installation needs a complete H90 playlist capture"
         );
         rigzen_core::h90::install::Playlist::from_capture(self.fingerprint.clone(), &self.files)
@@ -129,7 +136,7 @@ impl Checked {
         H90::decode(
             self.fingerprint.clone(),
             &self.files,
-            self.manifest.kind == Kind::H90Playlist,
+            self.manifest.kind.playlist(),
             slot,
         )
     }
@@ -180,11 +187,15 @@ pub fn checked(folder: &Path) -> Result<Checked> {
         );
         files.insert(name, data);
     }
-    Ok(Checked {
+    let checked = Checked {
         manifest,
         fingerprint: digest(&bytes),
         files,
-    })
+    };
+    if checked.manifest.kind == Kind::H90Target {
+        checked.installation_playlist()?;
+    }
+    Ok(checked)
 }
 
 pub fn verify(folder: &Path) -> Result<Manifest> {
@@ -198,13 +209,8 @@ pub fn verify(folder: &Path) -> Result<Manifest> {
                 &capture.files["working.pb"],
             )?;
         }
-        Kind::H90 | Kind::H90Playlist => {
-            H90::decode(
-                capture.fingerprint,
-                &capture.files,
-                kind == Kind::H90Playlist,
-                None,
-            )?;
+        Kind::H90 | Kind::H90Playlist | Kind::H90Target => {
+            H90::decode(capture.fingerprint, &capture.files, kind.playlist(), None)?;
         }
     }
     Ok(capture.manifest)

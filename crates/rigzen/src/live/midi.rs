@@ -158,64 +158,110 @@ impl Inbox {
     }
 }
 
-pub(super) fn read(playlist: bool) -> Result<(Collection, Vec<u8>)> {
-    let Ports {
-        mut input,
-        output,
-        sources,
-        destinations,
-    } = Ports::discover()?;
-    let ([source], [destination]) = (sources.as_slice(), destinations.as_slice()) else {
-        bail!(
-            "expected one exact H90 Pedal input and output, found {} and {}",
-            sources.len(),
-            destinations.len()
-        )
-    };
-    let (send, queue) = sync_channel(QUEUE_SLOTS);
-    let failed = Arc::new(AtomicBool::new(false));
-    let inbox = Inbox {
-        queue,
-        failed: Arc::clone(&failed),
-    };
-    input.ignore(Ignore::Time | Ignore::ActiveSense);
-    let _receiver = input
-        .connect(
-            source,
-            "Rigzen receive",
-            move |_, chunk, _| enqueue(&send, &failed, chunk),
-            (),
-        )
-        .map_err(|e| anyhow::anyhow!("cannot open H90 input: {e}"))?;
-    let mut sender = output
-        .connect(destination, "Rigzen query")
-        .map_err(|e| anyhow::anyhow!("cannot open H90 output: {e}"))?;
-    inbox.quiet(Duration::from_millis(250))?;
-    let mut capture = Vec::new();
-    let mut calls = 0;
-    let exchange = |query: &[u8]| -> Result<Vec<u8>> {
-        inbox.quiet(Duration::ZERO)?;
-        sender.send(query)?;
-        let response = inbox.receive(Duration::from_secs(5))?;
-        if calls < 2 {
+pub(super) struct MidiSession {
+    inbox: Inbox,
+    _receiver: midir::MidiInputConnection<()>,
+    sender: midir::MidiOutputConnection,
+}
+
+pub(super) struct Observation {
+    pub collection: Collection,
+    pub snapshot: Vec<u8>,
+    pub target: Option<rigzen_core::h90::install::TargetRead>,
+}
+
+impl MidiSession {
+    pub(super) fn open() -> Result<Self> {
+        let Ports {
+            mut input,
+            output,
+            sources,
+            destinations,
+        } = Ports::discover()?;
+        let ([source], [destination]) = (sources.as_slice(), destinations.as_slice()) else {
+            bail!(
+                "expected one exact H90 Pedal input and output, found {} and {}",
+                sources.len(),
+                destinations.len()
+            )
+        };
+        let (send, queue) = sync_channel(QUEUE_SLOTS);
+        let failed = Arc::new(AtomicBool::new(false));
+        let inbox = Inbox {
+            queue,
+            failed: Arc::clone(&failed),
+        };
+        input.ignore(Ignore::Time | Ignore::ActiveSense);
+        let _receiver = input
+            .connect(
+                source,
+                "Rigzen receive",
+                move |_, chunk, _| enqueue(&send, &failed, chunk),
+                (),
+            )
+            .map_err(|e| anyhow::anyhow!("cannot open H90 input: {e}"))?;
+        let sender = output
+            .connect(destination, "Rigzen query")
+            .map_err(|e| anyhow::anyhow!("cannot open H90 output: {e}"))?;
+        inbox.quiet(Duration::from_millis(250))?;
+
+        Ok(Self {
+            inbox,
+            _receiver,
+            sender,
+        })
+    }
+
+    fn query(&mut self, bytes: &[u8]) -> Result<Vec<u8>> {
+        self.inbox.quiet(Duration::ZERO)?;
+        self.sender.send(bytes)?;
+        self.inbox.receive(Duration::from_secs(5))
+    }
+
+    pub(super) fn read(&mut self, playlist: bool, target: bool) -> Result<Observation> {
+        use rigzen_core::h90::install::read_target;
+        ensure!(!target || playlist, "target read requires a playlist");
+        let first = if target {
+            Some(read_target(|q| self.query(q))?)
+        } else {
+            None
+        };
+        let mut capture = Vec::new();
+        let mut calls = 0;
+        let exchange = |query: &[u8]| -> Result<Vec<u8>> {
+            let response = self.query(query)?;
+            if calls < 2 {
+                ensure!(
+                    capture.len() + response.len() <= rigzen_core::MAX_INPUT_BYTES,
+                    "H90 snapshot too large"
+                );
+                capture.extend_from_slice(&response);
+            }
+            calls += 1;
+            Ok(response)
+        };
+        let collection = if playlist {
+            sysex::read_playlist(exchange)?
+        } else {
+            Collection {
+                report: sysex::read_snapshot(exchange)?,
+                programs: Default::default(),
+            }
+        };
+
+        if let Some(before) = &first {
+            let after = read_target(|q| self.query(q))?;
             ensure!(
-                capture.len() + response.len() <= rigzen_core::MAX_INPUT_BYTES,
-                "H90 snapshot too large"
+                before.identity == after.identity && before.effects == after.effects,
+                "H90 identity or effect catalog changed during read"
             );
-            capture.extend_from_slice(&response);
         }
-        calls += 1;
-        Ok(response)
-    };
-    let collection = if playlist {
-        sysex::read_playlist(exchange)?
-    } else {
-        Collection {
-            report: sysex::read_snapshot(exchange)?,
-            programs: Default::default(),
-        }
-    };
-    Ok((collection, capture))
+        Ok(Observation {
+            collection,
+            snapshot: capture,
+            target: first,
+        })
+    }
 }
 
 #[cfg(test)]

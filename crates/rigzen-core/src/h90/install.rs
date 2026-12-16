@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 mod catalog;
 use catalog::{Catalog, EMPTY, codes, fresh_id, synthetic};
+mod device;
+pub use device::{DeviceProfile, TargetRead, read_target};
 mod inventory;
 use inventory::Entry;
 pub use inventory::Playlist;
@@ -160,6 +162,15 @@ impl Playlist {
             "actions":actions,"can_stage":blockers.is_empty(),"blockers":blockers,
             "unverified":["device_firmware","working_state_clean","device_import","device_save","device_recall"]
         });
+        if self.profile.is_some() {
+            review["firmware_detected"] = true.into();
+            review["unverified"] = json!([
+                "working_state_clean",
+                "device_import",
+                "device_save",
+                "device_recall"
+            ]);
+        }
         if create.is_empty() && blockers.is_empty() {
             review["can_stage"] = false.into();
             review["already_satisfied"] = true.into();
@@ -200,7 +211,10 @@ impl Playlist {
 
     fn check_others(&self, after: &Self, slots: &BTreeSet<u8>) -> Result<()> {
         ensure!(
-            self.list == after.list && self.name == after.name && after.entries.len() == 99,
+            self.profile == after.profile
+                && self.list == after.list
+                && self.name == after.name
+                && after.entries.len() == 99,
             "H90 playlist changed"
         );
         ensure!(
@@ -403,7 +417,9 @@ impl Plan {
     pub fn compare_recall(&self, saved: &Playlist, recalled: &Playlist) -> Result<Value> {
         ensure!(self.review["can_stage"] == true, "blocked H90 plan");
         ensure!(
-            saved.list == self.before.list
+            saved.profile == self.before.profile
+                && saved.profile == recalled.profile
+                && saved.list == self.before.list
                 && saved.name == self.before.name
                 && saved.list == recalled.list
                 && saved.name == recalled.name

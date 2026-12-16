@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
 use rigzen_core::{
     firmware::{self, Target},
-    h90::install::{Playlist, Policy, Staged},
+    h90::install::{DeviceProfile, Playlist, Policy, Staged},
     source::Installer,
 };
 use serde_json::{Value, json};
@@ -133,6 +133,15 @@ pub enum Command {
         input: Input,
         #[command(flatten)]
         output: Output,
+    },
+    /// Check archived identity and effects replies with optional playlist cross-checks.
+    H90Target {
+        #[arg(long)]
+        identity: PathBuf,
+        #[arg(long)]
+        effects: PathBuf,
+        #[arg(long)]
+        playlist: Option<PathBuf>,
     },
     /// Check all 99 saved files and identify structural INIT candidates in a playlist archive.
     #[command(name = "h90-inventory")]
@@ -460,6 +469,20 @@ impl Command {
                     saved.report,
                     saved.files,
                 )?
+            }
+            Self::H90Target {
+                identity,
+                effects,
+                playlist,
+            } => {
+                let profile = DeviceProfile::decode(&read(&identity)?, &read(&effects)?)?;
+                if let Some(path) = playlist {
+                    playlist_capture(&path)?
+                        .with_profile(profile)?
+                        .inventory()?
+                } else {
+                    profile.overview()
+                }
             }
             Self::Inventory { playlist } => playlist_capture(&playlist)?.inventory()?,
             Self::H90Plan(args) => args.review()?,

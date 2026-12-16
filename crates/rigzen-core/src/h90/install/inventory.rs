@@ -80,6 +80,7 @@ impl Entry {
 
 #[derive(Clone)]
 pub struct Playlist {
+    pub(super) profile: Option<super::DeviceProfile>,
     pub(super) list: String,
     pub(super) name: String,
     pub(super) entries: BTreeMap<u8, Entry>,
@@ -168,7 +169,8 @@ impl Playlist {
             }
             _ => None,
         };
-        Ok(Self {
+        let playlist = Self {
+            profile: None,
             list,
             name: b.name(table)?,
             entries,
@@ -178,7 +180,14 @@ impl Playlist {
             working_sha256: digest(last),
             edit_marker: working.edit_marker,
             manifest: Some(manifest),
-        })
+        };
+        match (files.get("identity.syx"), files.get("effects.syx")) {
+            (None, None) => Ok(playlist),
+            (Some(device), Some(effects)) => {
+                playlist.with_profile(super::DeviceProfile::decode(device, effects)?)
+            }
+            _ => anyhow::bail!("incomplete H90 target profile"),
+        }
     }
 
     pub(super) fn simulated() -> Result<Self> {
@@ -191,6 +200,7 @@ impl Playlist {
             "simulated H90 placeholder has unexpected layout"
         );
         Ok(Self {
+            profile: None,
             list: synthetic("playlist"),
             name: "Rehearsal".into(),
             entries: (1..=99).map(|i| (i, blank.clone())).collect(),
@@ -205,6 +215,9 @@ impl Playlist {
 
     pub(super) fn reserved(&self) -> BTreeSet<String> {
         let mut values = BTreeSet::from([self.list.clone(), EMPTY.to_owned()]);
+        if let Some(profile) = &self.profile {
+            profile.reserve(&mut values);
+        }
         for item in self.entries.values() {
             item.ids.reserve(&mut values);
         }
@@ -225,14 +238,19 @@ impl Playlist {
             .iter()
             .map(|(i, e)| (*i, digest(&e.raw)))
             .collect::<BTreeMap<_, _>>();
-        Ok(digest(&serde_json::to_vec(&(
+        let base = digest(&serde_json::to_vec(&(
             &self.list,
             &self.name,
             state,
             self.working,
             &self.working_sha256,
             &self.manifest,
-        ))?))
+        ))?);
+        if let Some(device) = &self.profile {
+            Ok(digest(&serde_json::to_vec(&(base, &device.fingerprint))?))
+        } else {
+            Ok(base)
+        }
     }
 
     /// The INIT digest is deliberately private evidence for later review.
@@ -243,12 +261,17 @@ impl Playlist {
                 placeholders.entry(digest(&e.raw)).or_default().push(*slot);
             }
         }
-        Ok(json!({
+        let mut result = json!({
             "format":"rigzen.h90-inventory","version":1,"offline_only":true,"hardware_ready":false,
             "playlist_sha256":self.fingerprint()?,"saved_count":self.entries.len(),
             "init_candidates_by_sha256":placeholders,"reference_dependencies":self.catalog.summary(),
             "working_slot":self.working,"edit_marker":self.edit_marker,"clean_working_state_proven":false,
             "matched_working_controls":self.working_controls
-        }))
+        });
+        if let Some(profile) = &self.profile {
+            result["target"] = profile.overview();
+            result["reference_source"] = "device_catalog_cross_checked_with_playlist".into();
+        }
+        Ok(result)
     }
 }
