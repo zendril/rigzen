@@ -19,6 +19,23 @@ fn example(gain: f32, count: usize) -> Vec<u8> {
 }
 
 #[test]
+fn qc_patch_reads_binary_bypass_mode_and_keeps_unknown_assignments_explicit() {
+    let data = example(0.7, 8);
+    let rig = Rig::inspect(Some(&data), None).unwrap();
+    let patch = rig.qc_patch(Some('F')).unwrap();
+    assert_eq!(patch["qc"]["controls"]["R4C7.bypass"]["values"]["F"], true);
+    assert!(patch["qc"]["controls"]["R4C7.bypass"]["scene_mode"].is_null());
+    assert_eq!(
+        patch["coverage"]["unknown_bypass_assignment"],
+        json!(["R4C7.bypass"])
+    );
+    assert_eq!(patch["qc"]["midi"]["midi_messages"][1]["param3"], 16);
+    assert!(patch["dependencies"]["h90_manual_pairing"].is_null());
+    assert!(!patch.to_string().contains("private-test-id"));
+    assert!(!patch.to_string().contains("unknown-selector"));
+}
+
+#[test]
 fn binary_reader_retains_positions_typed_zeros_and_midi_sentinels() {
     let rig = Rig::inspect(Some(&example(0.6019026, 8)), None).unwrap();
     let p = rig.qc.as_ref().unwrap();

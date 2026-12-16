@@ -150,6 +150,9 @@ pub(super) struct BypassRow {
 }
 #[derive(Deserialize, Message)]
 pub(super) struct Bypass {
+    #[serde(default, rename = "sceneMode", alias = "scene_mode")]
+    #[prost(bool, optional, tag = "3")]
+    pub scene_mode: Option<bool>,
     #[serde(default, rename = "sceneBypass")]
     #[prost(message, repeated, tag = "1")]
     pub scenes: Vec<Flag>,

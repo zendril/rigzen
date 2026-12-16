@@ -30,6 +30,10 @@ rigzen mcp-config --profile stage.json
 
 Repeat `--qc` for other captures or add `--reference-qc earlier.pb` to check an older binary export for shared programs. `summary --profile stage.json` includes the [H90 working and saved control comparison](docs/h90.md#compare-working-and-saved-controls) when both inputs are present. Capture-bound recipes carry the verified input fingerprint. Keep the profile and captures private. These commands are offline. The v0.1.0 download supports loose files and capture creation.
 
+## Document a QC sound
+
+Use `rigzen qc-patch --qc baseline --out patch.json` for a [read-only report](docs/recipes.md#read-only-qc-patch) including BRIGHT switches, bypass, shared controls, scene labels, routing and MIDI. Add `--scene B` for one scene. The report identifies gaps in schema 1 recipes and cannot be applied to hardware.
+
 ## Try edits on local copies
 
 In 0.2.0-dev.5 and later development builds, [stage a reviewed plan](docs/recipes.md#stage-and-recover-local-files) for the QC, H90 or both. Rigzen backs up the exact input bytes for each changed device and checks the proposed files before reporting success. Recovery copies those originals to a fresh folder. Keep the plan ID separately and keep the files private.
@@ -73,7 +77,8 @@ For personal material, replace `--demo` with one or more input flags above and a
 | Tool | How to use it |
 | --- | --- |
 | `inspect_rig` | Start with `compact: true` to find scenes, block addresses and effects. Omit it for all fields. |
-| `compare_scenes` | Supply `from` and `to` as letters A–H. |
+| `compare_scenes` | Supply `from` and `to` as letters A–H. Reports changes missing from continuous recipes. |
+| `draft_qc_patch` | Read-only QC patch with coverage and gaps. Optional `scene` A–H. |
 | `inspect_links` | Use an empty argument object with a profile. Otherwise supply `channel` and `first_pc` with a QC snapshot and H90 playlist. |
 | `draft_recipe` | Optionally select an exact `block` or a QC `scene`. Returns editable YAML. |
 | `plan_changes` | Supply the YAML as a `recipe` string. Review differences, conflicts, staging blockers and file hashes. |

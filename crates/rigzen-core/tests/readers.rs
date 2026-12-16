@@ -18,6 +18,85 @@ fn snapshot() -> Value {
         "author_id":"redacted-test-id","chains":rows,"bypass":flags}})
 }
 
+fn discrete(model: u32, off: Value, on: Value) -> Rig {
+    let mut source = snapshot();
+    let mut rows = vec![off; 8];
+    rows[4] = on;
+    source["preset"]["chains"][2]["models"][4] = json!({"hash":model,"params":[
+        {},
+        {"scene_mode":true,"param_values":rows},
+        {},
+        {"scene_mode":true,"param_values":vec![json!({"float_value":0.5});8]}
+    ]});
+    source["preset"]["bypass"][2]["colBypass"][4]["sceneMode"] = json!(true);
+    Rig::inspect(Some(source.to_string().as_bytes()), None).unwrap()
+}
+
+#[test]
+fn switches_and_bypass_are_read_only_and_visible_outside_schema_one() {
+    use rigzen_core::recipe::Recipe;
+    for model in [1181, 1183] {
+        let rig = discrete(
+            model,
+            json!({"float_value":0.0}),
+            json!({"float_value":1.0}),
+        );
+        let a = rig.qc_patch(Some('A')).unwrap();
+        let e = rig.qc_patch(Some('e')).unwrap();
+        let key = "R3C5.param[1]";
+        assert_eq!(a["qc"]["controls"][key]["values"], json!({"A":false}));
+        assert_eq!(e["qc"]["controls"][key]["values"], json!({"E":true}));
+        assert_eq!(e["qc"]["controls"][key]["name"], "BRIGHT");
+        assert_eq!(e["qc"]["controls"][key]["recipe_covered"], false);
+        assert_eq!(e["qc"]["default_scene"], "D");
+        assert_eq!(e["qc"]["scene_labels"]["E"], "E");
+        let full = rig.qc_patch(None).unwrap();
+        let bypass = &full["qc"]["controls"]["R3C5.bypass"];
+        assert_eq!(bypass["scene_mode"], true);
+        assert_eq!(bypass["values"]["A"], false);
+        assert_eq!(bypass["values"]["H"], true);
+        assert!(
+            full["coverage"]["schema_1_omissions"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(key))
+        );
+        assert!(full.get("capture_id").is_none());
+        assert!(!full.to_string().contains("redacted-test-id"));
+        let diff = rig.compare("A", "E").unwrap();
+        assert_eq!(diff.coverage.schema_1_omissions, [key]);
+        assert_eq!(diff.changes[0].name, Some("BRIGHT"));
+        assert_eq!(diff.changes[0].before_state, Some(false));
+        assert_eq!(diff.changes[0].after_state, Some(true));
+        let mut recipe = Recipe::focused(&rig, Some("R3C5"), Some('E')).unwrap();
+        let controls = &mut recipe.qc.as_mut().unwrap().controls;
+        assert_eq!(controls.len(), 1);
+        controls[0].address = key.into();
+        controls[0].control = "BRIGHT".into();
+        assert!(recipe.plan(&rig).is_err());
+    }
+}
+
+#[test]
+fn never_guess_unknown_switch_types_or_states() {
+    for (model, on) in [
+        (1183, json!({"float_value":0.5})),
+        (1181, json!({"int_value":1})),
+        (123, json!({"float_value":1.0})),
+    ] {
+        let rig = discrete(model, json!({"float_value":0.0}), on);
+        let diff = rig.compare("A", "E").unwrap();
+        assert_eq!(diff.coverage.unresolved, ["R3C5.param[1]"]);
+        assert!(diff.changes[0].after_state.is_none());
+        let patch = rig.qc_patch(Some('A')).unwrap();
+        assert_eq!(
+            patch["qc"]["controls"]["R3C5.param[1]"]["kind"],
+            "unresolved"
+        );
+        assert!(patch["qc"]["controls"]["R3C5.param[1]"]["values"]["A"].is_null());
+    }
+}
+
 #[test]
 fn separates_lane_controls_from_grid_bypass_and_ignores_unassigned_values() {
     let rig = Rig::inspect(Some(snapshot().to_string().as_bytes()), None).unwrap();

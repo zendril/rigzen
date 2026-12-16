@@ -4,6 +4,31 @@ A schema 1 recipe records the observed setting in `base` and the desired setting
 
 For [capture folders and profiles](profiles.md), keep the generated `capture_id` unchanged. Review `captures.warnings` in the plan. The recipe is bound to the selected evidence. Use the same inputs for planning and staging.
 
+## Read-only QC patch
+
+Use `qc-patch` alongside a schema 1 recipe when documenting a sound or comparing scenes. Available in dev.12. This command runs offline against a QC capture directory, raw preset, diagnostic JSON, profile or the demo. Output is JSON on stdout unless you choose a new file with `--out`. Keep these reports private because they include preset names, scene labels, routing and MIDI data.
+
+```sh
+rigzen qc-patch --qc baseline --out patch.json
+rigzen qc-patch --qc baseline --scene B --out scene-b.json
+rigzen compare A B --qc baseline
+```
+
+The document has `format: "rigzen.qc-patch"`, `version: 1` and `editable: false`. It omits capture IDs and device identifiers. The edit commands reject this format. A patch describes observations and lacks the native data needed to clone or restore a preset.
+
+Use `qc.controls[ADDRESS]` to look up a control by position. For example, `R2C3.param[1]` is parameter index 1 and `R2C3.bypass` is the bypass table at the same position. `values` maps scene letters to states or display values. `--scene` restricts those tables to one letter. Static controls remain under `shared`. The independent `scene_mode` flag is null when assignment evidence is missing.
+
+| Kind | Meaning |
+| --- | --- |
+| `continuous` | Display value with catalog unit. `recipe_covered` refers to a full unfiltered schema 1 draft. The scene filter on `recipe` excludes static controls. |
+| `switch` | BRIGHT on Smooth Operator or Headroom Hero, parameter 1. True means on. All native values must be float 0 or 1. |
+| `bypass` | True means bypassed. A false value means the block is enabled. |
+| `unresolved` | No proven conversion for this control or table. The report leaves the interpreted value null. |
+
+`coverage.schema_1_omissions` lists controls absent from the editable QC recipe. `unresolved` and `unknown_bypass_assignment` identify narrower gaps. `compare` and MCP `compare_scenes` include the omission and unresolved lists for changed addresses only. They retain raw values and add `kind`, `recipe_covered` and boolean `before_state` and `after_state` where known. A switch or bypass change can explain a difference even when two continuous recipes agree.
+
+`qc.models`, `routes`, `scene_labels`, `default_scene` and `midi` preserve the decoded QC context. `dependencies.qc_on_load_table` points to `qc.midi.midi_messages`. Messages do not prove a recall or a scene-specific target. `dependencies.h90_manual_pairing` stays null. Document a manually chosen program separately. `coverage.gaps` also identifies missing topology, assets, assignments and H90 routing. Supply a separate H90 recipe for its supported controls.
+
 ## One scene
 
 ```sh

@@ -34,7 +34,8 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] [Edit one active-scene Gain level](qc-usb.md#guarded-qc-edits) on a verified copy. Confirm the exact unsaved working grid and all directory records in a fresh Windows session after an immediate selection or dirty flag mismatch.
 - [x] Check delayed dirty flags and a separately reviewed inverse in synthetic USB tests. Verify the inverse preview offline against the independent readback.
 - [x] Send one reviewed inverse on a Windows QC. A separate read after interrupted immediate verification showed the clean flag, exact original grid, unchanged MIDI and unchanged directory records.
-- [ ] Verify same-session readback on hardware with the revised polling for both dirty flag transitions.
+- [x] Verify three ordered Windows QC edits covering an active-scene amp knob, a bypassed pedal control and a shared filter frequency. All immediate checks and a separate final read matched the predicted working bytes, MIDI and directory records.
+- [ ] Verify same-session dirty-to-clean readback and reverse-order recovery on hardware.
 - [x] Review ordered amp, pedal and EQ controls on a verified copy. Exercise position and index addressing, shared settings, dirty-grid drift, partial updates and reverse-order recovery with simulated USB traffic.
 - [x] Confirm on Windows that a different active preset blocks the edit before the send.
 - [ ] Require an approved plan bound to fresh device state and destination checks. Stop on selection changes, ambiguous responses and partial writes.
@@ -46,6 +47,9 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] Show selected QC control names, units and conversions. Preserve unknown values in the inspection report.
 - [x] Decode H90 program exports and recorded H90 SysEx and QC HID traffic under size limits. Reject malformed or incomplete captures.
 - [x] Compare QC scenes and pairs of files. Distinguish a byte change from a change to a decoded field.
+- [x] [Report QC switches, bypass, continuous controls and schema 1 gaps](recipes.md#read-only-qc-patch) offline with separate preset-load MIDI and manual pairing context.
+- [ ] Distinguish observed, editable and unresolved H90 routing, HotSwitch, expression and MIDI assignments in machine-readable offline reports.
+- [ ] Define a portable, reproducible source format with validated dependencies, routing, assignments and explicit manual pairing.
 - [x] Group potential shared H90 programs by identity using supplied QC exports and an explicit MIDI mapping.
 - [x] Generate versioned YAML, validate control addresses and preview manual edits, conflicts and already applied changes.
 - [x] Render reviewed local H90 files for Room, Spring and Rotary + Spring v3 layouts. Check readback and preserve unedited data.

@@ -79,6 +79,7 @@ fn stdio_negotiates_and_serves_only_snapshot_tools() {
         names,
         [
             "compare_scenes",
+            "draft_qc_patch",
             "draft_recipe",
             "inspect_links",
             "inspect_rig",
@@ -101,6 +102,21 @@ fn stdio_negotiates_and_serves_only_snapshot_tools() {
     let expected: Value = serde_json::from_slice(&cli.stdout).unwrap();
     assert_eq!(expected["changes"].as_array().unwrap().len(), 1);
     assert_eq!(diff["structuredContent"], expected);
+    let patch = send(call(18, "draft_qc_patch", json!({"scene":"b"})));
+    let out = rigzen()
+        .args(["qc-patch", "--demo", "--scene", "B"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(patch["structuredContent"], report);
+    assert_eq!(report["selected_scene"], "B");
+    assert_eq!(report["editable"], false);
+    assert!(rigzen_core::recipe::Recipe::parse(&out.stdout).is_err());
+    assert_eq!(
+        send(call(19, "draft_qc_patch", json!({"scene":"X"})))["isError"],
+        true
+    );
     let bad = send(call(5, "compare_scenes", json!({"from":"Z","to":"B"})));
     assert_eq!(bad["isError"], true);
     let draft = send(call(6, "draft_recipe", json!({})));

@@ -1,6 +1,7 @@
 //! Offline QC snapshots from decoded JSON envelopes or raw BinaryPreset messages.
 pub mod catalog;
 pub(crate) mod edit;
+mod patch;
 mod preset;
 pub use preset::MidiMessage;
 pub mod wire;
@@ -44,6 +45,10 @@ pub struct Snapshot {
     pub midi: BTreeMap<String, Vec<MidiMessage>>,
     pub static_controls: BTreeMap<String, Vec<Value>>,
     pub scene_controls: BTreeMap<String, [Value; 8]>,
+    // Derived only while decoding. Keep the archived report projection
+    // unchanged so existing manifests and reviews remain verifiable.
+    #[serde(skip)]
+    bypass_modes: BTreeMap<String, bool>,
 }
 
 #[derive(Serialize)]
@@ -61,11 +66,24 @@ pub struct Comparison<'a> {
     pub to: char,
     pub controls_checked: usize,
     pub changes: Vec<Change<'a>>,
+    pub coverage: ComparisonCoverage<'a>,
+}
+
+#[derive(Serialize)]
+pub struct ComparisonCoverage<'a> {
+    pub schema_1_omissions: Vec<&'a str>,
+    pub unresolved: Vec<&'a str>,
 }
 
 #[derive(Serialize)]
 pub struct Change<'a> {
     pub address: &'a str,
+    pub kind: &'static str,
+    pub recipe_covered: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_state: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_state: Option<bool>,
     pub before: &'a Value,
     pub after: &'a Value,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -103,18 +121,36 @@ impl Snapshot {
             .filter(|(_, values)| values[a] != values[b])
             .map(|(address, values)| {
                 let param = self.parameters.get(address);
+                let info = self.describe(address, values, true);
                 Change {
                     address,
+                    kind: info.kind,
+                    recipe_covered: info.recipe_covered,
+                    before_state: info.state(&values[a]),
+                    after_state: info.state(&values[b]),
                     before: &values[a],
                     after: &values[b],
-                    name: param.map(|p| p.range.name),
+                    name: info.name,
                     unit: param.map(|p| p.range.unit),
                     before_display: param.and_then(|p| p.display[a]),
                     after_display: param.and_then(|p| p.display[b]),
                 }
             })
-            .collect();
+            .collect::<Vec<_>>();
+        let coverage = ComparisonCoverage {
+            schema_1_omissions: changes
+                .iter()
+                .filter(|c| !c.recipe_covered)
+                .map(|c| c.address)
+                .collect(),
+            unresolved: changes
+                .iter()
+                .filter(|c| c.kind == "unresolved")
+                .map(|c| c.address)
+                .collect(),
+        };
         Ok(Comparison {
+            coverage,
             preset: &self.name,
             from: SCENES[a],
             to: SCENES[b],
@@ -229,6 +265,7 @@ fn snapshot(p: Preset, firmware: Option<String>, active_scene: Option<usize>) ->
             ),
         ]),
         scene_controls: BTreeMap::new(),
+        bypass_modes: BTreeMap::new(),
     };
     for (r, (chain, bypass)) in p.chains.into_iter().zip(p.bypass).enumerate() {
         let row = r + 1;
@@ -245,6 +282,9 @@ fn snapshot(p: Preset, firmware: Option<String>, active_scene: Option<usize>) ->
         for (c, (block, flags)) in chain.models.into_iter().zip(bypass.columns).enumerate() {
             if block.hash != 0 {
                 let addr = format!("R{row}C{}", c + 1);
+                if let Some(mode) = flags.scene_mode {
+                    out.bypass_modes.insert(format!("{addr}.bypass"), mode);
+                }
                 out.add_bypass(
                     addr.clone(),
                     flags

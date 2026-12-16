@@ -23,6 +23,13 @@ struct Focus {
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct Patch {
+    /// Optional scene A-H. Shared controls remain in the report.
+    scene: Option<char>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct Inspect {
     /// Use true for a compact inventory before drafting a focused recipe.
     compact: Option<bool>,
@@ -78,6 +85,21 @@ impl Server {
             Recipe::focused(&self.rig, filter.block.as_deref(), filter.scene)
                 .and_then(|r| Ok(json!({"recipe":r.yaml()?}))),
         ))
+    }
+
+    #[tool(
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        ),
+        description = "Read-only QC patch with BRIGHT, bypass, continuous controls and explicit schema 1 gaps. Cannot be passed to plan_changes."
+    )]
+    fn draft_qc_patch(
+        &self,
+        Parameters(args): Parameters<Patch>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(reply(self.rig.qc_patch(args.scene)))
     }
 
     #[tool(

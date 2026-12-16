@@ -94,6 +94,21 @@ enum Command {
         #[arg(long)]
         demo: bool,
     },
+    /// Export a read-only QC patch with switch states, bypass and recipe gaps.
+    QcPatch {
+        #[arg(long, conflicts_with_all=["qc","demo"])]
+        profile: Option<PathBuf>,
+        #[arg(long, conflicts_with = "demo")]
+        qc: Option<PathBuf>,
+        #[arg(long)]
+        demo: bool,
+        /// Restrict scene tables to one letter A-H. Keep shared controls.
+        #[arg(long)]
+        scene: Option<char>,
+        /// New private JSON file. Defaults to stdout.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Extract a saved H90 reply to a new .pgm90 file. No pedal access.
     Extract {
         #[arg(long)]
@@ -578,6 +593,27 @@ fn main() -> Result<()> {
                 "{}",
                 serde_json::to_string_pretty(&rig.compare(&from, &to)?)?
             );
+        }
+        Command::QcPatch {
+            qc,
+            profile,
+            demo,
+            scene,
+            out,
+        } => {
+            let rig = Inputs {
+                qc,
+                profile,
+                demo,
+                ..Default::default()
+            }
+            .load()?;
+            let data = serde_json::to_string_pretty(&rig.qc_patch(scene)?)?;
+            if let Some(path) = out {
+                write_new(&path, data.as_bytes())?;
+            } else {
+                println!("{data}");
+            }
         }
         Command::Extract { sysex, out } => {
             let bytes = rigzen_core::h90::sysex::extract_saved(&read(&sysex)?)?;
