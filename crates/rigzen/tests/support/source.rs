@@ -26,6 +26,10 @@ fn block(model: u32, scene: bool) -> Vec<u8> {
 }
 
 fn complete_grid() -> Vec<u8> {
+    grid_with_bypass(false)
+}
+
+fn grid_with_bypass(assigned: bool) -> Vec<u8> {
     let mut g = bytes(2, b"Example");
     g.extend(bytes(9, b"private-test-id"));
     for key in [0x2d, 0x35] {
@@ -46,7 +50,7 @@ fn complete_grid() -> Vec<u8> {
             lane.extend(bytes(5, &block(if used { 16005 } else { 0 }, used)));
             let mut flags = bytes(1, &[]).repeat(8);
             if used {
-                flags.extend(value(3, 0));
+                flags.extend(value(3, u32::from(assigned)));
             }
             bypass.extend(bytes(1, &flags));
         }
@@ -267,4 +271,62 @@ fn collection_resolves_relative_to_index_and_never_writes_a_partial_selection() 
         f.json(&["source", "check", "ready.json"])["definition_sha256"],
         report["presets"]["dry"]["definition_sha256"]
     );
+}
+
+#[test]
+fn state_proposals_are_source_only_and_reconstruct_a_single_bypass_value() {
+    let f = Fixture::empty();
+    fs::write(f.0.join("assigned.pb"), grid_with_bypass(true)).unwrap();
+    f.ok(&[
+        "source",
+        "draft",
+        "--qc",
+        "assigned.pb",
+        "--out",
+        "dry.json",
+    ]);
+    let original = get(&f.0.join("dry.json"));
+    let mut intent = f.json(&[
+        "source",
+        "recipe",
+        "dry.json",
+        "--block",
+        "R2C3",
+        "--scene",
+        "D",
+        "--scene-states",
+    ]);
+    assert_eq!(intent["controls"].as_array().unwrap().len(), 1);
+    assert_eq!(intent["controls"][0]["control"], "BYPASS");
+    assert_eq!(intent["controls"][0]["base"], false);
+    intent["controls"][0]["value"] = json!(true);
+    save(&f.0.join("states.json"), intent);
+    let plan = f.json(&["source", "plan", "dry.json", "states.json"]);
+    let id = plan["plan_id"].as_str().unwrap();
+    assert_eq!(plan["differences"][0]["address"], "R2C3.bypass");
+    f.ok(&[
+        "source",
+        "apply",
+        "dry.json",
+        "states.json",
+        "--plan-id",
+        id,
+        "--out",
+        "changed.json",
+    ]);
+    f.fail(
+        &["source", "plan", "changed.json", "states.json"],
+        "source changed",
+    );
+    let report = f.json(&["source", "build", "changed.json", "--out", "built"]);
+    assert_eq!(
+        report["definition_sha256"],
+        plan["result_definition_sha256"]
+    );
+    let actual = super::parse_binary(&fs::read(f.0.join("built/qc-offline.pb")).unwrap()).unwrap();
+    assert_eq!(
+        actual.scene_controls["R2C3.bypass"],
+        [false, false, false, true, false, false, false, false].map(serde_json::Value::Bool)
+    );
+    assert_eq!(original, get(&f.0.join("dry.json")));
 }

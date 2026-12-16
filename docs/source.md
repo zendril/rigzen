@@ -97,6 +97,26 @@ Replace `REVIEWED_ID` with the full `plan_id` from the preceding `source plan`. 
 
 For the primary program, omit `--manual` from every command. Use `--block A` or `--block B` for an H90 side. Use a QC address such as `--block R1C1` to focus on one grid block. Add `--scene D` to select just that scene's assigned controls. Choosing `--manual` changes which H90 program the recipe addresses. It never switches a QC scene.
 
+### Change an assigned QC switch or bypass
+
+Use a separate JSON proposal for existing scene assignments. For example, focus on scene D of a grid block that already uses scene bypass.
+
+```sh
+rigzen source recipe rig.json --scene-states --block R2C3 --scene D --out states.json
+```
+
+Edit only the boolean `value` in the rows you want to change. For BYPASS, `true` means bypassed. For BRIGHT and FAT, `true` means on. Keep the source digest, address, model, control, scene and `base` unchanged. Use a JSON boolean without quotes. An integer is invalid.
+
+```sh
+rigzen source plan rig.json states.json
+rigzen source apply rig.json states.json --plan-id REVIEWED_ID --out revised.json
+rigzen source check revised.json
+```
+
+- This `rigzen.scene-states` version 1 proposal supports assigned grid bypass, BRIGHT on models 1181 and 1183, and FAT on 1028. Omit either filter to include more rows. A selection with no eligible rows fails. `source check` lists eligible addresses under `qc.coverage.scene_state_proposals`. They remain protected from direct edits. A source MCP session includes the same list in the coverage section of `draft_qc_patch`.
+- A proposal cannot add assignments, change shared states, edit expression assignments, or set arbitrary controls to 0 or 1. Input duplication, an altered base or another source fails the review. The plan binds the exact proposal, source and program selection. Only a verified revision refreshes the protection checksum for these edits.
+- Use `source plan` and `source apply` for these proposals. Schema 1, file staging and live editing do not accept them. In a source MCP session use `draft_recipe` with `{"scene_states":true}` and pass its `recipe` string to `plan_changes`. The server can only preview changes.
+
 ### Read-only AI session
 
 ```sh
@@ -153,6 +173,6 @@ Neither an earlier blank record nor a preservation report establishes a safe des
 
 QC parameter indices are zero-based within each model. A control has one `values.shared` or a `values.scenes` table keyed A–H. The `scene` in a recipe refers to the same letter. Empty slots retain their position. Mic selectors and uncalibrated levels are distinct. Native values with unresolved display conversions keep their types. Check `qc.coverage.protected_controls` for reasons. A preserved value can still lack an approved edit conversion.
 
-Only catalog-backed continuous QC parameters and recognized H90 algorithm `controls` may be edited in a copy of the source. Keep the checksum in place. Re-run `check` to validate ranges and inspect `qc.rounding` for differences caused by native float precision. The requested and reconstructed values must encode to the same QC value. Routing, assignments, switches, unverified scales and other protected fields require a fresh supported draft. The checksum catches accidental changes. It is neither a signature nor authorization to write devices.
+Only catalog-backed continuous QC parameters and recognized H90 algorithm `controls` may be edited directly in a copy of the source. Keep the checksum in place. Re-run `check` to validate ranges and inspect `qc.rounding` for differences caused by native float precision. The requested and reconstructed values must encode to the same QC value. For eligible scene switches and bypass, use a [reviewed scene proposal](#change-an-assigned-qc-switch-or-bypass). Routing, assignments, unverified scales and other protected fields require a fresh supported draft. The checksum catches accidental changes. It is neither a signature nor authorization to write devices.
 
 The [complete rebuild acceptance test](roadmap.md#acceptance-test-for-rebuilding-a-complete-rig) also requires installation on authorized targets, save, recall, fresh device readback, verification of both pairings and preservation of unrelated material. Offline verification covers only the file portion.

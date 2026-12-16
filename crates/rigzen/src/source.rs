@@ -46,7 +46,7 @@ pub enum Action {
         #[arg(long, requires = "preset")]
         out: Option<PathBuf>,
     },
-    /// Draft schema 1 YAML for a source. Use A or B to select an H90 side.
+    /// Draft schema 1 YAML or a QC scene-state JSON proposal for this source.
     Recipe {
         #[command(flatten)]
         selection: Selection,
@@ -54,10 +54,13 @@ pub enum Action {
         block: Option<String>,
         #[arg(long)]
         scene: Option<char>,
+        /// Only existing supported QC switch and bypass scene assignments.
+        #[arg(long)]
+        scene_states: bool,
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Review schema 1 values against this definition and program selection.
+    /// Review a recipe or a scene-state proposal against this source and role.
     Plan {
         #[command(flatten)]
         selection: Selection,
@@ -330,9 +333,13 @@ impl Action {
                 selection,
                 block,
                 scene,
+                scene_states,
                 out,
             } => {
                 let session = selection.open()?;
+                if scene_states {
+                    return emit(out, &session.scene_states(block.as_deref(), scene)?);
+                }
                 let yaml = Recipe::focused(session.rig(), block.as_deref(), scene)?.yaml()?;
                 if let Some(path) = out {
                     save(&path, yaml.as_bytes())?;
@@ -349,7 +356,7 @@ impl Action {
                 return Ok(());
             }
             Self::Plan { selection, recipe } => {
-                let plan = selection.open()?.plan(&Recipe::parse(&read(&recipe)?)?)?;
+                let plan = selection.open()?.plan_document(&read(&recipe)?)?;
                 println!("{}", serde_json::to_string_pretty(&plan)?);
                 return Ok(());
             }
@@ -360,7 +367,7 @@ impl Action {
                 out,
             } => {
                 let session = selection.open()?;
-                let next = session.apply(&Recipe::parse(&read(&recipe)?)?, &plan_id)?;
+                let next = session.apply_document(&read(&recipe)?, &plan_id)?;
                 save(&out, &next)?;
                 println!(
                     "{}",

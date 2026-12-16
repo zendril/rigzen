@@ -24,6 +24,8 @@ struct Focus {
     block: Option<String>,
     /// Choose one QC scene (A-H) to exclude static controls.
     scene: Option<char>,
+    /// Source sessions only. Propose supported QC scene switch and bypass states as JSON.
+    scene_states: Option<bool>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -56,7 +58,7 @@ struct Scenes {
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Intent {
-    /// Version 1 YAML or JSON from draft_recipe. Keep base values unchanged.
+    /// Version 1 recipe or source scene-state JSON from draft_recipe. Keep base values unchanged.
     recipe: String,
 }
 
@@ -100,12 +102,22 @@ impl Server {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Draft editable YAML for supported QC continuous controls and H90 Room, Spring or Rotary + Spring v3. Change value, preserve base and capture_id. No files written."
+        description = "Draft YAML for supported QC and H90 controls. In source sessions use scene_states=true for assigned QC switches and bypass as JSON. Change only value and preserve base. No files written."
     )]
     fn draft_recipe(
         &self,
         Parameters(filter): Parameters<Focus>,
     ) -> Result<CallToolResult, ErrorData> {
+        if filter.scene_states == Some(true) {
+            return Ok(reply(match &self.startup {
+                Startup::Files(_) => Err(anyhow::anyhow!(
+                    "scene state edits require a standalone source"
+                )),
+                Startup::Source(session) => session
+                    .scene_states(filter.block.as_deref(), filter.scene)
+                    .and_then(|b| Ok(self.with_context(json!({"recipe":String::from_utf8(b)?})))),
+            }));
+        }
         Ok(reply(
             Recipe::focused(self.rig(), filter.block.as_deref(), filter.scene)
                 .and_then(|r| Ok(self.with_context(json!({"recipe":r.yaml()?})))),
@@ -124,7 +136,10 @@ impl Server {
         &self,
         Parameters(args): Parameters<Patch>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(reply(self.rig().qc_patch(args.scene)))
+        Ok(reply(match &self.startup {
+            Startup::Files(rig) => rig.qc_patch(args.scene),
+            Startup::Source(session) => session.qc_patch(args.scene),
+        }))
     }
 
     #[tool(
@@ -148,18 +163,17 @@ impl Server {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Preview a YAML recipe against startup files. Standalone sources produce source plans only. Review program selection, conflicts and blockers. This tool cannot write files or contact devices."
+        description = "Preview a recipe against startup files, including scene-state JSON in source sessions. Standalone sources produce source plans only. Review program selection, conflicts and blockers. This tool cannot write files or contact devices."
     )]
     fn plan_changes(
         &self,
         Parameters(intent): Parameters<Intent>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(reply(Recipe::parse(intent.recipe.as_bytes()).and_then(
-            |r| match &self.startup {
-                Startup::Files(rig) => Ok(json!(r.plan(rig)?)),
-                Startup::Source(session) => session.plan(&r),
-            },
-        )))
+        let bytes = intent.recipe.as_bytes();
+        Ok(reply(match &self.startup {
+            Startup::Files(rig) => Recipe::parse(bytes).and_then(|r| Ok(json!(r.plan(rig)?))),
+            Startup::Source(session) => session.plan_document(bytes),
+        }))
     }
 
     #[tool(

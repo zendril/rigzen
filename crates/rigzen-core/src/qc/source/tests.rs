@@ -178,3 +178,40 @@ fn explicit_pc_zero_survives_default_omission_but_duplicates_and_extensions_are_
         assert!(Definition::read(&with_fields(extra)).is_err());
     }
 }
+
+#[test]
+fn scene_boolean_scope_excludes_expression_assignments_and_unproven_switches() {
+    let keys = |mut def: Definition| {
+        let mut found = BTreeSet::new();
+        def.visit_scene_states(|key, _, _, _, _| {
+            found.insert(key.to_owned());
+            Ok(())
+        })
+        .unwrap();
+        found
+    };
+    let mut p = preset();
+    let cell = &mut p.chains[0].models[0];
+    cell.bypass_expression.push(Expression {
+        expression: None,
+        expression_min: None,
+        expression_max: Some(1.),
+    });
+    assert_eq!(keys(Definition::read(&p.encode_to_vec()).unwrap()).len(), 2);
+    p.chains[0].models[0].params[1].expression = Some(1);
+    assert_eq!(
+        keys(Definition::read(&p.encode_to_vec()).unwrap()),
+        BTreeSet::from(["R1C1.bypass".to_owned()])
+    );
+    p.chains[0].models[0].bypass_expression[0].expression = Some(2);
+    assert!(keys(Definition::read(&p.encode_to_vec()).unwrap()).is_empty());
+    let mut block = block(1028, 5);
+    for i in [0, 1, 3, 4] {
+        block.params[i] = param([0., 1., 0., 1., 0., 1., 0., 1.], true);
+    }
+    p.chains[0].models[0] = block;
+    let keys = keys(Definition::read(&p.encode_to_vec()).unwrap());
+    assert!(keys.contains("R1C1.param[0]"));
+    assert!(!keys.contains("R1C1.param[1]"));
+    assert_eq!(keys.len(), 2);
+}

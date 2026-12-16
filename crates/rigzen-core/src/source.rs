@@ -253,6 +253,11 @@ impl Source {
             let controls = patch["qc"]["controls"]
                 .as_object()
                 .context("missing QC controls")?;
+            let mut reviewable = std::collections::BTreeSet::new();
+            fresh.visit_scene_states(|key, _, _, _, _| {
+                reviewable.insert(key.to_owned());
+                Ok(())
+            })?;
             let mut protected = BTreeMap::new();
             for (address, item) in controls {
                 if item["recipe_covered"] != true {
@@ -266,6 +271,7 @@ impl Source {
             report["qc"] = json!({"name":definition.name,"default_scene":definition.default_scene,"rounding":rounding,
             "bytes":data.len(),"sha256":digest(&data),"coverage":{
                 "schema_1":coverage["schema_1"],"protected_controls":protected,
+                "scene_state_proposals":reviewable,
                 "unresolved":coverage["unresolved"],
                 "unknown_bypass_assignment":coverage["unknown_bypass_assignment"],
                 "scene_count":definition.scenes.len(),

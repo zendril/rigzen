@@ -420,3 +420,125 @@ fn collection_rejects_unsafe_paths_ambiguous_roles_and_broken_unselected_sources
         .replace("\"other\":", "\"other\":{},\"other\":");
     assert!(resolve_collection(duplicate.as_bytes(), None, |_| panic!("unexpected load")).is_err());
 }
+
+#[test]
+fn state_changes_rebuild_only_the_reviewed_scene_and_preserve_assignments_and_programs() {
+    let before = draft();
+    let old = before.build().unwrap();
+    // Compare serialized definitions. to_value widens native f32s differently.
+    let mut expected: Value = serde_json::from_slice(&before.json().unwrap()).unwrap();
+    let session = before.session(false).unwrap();
+    assert_eq!(
+        session.qc_patch(None).unwrap()["coverage"]["scene_state_proposals"],
+        json!(["R1C1.bypass", "R1C1.param[1]"])
+    );
+    let proposal = session.scene_states(Some("R1C1"), Some('b')).unwrap();
+    let mut doc: Value = serde_json::from_slice(&proposal).unwrap();
+    assert_eq!(doc["format"], "rigzen.scene-states");
+    assert_eq!(
+        doc["controls"],
+        json!([
+            {"address":"R1C1.bypass","model":1181,"control":"BYPASS","scene":"B","base":false,"value":false},
+            {"address":"R1C1.param[1]","model":1181,"control":"BRIGHT","scene":"B","base":true,"value":true}
+        ])
+    );
+    let no_changes = session.plan_document(&proposal).unwrap();
+    assert_eq!(no_changes["unchanged"], 2);
+    assert_eq!(no_changes["can_apply"], false);
+    assert!(
+        session
+            .apply_document(&proposal, no_changes["plan_id"].as_str().unwrap())
+            .is_err()
+    );
+    doc["controls"][0]["value"] = json!(true);
+    doc["controls"][1]["value"] = json!(false);
+    let edit = serde_json::to_vec(&doc).unwrap();
+    let plan = session.plan_document(&edit).unwrap();
+    assert_eq!(plan["changes"], 2);
+    assert_eq!(plan["can_apply"], true);
+    let id = plan["plan_id"].as_str().unwrap();
+    let bytes = session.apply_document(&edit, id).unwrap();
+    let actual: Value = serde_json::from_slice(&bytes).unwrap();
+    expected["qc"]["rows"][0]["cells"][0]["bypass"]["scenes"]["B"] = json!(true);
+    expected["qc"]["rows"][0]["cells"][0]["model"]["parameters"][1]["values"]["scenes"]["B"] =
+        json!(false);
+    assert_ne!(actual["protected_sha256"], expected["protected_sha256"]);
+    expected["protected_sha256"] = actual["protected_sha256"].clone();
+    assert_eq!(actual, expected);
+    let after = Source::parse(&bytes).unwrap();
+    let rebuilt = after.build().unwrap();
+    assert_eq!(
+        rebuilt.report["definition_sha256"],
+        plan["result_definition_sha256"]
+    );
+    for name in ["h90-offline.pgm90", "manual-h90-offline.pgm90"] {
+        assert_eq!(old.files[name], rebuilt.files[name]);
+    }
+    let report = draft()
+        .compare_files(
+            Some(&rebuilt.files["qc-offline.pb"]),
+            Some(&rebuilt.files["h90-offline.pgm90"]),
+            Some(&rebuilt.files["manual-h90-offline.pgm90"]),
+        )
+        .unwrap();
+    assert_eq!(report["difference_count"], 2);
+    assert!(after.session(false).unwrap().plan_document(&edit).is_err());
+    assert!(
+        draft()
+            .session(true)
+            .unwrap()
+            .apply_document(&edit, id)
+            .is_err()
+    );
+    doc["controls"].as_array_mut().unwrap().pop();
+    assert!(
+        session
+            .apply_document(&serde_json::to_vec(&doc).unwrap(), id)
+            .is_err()
+    );
+}
+
+#[test]
+fn state_proposals_reject_unassigned_controls_guessed_values_and_unreviewed_fields() {
+    let session = draft().session(false).unwrap();
+    for (block, scene) in [(Some("R1C4"), None), (Some("R1"), None), (None, Some('Z'))] {
+        assert!(session.scene_states(block, scene).is_err());
+    }
+    let draft = session.scene_states(None, None).unwrap();
+    let original: Value = serde_json::from_slice(&draft).unwrap();
+    assert_eq!(original["controls"].as_array().unwrap().len(), 16);
+    assert!(crate::recipe::Recipe::parse(&draft).is_err());
+    for (pointer, change) in [
+        ("/controls/0/address", json!("R1C1.param[2]")),
+        ("/controls/0/address", json!("R1C4.bypass")),
+        ("/controls/0/model", json!(1183)),
+        ("/controls/0/base", json!(false)),
+        ("/controls/0/control", json!("FAT")),
+        ("/controls/0/scene", json!("D")),
+        ("/controls/0/value", json!(1)),
+        ("/definition_sha256", json!("other")),
+        ("/version", json!(2)),
+    ] {
+        let mut doc = original.clone();
+        let field = doc.pointer_mut(pointer).unwrap();
+        assert_ne!(*field, change);
+        *field = change;
+        assert!(
+            session
+                .plan_document(&serde_json::to_vec(&doc).unwrap())
+                .is_err(),
+            "{pointer}"
+        );
+    }
+    let mut doc = original.clone();
+    doc["controls"][0]["scene_mode"] = json!(false);
+    assert!(
+        session
+            .plan_document(&serde_json::to_vec(&doc).unwrap())
+            .is_err()
+    );
+    let repeated = String::from_utf8(draft)
+        .unwrap()
+        .replace("\"value\":", "\"value\":false,\"value\":");
+    assert!(session.plan_document(repeated.as_bytes()).is_err());
+}

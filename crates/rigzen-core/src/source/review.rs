@@ -1,4 +1,4 @@
-//! Reviewed schema 1 changes to standalone definitions. A source plan binds
+//! Reviewed changes to standalone definitions. A source plan binds
 //! both programs and the pairing even when only one knob is in the recipe.
 use super::{Built, Source};
 use crate::{
@@ -8,6 +8,8 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+
+mod states;
 
 /// An immutable, validated view for local commands or read-only MCP.
 pub struct Session {
@@ -56,12 +58,42 @@ impl Session {
             "blockers":self.report["blockers"]})
     }
 
+    pub fn qc_patch(&self, scene: Option<char>) -> Result<Value> {
+        let mut patch = self.rig.qc_patch(scene)?;
+        patch["coverage"]["scene_state_proposals"] =
+            self.report["qc"]["coverage"]["scene_state_proposals"].clone();
+        patch["source"] = self.info();
+        Ok(patch)
+    }
+
     pub fn plan(&self, recipe: &Recipe) -> Result<Value> {
         self.review(recipe).map(|(review, _)| review)
     }
 
     pub fn apply(&self, recipe: &Recipe, expected: &str) -> Result<Vec<u8>> {
-        let (plan, result) = self.review(recipe)?;
+        Self::approved(self.review(recipe)?, expected)
+    }
+
+    pub fn plan_document(&self, bytes: &[u8]) -> Result<Value> {
+        self.review_document(bytes).map(|(plan, _)| plan)
+    }
+
+    pub fn apply_document(&self, bytes: &[u8], expected: &str) -> Result<Vec<u8>> {
+        Self::approved(self.review_document(bytes)?, expected)
+    }
+
+    fn review_document(&self, bytes: &[u8]) -> Result<(Value, Option<Vec<u8>>)> {
+        crate::check_size(bytes)?;
+        if bytes.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'{')
+            && let Ok(value) = serde_json::from_slice::<Value>(bytes)
+            && value.get("format").is_some()
+        {
+            return self.review_states(bytes);
+        }
+        self.review(&Recipe::parse(bytes)?)
+    }
+
+    fn approved((plan, result): (Value, Option<Vec<u8>>), expected: &str) -> Result<Vec<u8>> {
         ensure!(
             plan["plan_id"] == expected,
             "source, program selection or recipe changed since review"
