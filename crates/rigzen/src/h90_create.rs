@@ -26,6 +26,12 @@ pub(crate) struct Create {
     /// Previously verified folder from source install h90-plan.
     #[arg(long)]
     stage: PathBuf,
+    /// Reconcile an interrupted attempt using only its local run and a separate target capture.
+    #[arg(long, requires = "after", conflicts_with = "execute")]
+    check_run: Option<PathBuf>,
+    /// Independently observed H90 target archive for --check-run.
+    #[arg(long, requires = "check_run", conflicts_with = "execute")]
+    after: Option<PathBuf>,
     /// Windows only. Allow one persistent import. No recall, retry or undo.
     #[arg(long,requires_all=["create_id","confirm_clean","out"])]
     execute: bool,
@@ -58,6 +64,27 @@ impl Create {
 
     pub(crate) fn run(self) -> Result<Value> {
         let creation = self.prepare()?;
+        if let Some(folder) = self.check_run {
+            ensure!(
+                folder.symlink_metadata()?.is_dir(),
+                "expected an H90 creation journal"
+            );
+            ensure!(
+                archive::member(&folder, "create.json")?
+                    == serde_json::to_vec_pretty(creation.preview())?,
+                "H90 run differs from this creation preview"
+            );
+            let before = archive::checked(&folder.join("before"))?.installation_playlist()?;
+            let after = archive::checked(&self.after.context("missing observation")?)?
+                .installation_playlist()?;
+            let intent = archive::member(&folder, "intent.json")?;
+            let response = match folder.join("response.syx").symlink_metadata() {
+                Ok(_) => Some(archive::member(&folder, "response.syx")?),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(e.into()),
+            };
+            return creation.reconcile(&before, &intent, &after, response.as_deref());
+        }
         if !self.execute {
             return Ok(creation.preview().clone());
         }

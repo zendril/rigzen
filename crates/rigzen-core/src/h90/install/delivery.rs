@@ -90,7 +90,87 @@ impl Plan {
     }
 }
 
+fn journal(preview: &Value, intent: &Value) -> Value {
+    json!({"create_id":preview["create_id"],"operation":intent,
+           "delivery":"unknown","automatic_retry":false})
+}
+
 impl Creation {
+    pub(super) fn journal(&self) -> Result<Value> {
+        let slot = self.plan.only_create()?;
+        let frame = packet::encode(&self.plan.before.list, slot, &self.stage.programs[&slot])?;
+        let id = self.plan.stage_id(&self.stage)?;
+        let intent = self.plan.intent(&self.stage, &id, slot, &frame)?;
+        Ok(journal(&self.preview, &intent))
+    }
+
+    /// File-only reconciliation consumes no permit. A missing notification
+    /// never converts a saved observation into proof of delivery.
+    pub fn reconcile(
+        &self,
+        before: &Playlist,
+        intent: &[u8],
+        after: &Playlist,
+        reply: Option<&[u8]>,
+    ) -> Result<Value> {
+        ensure!(
+            intent == serde_json::to_vec_pretty(&self.journal()?)?,
+            "H90 operation journal differs from the approved stage"
+        );
+        ensure!(
+            before.fingerprint()? == self.plan.before.fingerprint()?,
+            "H90 run baseline differs from the review"
+        );
+        ensure!(
+            before.profile == after.profile
+                && before.list == after.list
+                && before.name == after.name
+                && after.manifest.is_some()
+                && after.entries.len() == 99,
+            "H90 observation belongs to another target"
+        );
+        let slot = self.plan.only_create()?;
+        let observed = &after.entries[&slot];
+        let modified = before
+            .entries
+            .iter()
+            .filter_map(|(&i, old)| (i != slot && Some(old) != after.entries.get(&i)).then_some(i))
+            .collect::<Vec<_>>();
+        let same_working =
+            before.working == after.working && before.working_sha256 == after.working_sha256;
+        let prior = before.entries[&slot] == *observed;
+        let settings = observed.matches(&self.plan.create[&slot]);
+        let matches = self.plan.compare_saved(&self.stage, after).is_ok();
+        let status = if !modified.is_empty() {
+            "unrelated_programs_changed"
+        } else if !same_working {
+            "working_state_changed"
+        } else if prior {
+            "prior_program_observed"
+        } else if matches {
+            "candidate_and_preservation_match"
+        } else if settings {
+            "matching_settings_with_unverified_native_changes"
+        } else {
+            "unexpected_saved_program"
+        };
+        let response = match reply {
+            Some(bytes) if self.plan.check_response(bytes, after).is_ok() => "matches_saved_change",
+            Some(_) => "inconsistent",
+            None => "missing",
+        };
+        Ok(json!({
+            "format":"rigzen.h90-create-check","version":1,"offline_only":true,
+            "create_id":self.preview["create_id"],"slot":slot,"observed_status":status,
+            "response":response,"matching_candidate_and_preservation":matches,
+            "matching_saved_settings":settings,"previous_program_unchanged":prior,
+            "saved_sha256":digest(&observed.raw),"observation_sha256":after.manifest,
+            "working_unchanged":same_working,"other_slots_unchanged":98-modified.len(),"changed_other_slots":modified,
+            "device_write_proven":false,"freshness_proven":false,"recall_verified":false,
+            "retry_allowed":false,"device_write_allowed":false,"hardware_acceptance_passed":false
+        }))
+    }
+
     pub fn preview(&self) -> &Value {
         &self.preview
     }
@@ -185,10 +265,7 @@ impl<T: Delivery> Receiver for Adapter<'_, T> {
 
     fn record(&mut self, intent: &Value) -> Result<()> {
         ensure!(self.phase == Phase::Before, "unexpected H90 intent");
-        self.session.journal(
-            &json!({"create_id":self.preview["create_id"],"operation":intent,
-            "delivery":"unknown","automatic_retry":false}),
-        )?;
+        self.session.journal(&journal(self.preview, intent))?;
         self.phase = Phase::Recorded;
         Ok(())
     }

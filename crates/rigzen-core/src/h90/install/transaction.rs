@@ -107,6 +107,20 @@ impl Plan {
         self.execute(staged, stage_id, &mut Simulation::new(current))
     }
 
+    pub(super) fn intent(
+        &self,
+        stage: &Staged,
+        stage_id: &str,
+        slot: u8,
+        frame: &[u8],
+    ) -> Result<Value> {
+        Ok(
+            json!({"plan_id":self.review["plan_id"],"stage_id":stage_id,"slot":slot,
+            "baseline_sha256":self.before.fingerprint()?,"prior_sha256":digest(&self.before.entries[&slot].raw),
+            "frame_sha256":digest(frame),"candidate_sha256":digest(&stage.programs[&slot])}),
+        )
+    }
+
     pub(super) fn execute(
         &self,
         staged: &Staged,
@@ -136,9 +150,7 @@ impl Plan {
                         && current.working_controls.is_some()),
             "H90 target or working state changed"
         );
-        let intent = json!({"plan_id":self.review["plan_id"],"stage_id":stage_id,"slot":slot,
-            "baseline_sha256":current.fingerprint()?,"prior_sha256":digest(&fresh.raw),
-            "frame_sha256":digest(&frame),"candidate_sha256":digest(new)});
+        let intent = self.intent(staged, stage_id, slot, &frame)?;
         target.record(&intent)?;
         // A changed directory, alias, working selection or untouched program
         // during journaling prevents even the first submission.

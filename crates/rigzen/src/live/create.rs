@@ -78,7 +78,7 @@ pub(crate) fn h90_create(permit: Permit, run: &Path, attempt: &Path) -> Result<V
         prior: None,
     };
     let result=permit.deliver(&mut session).context(
-        "H90 creation incomplete. Do not retry. Inspect the journal and verify the saved playlist separately"
+        "H90 creation incomplete. Do not retry. If the journal has an intent, use --check-run with a separate target observation"
     )?;
     finish(run, result)
         .context("H90 saved readback matched but the result could not be recorded. Do not retry")

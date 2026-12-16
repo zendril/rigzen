@@ -295,9 +295,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn permit_requires_the_reviewed_target_and_reads_after_ambiguous_delivery() -> Result<()> {
-        use super::super::{CaptureStep, Creation, Delivery, Entry, Submission, packet, receive};
+    fn guarded_target() -> Result<Playlist> {
+        use super::super::receive;
         let mut original = Playlist::simulated()?;
         let defs = programs();
         let old = original.entries[&99].clone();
@@ -309,6 +308,63 @@ mod tests {
         original.manifest = Some(digest(b"complete"));
         let profile = |id| sample(firmware::H90, id, &synthetic("scope"), false).profile();
         let base = original.clone().with_profile(profile("ZZ-00001")?)?;
+        Ok(base)
+    }
+
+    #[test]
+    fn reconciliation_distinguishes_missing_replies_changed_slots_and_stale_journals() -> Result<()>
+    {
+        use super::super::{packet, receive};
+        let base = guarded_target()?;
+        let p = Policy {
+            allowed: [1].into(),
+            init_sha256: Some(digest(&base.entries[&1].raw)),
+        };
+        let plan = base.plan("single", &BTreeMap::from([(1, programs()[&1].clone())]), &p)?;
+        let stage = plan.stage(&base, plan.report()["plan_id"].as_str().unwrap())?;
+        let frame = packet::encode(&base.list, 1, &stage.programs[&1])?;
+        let review = plan.creation(stage)?;
+        let intent = serde_json::to_vec_pretty(&review.journal()?)?;
+        let unchanged = review.reconcile(&base, &intent, &base, None)?;
+        assert_eq!(unchanged["observed_status"], "prior_program_observed");
+        assert_eq!(unchanged["retry_allowed"], false);
+        assert!(review.reconcile(&base, b"{}", &base, None).is_err());
+        let mut saved = base.clone();
+        saved.manifest = None;
+        receive(&mut saved, 1, &frame, &base.entries[&1])?;
+        saved.manifest = Some(digest(b"independent"));
+        let lost = review.reconcile(&base, &intent, &saved, None)?;
+        assert_eq!(lost["observed_status"], "candidate_and_preservation_match");
+        assert_eq!(lost["response"], "missing");
+        assert_eq!(lost["device_write_proven"], false);
+        assert!(review.reconcile(&saved, &intent, &base, None).is_err());
+        let reply =
+            packet::simulated_response(&base.list, 1, &base.entries[&1], &saved.entries[&1])?;
+        assert_eq!(
+            review.reconcile(&base, &intent, &saved, Some(&reply))?["response"],
+            "matches_saved_change"
+        );
+        assert_eq!(
+            review.reconcile(&base, &intent, &saved, Some(&frame))?["response"],
+            "inconsistent"
+        );
+        saved.entries.insert(5, saved.entries[&1].clone());
+        let changed = review.reconcile(&base, &intent, &saved, Some(&reply))?;
+        assert_eq!(changed["matching_candidate_and_preservation"], false);
+        assert_eq!(changed["changed_other_slots"], serde_json::json!([5]));
+        saved.profile = None;
+        assert!(review.reconcile(&base, &intent, &saved, None).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn permit_requires_the_reviewed_target_and_reads_after_ambiguous_delivery() -> Result<()> {
+        use super::super::{CaptureStep, Creation, Delivery, Entry, Submission, packet};
+        let base = guarded_target()?;
+        let defs = programs();
+        let profile = |id| sample(firmware::H90, id, &synthetic("scope"), false).profile();
+        let mut original = base.clone();
+        original.profile = None;
         let preview = |p: &Playlist| -> Result<Creation> {
             let policy = Policy {
                 allowed: [1].into(),
