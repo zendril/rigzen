@@ -592,6 +592,24 @@ fn archive_snapshot(s: &LiveSnapshot) -> Result<Qc> {
     Qc::decode(rigzen_core::digest(&bytes), &bytes, &s.preset)
 }
 
+#[test]
+fn target_retains_the_stable_private_listing_and_single_catalog_only() -> Result<()> {
+    let mut replay = Replay::copying(CopyCase::Normal);
+    let s = read_snapshot(&mut replay)?;
+    let (directory, repo) = s.target_data()?;
+    assert_eq!(repo, &[7; 300]);
+    assert_eq!(replay.sent.iter().filter(|&&n| n == 51).count(), 1);
+    archive_snapshot(&s)?.with_target(directory, repo)?;
+    let mut altered = directory.to_vec();
+    // Unknown directory fields must still change the bound directory.
+    altered.extend([0x80, 0x03, 0]);
+    assert!(archive_snapshot(&s)?.with_target(&altered, repo).is_err());
+    assert!(archive_snapshot(&s)?.with_target(directory, &[]).is_err());
+    let public = s.report(false)?.to_string();
+    assert!(!public.contains("model_repo") && !public.contains("listing"));
+    Ok(())
+}
+
 fn reviewed(case: CopyCase) -> Result<(CopyPermit, String)> {
     let before = archive_snapshot(&read_snapshot(&mut Replay::copying(case))?)?;
     let check = archive_snapshot(&read_snapshot(&mut Replay::copying(case))?)?;

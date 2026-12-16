@@ -4,6 +4,7 @@
 
 mod directory;
 mod session;
+pub(crate) use directory::check_keys;
 pub use directory::{Binding, Directory, Slot};
 pub use session::{CopyStep, LiveSnapshot, Transport, copy_to_empty, edit_control, read_snapshot};
 pub(super) use session::{match_scalar, read_save, rehearse_scalar, save_request};

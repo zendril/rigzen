@@ -165,8 +165,8 @@ enum Command {
         /// Include all 99 saved H90 files. Requires a new output folder.
         #[arg(long, requires = "out")]
         playlist: bool,
-        /// Include private H90 device identity and effect catalog reads before and after.
-        #[arg(long, requires = "playlist")]
+        /// Keep the QC setlist and model data or include H90 identity and effects with --playlist.
+        #[arg(long, requires = "out")]
         target: bool,
     },
     /// Verify capture checksums, report consistency and saved program identities.

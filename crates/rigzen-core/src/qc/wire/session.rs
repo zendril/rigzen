@@ -41,6 +41,8 @@ pub struct LiveSnapshot {
     #[serde(skip)]
     listing: Vec<u8>,
     #[serde(skip)]
+    model_repo: Option<Vec<u8>>,
+    #[serde(skip)]
     folder: String,
 }
 
@@ -60,6 +62,17 @@ impl LiveSnapshot {
         }
         Ok(report)
     }
+    /// Private evidence from the existing handshake and stable directory
+    /// reads. No model availability or saved-preset claim follows from it.
+    pub fn target_data(&self) -> Result<(&[u8], &[u8])> {
+        Ok((
+            &self.listing,
+            self.model_repo
+                .as_deref()
+                .context("no model repository in this observation")?,
+        ))
+    }
+
     fn capture(&self) -> Result<Qc> {
         let report = serde_json::to_vec_pretty(&self.report(true)?)?;
         Qc::decode(crate::digest(&report), &report, &self.preset)
@@ -359,15 +372,17 @@ impl<T: Transport> Session<'_, T> {
         // A ModelRepo READ enables the QC's state stream. It responds with
         // an untagged catalog. Do not use this as a preset or state response.
         self.send(MODEL_REPO, &[8, READ as u8])?;
-        self.receive(MODEL_REPO, 0, |payload| {
+        let model_repo = self.receive(MODEL_REPO, 0, |payload| {
             let catalog = Catalog::decode(payload)?;
-            Ok((!catalog.payload.is_empty()).then_some(()))
+            Ok((!catalog.payload.is_empty()).then_some(catalog.payload))
         })?;
         ensure!(
             self.identity()? == serial,
             "QC identity changed during handshake"
         );
-        self.observe(serial, observed_us)
+        let mut snapshot = self.observe(serial, observed_us)?;
+        snapshot.model_repo = Some(model_repo);
+        Ok(snapshot)
     }
 
     fn revalidate(&mut self, serial: &str, before: &LiveSnapshot) -> Result<()> {
@@ -457,6 +472,7 @@ impl<T: Transport> Session<'_, T> {
             dirty: before.2,
             preset: a.preset,
             listing,
+            model_repo: None,
             folder: before.0.folder,
         })
     }

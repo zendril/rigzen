@@ -5,7 +5,74 @@ use crate::{Rig, digest};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
+pub(super) struct Target {
+    catalog_sha256: String,
+    listing: Vec<u8>,
+}
+
 impl Qc {
+    /// Validate a selected setlist and retain its filenames privately.
+    /// The model repository remains opaque until its format is established.
+    pub fn with_target(mut self, listing: &[u8], catalog: &[u8]) -> Result<Self> {
+        ensure!(self.target.is_none(), "QC target already bound");
+        crate::check_size(listing)?;
+        crate::check_size(catalog)?;
+        ensure!(!catalog.is_empty(), "empty QC model repository");
+        let selected = endpoint(&self.state)?;
+        let binding = self
+            .state
+            .binding
+            .as_ref()
+            .context("missing QC target binding")?;
+        let (directory, rebuilt) = crate::qc::wire::Directory::read_listing(
+            listing,
+            selected.position,
+            &self.state.name,
+            binding.device.clone(),
+            binding.observed_us,
+        )?;
+        ensure!(
+            Some(&directory) == self.state.directory.as_ref()
+                && &rebuilt == binding
+                && binding.records.len() == 256,
+            "QC listing disagrees with capture"
+        );
+        self.target = Some(Target {
+            catalog_sha256: digest(catalog),
+            listing: listing.to_vec(),
+        });
+        Ok(self)
+    }
+
+    fn check_targets(&self, other: &Qc, name: &str) -> (Value, Vec<&'static str>) {
+        let mut issues = Vec::new();
+        let both = match (&self.target, &other.target) {
+            (None, None) => false,
+            (Some(a), Some(b)) => {
+                if a.catalog_sha256 != b.catalog_sha256 {
+                    issues.push("model_repository_changed");
+                }
+                if [&a.listing, &b.listing]
+                    .into_iter()
+                    .any(|raw| crate::qc::wire::check_keys(raw, name).is_err())
+                {
+                    issues.push("native_filename_collision");
+                }
+                true
+            }
+            _ => {
+                issues.push("incomplete_qc_target_pair");
+                false
+            }
+        };
+        (
+            json!({"raw_directories_checked":both,"native_filenames_checked":both,
+            "model_repository_bytes_match":both.then(||!issues.contains(&"model_repository_changed")),
+            "model_availability_verified":false,"independent_saved_file":false}),
+            issues,
+        )
+    }
+
     pub(crate) fn installation_baseline(
         self,
         check: &Qc,
@@ -31,6 +98,7 @@ impl Qc {
             content,
             &self.fingerprint,
         ))?);
+        let (targets, issues) = self.check_targets(check, name);
         let rig = Rig::from_captures(vec![self], None, None)?;
         let mut result = rig.destination_check(check, destination.into(), name, &id)?;
         if !same {
@@ -39,7 +107,10 @@ impl Qc {
         if super::copy::unsafe_native_name(name) {
             result.blockers.push("unsafe_native_filename");
         }
-        Ok(json!(result))
+        result.blockers.extend(issues);
+        let mut report = json!(result);
+        report["target_evidence"] = targets;
+        Ok(report)
     }
 
     pub(crate) fn working_grid(&self) -> Result<&[u8]> {
@@ -80,6 +151,16 @@ impl Qc {
             .context("missing QC after directory")?;
         let pos = usize::from(destination);
         let initial = endpoint(&self.state)?;
+        for observed in [after, away, recalled] {
+            ensure!(
+                self.target.as_ref().map(|t| &t.catalog_sha256)
+                    == observed.target.as_ref().map(|t| &t.catalog_sha256),
+                "QC target evidence missing or model repository changed"
+            );
+        }
+        if let Some(target) = &self.target {
+            crate::qc::wire::check_keys(&target.listing, name)?;
+        }
         ensure!(
             !initial.dirty && initial.position != u32::from(destination),
             "expected a clean starting preset at a different QC position"

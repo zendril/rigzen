@@ -12,6 +12,7 @@ use std::{collections::BTreeMap, path::Path};
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Qc,
+    QcTarget,
     H90,
     H90Playlist,
     H90Target,
@@ -53,14 +54,20 @@ fn unique_digests<'de, D: serde::Deserializer<'de>>(
 }
 
 impl Kind {
+    fn qc(self) -> bool {
+        matches!(self, Kind::Qc | Kind::QcTarget)
+    }
     pub(crate) fn playlist(self) -> bool {
         matches!(self, Kind::H90Playlist | Kind::H90Target)
     }
     fn files(self) -> Vec<String> {
         let mut names = vec!["report.json".into()];
         match self {
-            Kind::Qc => names.push("working.pb".into()),
+            Kind::Qc | Kind::QcTarget => names.push("working.pb".into()),
             Kind::H90 | Kind::H90Playlist | Kind::H90Target => names.push("snapshot.syx".into()),
+        }
+        if self == Kind::QcTarget {
+            names.extend(["setlist.pb".into(), "model-repo.bin".into()]);
         }
         if self == Kind::H90Target {
             names.extend(["identity.syx".into(), "effects.syx".into()]);
@@ -128,13 +135,18 @@ impl Checked {
                 .all(|(file, data)| observed.get(file).copied() == Some(data.as_slice()))
     }
 
-    pub fn qc(self) -> Result<Qc> {
-        ensure!(self.manifest.kind == Kind::Qc, "expected a QC capture");
-        Qc::decode(
-            self.fingerprint,
+    pub fn qc(&self) -> Result<Qc> {
+        ensure!(self.manifest.kind.qc(), "expected a QC capture");
+        let capture = Qc::decode(
+            self.fingerprint.clone(),
             &self.files["report.json"],
             &self.files["working.pb"],
-        )
+        )?;
+        if self.manifest.kind == Kind::QcTarget {
+            capture.with_target(&self.files["setlist.pb"], &self.files["model-repo.bin"])
+        } else {
+            Ok(capture)
+        }
     }
     pub fn installation_playlist(&self) -> Result<rigzen_core::h90::install::Playlist> {
         ensure!(
@@ -144,7 +156,7 @@ impl Checked {
         rigzen_core::h90::install::Playlist::from_capture(self.fingerprint.clone(), &self.files)
     }
     pub fn h90(&self, slot: Option<u32>) -> Result<H90> {
-        ensure!(self.manifest.kind != Kind::Qc, "expected an H90 capture");
+        ensure!(!self.manifest.kind.qc(), "expected an H90 capture");
         H90::decode(
             self.fingerprint.clone(),
             &self.files,
@@ -208,6 +220,9 @@ pub fn checked(folder: &Path) -> Result<Checked> {
         fingerprint: digest(&bytes),
         files,
     };
+    if checked.manifest.kind == Kind::QcTarget {
+        checked.qc()?;
+    }
     if checked.manifest.kind == Kind::H90Target {
         checked.installation_playlist()?;
     }
@@ -218,12 +233,8 @@ pub fn verify(folder: &Path) -> Result<Manifest> {
     let capture = checked(folder)?;
     let kind = capture.manifest.kind;
     match kind {
-        Kind::Qc => {
-            Qc::decode(
-                capture.fingerprint,
-                &capture.files["report.json"],
-                &capture.files["working.pb"],
-            )?;
+        Kind::Qc | Kind::QcTarget => {
+            capture.qc()?;
         }
         Kind::H90 | Kind::H90Playlist | Kind::H90Target => {
             H90::decode(capture.fingerprint, &capture.files, kind.playlist(), None)?;

@@ -73,6 +73,7 @@ pub struct Qc {
     state: QcState,
     fingerprint: String,
     grid_sha256: String,
+    target: Option<install::Target>,
 }
 
 // Compare the same JSON representation written by the capture command,
@@ -98,6 +99,7 @@ impl Qc {
             },
             snapshot,
             grid_sha256: fingerprint.clone(),
+            target: None,
             fingerprint,
         })
     }
@@ -165,6 +167,7 @@ impl Qc {
             state,
             fingerprint: manifest,
             grid_sha256: digest(grid),
+            target: None,
         })
     }
 }

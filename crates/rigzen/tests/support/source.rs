@@ -333,6 +333,96 @@ fn offline_qc_staging_guards_preservation_and_never_certifies_saved_bytes() {
 }
 
 #[test]
+fn paired_qc_targets_pin_raw_directory_keys_and_the_handshake_data() {
+    use super::{digest, manifest};
+    let f = Fixture::empty();
+    let grid = fixture_grid(true, b"Example", true);
+    fs::write(f.0.join("input.pb"), &grid).unwrap();
+    f.ok(&[
+        "source",
+        "draft",
+        "--qc",
+        "input.pb",
+        "--out",
+        "source.json",
+    ]);
+    let mut listing = [bytes(1, b"test-key"), bytes(3, b"Test")].concat();
+    let records: Vec<_> = (0..256)
+        .map(|n| {
+            let r = if n == 4 {
+                [bytes(1, b"existing/Hidden.pb"), bytes(3, b"Example")].concat()
+            } else {
+                vec![]
+            };
+            listing.extend(bytes(7, &r));
+            digest(&r)
+        })
+        .collect();
+    let id = |k, v| digest(&serde_json::to_vec(&(k, v)).unwrap());
+    for (seq, name) in [(1u64, "first"), (2, "later")] {
+        let path = f.0.join(name);
+        super::qc_at(&path, 4, 0, 0);
+        let mut q = super::parse_binary(&grid).unwrap();
+        q.firmware = Some("4.1.0".into());
+        q.active_scene = Some('A');
+        let mut report = get(&path.join("report.json"));
+        report["qc"] = json!(q);
+        report["session"]["dirty"] = json!(false);
+        report["session"]["binding"] = json!({"observed_us":seq,"device":digest(b"unit"),
+            "setlist":id("qc-setlist-v1","test-key"),"preset":id("qc-preset-v1","existing/Hidden.pb"),
+            "directory":digest(&listing),"records":records,"blank_records":(0u32..256).filter(|&i|i!=4).collect::<Vec<_>>()});
+        save(&path.join("report.json"), report);
+        fs::write(path.join("working.pb"), &grid).unwrap();
+        fs::write(path.join("setlist.pb"), &listing).unwrap();
+        fs::write(path.join("model-repo.bin"), b"opaque").unwrap();
+        manifest(&path, "qc_target");
+        f.ok(&["verify", name]);
+    }
+    let mut args = [
+        "source",
+        "install",
+        "qc-plan",
+        "source.json",
+        "--before",
+        "first",
+        "--check",
+        "later",
+        "--position",
+        "6",
+        "--name",
+        "Trial",
+    ];
+    let report = f.json(&args);
+    assert_eq!(report["can_stage"], true);
+    assert_eq!(
+        report["preflight"]["target_evidence"]["model_repository_bytes_match"],
+        true
+    );
+    assert_eq!(
+        report["preflight"]["target_evidence"]["model_availability_verified"],
+        false
+    );
+    assert!(!report.to_string().contains("existing/Hidden.pb"));
+    args[11] = "HIDDEN";
+    assert_eq!(
+        f.json(&args)["preflight"]["blockers"],
+        json!(["native_filename_collision"])
+    );
+    args[11] = "Trial";
+    let path = f.0.join("later");
+    fs::write(path.join("model-repo.bin"), b"changed").unwrap();
+    manifest(&path, "qc_target");
+    assert_eq!(
+        f.json(&args)["preflight"]["blockers"],
+        json!(["model_repository_changed"])
+    );
+    listing.extend(value(90, 0));
+    fs::write(path.join("setlist.pb"), listing).unwrap();
+    manifest(&path, "qc_target");
+    f.fail(&["verify", "later"], "listing disagrees");
+}
+
+#[test]
 fn draft_build_and_verify_need_only_the_definition_and_exclusive_output() {
     let f = Fixture::empty();
     fs::write(f.0.join("input.pb"), complete_grid()).unwrap();

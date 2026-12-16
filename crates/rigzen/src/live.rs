@@ -18,17 +18,21 @@ use rigzen_core::{
     qc::wire::{CopyStep, LiveSnapshot},
 };
 
-fn save_qc(session: &LiveSnapshot, folder: &Path) -> Result<()> {
+fn save_qc(session: &LiveSnapshot, folder: &Path, target: bool) -> Result<()> {
     let data = serde_json::to_vec_pretty(&session.report(true)?)?;
-    archive::save(
-        folder,
-        Kind::Qc,
-        &BTreeMap::from([
-            ("report.json".into(), data.as_slice()),
-            ("working.pb".into(), session.preset.as_slice()),
-        ]),
-    )?
-    .qc()?;
+    let mut files = BTreeMap::from([
+        ("report.json".into(), data.as_slice()),
+        ("working.pb".into(), session.preset.as_slice()),
+    ]);
+    let kind = if target {
+        let (directory, catalog) = session.target_data()?;
+        files.insert("setlist.pb".into(), directory);
+        files.insert("model-repo.bin".into(), catalog);
+        Kind::QcTarget
+    } else {
+        Kind::Qc
+    };
+    archive::save(folder, kind, &files)?.qc()?;
     Ok(())
 }
 
@@ -48,7 +52,7 @@ fn journal(folder: &Path) -> impl FnMut(CopyStep, &LiveSnapshot) -> Result<()> +
             CopyStep::Before => "before",
             CopyStep::After => "after",
         };
-        save_qc(session, &folder.join(sub))?;
+        save_qc(session, &folder.join(sub), false)?;
         if matches!(step, CopyStep::Before) {
             // This is an intent marker, never proof of delivery.
             let intent = br#"{"delivery":"unknown","automatic_retry":false}"#;
@@ -95,7 +99,10 @@ pub fn devices() -> Result<Value> {
 }
 
 pub fn read(device: Device, folder: Option<&Path>, playlist: bool, target: bool) -> Result<Value> {
-    ensure!(!target || playlist, "--target requires --playlist");
+    ensure!(
+        !target || (folder.is_some() && (matches!(device, Device::Qc) || playlist)),
+        "use --target with read qc --out or read h90 --playlist --out"
+    );
     ensure!(
         !playlist || (matches!(device, Device::H90) && folder.is_some()),
         "--playlist requires read h90 --out NEW_FOLDER"
@@ -113,7 +120,7 @@ pub fn read(device: Device, folder: Option<&Path>, playlist: bool, target: bool)
         Device::Qc => {
             let session = quad::read()?;
             if let Some(folder) = folder {
-                save_qc(&session, folder)?;
+                save_qc(&session, folder, target)?;
             }
             session.report(false)
         }

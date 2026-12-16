@@ -24,7 +24,7 @@ pub struct Slot {
 
 /// Private cross-session comparisons only. These digests are linkable.
 /// Never include them in the public session projection or in MCP responses.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
     pub(crate) observed_us: u64,
@@ -157,7 +157,7 @@ pub(super) fn matching(payload: &[u8], key: &str) -> Result<Option<Vec<u8>>> {
 }
 
 // Check the actual private file keys in addition to the visible titles.
-pub(super) fn check_keys(raw: &[u8], name: &str) -> Result<()> {
+pub(crate) fn check_keys(raw: &[u8], name: &str) -> Result<()> {
     let folder = Folder::decode(raw)?;
     let file = format!("{name}.pb");
     for data in folder.files {
@@ -176,7 +176,21 @@ impl Directory {
         serial: &str,
         observed_us: u64,
     ) -> Result<(Self, Binding)> {
+        let identity = crate::digest(&serde_json::to_vec(&("qc-device-v1", serial))?);
+        Self::read_listing(raw, active, working_name, identity, observed_us)
+    }
+
+    /// Re-read the complete local setlist. The raw directory does not
+    /// identify a device. Its binding comes from the capture handshake.
+    pub(crate) fn read_listing(
+        raw: &[u8],
+        active: u32,
+        working_name: &str,
+        identity: String,
+        observed_us: u64,
+    ) -> Result<(Self, Binding)> {
         let folder = Folder::decode(raw)?;
+        ensure!(!folder.key.is_empty(), "empty QC setlist key");
         ensure!(
             !folder.factory
                 && !folder.downloads
@@ -223,7 +237,7 @@ impl Directory {
         );
         let binding = Binding {
             observed_us,
-            device: crate::digest(&serde_json::to_vec(&("qc-device-v1", serial))?),
+            device: identity,
             setlist: crate::digest(&serde_json::to_vec(&("qc-setlist-v1", &folder.key))?),
             preset: crate::digest(&serde_json::to_vec(&("qc-preset-v1", &current.key))?),
             directory: crate::digest(raw),
