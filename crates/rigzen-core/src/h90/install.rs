@@ -1,6 +1,6 @@
-//! Offline H90 installation. The only receiver is an isolated playlist.
-//! Real snapshots can constrain staging and verify saved-file transitions.
-//! No MIDI transport, file path or generic request is accepted here.
+//! H90 installation. Profiles and staging are offline. A separately
+//! authorized permit can deliver one import to a checked, journaled target.
+//! There is no generic sender or access to hardware from the source API.
 use super::{
     Buffer,
     builder::{self, Ids},
@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 mod catalog;
 use catalog::{Catalog, EMPTY, codes, fresh_id, synthetic};
+mod delivery;
+pub use delivery::{CaptureStep, Creation, Delivery, Permit, Submission};
 mod device;
 pub use device::{DeviceProfile, TargetRead, read_target};
 mod inventory;

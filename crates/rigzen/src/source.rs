@@ -10,6 +10,7 @@ use rigzen_core::{
 use std::{fs, path::PathBuf};
 
 mod install;
+pub(crate) use install::read_stage;
 
 #[derive(Subcommand)]
 pub enum Action {

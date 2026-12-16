@@ -296,6 +296,115 @@ mod tests {
     }
 
     #[test]
+    fn permit_requires_the_reviewed_target_and_reads_after_ambiguous_delivery() -> Result<()> {
+        use super::super::{CaptureStep, Creation, Delivery, Entry, Submission, packet, receive};
+        let mut original = Playlist::simulated()?;
+        let defs = programs();
+        let old = original.entries[&99].clone();
+        let c = original.bind(99, &defs[&99], true, &mut original.reserved())?;
+        receive(&mut original, 99, &c.frame, &old)?;
+        original.working = Some(99);
+        original.working_controls = Some(10);
+        original.working_sha256 = digest(b"working");
+        original.manifest = Some(digest(b"complete"));
+        let profile = |id| sample(firmware::H90, id, &synthetic("scope"), false).profile();
+        let base = original.clone().with_profile(profile("ZZ-00001")?)?;
+        let preview = |p: &Playlist| -> Result<Creation> {
+            let policy = Policy {
+                allowed: [1].into(),
+                init_sha256: Some(digest(&p.entries[&1].raw)),
+            };
+            let plan = p.plan("single", &BTreeMap::from([(1, defs[&1].clone())]), &policy)?;
+            let stage = plan.stage(p, plan.report()["plan_id"].as_str().unwrap())?;
+            plan.creation(stage)
+        };
+        assert!(preview(&original).is_err());
+        let one = preview(&base)?;
+        let previous = one.preview()["create_id"].as_str().unwrap().to_owned();
+        assert!(one.authorize(&previous, false).is_err());
+        assert!(preview(&base)?.authorize(&previous, true).is_err());
+
+        struct Fake {
+            baseline: Playlist,
+            after: Playlist,
+            writes: usize,
+            events: Vec<&'static str>,
+            mode: &'static str,
+        }
+
+        impl Delivery for Fake {
+            fn observe(&mut self, step: CaptureStep) -> Result<Playlist> {
+                self.events.push(match step {
+                    CaptureStep::Before => "before",
+                    CaptureStep::Check => "check",
+                    CaptureStep::After => "after",
+                });
+                if step == CaptureStep::After {
+                    return Ok(self.after.clone());
+                }
+                let mut clean = self.baseline.clone();
+                if step == CaptureStep::Check && self.mode == "race" {
+                    clean.working_sha256 = digest(b"user changed something");
+                }
+                Ok(clean)
+            }
+            fn journal(&mut self, record: &Value) -> Result<()> {
+                self.events.push("intent");
+                ensure!(
+                    record["automatic_retry"] == false && self.mode != "disk",
+                    "journal failed"
+                );
+                Ok(())
+            }
+            fn submit(&mut self, request: Submission<'_>) -> Result<Vec<u8>> {
+                self.events.push("submit");
+                self.writes += 1;
+                let old = &self.baseline.entries[&1];
+                let frame = request.into_bytes();
+                let data = packet::decode(frame, &self.after.list, 1)?;
+                self.after.entries.insert(1, Entry::decode(data.into())?);
+                self.after.manifest = Some(digest(b"observed"));
+                ensure!(self.mode != "lost", "simulated loss after save");
+                packet::simulated_response(&self.after.list, 1, old, &self.after.entries[&1])
+            }
+        }
+        for mode in ["disk", "race", "lost", "foreign", "success"] {
+            let prep = preview(&base)?;
+            let id = prep.preview()["create_id"].as_str().unwrap().to_owned();
+            let permit = prep.authorize(&id, true)?;
+            let mut device = Fake {
+                baseline: base.clone(),
+                after: base.clone(),
+                writes: 0,
+                events: vec![],
+                mode,
+            };
+            if mode == "foreign" {
+                device.baseline = original.clone().with_profile(profile("ZZ-00002")?)?;
+            }
+            let result = permit.deliver(&mut device);
+            if mode == "success" {
+                let result = result?;
+                assert_eq!(result["create_id"], id);
+                assert_eq!(result["saved_readback_verified"], true);
+                assert_eq!(result["physical_recall_required"], true);
+            } else {
+                assert!(result.is_err(), "{mode}");
+            }
+            if matches!(mode, "lost" | "success") {
+                assert_eq!(
+                    device.events,
+                    ["before", "intent", "check", "submit", "after"]
+                );
+                assert_eq!(device.writes, 1);
+            } else {
+                assert_eq!(device.writes, 0);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn an_init_only_playlist_can_resolve_without_a_donor_program() -> Result<()> {
         let mut playlist = Playlist::simulated()?;
         playlist.manifest = Some(digest(b"example"));

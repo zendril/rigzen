@@ -1,4 +1,8 @@
 //! Explicit CLI hardware access only. No device operations during startup.
+#[cfg(windows)]
+mod create;
+#[cfg(windows)]
+pub(crate) use create::h90_create;
 mod midi;
 mod quad;
 use crate::{

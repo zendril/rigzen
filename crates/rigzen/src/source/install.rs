@@ -291,7 +291,7 @@ fn write_stage(path: &Path, s: &Staged) -> Result<()> {
     )
 }
 
-fn read_stage(path: &Path, plan: &Value) -> Result<Staged> {
+pub(crate) fn read_stage(path: &Path, plan: &Value) -> Result<Staged> {
     ensure!(
         path.symlink_metadata()?.is_dir(),
         "expected a staging directory"

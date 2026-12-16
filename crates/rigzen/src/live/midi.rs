@@ -1,4 +1,5 @@
-//! H90 live MIDI boundary. Only the read protocol creates outgoing bytes.
+//! H90 MIDI boundary. No public sender. A checked creation permit is the
+//! only source of an import request, separate from the fixed read calls.
 use anyhow::{Context, Result, bail, ensure};
 use midir::{Ignore, MidiInput, MidiInputPort, MidiOutput, MidiOutputPort};
 use rigzen_core::h90::sysex::{self, Collection, ReplyBuffer};
@@ -210,6 +211,16 @@ impl MidiSession {
             _receiver,
             sender,
         })
+    }
+
+    #[cfg(windows)]
+    pub(super) fn submit(
+        &mut self,
+        request: rigzen_core::h90::install::Submission<'_>,
+    ) -> Result<Vec<u8>> {
+        self.inbox.quiet(Duration::from_millis(100))?;
+        self.sender.send(request.into_bytes())?;
+        self.inbox.receive(Duration::from_secs(10))
     }
 
     fn query(&mut self, bytes: &[u8]) -> Result<Vec<u8>> {

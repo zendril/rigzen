@@ -1,5 +1,5 @@
-//! The one-import state machine is sealed to a simulator. A valid receipt is
-//! evidence of a file-only rehearsal. No caller gets an arbitrary send hook.
+//! One guarded transition, shared by the in-memory simulator and the
+//! dedicated creation permit. The receiver is private to these modules.
 use super::{Entry, Plan, Playlist, Staged, packet, receive};
 use crate::digest;
 use anyhow::{Context, Result, ensure};
@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 // Each command is consumable once. Keep the decision and the success checks
 // in one place. Any failure after submission is indeterminate, never a
 // reason to send again, undo the slot, or advance to a second program.
-trait Receiver {
+pub(super) trait Receiver {
     fn read(&mut self) -> Result<Playlist>;
     fn record(&mut self, intent: &Value) -> Result<()>;
     fn import_once(&mut self, slot: u8, frame: &[u8]) -> Result<Vec<u8>>;
@@ -67,7 +67,7 @@ impl Plan {
         ))?))
     }
 
-    fn only_create(&self) -> Result<u8> {
+    pub(super) fn only_create(&self) -> Result<u8> {
         ensure!(self.create.len() == 1, "expected exactly one new H90 slot");
         self.create
             .keys()
@@ -107,7 +107,7 @@ impl Plan {
         self.execute(staged, stage_id, &mut Simulation::new(current))
     }
 
-    fn execute(
+    pub(super) fn execute(
         &self,
         staged: &Staged,
         stage_id: &str,

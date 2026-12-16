@@ -1,5 +1,5 @@
-//! Serialization for a single, already bound, offline import. This module
-//! has no transport and never exposes a frame to CLI or MCP callers.
+//! Serialization for one bound import. Only the guarded delivery adapter
+//! can hand a request to an external transport. No frame export or MCP.
 use super::super::{Buffer, sysex::wire};
 use anyhow::{Context, Result, ensure};
 use flate2::{Compression, write::ZlibEncoder};

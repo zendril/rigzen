@@ -1,4 +1,5 @@
 mod archive;
+mod h90_create;
 #[cfg(any(windows, target_os = "macos"))]
 mod live;
 mod profile;
@@ -138,6 +139,8 @@ enum Command {
     },
     /// Discover QC and H90 candidates on this machine (live).
     Devices,
+    /// Offline H90 creation preview. Requires --execute and explicit approval to open MIDI.
+    H90Create(Box<h90_create::Create>),
     /// List MIDI input names or record a short input-only PC/CC window (live).
     Monitor {
         /// List input names without opening any input.
@@ -678,6 +681,7 @@ fn dispatch(command: Command) -> Result<()> {
             ensure!(read(&out)? == bytes, "extract readback mismatch");
             println!("{}", serde_json::json!({"extracted_bytes":bytes.len()}));
         }
+        Command::H90Create(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::Devices => println!("{}", serde_json::to_string_pretty(&live::devices()?)?),
         Command::Monitor {
             list,
