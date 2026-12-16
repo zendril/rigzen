@@ -110,7 +110,7 @@ rigzen read h90 --playlist --target --out pedal
 ```
 
 - The [QC read](qc-usb.md#experimental-usb-read) retains the selected local directory (`setlist.pb`) and the opaque model repository payload (`model-repo.bin`) from the normal handshake. It adds no query. The raw setlist can contain private identifiers. A second authorized QC read into `second` is needed for a two-capture destination check. The repository bytes can be compared for drift. Their contents have no proven availability semantics.
-- The [H90 read](h90.md#experimental-midi-read) checks identity and the effect catalog before and after a stable playlist and working read. The target folder adds `identity.syx` and `effects.syx` to the 99 saved files, snapshot, report and manifest. It contains sensitive device data. These extra queries need their first physical validation.
+- The [H90 read](h90.md#experimental-midi-read) checks identity and the effect catalog before and after a stable playlist and working read. The target folder adds `identity.syx` and `effects.syx` to the 99 saved files, snapshot, report and manifest. It contains sensitive device data. One Windows read on H90 firmware 1.13.3.91 passed the stability, reference and archive checks. Physical import and recall validation remain open.
 - `rigzen verify FOLDER` verifies a completed archive offline. For historical analysis, `rigzen source install h90-target --identity identity.syx --effects effects.syx` inspects two recorded replies and `--playlist ARCHIVE` optionally checks them against an ordinary playlist. Combining earlier files cannot prove contemporaneous observation or convert them into a current target.
 
 ## Windows H90 creation preview and recovery
