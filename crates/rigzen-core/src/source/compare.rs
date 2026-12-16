@@ -1,0 +1,123 @@
+//! Compare decoded observations with a fresh reconstruction. Device identity
+//! and save history cannot be established by comparing loose files.
+use super::Source;
+use crate::{h90, qc};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+#[derive(Default)]
+struct Changes {
+    total: usize,
+    rows: Vec<Value>,
+}
+
+impl Changes {
+    fn walk(&mut self, path: &str, a: Option<&Value>, b: Option<&Value>) {
+        if a == b {
+            return;
+        }
+        match (a, b) {
+            (Some(Value::Object(a)), Some(Value::Object(b))) => {
+                for key in a.keys().chain(b.keys()).collect::<BTreeSet<_>>() {
+                    let escaped = key.replace('~', "~0").replace('/', "~1");
+                    self.walk(&format!("{path}/{escaped}"), a.get(key), b.get(key));
+                }
+            }
+            (Some(Value::Array(a)), Some(Value::Array(b))) => {
+                for i in 0..a.len().max(b.len()) {
+                    self.walk(&format!("{path}/{i}"), a.get(i), b.get(i));
+                }
+            }
+            _ => {
+                self.total += 1;
+                if self.rows.len() < 256 {
+                    self.rows.push(json!({"path":path,"expected":a,"observed":b,
+                        "kind":match (a,b) {(None,_)=>"unexpected",(_,None)=>"missing",_=>"changed"}}));
+                }
+            }
+        }
+    }
+}
+
+impl Source {
+    /// Declared saved slots, when present. Both roles must come from the
+    /// same verified playlist observation for a paired comparison.
+    pub fn program_slots(&self) -> (Option<u32>, Option<u32>) {
+        match &self.pairings {
+            Some(p) => (
+                Some(u32::from(p.on_preset_load.slot)),
+                p.manual.map(|m| u32::from(m.slot)),
+            ),
+            None => (None, None),
+        }
+    }
+
+    pub(crate) fn expected_selection(&self, manual: bool) -> Result<(Option<char>, Option<u32>)> {
+        if manual {
+            let m = self
+                .pairings
+                .as_ref()
+                .and_then(|p| p.manual)
+                .context("no manual H90 pairing in this source")?;
+            Ok((Some(m.scene), Some(u32::from(m.slot))))
+        } else {
+            Ok((
+                self.qc.as_ref().map(|q| q.default_scene),
+                self.program_slots().0,
+            ))
+        }
+    }
+
+    /// The candidate is compiled first, so a display value that rounds to
+    /// a native float is compared at the precision actually reconstructed.
+    pub fn compare_files(
+        &self,
+        qc: Option<&[u8]>,
+        h90: Option<&[u8]>,
+        manual_h90: Option<&[u8]>,
+    ) -> Result<Value> {
+        let built = self.build()?;
+        let mut sections = serde_json::Map::new();
+        let mut changes = Changes::default();
+        for (key, name, input) in [
+            ("qc", "qc-offline.pb", qc),
+            ("h90", "h90-offline.pgm90", h90),
+            ("manual_h90", "manual-h90-offline.pgm90", manual_h90),
+        ] {
+            let wanted = built.files.get(name);
+            ensure!(
+                wanted.is_some() == input.is_some(),
+                "supply exactly the source device sections, mismatch for {key}"
+            );
+            let (Some(wanted), Some(input)) = (wanted, input) else {
+                continue;
+            };
+            let decode = |b: &[u8]| -> Result<Value> {
+                Ok(if key == "qc" {
+                    serde_json::to_value(qc::source::Definition::read(b)?)?
+                } else {
+                    serde_json::to_value(h90::source::Definition::read(b)?)?
+                })
+            };
+            let a = decode(wanted)?;
+            let b = decode(input)
+                .with_context(|| format!("unsupported or incomplete {key} observation"))?;
+            let first = changes.total;
+            changes.walk(&format!("/{key}"), Some(&a), Some(&b));
+            sections.insert(
+                key.into(),
+                json!({"settings_match":changes.total==first,"differences":changes.total-first}),
+            );
+        }
+        Ok(
+            json!({"format":"rigzen.source-comparison","version":1,"offline_only":true,
+            "evidence":"native_files","definition_sha256":built.report["definition_sha256"],
+            "settings_match":changes.total==0,"sections":sections,
+            "difference_count":changes.total,"truncated":changes.rows.len()<changes.total,
+            "differences":changes.rows,"identity_fields_compared":false,"pairings":self.pairings,
+            "save_verified":false,"recall_cause_verified":false,"hardware_ready":false,
+            "blockers":built.report["blockers"]}),
+        )
+    }
+}

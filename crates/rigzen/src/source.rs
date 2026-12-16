@@ -72,6 +72,8 @@ pub enum Action {
         #[arg(long,value_enum,default_value_t=ConfigFormat::Json)]
         format: ConfigFormat,
     },
+    /// Compare a complete source with loose files or verified capture folders.
+    Compare(Observations),
     /// Validate dependencies, rebuild in memory and show explicit blockers.
     Check { source: PathBuf },
     /// Reconstruct local candidates and read them back. Does not contact devices.
@@ -86,6 +88,114 @@ pub enum Action {
         #[arg(long)]
         built: PathBuf,
     },
+}
+
+#[derive(clap::Args)]
+pub struct Observations {
+    source: PathBuf,
+    /// Raw BinaryPreset or verified QC working capture directory.
+    #[arg(long)]
+    qc: Option<PathBuf>,
+    /// Saved program file or verified full H90 playlist capture directory.
+    #[arg(long)]
+    h90: Option<PathBuf>,
+    /// Additional native file. Capture folders already include both programs.
+    #[arg(long)]
+    manual_h90: Option<PathBuf>,
+    /// Expect the manually paired scene and working program in capture mode.
+    #[arg(long,requires_all=["qc","h90"],conflicts_with="manual_h90")]
+    manual: bool,
+    /// Standalone H90 source only. Defaults to the captured working slot.
+    #[arg(long, requires = "h90")]
+    slot: Option<u32>,
+    /// Compare directory records with this earlier verified QC capture.
+    #[arg(long,requires_all=["qc","position"])]
+    before_qc: Option<PathBuf>,
+    /// Only this zero-based position may differ. Must be selected in the later capture.
+    #[arg(long, requires = "before_qc")]
+    position: Option<u32>,
+    /// Compare every saved program against this earlier full playlist capture.
+    #[arg(long, requires = "h90")]
+    before_h90: Option<PathBuf>,
+}
+
+impl Observations {
+    fn compare(&self) -> Result<serde_json::Value> {
+        let source = Source::parse(&read(&self.source)?)?;
+        let paths = [
+            self.qc.as_deref(),
+            self.h90.as_deref(),
+            self.manual_h90.as_deref(),
+        ];
+        if paths.iter().flatten().any(|p| p.is_dir()) {
+            ensure!(
+                paths.iter().flatten().all(|p| p.is_dir()) && self.manual_h90.is_none(),
+                "use either loose files or capture directories, with one full H90 playlist"
+            );
+            let (first, second) = source.program_slots();
+            ensure!(
+                self.slot.is_none() || first.is_none(),
+                "paired H90 slots are fixed by the source"
+            );
+            let qc = self
+                .qc
+                .as_deref()
+                .map(super::archive::checked)
+                .transpose()?
+                .map(|c| c.qc())
+                .transpose()?;
+            let playlist = self
+                .h90
+                .as_deref()
+                .map(super::archive::checked)
+                .transpose()?;
+            let primary = playlist
+                .as_ref()
+                .map(|p| p.h90(first.or(self.slot)))
+                .transpose()?;
+            let other = playlist
+                .as_ref()
+                .zip(second)
+                .map(|(p, slot)| p.h90(Some(slot)))
+                .transpose()?;
+            let mut report = source.compare_captures(
+                qc.as_ref(),
+                primary.as_ref(),
+                other.as_ref(),
+                self.manual,
+            )?;
+            if let Some(path) = &self.before_qc {
+                let before = super::archive::checked(path)?.qc()?;
+                let position = self.position.context("expected zero-based QC position")?;
+                report["preservation"]["qc"] = qc
+                    .as_ref()
+                    .context("missing later QC capture")?
+                    .compare_directory(&before, position)?;
+            }
+            if let Some(path) = &self.before_h90 {
+                let before = super::archive::checked(path)?.h90(first.or(self.slot))?;
+                report["preservation"]["h90"] = source.compare_playlists(
+                    &before,
+                    primary.as_ref().context("missing later H90 playlist")?,
+                )?;
+            }
+            Ok(report)
+        } else {
+            ensure!(
+                !self.manual
+                    && self.slot.is_none()
+                    && self.before_qc.is_none()
+                    && self.before_h90.is_none()
+                    && self.position.is_none(),
+                "slot, working selection and preservation checks require capture folders"
+            );
+            source.compare_files(
+                self.qc.as_deref().map(read).transpose()?.as_deref(),
+                self.h90.as_deref().map(read).transpose()?.as_deref(),
+                self.manual_h90.as_deref().map(read).transpose()?.as_deref(),
+            )
+        }
+    }
 }
 
 #[derive(clap::Args)]
@@ -181,6 +291,13 @@ impl Action {
                 } else {
                     print!("{yaml}");
                 }
+                return Ok(());
+            }
+            Self::Compare(observations) => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&observations.compare()?)?
+                );
                 return Ok(());
             }
             Self::Plan { selection, recipe } => {

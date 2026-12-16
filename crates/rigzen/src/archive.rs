@@ -117,10 +117,10 @@ impl Checked {
             &self.files["working.pb"],
         )
     }
-    pub fn h90(self, slot: Option<u32>) -> Result<H90> {
+    pub fn h90(&self, slot: Option<u32>) -> Result<H90> {
         ensure!(self.manifest.kind != Kind::Qc, "expected an H90 capture");
         H90::decode(
-            self.fingerprint,
+            self.fingerprint.clone(),
             &self.files,
             self.manifest.kind == Kind::H90Playlist,
             slot,

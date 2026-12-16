@@ -52,6 +52,8 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [ ] Resolve remaining symbolic ranges, quantization, dynamic controls, expression semantics, tempo data and required assets before treating a QC patch as rebuildable.
 - [x] [Report saved H90 routing, HotSwitch, expression and MIDI assignments](h90.md#saved-routing-and-assignments) with separate observed, absent and unresolved states and explicit editability. Compare program and side properties, controller targets and assignments across files.
 - [x] [Reconstruct offline files from an independent source](source.md) with a checked dependency manifest, QC routing and scene assignments, saved H90 settings and separate preset-load and manual pairings. Verify the output files and report from the definition alone.
+- [x] [Review source revisions](source.md#review-tone-changes) from schema 1 recipes in the CLI and read-only MCP. Bind each review to the complete definition and selected program. Write only new files.
+- [x] [Compare sources with independent files and capture folders](source.md#compare-independent-observations). Check both saved programs, distinguish active selections and report unrelated QC directory and H90 playlist changes. Keep unavailable evidence explicit.
 - [ ] Confirm actual model and asset availability, device identities, safe import paths and playlist mapping before installation. Require independent saved-state evidence for the complete rebuild test below.
 - [x] Group potential shared H90 programs by identity using supplied QC exports and an explicit MIDI mapping.
 - [x] Generate versioned YAML, validate control addresses and preview manual edits, conflicts and already applied changes.

@@ -68,6 +68,40 @@ rigzen source mcp rig.json --manual
 
 Use the first command to generate client configuration. Omit `--format toml` for JSON. The second runs the local server over stdio. Use `inspect_links` with `{}` to see the declared pairing, `draft_recipe` to get YAML and `plan_changes` to review it. Source plans are identical in the CLI and MCP. The assistant sees the startup definition only. Restart the server to change sources or program selection. No MCP tool can accept a file path for saving, write files or access hardware.
 
+## Compare independent observations
+
+Use loose files to compare all declared sections after compiling the definition.
+
+```sh
+rigzen source compare rig.json --qc later.pb --h90 first.pgm90 --manual-h90 alternate.pgm90
+```
+
+Alternatively, pass verified capture folders. In a paired source, the H90 folder must be a complete playlist. Rigzen checks both saved programs in that one playlist, even when the current program is different.
+
+```sh
+rigzen source compare rig.json --qc on-load-qc --h90 on-load-playlist
+rigzen source compare rig.json --qc second-qc --h90 second-playlist --manual
+```
+
+For a standalone source, supply only its device. With an H90-only source, use `--slot` to override the captured selection. Each command reads existing files only.
+
+- `settings_match` compares decoded QC working settings and saved H90 settings, excluding the same personal metadata and identities omitted from the source. It includes protected native settings and every declared program. Check `difference_count` and `differences` for changes at JSON Pointer paths. Lists show up to 256 changes. Invalid or incomplete observations fail the command.
+- `observation.selection_match` compares the stored active scene and working slot with the declared selection. Review `observation.issues` independently, including possible unsaved edits and shared program identities. `working_controls` compares only the supported working controls with the corresponding saved H90 file.
+- A successful command can report differences. Check the JSON booleans in scripts. Nothing here proves that one event caused the next, that an archive is fresh or that a QC preset was saved. A match cannot authorize a write.
+
+### Review unrelated material
+
+Supply the earlier capture folders as well to compare all other positions. Identify the later QC position explicitly with a zero-based number. This command has no device mode.
+
+```sh
+rigzen source compare rig.json --qc later-qc --before-qc earlier-qc --position 10 --h90 later-list --before-h90 earlier-list
+```
+
+- `preservation.qc` checks the other 255 directory records, including raw record fingerprints. If either capture lacks evidence, observation order or identity checks fail, or the snapshots are indistinguishable, `other_records_match` is null. Even identical directory records cannot prove the saved bytes of unrelated QC files.
+- `preservation.h90` compares each unrelated playlist row and its saved program bytes. It reports changes at the declared targets separately. An alias outside the target slots is still checked. Review any shared targets before planning changes. Identical manifests are flagged because the captures cannot establish independent observations or their order.
+
+Neither an earlier blank record nor a preservation report establishes a safe destination now. No comparison grants permission to write.
+
 ## Source contract
 
 `format` is `rigzen.source` and `version` is `1`. The top-level sections are `qc`, `h90`, `manual_h90`, `pairings`, `dependencies` and `protected_sha256`. An unused device section is null. Rigzen rejects duplicate keys, unknown fields and inconsistent mappings. The dependency list is derived from the settings and checked on every build.

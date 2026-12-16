@@ -163,3 +163,36 @@ fn source_recipe_review_creates_a_separate_verified_revision_and_config() {
     assert_eq!(again["differences"][0]["status"], "already_applied");
     assert_eq!(again["can_apply"], false);
 }
+
+#[test]
+fn local_comparisons_separate_matching_settings_from_capture_state() {
+    let f = Fixture::empty();
+    let grid = complete_grid();
+    fs::write(f.0.join("input.pb"), &grid).unwrap();
+    f.ok(&["source", "draft", "--qc", "input.pb", "--out", "demo.json"]);
+    let raw = f.json(&["source", "compare", "demo.json", "--qc", "input.pb"]);
+    assert_eq!(raw["settings_match"], true);
+    assert!(raw["observation"].is_null());
+    let archive = f.0.join("capture");
+    super::qc_at(&archive, 3, 0, 3);
+    let mut report = get(&archive.join("report.json"));
+    let mut q = super::parse_binary(&grid).unwrap();
+    q.firmware = Some("4.1.0".into());
+    q.active_scene = Some('D');
+    report["qc"] = json!(q);
+    save(&archive.join("report.json"), report);
+    fs::write(archive.join("working.pb"), grid).unwrap();
+    super::manifest(&archive, "qc");
+    let args = ["source", "compare", "demo.json", "--qc", "capture"];
+    let checked = f.json(&args);
+    assert_eq!(checked["settings_match"], true);
+    assert_eq!(checked["observation"]["selection_match"], false);
+    assert_eq!(checked["observation"]["qc_working"]["active_scene"], "D");
+    assert_eq!(
+        checked["observation"]["issues"],
+        json!(["qc_scene_mismatch", "qc_dirty"])
+    );
+    assert_eq!(checked["save_verified"], false);
+    fs::write(archive.join("working.pb"), b"tampered").unwrap();
+    assert!(!f.command(&args).output().unwrap().status.success());
+}

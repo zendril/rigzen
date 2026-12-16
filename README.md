@@ -46,6 +46,8 @@ rigzen source build rig.json --out review
 rigzen source verify rig.json --built review
 ```
 
+Use [a source recipe or a read-only MCP session](docs/source.md#review-tone-changes) to plan a revision. [Compare independent observations](docs/source.md#compare-independent-observations) to check both saved programs and the QC grid against the same source.
+
 The candidates use local placeholder identities and are for file inspection only. Device installation, save and recall remain [open acceptance work](docs/roadmap.md#acceptance-test-for-rebuilding-a-complete-rig).
 
 ## Try edits on local copies
@@ -140,7 +142,7 @@ Read `captures.scene_check` for the two scenes, working H90 positions and whethe
 
 ## Development
 
-[rigzen-core](crates/rigzen-core/src) owns the codecs, comparison and planning logic. [rigzen](crates/rigzen/src) supplies CLI, MCP, local file handling and OS transports. See the [roadmap](docs/roadmap.md) for remaining checks.
+[rigzen-core](https://github.com/zendril/rigzen/tree/main/crates/rigzen-core/src) owns the codecs, comparison and planning logic. [rigzen](https://github.com/zendril/rigzen/tree/main/crates/rigzen/src) supplies CLI, MCP, local file handling and OS transports. See the [roadmap](docs/roadmap.md) for remaining checks.
 
 ```sh
 cargo fmt --all --check

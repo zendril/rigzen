@@ -8,6 +8,8 @@ mod guard;
 pub use guard::{Preflight, ReloadCheck};
 mod scene;
 pub use scene::SceneCheck;
+mod observations;
+mod preservation;
 
 use crate::{
     Rig, digest,
@@ -177,6 +179,8 @@ pub struct H90State {
 pub struct H90 {
     report: sysex::Report,
     snapshot_sha256: String,
+    // Private evidence only, outside all serialized rig and plan types.
+    saved_hashes: BTreeMap<u32, String>,
     program: Option<h90::Program>,
     state: H90State,
     manifest: String,
@@ -239,8 +243,17 @@ impl H90 {
             );
             None
         };
+        let mut saved_hashes = BTreeMap::new();
+        if playlist {
+            for row in &list.slots {
+                let name = format!("{:02}.pgm90", row.slot);
+                let data = files.get(&name).context("missing saved H90 program")?;
+                saved_hashes.insert(row.slot, digest(data));
+            }
+        }
         Ok(Self {
             report,
+            saved_hashes,
             snapshot_sha256: digest(&files["snapshot.syx"]),
             program,
             state,

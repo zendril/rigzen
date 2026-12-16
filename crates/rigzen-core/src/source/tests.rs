@@ -235,3 +235,50 @@ fn qc_recipe_is_bound_to_both_programs_selection_and_exact_requested_change() {
             .is_err()
     );
 }
+
+#[test]
+fn file_comparison_checks_every_role_and_distinguishes_missing_zero_and_absent() {
+    let source = draft();
+    let mut q = grid();
+    let mut h = program(false, None);
+    let alt = program(true, Some(42));
+    q.extend([0x1a, 1, b'x']);
+    let matched = source
+        .compare_files(Some(&q), Some(&h), Some(&alt))
+        .unwrap();
+    assert_eq!(matched["settings_match"], true);
+    assert_eq!(matched["save_verified"], false);
+    assert_eq!(matched["recall_cause_verified"], false);
+    assert!(source.compare_files(Some(&q), Some(&h), None).is_err());
+    assert!(
+        source
+            .compare_files(Some(&q), Some(&[1, 2]), Some(&alt))
+            .is_err()
+    );
+    let swapped = source
+        .compare_files(Some(&q), Some(&alt), Some(&h))
+        .unwrap();
+    assert_eq!(swapped["sections"]["qc"]["settings_match"], true);
+    assert_eq!(swapped["sections"]["h90"]["settings_match"], false);
+    assert_eq!(swapped["sections"]["manual_h90"]["settings_match"], false);
+    h = program(false, Some(0));
+    let mismatch = source
+        .compare_files(Some(&q), Some(&h), Some(&alt))
+        .unwrap();
+    assert_eq!(mismatch["difference_count"], 1);
+    assert_eq!(mismatch["differences"][0]["kind"], "unexpected");
+    assert_eq!(mismatch["differences"][0]["observed"]["cc"], 0);
+    let mut no_message = qc::source::Definition::read(&q).unwrap();
+    no_message.midi.on_load.clear();
+    let silent = source
+        .compare_files(
+            Some(&no_message.encode().unwrap()),
+            Some(&program(false, None)),
+            Some(&alt),
+        )
+        .unwrap();
+    assert_eq!(silent["difference_count"], 1);
+    assert_eq!(silent["differences"][0]["path"], "/qc/midi/on_load/5");
+    assert_eq!(silent["differences"][0]["kind"], "missing");
+    assert_eq!(silent["differences"][0]["expected"]["param3"], 0);
+}

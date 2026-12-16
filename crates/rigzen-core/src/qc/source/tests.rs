@@ -153,3 +153,28 @@ fn malformed_scene_tables_and_unresolved_stomp_targets_are_not_sources() {
     p.stomp_mode_assignments[0].column = 7;
     assert!(Definition::read(&p.encode_to_vec()).is_err());
 }
+
+#[test]
+fn explicit_pc_zero_survives_default_omission_but_duplicates_and_extensions_are_blocked() {
+    let with_fields = |extra: &[u8]| {
+        let mut data = grid();
+        let span = edit::fields(&data, 0..data.len())
+            .unwrap()
+            .into_iter()
+            .filter(|f| f.tag == 16)
+            .nth(5)
+            .unwrap()
+            .body;
+        assert_eq!(data[span.start - 1] as usize, span.len());
+        data[span.start - 1] += extra.len() as u8;
+        data.splice(span.end..span.end, extra.iter().copied());
+        data
+    };
+    let def = Definition::read(&with_fields(&[40, 0])).unwrap();
+    assert_eq!(def.midi.on_load[&5].kind, 3);
+    assert_eq!(def.midi.on_load[&5].param3, 0);
+    assert_eq!(def.encode().unwrap(), grid());
+    for extra in [&[40, 0, 40, 0][..], &[48, 0], &[40, 255, 255, 255, 255, 31]] {
+        assert!(Definition::read(&with_fields(extra)).is_err());
+    }
+}

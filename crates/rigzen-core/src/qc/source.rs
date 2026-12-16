@@ -669,6 +669,24 @@ impl Definition {
     }
 }
 
+// Native messages may spell PC zero explicitly or omit a default zero.
+// Canonicalize only known scalar fields. Keep the outer table position and
+// reject duplicate fields, extensions and integers that do not fit u32.
+fn midi_record(bytes: &[u8]) -> Result<Vec<u8>> {
+    use prost::encoding::{WireType, decode_varint};
+    let mut seen = BTreeSet::new();
+    for field in edit::fields(bytes, 0..bytes.len())? {
+        ensure!(
+            (1..=5).contains(&field.tag)
+                && field.wire == WireType::Varint
+                && seen.insert(field.tag),
+            "unknown or ambiguous MIDI field"
+        );
+        u32::try_from(decode_varint(&mut &bytes[field.body])?).context("MIDI field exceeds u32")?;
+    }
+    Ok(MidiMessage::decode(bytes)?.encode_to_vec())
+}
+
 // Requiring exact agreement at each non-personal field catches unknown
 // protobuf extensions, duplicate fields, lost flags and dropped empty cells.
 // Personal metadata never enters the definition, even as a digest.
@@ -680,7 +698,9 @@ fn compare_supported(original: &[u8], output: &[u8]) -> Result<()> {
                 continue;
             }
             let body = &data[f.body];
-            let bytes = if f.tag == 35 {
+            let bytes = if matches!(f.tag, 16 | 17 | 33) {
+                midi_record(body)?
+            } else if f.tag == 35 {
                 // Map entries can omit a zero key or a false value. Keep
                 // one entry per switch, even when both fields are omitted.
                 let (key, flag) = match body {
