@@ -52,18 +52,21 @@ impl CollectionReview {
                 .context("missing collection group")?
             {
                 let candidate = &member["candidate"];
-                let catalog = &candidate["catalog"];
-                let known = group == "programs"
-                    || (catalog["unknown_models"] == json!({})
-                        && catalog["missing_parameters"] == json!([]));
-                inputs.push((format!("{group}/{key}"), &candidate["dependencies"], known));
+                let gaps = if group == "presets" {
+                    let file = candidate["file"]
+                        .as_str()
+                        .context("missing QC projection name")?;
+                    crate::qc::source::Definition::read(
+                        self.files.get(file).context("missing QC projection")?,
+                    )?
+                    .installation_layout_gaps()
+                } else {
+                    vec![]
+                };
+                inputs.push((format!("{group}/{key}"), &candidate["dependencies"], gaps));
             }
         }
-        Ok(target.assess(
-            inputs
-                .iter()
-                .map(|(key, deps, known)| (key.as_str(), *deps, *known)),
-        ))
+        Ok(target.assess(inputs))
     }
 }
 

@@ -38,13 +38,18 @@ fn fixture_grid(assigned: bool, name: &[u8], full: bool) -> Vec<u8> {
         let mut b = block(id, scene);
         if full && id != 0 {
             let count = match id {
-                16005 => 3,
+                16005 => 4,
                 23000 | 28000 => 5,
                 25000 => 24,
                 _ => 1,
             };
             for _ in 1..count {
-                let mut p = value(4, 0);
+                let mut p = value(1, 0);
+                for (tag, bound) in [(0x15, 0_f32), (0x1d, 1.)] {
+                    p.push(tag);
+                    p.extend(bound.to_le_bytes());
+                }
+                p.extend(value(4, 0));
                 p.extend(bytes(5, &[0x15, 0, 0, 0, 0]).repeat(8));
                 b.extend(bytes(2, &p));
             }
@@ -234,6 +239,44 @@ fn offline_qc_staging_guards_preservation_and_never_certifies_saved_bytes() {
         &[&after[..], &["unrelated"]].concat(),
         "record digests changed",
     );
+    let audit = [
+        "source",
+        "install",
+        "qc-audit",
+        "source.json",
+        "--position",
+        "6",
+        "--name",
+        "New Voice",
+        "--before",
+        "one",
+        "--after",
+        "post",
+        "--away",
+        "away",
+        "--recalled",
+        "recalled",
+    ];
+    let old = f.json(&audit);
+    assert_eq!(old["working_grid_match"], true);
+    assert_eq!(
+        old["preservation"]["reload"],
+        checked["preservation"]["reload"]
+    );
+    assert_ne!(
+        old["preservation"]["archive_sha256"]["before"],
+        checked["preservation"]["archive_sha256"]["before"]
+    );
+    assert_eq!(
+        old["preservation"]["archive_sha256"]["after"],
+        checked["preservation"]["archive_sha256"]["after"]
+    );
+    assert_eq!(old["preflight_verified"], false);
+    assert_eq!(old["rigzen_delivery_verified"], false);
+    assert!(old.get("plan_id").is_none());
+    let mut stale = audit;
+    stale[15] = "post";
+    f.fail(&stale, "capture_not_later");
     let mut occupied = args;
     occupied[9] = "4";
     assert_eq!(f.json(&occupied)["can_stage"], false);

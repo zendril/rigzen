@@ -79,6 +79,11 @@ impl Qc {
             .as_ref()
             .context("missing QC after directory")?;
         let pos = usize::from(destination);
+        let initial = endpoint(&self.state)?;
+        ensure!(
+            !initial.dirty && initial.position != u32::from(destination),
+            "expected a clean starting preset at a different QC position"
+        );
         let observed = endpoint(&after.state)?;
         ensure!(
             a.device == b.device
@@ -138,6 +143,8 @@ impl Qc {
             );
         }
         Ok(json!({"unrelated_records_unchanged":255,"reload":check,
+            "archive_sha256":{"before":self.fingerprint,"after":after.fingerprint,
+                "away":away.fingerprint,"recalled":recalled.fingerprint},
             "evidence":"working_grid_and_directory_records","independent_saved_bytes_verified":false,
             "save_verified":false,"hardware_ready":false}))
     }

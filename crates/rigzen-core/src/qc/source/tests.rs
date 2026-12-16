@@ -122,9 +122,50 @@ pub(crate) fn install_grid(name: &str) -> Vec<u8> {
         r.output_control = vec![fixed(23000, 5)];
     }
     let r = &mut p.chains[0];
+    for model in r.models.iter_mut().filter(|m| m.hash != 0) {
+        model.params.push(param([0.; 8], false));
+    }
     r.splitter = vec![fixed(10002, 3)];
     r.mixer = vec![fixed(11000, 8)];
     p.encode_to_vec()
+}
+
+#[test]
+fn protected_native_shapes_are_part_of_the_profile_but_never_a_source_migration() -> Result<()> {
+    use crate::source::{Installer, Source};
+    let original = install_grid("Verify");
+    for (case, path) in [
+        ("tempo", "tempo.parameter_count"),
+        ("extra", "R1C1.parameter_count"),
+        ("state", "R1C1.param[5]"),
+        ("tail", "R1C1.param[5]"),
+        ("role", "R1.input.unexpected_model"),
+    ] {
+        let mut q = preset::Preset::decode(original.as_slice())?;
+        match case {
+            "tempo" => {
+                q.tempo_program_data[0].params.pop();
+            }
+            "extra" => q.chains[0].models[0].params.push(param([0.; 8], false)),
+            "state" => q.chains[0].models[0].params[5].scene_mode = true,
+            "tail" => q.chains[0].models[0].params[5] = param([0.25; 8], false),
+            _ => q.chains[0].input_control[0].hash = 23000,
+        }
+        let raw = q.encode_to_vec();
+        let source = Source::draft(Some(&raw), None, None, None, None)?;
+        assert_eq!(source.build()?.files["qc-offline.pb"], raw);
+        let target = Default::default();
+        assert!(Installer::source(&source, &target, None).is_err(), "{case}");
+        let info = json!(source.session(false)?.compatibility(&target));
+        assert!(
+            info["sections"]["qc"]["layout_gaps"][0]
+                .as_str()
+                .unwrap()
+                .starts_with(path),
+            "{case}: {info}"
+        );
+    }
+    Ok(())
 }
 
 #[test]

@@ -56,7 +56,7 @@ impl Session {
     }
 
     pub fn compatibility(&self, target: &crate::firmware::Target) -> crate::firmware::Assessment {
-        target.source_review(&self.report)
+        target.source_review(&self.report, self.source.qc.as_ref())
     }
 
     pub fn info(&self) -> Value {

@@ -28,7 +28,7 @@ pub struct Installer {
 impl Installer {
     pub fn source(source: &Source, target: &Target, slot: Option<u8>) -> Result<Self> {
         let built = source.build()?;
-        let review = target.source_review(&built.report);
+        let review = target.source_review(&built.report, source.qc.as_ref());
         review.require_supported()?;
         let standalone = source.qc.is_none() && source.h90.is_some();
         ensure!(

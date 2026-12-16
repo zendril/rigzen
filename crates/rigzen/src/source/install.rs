@@ -81,6 +81,25 @@ pub enum Command {
         #[arg(long)]
         capture: Option<PathBuf>,
     },
+    /// Audit a previous QC creation or copy from four archives without issuing a plan.
+    QcAudit {
+        #[command(flatten)]
+        input: Input,
+        #[arg(long)]
+        before: PathBuf,
+        #[arg(long)]
+        after: PathBuf,
+        #[arg(long)]
+        away: PathBuf,
+        #[arg(long)]
+        recalled: PathBuf,
+        /// Zero-based destination position.
+        #[arg(long)]
+        position: u8,
+        /// Historical display name if different from the source.
+        #[arg(long)]
+        name: Option<String>,
+    },
     /// Bind offline QC staging to two matching archives and a checked empty position.
     QcPlan(Box<QcReview>),
 
@@ -259,6 +278,25 @@ impl Command {
     pub fn run(self) -> Result<()> {
         let result = match self {
             Self::QcPlan(args) => args.review()?,
+            Self::QcAudit {
+                input,
+                before,
+                after,
+                away,
+                recalled,
+                position,
+                name,
+            } => {
+                let parse = |p: &Path| archive::checked(p)?.qc();
+                input.open()?.qc_audit(
+                    &parse(&before)?,
+                    &parse(&after)?,
+                    &parse(&away)?,
+                    &parse(&recalled)?,
+                    position,
+                    name.as_deref(),
+                )?
+            }
             Self::QcMigration { input, qc, capture } => {
                 let installer = input.open()?;
                 if let Some(path) = capture {

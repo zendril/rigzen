@@ -102,21 +102,25 @@ pub(crate) fn check_qc_tags(tags: &Value) -> Result<bool> {
 }
 
 impl Target {
-    pub(crate) fn source_review(&self, built: &Value) -> Assessment {
-        let known = !built["blockers"]
-            .as_array()
-            .is_some_and(|b| b.iter().any(|r| r == "unverified_qc_model_layouts"));
-        self.assess(
-            ["qc", "h90", "manual_h90"]
-                .into_iter()
-                .map(|key| (key, &built["dependencies"][key], key != "qc" || known)),
-        )
+    pub(crate) fn source_review(
+        &self,
+        built: &Value,
+        qc: Option<&crate::qc::source::Definition>,
+    ) -> Assessment {
+        self.assess(["qc", "h90", "manual_h90"].into_iter().map(|key| {
+            let gaps = if key == "qc" {
+                qc.map(|d| d.installation_layout_gaps()).unwrap_or_default()
+            } else {
+                vec![]
+            };
+            (key.to_owned(), &built["dependencies"][key], gaps)
+        }))
     }
 
     /// Called only with sections from a validated and re-decoded build.
     pub(crate) fn assess<'a>(
         &self,
-        sections: impl IntoIterator<Item = (&'a str, &'a Value, bool)>,
+        sections: impl IntoIterator<Item = (String, &'a Value, Vec<String>)>,
     ) -> Assessment {
         let mut report = Assessment {
             format: "rigzen.firmware-review",
@@ -129,7 +133,8 @@ impl Target {
             blockers: Vec::new(),
             rehearsal_supported: false,
         };
-        for (key, deps, known_layout) in sections {
+        for (key, deps, layout_gaps) in sections {
+            let known_layout = layout_gaps.is_empty();
             if deps.is_null() {
                 continue;
             }
@@ -153,7 +158,7 @@ impl Target {
                 json!({
                     "device":"full_size_quad_cortex","profile":COROS,"profile_match":supported,
                     "provenance":tags,"source_to_profile":treatment,"rewrite_firmware_tags":false,
-                    "model_layouts_recognized":known_layout,"model_availability_verified":false,
+                    "model_layouts_recognized":known_layout,"layout_gaps":layout_gaps,"model_availability_verified":false,
                     "existing_protocol":if supported { vec!["snapshot","guarded_copy","guarded_live_edit","guarded_live_undo"] } else { vec![] },
                     "source_install_on_device":false
                 })
@@ -186,7 +191,7 @@ impl Target {
                     "source_install_on_device":false
                 })
             };
-            report.sections.insert(key.to_owned(), status);
+            report.sections.insert(key, status);
         }
         if report.sections.is_empty() {
             report.blockers.push("empty_source".into());

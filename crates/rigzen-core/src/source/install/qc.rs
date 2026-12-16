@@ -37,6 +37,29 @@ impl Installer {
         Ok(report)
     }
 
+    /// Inspect a previous creation or copy with a single complete pre-save
+    /// record. No stage, plan ID or future write can be derived from this audit.
+    pub fn qc_audit(
+        &self,
+        before: &Qc,
+        after: &Qc,
+        away: &Qc,
+        recalled: &Qc,
+        position: u8,
+        name: Option<&str>,
+    ) -> Result<Value> {
+        let mut target = self.one_qc()?.clone();
+        if let Some(alias) = name {
+            target.name = alias.to_owned();
+        }
+        let mut report = observations(&target, position, before, after, away, recalled)?;
+        report["format"] = "rigzen.qc-historical-audit".into();
+        report["source_sha256"] = self.fingerprint.clone().into();
+        report["preflight_verified"] = false.into();
+        report["rigzen_delivery_verified"] = false.into();
+        Ok(report)
+    }
+
     pub fn qc_plan(
         &self,
         before: Qc,
@@ -105,20 +128,41 @@ impl QcPlan {
         recalled: &Qc,
     ) -> Result<Value> {
         self.require_plan(expected_id)?;
-        let preservation = self.later.check_install_observations(
+        let mut report = observations(
+            &self.target,
+            self.position,
+            &self.later,
             after,
             away,
             recalled,
-            self.position,
-            &self.target.name,
-            self.target.default_scene,
         )?;
-        let settings = compare::qc_migration(&self.target, recalled.working_grid()?)?;
-        Ok(json!({
-            "format":"rigzen.qc-install-observations","version":1,"plan_id":expected_id,
-            "offline_only":true,"hardware_ready":false,"save_verified":false,
-            "preservation":preservation,"settings":settings,"working_grid_match":settings["exact_match"],
-            "independent_saved_file_required":true
-        }))
+        report["plan_id"] = expected_id.into();
+        Ok(report)
     }
+}
+
+fn observations(
+    target: &Definition,
+    position: u8,
+    before: &Qc,
+    after: &Qc,
+    away: &Qc,
+    recalled: &Qc,
+) -> Result<Value> {
+    let preservation = before.check_install_observations(
+        after,
+        away,
+        recalled,
+        position,
+        &target.name,
+        target.default_scene,
+    )?;
+    let settings = compare::qc_migration(target, recalled.working_grid()?)?;
+    Ok(json!({
+        "format":"rigzen.qc-install-observations","version":1,
+        "offline_only":true,"hardware_ready":false,"save_verified":false,
+        "installation_name":target.name,"destination":position,"device_write_allowed":false,
+        "preservation":preservation,"settings":settings,"working_grid_match":settings["exact_match"],
+        "independent_saved_file_required":true
+    }))
 }
