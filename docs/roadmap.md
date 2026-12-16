@@ -27,6 +27,9 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 
 ## Device changes and recovery
 
+- [x] Exercise [guarded QC position changes](qc-usb.md#guarded-preset-selection) with synthetic USB replies. Check the clean source, requested destination kind, fresh working buffer and unchanged directory. Stop without retry on changed state or ambiguous delivery.
+- [x] Switch once from a clean named preset to a vacant local position on Windows. Check the new selection, active scene, dirty flag, grid and all 256 unchanged directory records. No edit or save was sent.
+- [ ] Verify named preset recall on hardware, including the selected position, working settings and any on-load MIDI behavior.
 - [x] [Review a native QC copy](qc-usb.md#native-copy-to-an-empty-position), check a fresh working grid and destination under an exclusive session and require a verified source backup before one CREATE. Test changed selections, dropped delivery and altered records with synthetic exchanges.
 - [x] Compare a copy attempt offline against the pinned source and a later capture. Require exact preservation of unrelated records and MIDI. Never retry or recall automatically.
 

@@ -7,8 +7,8 @@ mod session;
 mod vacant;
 pub(crate) use directory::check_keys;
 pub use directory::{Binding, Directory, Slot};
-pub use session::read_vacant;
 pub use session::{CopyStep, LiveSnapshot, Transport, copy_to_empty, edit_control, read_snapshot};
+pub use session::{SelectionStep, read_vacant, select_position};
 pub(super) use session::{match_scalar, read_save, rehearse_scalar, save_request};
 pub use vacant::VacantGrid;
 

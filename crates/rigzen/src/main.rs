@@ -3,10 +3,14 @@ mod h90_create;
 #[cfg(any(windows, target_os = "macos"))]
 mod live;
 mod profile;
+mod qc_select;
 mod stage;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod live {
     use super::*;
+    pub fn select(_: rigzen_core::capture::SelectionPermit, _: &Path) -> Result<serde_json::Value> {
+        anyhow::bail!("live QC selection requires Windows or macOS")
+    }
     pub fn edit(
         _: rigzen_core::capture::EditPermit,
         _: &Path,
@@ -174,7 +178,7 @@ enum Command {
         /// Keep the QC setlist and model data or include H90 identity and effects with --playlist.
         #[arg(long, requires = "out")]
         target: bool,
-        /// QC only. Require the manually selected zero-based position to have a blank directory entry.
+        /// QC only. Require the already selected zero-based position to have a blank directory entry.
         #[arg(long,requires_all=["target","out"],conflicts_with="playlist")]
         vacant_position: Option<u8>,
     },
@@ -195,6 +199,8 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Preview one guarded QC position change. No save, edit or automatic return.
+    QcSelect(qc_select::Select),
     /// Preview one unsaved QC control. Static settings affect all scenes.
     QcEdit(QcEdit),
     /// Compare the full QC working readback against a reviewed edit offline.
@@ -761,6 +767,7 @@ fn dispatch(command: Command) -> Result<()> {
                 print!("{yaml}");
             }
         }
+        Command::QcSelect(args) => args.run()?,
         Command::QcEdit(args) => args.run()?,
         Command::QcEditCheck {
             folder,

@@ -36,6 +36,47 @@ fn save_qc(session: &LiveSnapshot, folder: &Path, target: bool) -> Result<()> {
     Ok(())
 }
 
+fn save_vacant(sample: &rigzen_core::qc::wire::VacantGrid, dir: &Path) -> Result<()> {
+    let report = serde_json::to_vec_pretty(&sample.report(true)?)?;
+    let (listing, catalog) = sample.target_data();
+    let files = BTreeMap::from([
+        ("report.json".into(), report.as_slice()),
+        ("working.pb".into(), sample.working_grid()),
+        ("setlist.pb".into(), listing),
+        ("model-repo.bin".into(), catalog),
+    ]);
+    archive::save(dir, Kind::QcVacant, &files)?.vacant()?;
+
+    Ok(())
+}
+
+fn record_intent(folder: &Path) -> Result<()> {
+    // This is an intent marker, never proof of delivery.
+    let intent = br#"{"delivery":"unknown","automatic_retry":false}"#;
+    crate::write_new(&folder.join("intent.json"), intent)?;
+    ensure!(
+        archive::member(folder, "intent.json")? == intent,
+        "intent readback mismatch"
+    );
+    Ok(())
+}
+
+pub fn select(permit: rigzen_core::capture::SelectionPermit, folder: &Path) -> Result<Value> {
+    use rigzen_core::qc::wire::SelectionStep;
+    prepare(folder, "selection.json", &permit.record()?)?;
+    let result=quad::select(permit,|step|match step{
+        SelectionStep::Before(s)=>{
+            save_qc(s,&folder.join("before"),true)?;
+            record_intent(folder)
+        }
+        SelectionStep::Named(s)=>save_qc(s,&folder.join("after"),true),
+        SelectionStep::Vacant(s)=>save_vacant(s,&folder.join("after")),
+    }).context("QC selection incomplete. Check the current position and run records before doing anything else. No automatic retry")?;
+    finish(folder, result).context(
+        "QC position verified but result file failed. Verify the archives offline, do not resend",
+    )
+}
+
 fn prepare(folder: &Path, filename: &str, record: &[u8]) -> Result<()> {
     crate::stage::create(folder)?;
     crate::write_new(&folder.join(filename), record)?;
@@ -54,13 +95,7 @@ fn journal(folder: &Path) -> impl FnMut(CopyStep, &LiveSnapshot) -> Result<()> +
         };
         save_qc(session, &folder.join(sub), false)?;
         if matches!(step, CopyStep::Before) {
-            // This is an intent marker, never proof of delivery.
-            let intent = br#"{"delivery":"unknown","automatic_retry":false}"#;
-            crate::write_new(&folder.join("intent.json"), intent)?;
-            ensure!(
-                archive::member(folder, "intent.json")? == intent,
-                "intent readback mismatch"
-            );
+            record_intent(folder)?;
         }
         Ok(())
     }
@@ -132,15 +167,7 @@ pub fn read(
             if let Some(position) = vacant_position {
                 let dir = folder.context("missing QC archive folder")?;
                 let sample = quad::vacant(position)?;
-                let report = serde_json::to_vec_pretty(&sample.report(true)?)?;
-                let (listing, catalog) = sample.target_data();
-                let files = BTreeMap::from([
-                    ("report.json".into(), report.as_slice()),
-                    ("working.pb".into(), sample.working_grid()),
-                    ("setlist.pb".into(), listing),
-                    ("model-repo.bin".into(), catalog),
-                ]);
-                archive::save(dir, Kind::QcVacant, &files)?.vacant()?;
+                save_vacant(&sample, dir)?;
                 return sample.report(false);
             }
             let session = quad::read()?;

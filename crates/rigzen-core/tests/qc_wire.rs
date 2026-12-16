@@ -213,6 +213,9 @@ impl Tone {
 
 #[derive(Default)]
 struct Replay {
+    selecting: bool,
+    switches: usize,
+    named: bool,
     vacant: bool,
     tone: Option<Tone>,
     case: Option<CopyCase>,
@@ -244,7 +247,7 @@ impl Replay {
 
     fn simulation(&self, case: CopyCase, cmd: u16) -> Option<Vec<u8>> {
         use CopyCase::*;
-        let saved = self.creates != 0 && case != Unchanged;
+        let saved = (self.creates != 0 || self.switches != 0) && case != Unchanged;
         let case = match self.editing {
             Some(fault)
                 if self.edits != 0
@@ -306,7 +309,7 @@ impl Replay {
                             },
                         ));
                         record.extend(field(26, b"Example"));
-                    } else if i == 1 && saved {
+                    } else if i == 1 && (self.named || (saved && !self.selecting)) {
                         record.extend(field(10, b"q/Trial.pb"));
                         record.extend(field(26, b"Trial"));
                     }
@@ -509,6 +512,21 @@ impl Transport for Replay {
                     self.inbox.extend(reports(1, cmd, &[8, 3]));
                 }
             }
+            2 if self.selecting && body.starts_with(&[8, 1, 16]) => {
+                self.switches += 1;
+                assert_eq!(self.switches, 1);
+                assert_eq!(self.sent.iter().filter(|&&c| c == 4).count(), 3);
+                assert_eq!(self.sent.iter().filter(|&&c| c == 15).count(), 3);
+                let end = body[3..].iter().position(|n| *n < 128).unwrap() + 4;
+                assert!(!self.requests.iter().any(|v| v == &body[3..end]));
+                self.requests.push(body[3..end].to_vec());
+                assert_eq!(&body[end..], &[26, 1, b'q', 32, 1, 40, 0]);
+                if self.case == Some(CopyCase::Uncertain) {
+                    anyhow::bail!("lost connection");
+                }
+                // An echo alone is not a correlated selection read.
+                self.inbox.extend(reports(1, cmd, body));
+            }
             1 if self.editing.is_some() => {
                 self.edits += 1;
                 assert_eq!(self.edits, 1);
@@ -664,6 +682,112 @@ fn target_retains_the_stable_private_listing_and_single_catalog_only() -> Result
     assert!(archive_snapshot(&s)?.with_target(directory, &[]).is_err());
     let public = s.report(false)?.to_string();
     assert!(!public.contains("model_repo") && !public.contains("listing"));
+    Ok(())
+}
+
+fn paired_selection(
+    case: CopyCase,
+    named: bool,
+) -> Result<(Replay, rigzen_core::capture::SelectionPermit)> {
+    let fixture = || Replay {
+        selecting: true,
+        named,
+        ..Replay::copying(case)
+    };
+    let get = || -> Result<Qc> {
+        let sample = read_snapshot(&mut fixture())?;
+        let (dir, catalog) = sample.target_data()?;
+        archive_snapshot(&sample)?.with_target(dir, catalog)
+    };
+    let first = get()?;
+    let title = named.then_some("Trial");
+    assert!(first.plan_selection(get()?, 0, None).is_err());
+    assert!(first.plan_selection(get()?, 1, Some("Wrong")).is_err());
+    assert!(
+        first
+            .plan_selection(get()?, 1, (!named).then_some("Trial"))
+            .is_err()
+    );
+    let plan = first.plan_selection(get()?, 1, title)?;
+    let id = serde_json::to_value(&plan)?["selection_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        first
+            .plan_selection(get()?, 2, None)?
+            .authorize(&id)
+            .is_err()
+    );
+    Ok((fixture(), plan.authorize(&id)?))
+}
+
+#[test]
+fn one_position_update_after_backup_independent_of_file_and_grid_modes() -> Result<()> {
+    use rigzen_core::qc::wire::{SelectionStep, select_position};
+    for named in [true, false] {
+        let (mut t, permit) = paired_selection(CopyCase::Normal, named)?;
+        let mut steps = vec![];
+        let summary = select_position(&mut t, permit, |obs| {
+            match obs {
+                SelectionStep::Before(initial) => {
+                    assert_eq!(initial.position, 0);
+                    steps.push("before");
+                }
+                SelectionStep::Named(after) => {
+                    assert_eq!(after.position, 1);
+                    steps.push("named");
+                }
+                SelectionStep::Vacant(after) => {
+                    assert_eq!(after.report(false)?["position"], 1);
+                    steps.push("vacant");
+                }
+            }
+            Ok(())
+        })?;
+        assert_eq!(steps, ["before", if named { "named" } else { "vacant" }]);
+        assert_eq!(t.switches, 1);
+        assert_eq!((t.creates, t.edits), (0, 0));
+        assert_eq!(t.sent.iter().filter(|&&cmd| cmd == 15).count(), 5);
+        assert_eq!(summary["position_verified"], true);
+        assert_eq!(summary["save_sent"], false);
+        assert_eq!(summary["all_directory_records_unchanged"], 256);
+        if !named {
+            // A vacant directory position can still expose a populated grid.
+            assert_eq!(summary["observed"]["structural_checks_passed"], false);
+            assert_eq!(summary["observed"]["write_allowed"], false);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn selection_cannot_lose_a_dirty_source_or_retry_uncertain_delivery() -> Result<()> {
+    use CopyCase::*;
+    use rigzen_core::qc::wire::select_position;
+    for (case, sends) in [
+        (BeforePointer, 0),
+        (BeforeDirty, 0),
+        (BeforeGrid, 0),
+        (BeforeDirectory, 0),
+        (Uncertain, 1),
+        (PostPointer, 1),
+        (OtherRecord, 1),
+    ] {
+        let (mut t, permit) = paired_selection(case, false)?;
+        assert!(
+            select_position(&mut t, permit, |_| Ok(())).is_err(),
+            "{case:?}"
+        );
+        assert_eq!((t.switches, t.creates, t.edits), (sends, 0, 0));
+    }
+    let (mut t, permit) = paired_selection(Normal, false)?;
+    assert!(select_position(&mut t, permit, |_| anyhow::bail!("no backup")).is_err());
+    assert_eq!(t.switches, 0);
+    let (mut t, permit) = paired_selection(Normal, false)?;
+    t.level = Some(0.7);
+    assert!(select_position(&mut t, permit, |_| Ok(())).is_err());
+    assert_eq!(t.switches, 0);
     Ok(())
 }
 

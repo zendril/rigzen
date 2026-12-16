@@ -518,13 +518,15 @@ pub fn read_snapshot(transport: &mut impl Transport) -> Result<LiveSnapshot> {
     })
 }
 
-/// Read a manually selected, explicitly named position. The working
-/// buffer may already be dirty or contain blocks. Never select, clear,
-/// save or treat that buffer as a verified blank merely from the index.
-pub fn read_vacant(transport: &mut impl Transport, position: u8) -> Result<super::VacantGrid> {
-    connected(transport, |session, serial, start| {
-        let catalog = session.catalog(serial)?;
-        let sample = session.stable(serial, |selected, listing, _| {
+impl<T: Transport> Session<'_, T> {
+    fn vacant(
+        &mut self,
+        serial: &str,
+        start: u64,
+        position: u8,
+        catalog: Vec<u8>,
+    ) -> Result<super::VacantGrid> {
+        let sample = self.stable(serial, |selected, listing, _| {
             ensure!(
                 selected == u32::from(position),
                 "QC is not on the requested vacant position"
@@ -540,8 +542,20 @@ pub fn read_vacant(transport: &mut impl Transport, position: u8) -> Result<super
             dirty: sample.dirty,
         };
         super::VacantGrid::new(state, sample.preset, sample.listing, catalog)
+    }
+}
+
+/// Read only the already selected position. Never select, clear or
+/// infer a clean working buffer from the directory entry alone.
+pub fn read_vacant(transport: &mut impl Transport, position: u8) -> Result<super::VacantGrid> {
+    connected(transport, |session, serial, start| {
+        let catalog = session.catalog(serial)?;
+        session.vacant(serial, start, position, catalog)
     })
 }
+
+mod select;
+pub use select::{SelectionStep, select_position};
 
 fn now_us() -> Result<u64> {
     Ok(SystemTime::now()

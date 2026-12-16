@@ -391,6 +391,39 @@ fn paired_qc_targets_pin_raw_directory_keys_and_the_handshake_data() {
         manifest(&path, "qc_target");
         f.ok(&["verify", name]);
     }
+    let select = [
+        "qc-select",
+        "--before",
+        "first",
+        "--check",
+        "later",
+        "--position",
+        "6",
+    ];
+    let preview = f.json(&[&select[..], &["--vacant"]].concat());
+    assert_eq!(preview["review"]["sends_save"], false);
+    assert_eq!(preview["review"]["position"], 6);
+    assert!(!preview.to_string().contains("existing/Hidden.pb"));
+    f.fail(
+        &[&select[..], &["--expect-name", "Wrong"]].concat(),
+        "occupied local",
+    );
+    f.fail(
+        &[
+            &select[..],
+            &[
+                "--vacant",
+                "--execute",
+                "--selection-id",
+                "stale",
+                "--out",
+                "run",
+            ],
+        ]
+        .concat(),
+        "selection ID mismatch",
+    );
+    assert!(!f.0.join("run").exists());
     let mut args = [
         "source",
         "install",

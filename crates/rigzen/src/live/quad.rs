@@ -52,6 +52,13 @@ pub(super) fn read() -> Result<LiveSnapshot> {
     exclusive_session(wire::read_snapshot)
 }
 
+pub(super) fn select(
+    permit: rigzen_core::capture::SelectionPermit,
+    journal: impl FnMut(wire::SelectionStep<'_>) -> Result<()> + Send,
+) -> Result<serde_json::Value> {
+    exclusive_session(move |queue| wire::select_position(queue, permit, journal))
+}
+
 pub(super) fn edit(
     permit: rigzen_core::capture::EditPermit,
     journal: impl FnMut(wire::CopyStep, &LiveSnapshot) -> Result<()> + Send,

@@ -12,6 +12,27 @@ The reader assembles the two directions independently. It reports completed mess
 
 The reader rejects missing boundaries, invalid flags, unfinished messages, invalid gzip data, concatenated gzip members and excessive expansion. A recording may contain at most 4 MiB on input, 4 MiB of decoded payloads in total and 4,096 messages.
 
+## Guarded preset selection
+
+`qc-select` previews a single position change within the same local setlist. Start with two [target captures](install.md#target-reads) of the same **clean, named** source preset. Specify a zero-based position (0 through 255) and either `--vacant` for a blank directory record or `--expect-name "Example"` for a named local preset. A named destination can send its own on-load MIDI and change other equipment. A new position can change the audio path. Keep monitoring muted and leave other controllers and editors idle during a switch.
+
+```sh
+rigzen qc-select --before first --check second --position 47 --vacant
+```
+
+Check the setlist, source, active scene, position, destination kind and `selection_id`. Only after approving the switch, repeat your preview with the same inputs, a fresh private run directory and the complete reviewed ID.
+
+```sh
+rigzen qc-select --before first --check second --position 47 --vacant --execute --selection-id REVIEWED_ID --out run
+rigzen qc-select --before first --check second --position 47 --vacant --verify run --selection-id REVIEWED_ID
+```
+
+Only the command with `--execute` contacts hardware. It requires exclusive access, checks a fresh observation against the review, records a verified backup and intent, and rechecks the device, full directory, grid, position, scene and dirty flag. It sends one local position update, then polls with read requests. The source and destination archives in a run share the catalog from that session's handshake. Each has separate working and directory reads. The command never saves, edits the grid, sends a MIDI message directly, retries a switch or automatically returns to the source.
+
+`--verify` rechecks the run offline. A position match confirms the observed selection. Check the actual buffer separately. For a vacant position use `run/after` with [the QC installation plan](install.md#stage-one-qc-preset). A blank record can still have working settings or edits. For a named target the readback cannot prove independent saved bytes or recall cause.
+
+If the attempt stops, preserve the run folder and inspect the current selection. An intent marker alone cannot prove delivery. Do not resend automatically. If needed, obtain a separate authorized observation of the current state. There is no device-side lock against a front-panel change.
+
 ## Check a manual preset reload
 
 Use three existing private QC capture folders in the order observed. The middle capture should show another occupied preset in the same setlist. Avoid switching away from unsaved edits to gather evidence.
@@ -180,7 +201,7 @@ The capture includes `working.pb`, `report.json` and `manifest.json`. The workin
 
 An optional [target capture](install.md#target-reads) with `--target --out NEW_FOLDER` retains the raw selected setlist and model repository payload from those same reads. These files can contain private identifiers. The [QC installation plan](install.md#stage-one-qc-preset) can compare two such archives for native filename collisions and catalog changes. The plan reports byte equality separately from the comparison of the extracted model definitions. Even matching definitions leave licenses and asset availability unverified. A setlist listing cannot supply the saved preset bytes.
 
-A separate diagnostic, `rigzen read qc --target --vacant-position 47 --out start`, reads the **already selected** position only. It requires explicit hardware authorization, prior review of the blank record, and an independently authorized manual selection. The position is zero-based. Rigzen never moves the selection. It checks the pointer, blank record, directory, working bytes and session stability. The `qc_vacant` archive distinguishes an empty directory entry from the current buffer, which may have unsaved edits. It cannot serve as a saved selection for copy or edit commands. Use the [offline QC plan](install.md#stage-one-qc-preset) to check a starting grid or inspect subsequent work. This mode still needs hardware validation.
+A separate diagnostic, `rigzen read qc --target --vacant-position 47 --out start`, reads the **already selected** position only. It requires explicit hardware authorization, prior review of the blank record, and a separately authorized selection. The position is zero-based. This read command never moves the selection. It checks the pointer, blank record, directory, working bytes and session stability. The `qc_vacant` archive distinguishes an empty directory entry from the current buffer, which may have unsaved edits. It cannot serve as a saved selection for copy or edit commands. Use the [offline QC plan](install.md#stage-one-qc-preset) to check a starting grid or inspect subsequent work. An untouched position on Windows returned an explicitly empty name. Rigzen retains the original bytes and uses a temporary title only to decode this working state offline.
 
 ### Private capture fingerprints
 

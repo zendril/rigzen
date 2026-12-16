@@ -1,5 +1,5 @@
 //! Separate directory vacancy from a structurally neutral working grid.
-//! Only an unsaved observation can use the placeholder for an absent name.
+//! Only an unsaved observation can use a placeholder for an absent or empty name.
 //! The original bytes remain pinned and are never replaced or sent.
 use super::super::{Definition, Model, States};
 use crate::qc::{preset::Preset, wire::VacantGrid};
@@ -12,14 +12,17 @@ pub(crate) fn decode_working(bytes: &[u8]) -> Result<Definition> {
     if !parsed.name.is_empty() {
         return Definition::read(bytes);
     }
+    // An untouched local position can start with one explicitly empty
+    // name. Never drop duplicate, noncanonical or later name fields.
+    let rest = bytes.strip_prefix(&[18, 0]).unwrap_or(bytes);
     ensure!(
-        !crate::qc::edit::fields(bytes, 0..bytes.len())?
+        !crate::qc::edit::fields(rest, 0..rest.len())?
             .iter()
             .any(|f| f.tag == 2),
         "ambiguous empty QC name field"
     );
     let mut named = vec![18, 1, b'_'];
-    named.extend_from_slice(bytes);
+    named.extend_from_slice(rest);
     Definition::read(&named)
 }
 
@@ -111,6 +114,28 @@ pub(crate) fn blank_review(observation: &VacantGrid, mut report: Value) -> Value
 mod tests {
     use super::super::super::tests::{install_grid, neutral_grid};
     use super::*;
+
+    #[test]
+    fn explicitly_empty_title_is_a_working_only_placeholder() -> Result<()> {
+        let mut grid = Preset::decode(neutral_grid()?.as_slice())?;
+        grid.name.clear();
+        let omitted = grid.encode_to_vec();
+        let explicit = [&[18u8, 0][..], &omitted].concat();
+        assert_eq!(
+            decode_working(&explicit)?.encode()?,
+            decode_working(&omitted)?.encode()?
+        );
+        assert!(Definition::read(&explicit).is_err());
+        for invalid in [
+            [&[18, 0][..], &explicit].concat(),
+            [&[18, 1, b'X'][..], &explicit].concat(),
+            [&[18, 128, 0][..], &omitted].concat(),
+            [&omitted[..], &[18, 0][..]].concat(),
+        ] {
+            assert!(decode_working(&invalid).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn empty_cells_do_not_hide_stomps_existing_midi_or_an_extra_route() -> Result<()> {

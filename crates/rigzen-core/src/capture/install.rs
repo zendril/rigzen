@@ -9,8 +9,8 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
 pub(super) struct Target {
-    catalog: Repository,
-    listing: Vec<u8>,
+    pub(super) catalog: Repository,
+    pub(super) listing: Vec<u8>,
 }
 
 impl Qc {
