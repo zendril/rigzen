@@ -258,6 +258,11 @@ impl Source {
                 reviewable.insert(key.to_owned());
                 Ok(())
             })?;
+            if coverage["catalog"]["unknown_models"] != json!({})
+                || coverage["catalog"]["missing_parameters"] != json!([])
+            {
+                blockers.push("unverified_qc_model_layouts");
+            }
             let mut protected = BTreeMap::new();
             for (address, item) in controls {
                 if item["recipe_covered"] != true {
@@ -271,7 +276,7 @@ impl Source {
             report["qc"] = json!({"name":definition.name,"default_scene":definition.default_scene,"rounding":rounding,
             "bytes":data.len(),"sha256":digest(&data),"coverage":{
                 "schema_1":coverage["schema_1"],"protected_controls":protected,
-                "scene_state_proposals":reviewable,
+                "scene_state_proposals":reviewable,"catalog":coverage["catalog"],
                 "unresolved":coverage["unresolved"],
                 "unknown_bypass_assignment":coverage["unknown_bypass_assignment"],
                 "scene_count":definition.scenes.len(),

@@ -33,6 +33,12 @@ Use `qc.controls[ADDRESS]` to look up a control by position. For example, `R2C3.
 
 ### Coverage by position
 
+Use `coverage.catalog` in a QC inspection patch to review the limits of the control catalog. The same evidence appears in a standalone source check under `qc.coverage.catalog` and on each QC candidate in a collection report.
+
+- `unknown_models` lists model IDs without a known layout. `missing_parameters` lists expected positions that have no observation.
+- `outside_catalog` identifies extra positions beyond the documented parameter count. A trailing zero still counts as a native setting. Rigzen preserves its type and value in a supported source and never treats it as a switch.
+- `unverified_scales` contains the known endpoints, units, steps or symbolic constants for settings without a verified conversion. Integer display steps do not prove that a stored value lies exactly on a step. Unresolved logarithmic skews and symbolic limits remain read-only.
+
 In dev.13, `qc-patch` reports `coverage.schema_1` for a full draft. The summary includes the same counts at `qc.schema_1`. A recipe plan includes `qc_coverage` for the actual selection. Check these fields even if `differences` is empty.
 
 - `grid` counts occupied cells. `lanes` counts input, splitter, combined splitter, mixer and output controls separately. `without_schema_1` lists positions where a full draft would produce zero settings. `not_selected` includes positions left out by a partial recipe.

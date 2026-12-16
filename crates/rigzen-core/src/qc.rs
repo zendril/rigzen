@@ -2,6 +2,7 @@
 pub mod catalog;
 mod coverage;
 pub(crate) mod edit;
+mod evidence;
 mod observations;
 mod patch;
 mod performance;

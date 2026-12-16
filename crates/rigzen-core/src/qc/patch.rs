@@ -123,6 +123,12 @@ impl Snapshot {
             .strip_prefix("param[")
             .and_then(|s| s.strip_suffix(']'))
             .and_then(|s| s.parse().ok());
+        if let Some((n, i)) = model.and_then(super::evidence::count).zip(index)
+            && i >= n
+        {
+            info.reason = Some("outside_catalog");
+            return info;
+        }
         if let Some(obs) = model.zip(index).and_then(|(m, i)| read_only(m, i)) {
             use Observation::*;
             info.reason = Some("invalid_value_or_type");
@@ -283,6 +289,7 @@ impl Snapshot {
             },
             "coverage":{
                 "schema_1":self.coverage(None),
+                "catalog":self.catalog_evidence(),
                 "schema_1_omissions":omitted,
                 "unresolved":unresolved,
                 "unknown_bypass_assignment":unknown_assignments,

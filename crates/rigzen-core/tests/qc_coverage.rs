@@ -89,6 +89,10 @@ fn stereo_cab_mics_balances_and_unscaled_levels_stay_distinct() {
     }
     for (i, raw) in [(2, 0.75), (10, 0.375)] {
         assert_eq!(get(i)["reason"], "unverified_cab_level_limits");
+        assert_eq!(
+            patch["coverage"]["catalog"]["unverified_scales"][format!("R2C3.param[{i}]")]["min"],
+            "MIN_CABSIM_DB"
+        );
         assert!(get(i)["shared"].is_null());
         assert_eq!(get(i)["native_shared"], json!({"float_value":raw}));
         assert!(range(32078, i).is_none());
@@ -180,6 +184,9 @@ fn offline_scales_are_model_specific_and_symbolic_skews_never_enter_recipes() {
         let key = format!("R2C5.param[{i}]");
         let entry = &patch["qc"]["controls"][&key];
         assert_eq!(entry["reason"], "unresolved_LOG_SKEW");
+        let scale = &patch["coverage"]["catalog"]["unverified_scales"][&key];
+        assert_eq!(scale["skew"], "LOG_SKEW");
+        assert_eq!(scale["max"], if i == 5 { 10000 } else { 10 });
         assert_eq!(entry["native_shared"], json!({"float_value":0.375}));
         let mut draft = Recipe::focused(&rig, Some("R2C5"), None).unwrap();
         let rows = &mut draft.qc.as_mut().unwrap().controls;
@@ -336,4 +343,61 @@ fn original_reports_revalidate_as_a_whole_and_gain_new_offline_coverage() {
     assert!(decode(&report).is_ok());
     report["qc"]["parameters"]["R4C7.param[0]"]["unit"] = json!("knob");
     assert!(decode(&report).is_err());
+}
+
+#[test]
+fn extra_native_fields_unknown_models_and_missing_catalog_positions_are_distinct() {
+    let data = grid_with_extra(0.5, 8, &[], false, |r, c| match (r, c) {
+        (0, 1) => Some(block(
+            18001,
+            [float(0.75), float(0.33), float(0.5), float(0.625)],
+        )),
+        (0, 2) => Some(block(24003, [float(0.5)])),
+        (0, 3) => Some(block(99100, [float(1.)])),
+        _ => None,
+    });
+    let rig = Rig::inspect(Some(&data), None).unwrap();
+    let patch = rig.qc_patch(None).unwrap();
+    let entry = &patch["qc"]["controls"]["R1C2.param[3]"];
+    assert_eq!(entry["reason"], "outside_catalog");
+    assert_eq!(entry["recipe_covered"], false);
+    assert_eq!(entry["native_shared"], json!({"float_value":0.625}));
+    let evidence = &patch["coverage"]["catalog"];
+    assert!(
+        evidence["outside_catalog"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("R1C2.param[3]"))
+    );
+    assert_eq!(evidence["unknown_models"]["R1C4"], 99100);
+    assert!(
+        evidence["missing_parameters"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("R1C3.param[9]"))
+    );
+    assert!(
+        evidence["missing_parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| !p.as_str().unwrap().starts_with("R1C2."))
+    );
+    let scale = &evidence["unverified_scales"]["R1C2.param[1]"];
+    assert_eq!(scale["steps"], 49);
+    assert_eq!(scale["min"], -24);
+    assert_eq!(scale["max"], 24);
+    assert_eq!(scale["integer_display"], true);
+    let pitch = &patch["qc"]["controls"]["R1C2.param[1]"];
+    assert!(pitch["shared"].is_null());
+    assert_eq!(pitch["reason"], "unverified_quantization");
+    assert_eq!(
+        Recipe::focused(&rig, Some("R1C2"), None)
+            .unwrap()
+            .qc
+            .unwrap()
+            .controls
+            .len(),
+        1
+    );
 }

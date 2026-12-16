@@ -175,6 +175,7 @@ pub fn resolve_collection(
                     .len()
             );
             candidate["scene_state_proposals"] = coverage["scene_state_proposals"].clone();
+            candidate["catalog"] = coverage["catalog"].clone();
         } else {
             candidate["performance_proposals"] = coverage["performance_proposals"].clone();
         }
