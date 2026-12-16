@@ -76,7 +76,8 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] Retain optional private QC directory and model data without extra queries. Check the complete listing, record digests, native key collisions and catalog drift using synthetic replies.
 - [x] Verify one read-only H90 target capture on Windows. The identity and effect catalog replies agreed across the read, the complete saved playlist matched an earlier capture and the archive passed offline verification.
 - [ ] Verify the optional QC target archive on Windows. Determine which QC models and assets are available on the device.
-- [ ] Validate a separately approved single H90 creation on an expendable INIT slot, all other saved files, working-state preservation and an independent recall. Require separate reviews and fresh observations for each further program.
+- [x] Create two H90 programs from standalone sources on Windows in separate, approved single-slot operations. Verify the first saved result before planning the second. Check each notification, saved bytes, every other slot and the active working reply.
+- [ ] Independently recall both new H90 programs and compare each working reply with its saved program. Compare the complete playlist with the final state after both imports.
 - [ ] Establish a safe QC blank starting point, block and routing operations, assignments, scene changes, MIDI and complete unsaved inspection. Verify the saved result independently after an authorized save and recall.
 - [ ] Validate another firmware profile separately, including migration changes to controls, routing, assignments, identities and dependencies. Keep unverified targets blocked.
 
