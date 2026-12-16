@@ -181,12 +181,12 @@ impl Writer {
         }
     }
 
-    fn side_metadata(&mut self, s: &Side, key: &str, ids: &Ids) -> usize {
-        let id = self.text(&ids.placeholder(key));
+    fn side_metadata(&mut self, s: &Side, index: usize, ids: &Ids) -> usize {
+        let id = self.text(&ids.sides[index]);
         let name = self.text(&s.label);
-        let reference = self.text(&ids.placeholder(&format!("{key}/reference")));
-        let program = self.text(&ids.placeholder("program"));
-        let scope = self.text(&ids.placeholder("scope"));
+        let reference = self.text(&ids.references[index]);
+        let program = self.text(&ids.program);
+        let scope = self.text(&ids.scope);
         if let Some(a) = &s.algorithm {
             let mut body = vec![0; 24];
             body[8..12].copy_from_slice(&a.code.to_le_bytes());
@@ -217,11 +217,11 @@ impl Writer {
     }
 
     fn metadata(&mut self, d: &Definition, ids: &Ids) -> Result<usize> {
-        let id = self.text(&ids.placeholder("program"));
+        let id = self.text(&ids.program);
         let name = self.text(&d.name);
-        let a = self.side_metadata(&d.a, "a", ids);
-        let b = self.side_metadata(&d.b, "b", ids);
-        let scope = self.text(&ids.placeholder("scope"));
+        let a = self.side_metadata(&d.a, 0, ids);
+        let b = self.side_metadata(&d.b, 1, ids);
+        let scope = self.text(&ids.scope);
         match d.routing.as_str() {
             "series" => Ok(self.table(
                 &[4, 8, 0, 12, 16, 0, 0, 0, 0, 0, 20],
@@ -242,12 +242,19 @@ impl Writer {
     }
 }
 
-// Reproducible UUID-shaped placeholders for local comparison only. A
-// future installer must supply independently verified device identities.
-struct Ids(String);
-impl Ids {
-    fn placeholder(&self, key: &str) -> String {
-        let h = digest(format!("rigzen/offline/{}/{key}", self.0).as_bytes());
+// Deliberately private. Identity values never enter the source or a report.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Ids {
+    pub program: String,
+    pub sides: [String; 2],
+    pub scope: String,
+    pub references: [String; 2],
+}
+
+pub(super) fn build(d: &Definition) -> Result<Vec<u8>> {
+    let fingerprint = digest(&serde_json::to_vec(d)?);
+    let placeholder = |key: &str| {
+        let h = digest(format!("rigzen/offline/{fingerprint}/{key}").as_bytes());
         format!(
             "{}-{}-8{}-a{}-{}",
             &h[..8],
@@ -256,16 +263,50 @@ impl Ids {
             &h[17..20],
             &h[20..32]
         )
-    }
+    };
+    let ids = Ids {
+        program: placeholder("program"),
+        sides: [placeholder("a"), placeholder("b")],
+        scope: placeholder("scope"),
+        references: [placeholder("a/reference"), placeholder("b/reference")],
+    };
+    build_with(d, &ids)
 }
 
-pub(super) fn build(d: &Definition) -> Result<Vec<u8>> {
-    let ids = Ids(digest(&serde_json::to_vec(d)?));
+pub(super) fn build_with(d: &Definition, ids: &Ids) -> Result<Vec<u8>> {
     let mut writer = Writer::default();
-    let meta = writer.metadata(d, &ids)?;
+    let meta = writer.metadata(d, ids)?;
     let general = writer.general(d)?;
     let a = writer.side(&d.a)?;
     let b = writer.side(&d.b)?;
+    finish(writer, meta, general, a, b)
+}
+
+// A synthetic, effect-free entry for the isolated playlist simulator.
+// No native example, hardware ID or saved settings are embedded here.
+pub(super) fn empty(ids: &Ids) -> Result<Vec<u8>> {
+    let mut writer = Writer::default();
+    let blank = Side {
+        label: "Default".into(),
+        properties: BTreeMap::new(),
+        algorithm: None,
+    };
+    let d = Definition {
+        name: "INIT Program".into(),
+        routing: "series".into(),
+        program: BTreeMap::new(),
+        targets: Default::default(),
+        a: blank.clone(),
+        b: blank,
+    };
+    let meta = writer.metadata(&d, ids)?;
+    let general = writer.table(&[], vec![], &[]);
+    let a = writer.table(&[], vec![], &[]);
+    let b = writer.table(&[], vec![], &[]);
+    finish(writer, meta, general, a, b)
+}
+
+fn finish(mut writer: Writer, meta: usize, general: usize, a: usize, b: usize) -> Result<Vec<u8>> {
     let root = writer.table(
         &[4, 8, 12, 16],
         vec![0; 16],

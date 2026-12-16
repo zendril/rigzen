@@ -9,8 +9,13 @@ use rigzen_core::{
 };
 use std::{fs, path::PathBuf};
 
+mod install;
+
 #[derive(Subcommand)]
 pub enum Action {
+    /// Offline installation rehearsals and private candidate staging. No device access.
+    #[command(subcommand)]
+    Install(install::Command),
     /// Convert an offline native export to a private, standalone JSON source.
     Draft {
         #[arg(long)]
@@ -571,6 +576,7 @@ impl Action {
                 println!("{}", selection.config(format)?);
                 return Ok(());
             }
+            Self::Install(action) => return action.run(),
             Self::Compatibility {
                 source,
                 collection,

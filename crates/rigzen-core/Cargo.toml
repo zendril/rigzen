@@ -12,6 +12,7 @@ workspace = true
 anyhow.workspace = true
 base64 = "0.22"
 flate2 = "1"
+getrandom = "0.4"
 prost = "0.14"
 serde.workspace = true
 serde-saphyr = { version = "3", default-features = false, features = ["deserialize", "serialize"] }

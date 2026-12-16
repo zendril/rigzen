@@ -5,6 +5,7 @@ pub mod comparison;
 pub mod edit;
 pub mod effects;
 mod general;
+pub mod install;
 mod patch;
 pub(crate) mod source;
 pub mod sysex;

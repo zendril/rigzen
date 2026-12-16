@@ -1,0 +1,147 @@
+use super::*;
+use crate::h90::source::tests::program;
+
+fn programs() -> BTreeMap<u8, Definition> {
+    BTreeMap::from([
+        (1, Definition::read(&program(false, None)).unwrap()),
+        (99, Definition::read(&program(true, Some(0))).unwrap()),
+    ])
+}
+
+fn setup() -> (Playlist, Policy) {
+    let mut s = Playlist::simulated().unwrap();
+    s.manifest = Some(digest(b"synthetic archive"));
+    let policy = Policy {
+        allowed: BTreeSet::from([1, 99]),
+        init_sha256: Some(digest(&s.entries[&1].raw)),
+    };
+    (s, policy)
+}
+
+#[test]
+fn both_boundaries_round_trip_through_shared_init_and_new_saved_ids() {
+    let original = programs();
+    let out = rehearse("test", &original).unwrap();
+    assert_eq!(out.report["unrelated_slots_unchanged"], 97);
+    assert_eq!(out.report["transmitted"], false);
+    for (&slot, d) in &original {
+        let bytes = &out.programs[&slot];
+        assert_ne!(bytes, &d.encode().unwrap());
+        assert!(d == &Definition::read(bytes).unwrap());
+    }
+}
+
+#[test]
+fn independent_packet_checks_reject_redirects_damage_and_replay() {
+    let mut state = Playlist::simulated().unwrap();
+    let first = state.entries[&1].clone();
+    let c = state
+        .bind(1, &programs()[&1], true, &mut state.reserved())
+        .unwrap();
+    assert!(packet::decode(&c.frame, &state.list, 99).is_err());
+    assert!(packet::decode(&c.frame, &synthetic("foreign"), 1).is_err());
+    for i in [0, 4, 5, 7, 17, c.frame.len() - 1] {
+        let mut damaged = c.frame.clone();
+        damaged[i] ^= 1;
+        assert!(packet::decode(&damaged, &state.list, 1).is_err());
+    }
+    receive(&mut state, 1, &c.frame, &first).unwrap();
+    assert!(receive(&mut state, 1, &c.frame, &first).is_err());
+    assert!(state.entries[&2] == first);
+}
+
+#[test]
+fn requires_the_exact_init_and_rejects_protected_active_changed_or_unverified_targets() {
+    let (s, mut p) = setup();
+    let d = programs();
+    let id = |s: &Playlist, p: &Policy| {
+        s.plan("a", &d, p).unwrap().report()["plan_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let approved = id(&s, &p);
+    let blocked = |s: &Playlist, p: &Policy| {
+        let plan = s.plan("a", &d, p).unwrap();
+        assert_eq!(plan.review["can_stage"], false);
+        assert!(plan.stage(s, &id(s, p)).is_err());
+    };
+    let plan = s.plan("a", &d, &p).unwrap();
+    assert!(plan.stage(&s, "stale").is_err());
+    let mut other = s.clone();
+    other.manifest = Some(digest(b"later"));
+    assert!(plan.stage(&other, &approved).is_err());
+    other.working = Some(31);
+    other.working_controls = Some(10);
+    blocked(&other, &p);
+    other.working = None;
+    other.edit_marker = Some(1);
+    blocked(&other, &p);
+    other.edit_marker = None;
+    other.entries.get_mut(&99).unwrap().blank = false;
+    blocked(&other, &p);
+    p.allowed.remove(&1);
+    blocked(&s, &p);
+    p.allowed.insert(1);
+    p.init_sha256 = Some(digest(b"bad"));
+    blocked(&s, &p);
+}
+
+#[test]
+fn accept_only_exact_created_content_preserve_the_other_slots_and_detect_bad_bindings() {
+    let (s, p) = setup();
+    let d = programs();
+    let plan = s.plan("a", &d, &p).unwrap();
+    let mut stage = plan
+        .stage(&s, plan.review["plan_id"].as_str().unwrap())
+        .unwrap();
+    plan.verify_stage(&stage).unwrap();
+    let mut after = s.clone();
+    for (slot, raw) in &stage.programs {
+        let ids = s.catalog.bind(codes(&d[slot]), fresh_id).unwrap();
+        let rebased = reidentify(raw, ids.identities()).unwrap();
+        after
+            .entries
+            .insert(*slot, Entry::decode(rebased.into()).unwrap());
+    }
+    let good = plan.compare_saved(&stage, &after).unwrap();
+    assert_eq!(good["other_slots_unchanged"], 97);
+    assert_eq!(good["recall_verified"], false);
+    let mut recall = after.clone();
+    recall.working = Some(99);
+    assert!(plan.compare_recall(&after, &recall).is_err());
+    recall.working_controls = Some(10);
+    assert_eq!(plan.compare_recall(&after, &recall).unwrap()["slot"], 99);
+    recall.edit_marker = Some(0);
+    assert!(plan.compare_recall(&after, &recall).is_err());
+    recall.edit_marker = None;
+    recall.entries.insert(20, after.entries[&99].clone());
+    assert!(plan.compare_recall(&after, &recall).is_err());
+    assert!(after.plan("a", &d, &p).unwrap().create.is_empty());
+    let mut bad = after.clone();
+    bad.entries.insert(20, bad.entries[&99].clone());
+    assert!(plan.compare_saved(&stage, &bad).is_err());
+    let mut bad = after.clone();
+    let first = bad.entries[&1].clone();
+    let second = bad.entries[&99].clone();
+    bad.entries.insert(
+        99,
+        Entry::decode(
+            reidentify(&second.raw, first.ids.identities())
+                .unwrap()
+                .into(),
+        )
+        .unwrap(),
+    );
+    assert!(plan.compare_saved(&stage, &bad).is_err());
+    let mut bad = after.clone();
+    let mut modified = d[&99].clone();
+    modified.routing = "series".to_owned();
+    bad.entries.insert(
+        99,
+        Entry::decode(builder::build_with(&modified, &second.ids).unwrap().into()).unwrap(),
+    );
+    assert!(plan.compare_saved(&stage, &bad).is_err());
+    stage.programs.insert(1, program(false, None));
+    assert!(plan.verify_stage(&stage).is_err());
+}

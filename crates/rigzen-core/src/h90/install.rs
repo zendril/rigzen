@@ -1,0 +1,506 @@
+//! Offline H90 installation. The only receiver is an isolated playlist.
+//! Real snapshots can constrain staging and verify saved-file transitions.
+//! No MIDI transport, file path or generic request is accepted here.
+use super::{
+    Buffer,
+    builder::{self, Ids},
+    source::Definition,
+    sysex::wire::canonical_id,
+};
+use crate::digest;
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+mod catalog;
+use catalog::{Catalog, EMPTY, codes, fresh_id, synthetic};
+mod inventory;
+use inventory::Entry;
+pub use inventory::Playlist;
+mod packet;
+#[cfg(test)]
+mod tests;
+
+#[derive(Default)]
+pub struct Policy {
+    /// Explicit destinations for offline candidate creation. All others
+    /// remain protected. An occupied slot can only be an exact no-op.
+    pub allowed: BTreeSet<u8>,
+    pub init_sha256: Option<String>,
+}
+
+pub struct Plan {
+    before: Playlist,
+    create: BTreeMap<u8, Definition>,
+    review: Value,
+}
+
+pub struct Staged {
+    pub report: Value,
+    /// Local, independently bound native programs only. No MIDI frames.
+    pub programs: BTreeMap<u8, Vec<u8>>,
+}
+
+struct Candidate {
+    entry: Entry,
+    frame: Vec<u8>,
+}
+
+// The pedal can replace all three IDs at save time. Digest or compare every
+// other byte, including padding and opaque fields. Follow metadata pointers
+// rather than searching for UUID-looking strings in algorithm data.
+fn reidentify(raw: &[u8], replacements: [&str; 3]) -> Result<Vec<u8>> {
+    let b = Buffer(raw);
+    let m = b.required(b.follow(0)?, 0)?;
+    let a = b.required(m, 3)?;
+    let z = b.required(m, 4)?;
+    let mut spans = BTreeSet::new();
+    let mut copy = raw.to_vec();
+    for (table, field, n) in [(m, 0, 0), (a, 0, 1), (z, 0, 2), (a, 4, 0), (z, 4, 0)] {
+        let at = b.required(table, field)?;
+        ensure!(
+            b.number(at)? == 36
+                && canonical_id(&b.text(table, field)?)
+                && canonical_id(replacements[n])
+                && spans.iter().all(|other: &usize| other.abs_diff(at) >= 41),
+            "ambiguous H90 identity span"
+        );
+        spans.insert(at);
+        copy[at + 4..at + 40].copy_from_slice(replacements[n].as_bytes());
+    }
+    Ok(copy)
+}
+
+impl Playlist {
+    fn problem(&self, slot: u8, d: &Definition, policy: &Policy) -> Result<Option<&'static str>> {
+        let current = self
+            .entries
+            .get(&slot)
+            .context("H90 slot must be in 1..99")?;
+        if self.entries.iter().any(|(k, e)| {
+            *k != slot && e.name.trim().to_lowercase() == d.name.trim().to_lowercase()
+        }) {
+            return Ok(Some("name_collision"));
+        }
+        if current.matches(d) {
+            if self.aliases(slot).len() != 1 {
+                return Ok(Some("shared_occupied_program"));
+            }
+            return Ok(None);
+        }
+        if !current.blank {
+            return Ok(Some("occupied_or_unrecognized"));
+        }
+        if !policy.allowed.contains(&slot) {
+            return Ok(Some("destination_not_allowed"));
+        }
+        if policy.init_sha256.as_deref() != Some(&digest(&current.raw)) {
+            return Ok(Some("init_digest_not_pinned"));
+        }
+        if self
+            .working
+            .is_some_and(|s| self.aliases(slot).contains(&s))
+        {
+            return Ok(Some("active_destination_or_alias"));
+        }
+        if self.edit_marker.is_some() {
+            return Ok(Some("working_edit_marker"));
+        }
+        if self.working.is_some() && self.working_controls.is_none() {
+            return Ok(Some("working_controls_unverified"));
+        }
+        if self.catalog.bind(codes(d), |_| Ok(String::new())).is_err() {
+            return Ok(Some("missing_effect_reference"));
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn plan(
+        &self,
+        source: &str,
+        programs: &BTreeMap<u8, Definition>,
+        policy: &Policy,
+    ) -> Result<Plan> {
+        ensure!(!programs.is_empty(), "no H90 programs in source");
+        ensure!(
+            policy.allowed.iter().all(|s| programs.contains_key(s)),
+            "allow only declared H90 destinations"
+        );
+        let mut actions = BTreeMap::new();
+        let mut names = BTreeSet::new();
+        let mut create = BTreeMap::new();
+        let mut blockers = Vec::new();
+        for (&slot, d) in programs {
+            let problem = if !names.insert(d.name.trim().to_lowercase())
+                || d.name.trim().eq_ignore_ascii_case("INIT Program")
+            {
+                Some("duplicate_or_reserved_source_name")
+            } else {
+                self.problem(slot, d, policy)?
+            };
+            let action = if let Some(reason) = problem {
+                blockers.push(json!({"slot":slot,"reason":reason}));
+                "blocked"
+            } else if self.entries[&slot].blank {
+                create.insert(slot, d.clone());
+                "create_detached"
+            } else {
+                "already_present"
+            };
+            let entry = self.entries.get(&slot).context("invalid H90 slot")?;
+            actions.insert(slot,json!({
+                "action":action,"previous_sha256":digest(&entry.raw),"aliases_before":self.aliases(slot),
+                "name":d.name,"source_sha256":digest(&serde_json::to_vec(d)?),"dependencies":d.dependencies(),
+            }));
+        }
+        let mut review = json!({
+            "format":"rigzen.h90-install-plan","version":1,"offline_only":true,"hardware_ready":false,
+            "target_firmware_assumption":crate::firmware::H90,"firmware_detected":false,
+            "source_sha256":source,"inventory":self.inventory()?,"allowed":policy.allowed,"init_sha256":policy.init_sha256,
+            "actions":actions,"can_stage":blockers.is_empty(),"blockers":blockers,
+            "unverified":["device_firmware","working_state_clean","device_import","device_save","device_recall"]
+        });
+        review["plan_id"] = digest(&serde_json::to_vec(&review)?).into();
+        Ok(Plan {
+            before: self.clone(),
+            create,
+            review,
+        })
+    }
+
+    fn bind(
+        &self,
+        slot: u8,
+        d: &Definition,
+        simulated: bool,
+        reserved: &mut BTreeSet<String>,
+    ) -> Result<Candidate> {
+        let ids = if simulated {
+            self.catalog.bind(codes(d), |part| {
+                Ok(synthetic(&format!("packet/{slot}/{part}")))
+            })?
+        } else {
+            self.catalog.bind(codes(d), fresh_id)?
+        };
+        ids.ensure_fresh(reserved)?;
+        ids.reserve(reserved);
+        let native = builder::build_with(d, &ids)?;
+        let frame = packet::encode(&self.list, slot, &native)?;
+        let entry = Entry::decode(native.into())?;
+        ensure!(
+            entry.ids == ids && entry.matches(d),
+            "H90 staging changed identity or settings"
+        );
+        Ok(Candidate { entry, frame })
+    }
+
+    fn check_others(&self, after: &Self, slots: &BTreeSet<u8>) -> Result<()> {
+        ensure!(
+            self.list == after.list && self.name == after.name && after.entries.len() == 99,
+            "H90 playlist changed"
+        );
+        ensure!(
+            self.working == after.working && self.working_sha256 == after.working_sha256,
+            "H90 working state changed during import"
+        );
+        for (i, row) in &self.entries {
+            if !slots.contains(i) {
+                ensure!(
+                    Some(row) == after.entries.get(i),
+                    "unrelated H90 slot {i} changed"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn verify_saved(
+        &self,
+        after: &Self,
+        targets: &BTreeMap<u8, Definition>,
+        programs: &BTreeMap<u8, Vec<u8>>,
+    ) -> Result<()> {
+        ensure!(
+            targets.keys().eq(programs.keys()),
+            "staged H90 program set changed"
+        );
+        self.check_others(after, &targets.keys().copied().collect())?;
+        let mut offered = BTreeMap::new();
+        for (slot, raw) in programs {
+            let (ids, _) = Ids::read(raw)?;
+            for (role, id) in ids.identities().into_iter().enumerate() {
+                ensure!(
+                    offered.insert(id.to_string(), (*slot, role)).is_none(),
+                    "duplicate staged H90 identity"
+                );
+            }
+        }
+        let mut supplied = self.reserved();
+        let mut saved = supplied.clone();
+        for (&slot, d) in targets {
+            let candidate = Entry::decode(programs[&slot].clone().into())?;
+            let entry = after.entries.get(&slot).context("missing saved program")?;
+            candidate.ids.ensure_fresh(&supplied)?;
+            candidate.ids.reserve(&mut supplied);
+            entry.ids.ensure_fresh(&saved)?;
+            for (role, id) in entry.ids.identities().into_iter().enumerate() {
+                ensure!(
+                    offered
+                        .get(id)
+                        .is_none_or(|binding| *binding == (slot, role)),
+                    "H90 saved identity belongs to another target or role"
+                );
+            }
+            entry.ids.reserve(&mut saved);
+            self.catalog.check(&entry.ids, codes(d))?;
+            self.catalog.check(&candidate.ids, codes(d))?;
+            ensure!(
+                entry.matches(d)
+                    && candidate.matches(d)
+                    && reidentify(&entry.raw, candidate.ids.identities())?.as_slice()
+                        == &*candidate.raw,
+                "H90 saved slot {slot} differs outside identity fields"
+            );
+        }
+        Ok(())
+    }
+}
+
+impl Plan {
+    pub fn report(&self) -> &Value {
+        &self.review
+    }
+
+    fn ready(&self, current: &Playlist, expected_id: &str) -> Result<()> {
+        ensure!(
+            self.review["can_stage"] == true,
+            "H90 installation blocked: {}",
+            self.review["blockers"]
+        );
+        ensure!(self.review["plan_id"] == expected_id, "stale H90 plan");
+        ensure!(
+            current.fingerprint()? == self.before.fingerprint()?,
+            "H90 baseline changed"
+        );
+        Ok(())
+    }
+
+    /// Bind new identities after a review. Even the validated in-memory
+    /// request has no path to a port or a raw SysEx output file.
+    pub fn stage(&self, current: &Playlist, expected_id: &str) -> Result<Staged> {
+        self.ready(current, expected_id)?;
+        ensure!(
+            current.manifest.is_some(),
+            "private staging needs a verified capture"
+        );
+        let mut reserved = current.reserved();
+        let mut programs = BTreeMap::new();
+        let mut prepared = BTreeMap::new();
+        for (&slot, d) in &self.create {
+            let c = current.bind(slot, d, false, &mut reserved)?;
+            prepared.insert(slot,json!({"native_sha256":digest(&c.entry.raw),"compressed_frame_sha256":digest(&c.frame),
+                "envelope_decoded":true,"detached_identities":3}));
+            programs.insert(slot, c.entry.raw.to_vec());
+        }
+        let report = json!({"format":"rigzen.h90-staging","version":1,"plan":self.review,
+            "programs":prepared,"offline_only":true,"hardware_ready":false,"transmitted":false});
+        Ok(Staged { report, programs })
+    }
+
+    pub fn verify_stage(&self, staged: &Staged) -> Result<()> {
+        let id = self.review["plan_id"]
+            .as_str()
+            .context("missing H90 plan identifier")?;
+        self.ready(&self.before, id)?;
+        ensure!(
+            staged.programs.keys().eq(self.create.keys()),
+            "staged program set mismatch"
+        );
+        let mut reserved = self.before.reserved();
+        let mut prepared = BTreeMap::new();
+        for (&slot, d) in &self.create {
+            let data = &staged.programs[&slot];
+            let entry = Entry::decode(data.clone().into())?;
+            entry.ids.ensure_fresh(&reserved)?;
+            for id in entry.ids.identities() {
+                ensure!(
+                    id.as_bytes()[14] == b'4'
+                        && matches!(id.as_bytes()[19], b'8' | b'9' | b'a' | b'b'),
+                    "expected fresh version 4 identity"
+                );
+            }
+            entry.ids.reserve(&mut reserved);
+            self.before.catalog.check(&entry.ids, codes(d))?;
+            ensure!(
+                entry.matches(d) && *data == builder::build_with(d, &entry.ids)?,
+                "staged H90 program changed"
+            );
+            let frame = packet::encode(&self.before.list, slot, data)?;
+            prepared.insert(
+                slot,
+                json!({"native_sha256":digest(data),"compressed_frame_sha256":digest(&frame),
+                "envelope_decoded":true,"detached_identities":3}),
+            );
+        }
+        ensure!(
+            staged.report
+                == json!({"format":"rigzen.h90-staging","version":1,"plan":self.review,
+            "programs":prepared,"offline_only":true,"hardware_ready":false,"transmitted":false}),
+            "staging report changed"
+        );
+        Ok(())
+    }
+
+    // Use the actual pre-import input as independent evidence when auditing
+    // a historical operation. It is never a template for a new candidate.
+    pub fn audit_import(&self, candidate: &[u8], after: &Playlist) -> Result<Value> {
+        let id = self.review["plan_id"]
+            .as_str()
+            .context("missing H90 plan identifier")?;
+        self.ready(&self.before, id)?;
+        ensure!(
+            self.create.len() == 1,
+            "a historical import must describe exactly one new slot"
+        );
+        let slot = *self.create.keys().next().context("expected an import")?;
+        self.before.verify_saved(
+            after,
+            &self.create,
+            &BTreeMap::from([(slot, candidate.to_vec())]),
+        )?;
+        let frame = packet::encode(&self.before.list, slot, candidate)?;
+        Ok(
+            json!({"format":"rigzen.h90-import-audit","version":1,"offline_only":true,"hardware_ready":false,
+            "plan_id":id,"evidence":"historical_input_and_saved_playlist","slot":slot,
+            "input_sha256":digest(candidate),"saved_sha256":digest(&after.entries[&slot].raw),
+            "source_settings_match":true,"non_identity_bytes_match":true,
+            "remapped_identities":Ids::read(candidate)?.0.identities().iter().zip(after.entries[&slot].ids.identities()).filter(|(a,b)|**a!=*b).count(),
+            "other_slots_unchanged":98,"working_unchanged":true,"reencoded_frame_bytes":frame.len(),
+            "rigzen_delivery_verified":false,"freshness_proven":false,"recall_verified":false}),
+        )
+    }
+
+    pub fn compare_recall(&self, saved: &Playlist, recalled: &Playlist) -> Result<Value> {
+        ensure!(self.review["can_stage"] == true, "blocked H90 plan");
+        ensure!(
+            saved.list == self.before.list
+                && saved.name == self.before.name
+                && saved.list == recalled.list
+                && saved.name == recalled.name
+                && saved.entries == recalled.entries,
+            "H90 saved playlist changed during recall"
+        );
+        let slot = recalled.working.context("no observed H90 working slot")?;
+        ensure!(
+            self.create.contains_key(&slot),
+            "unexpected H90 recall destination"
+        );
+        let entry = recalled
+            .entries
+            .get(&slot)
+            .context("missing recalled H90 slot")?;
+        ensure!(
+            entry.matches(&self.create[&slot]) && recalled.aliases(slot) == [slot],
+            "recalled H90 program does not match the installation"
+        );
+        ensure!(
+            recalled.edit_marker.is_none(),
+            "possible working edits after recall"
+        );
+        let count = recalled
+            .working_controls
+            .context("working controls or identities disagree with saved H90 program")?;
+        Ok(
+            json!({"slot":slot,"saved_playlist_unchanged":true,"working_controls_matched":count,
+            "working_identity_and_labels_match":true,"complete_working_state_verified":false,
+            "freshness_proven":false,"recall_cause_verified":false,"hardware_ready":false}),
+        )
+    }
+
+    pub fn compare_saved(&self, staged: &Staged, after: &Playlist) -> Result<Value> {
+        self.verify_stage(staged)?;
+        self.before
+            .verify_saved(after, &self.create, &staged.programs)?;
+        Ok(
+            json!({"format":"rigzen.h90-saved-comparison","version":1,"offline_only":true,
+            "plan_id":self.review["plan_id"],"created":self.create.keys().collect::<Vec<_>>(),
+            "other_slots_unchanged":99-self.create.len(),"saved_files_match":true,"working_unchanged":true,
+            "device_write_proven":false,"freshness_proven":false,"recall_verified":false,"hardware_ready":false}),
+        )
+    }
+}
+
+// This is the only request consumer. It receives bytes and explicit routing
+// information, never the source definition. Reassign all three identities
+// on save to exercise a real import boundary.
+fn receive(state: &mut Playlist, slot: u8, frame: &[u8], before: &Entry) -> Result<()> {
+    ensure!(
+        state.manifest.is_none() && before.blank && state.entries.get(&slot) == Some(before),
+        "simulated H90 target changed"
+    );
+    let data = packet::decode(frame, &state.list, slot)?;
+    let incoming = Entry::decode(data.into())?;
+    state.catalog.check(&incoming.ids, incoming.codes)?;
+    let reserved = state.reserved();
+    incoming.ids.ensure_fresh(&reserved)?;
+    let replacements = state.catalog.bind(incoming.codes, |part| {
+        Ok(synthetic(&format!("saved/{slot}/{part}")))
+    })?;
+    replacements.ensure_fresh(&reserved)?;
+    let bytes = reidentify(&incoming.raw, replacements.identities())?;
+    let saved = Entry::decode(bytes.into())?;
+    ensure!(
+        saved.ids == replacements,
+        "H90 simulated save lost an identity"
+    );
+    state.entries.insert(slot, saved);
+    Ok(())
+}
+
+pub(crate) fn rehearse(source: &str, programs: &BTreeMap<u8, Definition>) -> Result<Staged> {
+    let initial = Playlist::simulated()?;
+    let policy = Policy {
+        allowed: programs.keys().copied().collect(),
+        init_sha256: Some(digest(&initial.entries[&1].raw)),
+    };
+    let plan = initial.plan(source, programs, &policy)?;
+    plan.ready(&initial, plan.review["plan_id"].as_str().unwrap())?;
+    ensure!(
+        plan.create.len() == programs.len(),
+        "rehearsal requires independent H90 creates"
+    );
+    let mut reserved = initial.reserved();
+    let mut state = initial.clone();
+    let mut staged = BTreeMap::new();
+    let mut results = BTreeMap::new();
+    for (&slot, d) in programs {
+        let candidate = initial.bind(slot, d, true, &mut reserved)?;
+        let guard = state.clone();
+        receive(&mut state, slot, &candidate.frame, &initial.entries[&slot])?;
+        guard.check_others(&state, &BTreeSet::from([slot]))?;
+        staged.insert(slot, candidate.entry.raw.to_vec());
+        results.insert(slot,json!({"name":d.name,"dependencies":d.dependencies(),"frame_bytes":candidate.frame.len(),
+            "frame_decoded":true,"independent_saved_identities":3,"other_slots_unchanged":98,
+            "saved_sha256":digest(&state.entries[&slot].raw)}));
+    }
+    initial.verify_saved(&state, programs, &staged)?;
+    let mut recalled = BTreeMap::new();
+    for (&slot, d) in programs {
+        // Fetch a fresh native value from the receiver by position.
+        let raw = state.entries[&slot].raw.to_vec();
+        ensure!(
+            Definition::read(&raw)? == *d,
+            "H90 simulated recall mismatch"
+        );
+        recalled.insert(slot, raw);
+    }
+    let report = json!({
+        "receiver":"simulated_empty_playlist","slots":results,"import_count":programs.len(),
+        "unrelated_slots_unchanged":99-programs.len(),"initial_shared_slots":99,
+        "simulated_recall_match":true,"hardware_ready":false,"transmitted":false,
+        "synthetic_references":true,"device_recall_verified":false
+    });
+    Ok(Staged {
+        programs: recalled,
+        report,
+    })
+}

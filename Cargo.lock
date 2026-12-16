@@ -1348,6 +1348,7 @@ dependencies = [
  "anyhow",
  "base64",
  "flate2",
+ "getrandom",
  "prost",
  "serde",
  "serde-saphyr",

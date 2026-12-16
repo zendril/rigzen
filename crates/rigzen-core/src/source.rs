@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 mod collection;
 mod compare;
 pub use compare::RevisionSnapshot;
+mod install;
+pub use install::{Installer, Rehearsal};
 mod review;
 mod strict;
 pub use collection::{CollectionReview, resolve_collection};

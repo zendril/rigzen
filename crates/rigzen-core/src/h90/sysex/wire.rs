@@ -96,7 +96,7 @@ fn inflate(bytes: &[u8], limit: usize) -> Result<Vec<u8>> {
     }
 }
 
-pub(super) fn decode(frame: &[u8], budget: &mut usize) -> Result<(u8, Vec<u8>)> {
+pub(in crate::h90) fn decode(frame: &[u8], budget: &mut usize) -> Result<(u8, Vec<u8>)> {
     ensure!(
         (11..=MAX_FRAME).contains(&frame.len())
             && frame.starts_with(PREFIX)
@@ -120,7 +120,7 @@ pub(super) fn decode(frame: &[u8], budget: &mut usize) -> Result<(u8, Vec<u8>)> 
     *budget -= body.len();
     Ok((data[2] * 128 + data[3], body))
 }
-pub(super) fn canonical_id(id: &str) -> bool {
+pub(in crate::h90) fn canonical_id(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(index, b)| match index {
             8 | 13 | 18 | 23 => b == b'-',
@@ -136,8 +136,13 @@ pub(super) fn saved_query(id: &str) -> Vec<u8> {
     ];
     body.extend(id.as_bytes());
     body.extend([0; 4]);
+    frame_body(1, 0x2e, body)
+}
+
+// Both directions use a continuous, little-endian seven-bit stream.
+pub(in crate::h90) fn frame_body(mode: u8, kind: u8, body: Vec<u8>) -> Vec<u8> {
     let mut frame = PREFIX.to_vec();
-    frame.extend([1, 0, 0, 0x2e]);
+    frame.extend([mode, 0, kind >> 7, kind & 127]);
     let mut bits = 0;
     let mut acc = 0u16;
     for b in body {

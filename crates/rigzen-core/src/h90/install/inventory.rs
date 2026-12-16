@@ -1,0 +1,254 @@
+//! Strict bindings for an entire saved playlist. An INIT-looking title is
+//! never sufficient. Require the empty table shapes, null side identities,
+//! a shared empty-effect reference and a separate user-pinned native digest.
+use super::{Buffer, Catalog, Definition, EMPTY, Ids, canonical_id, synthetic};
+use crate::{
+    capture, digest,
+    h90::{self, builder, comparison, sysex::wire},
+};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Entry {
+    pub raw: Arc<[u8]>,
+    pub name: String,
+    pub ids: Ids,
+    pub codes: [u32; 2],
+    pub blank: bool,
+}
+
+impl Entry {
+    pub(super) fn decode(raw: Arc<[u8]>) -> Result<Self> {
+        let program = h90::parse_native(&raw)?;
+        let (ids, codes) = Ids::read(&raw)?;
+        for (i, side) in ['A', 'B'].into_iter().enumerate() {
+            let alg = program.algorithm_data.get(&side);
+            ensure!(
+                alg.is_some() == (codes[i] != 0),
+                "H90 effect table and code disagree"
+            );
+            if codes[i] != 0
+                && let Ok(product) = super::catalog::symbol(codes[i])
+            {
+                let data = alg.context("absent H90 algorithm")?;
+                ensure!(
+                    data.get("product_id").and_then(Value::as_str) == Some(product)
+                        && data.get("version").and_then(Value::as_str) == Some("3"),
+                    "conflicting H90 effect identity"
+                );
+            }
+        }
+        let b = Buffer(&raw);
+        let r = b.follow(0)?;
+        let m = b.required(r, 0)?;
+        let empty_side = |n: usize| -> Result<bool> {
+            Ok(
+                b.has_shape(b.required(m, 3 + n)?, &[18, 24, 4, 8, 0, 12, 16, 0, 20])?
+                    && b.has_shape(b.required(r, 2 + n)?, &[4, 4])?,
+            )
+        };
+        let general = b.required(r, 1)?;
+        let blank = program.name == "INIT Program"
+            && codes == [0, 0]
+            && ids.sides == [EMPTY, EMPTY]
+            && ids.references[0] == ids.references[1]
+            && b.has_shape(r, &[12, 20, 4, 8, 12, 16])?
+            && b.has_shape(m, &[26, 24, 4, 8, 0, 12, 16, 0, 0, 0, 0, 0, 20])?
+            && (b.has_shape(general, &[4, 6])? || b.has_shape(general, &[4, 4])?)
+            && empty_side(0)?
+            && empty_side(1)?;
+        Ok(Self {
+            raw,
+            name: program.name,
+            ids,
+            codes,
+            blank,
+        })
+    }
+
+    pub(super) fn matches(&self, requested: &Definition) -> bool {
+        self.name == requested.name
+            && self.codes == super::codes(requested)
+            && Definition::read(&self.raw).is_ok_and(|d| &d == requested)
+    }
+}
+
+#[derive(Clone)]
+pub struct Playlist {
+    pub(super) list: String,
+    pub(super) name: String,
+    pub(super) entries: BTreeMap<u8, Entry>,
+    pub(super) catalog: Catalog,
+    pub(super) working: Option<u8>,
+    pub(super) working_sha256: String,
+    pub(super) working_controls: Option<usize>,
+    pub(super) edit_marker: Option<u8>,
+    pub(super) manifest: Option<String>,
+}
+
+impl Playlist {
+    /// Recheck the saved files, playlist table, active program and both
+    /// effect references in every row of a checksum-checked archive.
+    pub fn from_capture(manifest: String, files: &BTreeMap<String, Vec<u8>>) -> Result<Self> {
+        capture::H90::decode(manifest.clone(), files, true, None)?;
+        let syx = &files["snapshot.syx"];
+        let report = h90::sysex::inspect(syx)?;
+        let working = report
+            .working
+            .as_ref()
+            .context("missing H90 working program")?;
+        let (first, last) = syx.split_at(
+            syx.iter()
+                .position(|b| *b == 0xf7)
+                .context("missing playlist frame")?
+                + 1,
+        );
+        let mut budget = crate::MAX_INPUT_BYTES;
+        let (kind, data) = wire::decode(first, &mut budget)?;
+        ensure!(kind == 0x28, "expected a playlist");
+        let b = Buffer(&data);
+        let root = b.follow(0)?;
+        let table = b.required(b.required(root, 1)?, 0)?;
+        let list = b.text(table, 0)?;
+        ensure!(
+            canonical_id(&list) && list != EMPTY,
+            "invalid H90 playlist identity"
+        );
+        let mut catalog = Catalog::default();
+        let mut entries = BTreeMap::new();
+        let mut unique = BTreeMap::<String, Entry>::new();
+        for row in b.tables(table, 3, 99)? {
+            let index = b.uint(row, 5)?;
+            ensure!(index < 99, "invalid H90 index");
+            let slot = index as u8 + 1;
+            let id = b.text(row, 0)?;
+            let native = &files[&format!("{slot:02}.pgm90")];
+            let entry = if let Some(v) = unique.get(&id) {
+                ensure!(&*v.raw == native.as_slice(), "inconsistent H90 alias");
+                v.clone()
+            } else {
+                let v = Entry::decode(Arc::from(native.as_slice()))
+                    .with_context(|| format!("reading H90 slot {slot}"))?;
+                catalog.register(&v.ids, v.codes)?;
+                unique.insert(id.clone(), v.clone());
+                v
+            };
+            ensure!(
+                id == entry.ids.program
+                    && b.name(row)? == entry.name
+                    && b.text(row, 4)? == list
+                    && entry.ids.references == [b.text(row, 2)?, b.text(row, 3)?],
+                "H90 slot {slot} and saved references disagree"
+            );
+            ensure!(
+                entries.insert(slot, entry).is_none(),
+                "duplicate H90 destination"
+            );
+        }
+        ensure!(entries.len() == 99, "incomplete H90 installation inventory");
+        let slot = u8::try_from(working.slot)?;
+        let active = h90::parse_native(&entries.get(&slot).context("missing active entry")?.raw)?;
+        let working_controls = match comparison::from_inputs(Some(&active), Some(&report)) {
+            Some(comparison::Comparison::Controls {
+                matched,
+                differences,
+                unresolved,
+            }) if matched > 0
+                && differences.is_empty()
+                && unresolved.is_empty()
+                && active.preset_ids == working.preset_ids
+                && active.preset_labels == working.preset_labels =>
+            {
+                Some(matched)
+            }
+            _ => None,
+        };
+        Ok(Self {
+            list,
+            name: b.name(table)?,
+            entries,
+            catalog,
+            working: Some(slot),
+            working_controls,
+            working_sha256: digest(last),
+            edit_marker: working.edit_marker,
+            manifest: Some(manifest),
+        })
+    }
+
+    pub(super) fn simulated() -> Result<Self> {
+        let catalog = Catalog::simulated();
+        let mut ids = catalog.bind([0, 0], |k| Ok(synthetic(&format!("init/{k}"))))?;
+        ids.sides = [EMPTY.to_string(), EMPTY.to_string()];
+        let blank = Entry::decode(builder::empty(&ids)?.into())?;
+        ensure!(
+            blank.blank,
+            "simulated H90 placeholder has unexpected layout"
+        );
+        Ok(Self {
+            list: synthetic("playlist"),
+            name: "Rehearsal".into(),
+            entries: (1..=99).map(|i| (i, blank.clone())).collect(),
+            catalog,
+            working: None,
+            working_sha256: String::new(),
+            working_controls: None,
+            edit_marker: None,
+            manifest: None,
+        })
+    }
+
+    pub(super) fn reserved(&self) -> BTreeSet<String> {
+        let mut values = BTreeSet::from([self.list.clone(), EMPTY.to_owned()]);
+        for item in self.entries.values() {
+            item.ids.reserve(&mut values);
+        }
+        values
+    }
+
+    pub(super) fn aliases(&self, slot: u8) -> Vec<u8> {
+        let id = &self.entries[&slot].ids.program;
+        self.entries
+            .iter()
+            .filter_map(|(&s, item)| (&item.ids.program == id).then_some(s))
+            .collect()
+    }
+
+    pub(super) fn fingerprint(&self) -> Result<String> {
+        let state = self
+            .entries
+            .iter()
+            .map(|(i, e)| (*i, digest(&e.raw)))
+            .collect::<BTreeMap<_, _>>();
+        Ok(digest(&serde_json::to_vec(&(
+            &self.list,
+            &self.name,
+            state,
+            self.working,
+            &self.working_sha256,
+            &self.manifest,
+        ))?))
+    }
+
+    /// The INIT digest is deliberately private evidence for later review.
+    pub fn inventory(&self) -> Result<Value> {
+        let mut placeholders = BTreeMap::<String, Vec<u8>>::new();
+        for (slot, e) in &self.entries {
+            if e.blank {
+                placeholders.entry(digest(&e.raw)).or_default().push(*slot);
+            }
+        }
+        Ok(json!({
+            "format":"rigzen.h90-inventory","version":1,"offline_only":true,"hardware_ready":false,
+            "playlist_sha256":self.fingerprint()?,"saved_count":self.entries.len(),
+            "init_candidates_by_sha256":placeholders,"reference_dependencies":self.catalog.summary(),
+            "working_slot":self.working,"edit_marker":self.edit_marker,"clean_working_state_proven":false,
+            "matched_working_controls":self.working_controls
+        }))
+    }
+}

@@ -117,6 +117,13 @@ impl Checked {
             &self.files["working.pb"],
         )
     }
+    pub fn installation_playlist(&self) -> Result<rigzen_core::h90::install::Playlist> {
+        ensure!(
+            self.manifest.kind == Kind::H90Playlist,
+            "installation needs a complete H90 playlist capture"
+        );
+        rigzen_core::h90::install::Playlist::from_capture(self.fingerprint.clone(), &self.files)
+    }
     pub fn h90(&self, slot: Option<u32>) -> Result<H90> {
         ensure!(self.manifest.kind != Kind::Qc, "expected an H90 capture");
         H90::decode(
