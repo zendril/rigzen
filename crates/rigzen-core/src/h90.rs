@@ -138,13 +138,17 @@ impl Buffer<'_> {
         Ok(std::str::from_utf8(data)?.to_owned())
     }
 
-    fn algorithm(&self, pos: usize) -> Result<Map<String, Value>> {
+    fn algorithm_bytes(&self, pos: usize) -> Result<Vec<u8>> {
         let data = self.slice(pos + 4, self.number(pos)?)?;
         // Unlike a string, this vector includes the final NUL in its length.
         let encoded = data
             .strip_suffix(&[0])
             .context("unterminated H90 payload")?;
-        let raw = STANDARD.decode(encoded)?;
+        Ok(STANDARD.decode(encoded)?)
+    }
+
+    fn algorithm(&self, pos: usize) -> Result<Map<String, Value>> {
+        let raw = self.algorithm_bytes(pos)?;
         let mut decoder = serde_json::Deserializer::from_slice(&raw);
         let fields = serde::Deserializer::deserialize_map(&mut decoder, UniqueFields)?;
         decoder.end()?;

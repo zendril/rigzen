@@ -70,6 +70,7 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] [Review firmware and model layouts](install.md#firmware-and-migration) for a full-size QC on CorOS 4.1.0 and the H90 1.13.3.91 profile. Separate version metadata from changed settings and reject unreviewed targets.
 - [x] [Rehearse source installation](install.md#start-with-the-collection-alone) from JSON alone in the CLI and read-only MCP. Exercise typed QC control messages, simulated saves and both pairing modes. Verify all outputs in the CLI.
 - [x] [Create detached trial sources](install.md#prepare-a-detached-trial) and protect all other collection users. Check a paired rehearsal against copies of target inventories, including a changing shared INIT group and 255 unrelated QC directory digests.
+- [x] Distinguish H90 numeric spelling and line endings from unexplained native changes by rebuilding every byte in a separate audit. Keep staging and post-import verification strict.
 - [x] Check versioned H90 device and effect replies, a recorded import envelope and a separate archived slot transition offline. Test single-use creation, interrupted delivery, reconciliation and refusal of retries with simulated transports.
 - [x] Retain optional private QC directory and model data without extra queries. Check the complete listing, record digests, native key collisions and catalog drift using synthetic replies.
 - [ ] Verify the additional H90 target reads and the optional QC target archive on Windows. Determine which QC models and assets are available on the device.

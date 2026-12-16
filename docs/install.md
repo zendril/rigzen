@@ -86,6 +86,8 @@ rigzen source install h90-plan trial/on-load.json --h90-slot 73 --playlist pedal
 
 The plan verifies all 99 files, playlist identities, aliases and the saved control comparison for the selected program. It rejects an unknown or occupied destination, a title collision, an active destination or active alias, possible working edits and missing effect references. An exact program already present can be reported as satisfied. It does not count as a creation.
 
+Review `native_encoding` on already-present programs and historical imports. `exact` means the standalone encoder reproduced the bytes with the observed identity fields. For `algorithm_json_spelling_only` the audit reproduced every byte after taking only decimal-place counts and terminal line feeds from the observed algorithm text. Each formatted number must retain its exact floating-point bits. A different property, mapping, opaque byte, length or padding that the encoder cannot explain leaves `unexplained_native_differences`. The audit never changes source files, candidate bytes or the strict saved-readback check.
+
 The stage uses three fresh identifiers and the checked target dependencies. It includes native local files and `report.json`. A new stage gets a new `stage_id`. Keep the stage private and unchanged. Do not send a file to an editor. Rigzen regenerates and verifies the request internally.
 
 Use these additions to the `--verify program-stage` command for further **offline** checks.

@@ -5,6 +5,10 @@ use crate::digest;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::BTreeMap;
+mod audit;
+pub(super) use audit::evidence as encoding_evidence;
+#[cfg(test)]
+pub(super) use audit::with_lf;
 
 #[derive(Default)]
 struct Writer {
@@ -29,8 +33,11 @@ impl Writer {
         self.push(&(s.len() as u32).to_le_bytes())
     }
 
-    fn payload(&mut self, a: &Algorithm) -> Result<usize> {
-        let raw = serde_json::to_vec(&a.payload()?)?;
+    fn payload(&mut self, a: &Algorithm, layout: Option<&audit::Layout>) -> Result<usize> {
+        let raw = match layout {
+            Some(style) => style.render(a)?,
+            None => serde_json::to_vec(&a.payload()?)?,
+        };
         let data = STANDARD.encode(raw);
         self.pad(5 + data.len());
         self.reversed.push(0);
@@ -158,8 +165,12 @@ impl Writer {
         Ok(self.table(&[4, 8, 12], body, &[(4, name)]))
     }
 
-    fn side(&mut self, s: &Side) -> Result<usize> {
-        let payload = s.algorithm.as_ref().map(|a| self.payload(a)).transpose()?;
+    fn side(&mut self, s: &Side, layout: Option<&audit::Layout>) -> Result<usize> {
+        let payload = s
+            .algorithm
+            .as_ref()
+            .map(|a| self.payload(a, layout))
+            .transpose()?;
         let props = self.property_list(&s.properties)?;
         if let Some(a) = &s.algorithm {
             let mut rows = vec![];
@@ -252,6 +263,10 @@ pub(super) struct Ids {
 }
 
 pub(super) fn build(d: &Definition) -> Result<Vec<u8>> {
+    build_with(d, &placeholders(d)?)
+}
+
+fn placeholders(d: &Definition) -> Result<Ids> {
     let fingerprint = digest(&serde_json::to_vec(d)?);
     let placeholder = |key: &str| {
         let h = digest(format!("rigzen/offline/{fingerprint}/{key}").as_bytes());
@@ -270,15 +285,19 @@ pub(super) fn build(d: &Definition) -> Result<Vec<u8>> {
         scope: placeholder("scope"),
         references: [placeholder("a/reference"), placeholder("b/reference")],
     };
-    build_with(d, &ids)
+    Ok(ids)
 }
 
 pub(super) fn build_with(d: &Definition, ids: &Ids) -> Result<Vec<u8>> {
+    build_layout(d, ids, None)
+}
+
+fn build_layout(d: &Definition, ids: &Ids, layout: Option<&[audit::Layout; 2]>) -> Result<Vec<u8>> {
     let mut writer = Writer::default();
     let meta = writer.metadata(d, ids)?;
     let general = writer.general(d)?;
-    let a = writer.side(&d.a)?;
-    let b = writer.side(&d.b)?;
+    let a = writer.side(&d.a, layout.map(|v| &v[0]))?;
+    let b = writer.side(&d.b, layout.map(|v| &v[1]))?;
     finish(writer, meta, general, a, b)
 }
 

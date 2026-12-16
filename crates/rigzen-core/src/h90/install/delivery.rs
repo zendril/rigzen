@@ -141,6 +141,15 @@ impl Creation {
         let prior = before.entries[&slot] == *observed;
         let settings = observed.matches(&self.plan.create[&slot]);
         let matches = self.plan.compare_saved(&self.stage, after).is_ok();
+        let encoding = if settings {
+            Some(super::builder::encoding_evidence(
+                &self.plan.create[&slot],
+                &observed.ids,
+                &observed.raw,
+            )?)
+        } else {
+            None
+        };
         let status = if !modified.is_empty() {
             "unrelated_programs_changed"
         } else if !same_working {
@@ -163,7 +172,7 @@ impl Creation {
             "format":"rigzen.h90-create-check","version":1,"offline_only":true,
             "create_id":self.preview["create_id"],"slot":slot,"observed_status":status,
             "response":response,"matching_candidate_and_preservation":matches,
-            "matching_saved_settings":settings,"previous_program_unchanged":prior,
+            "matching_saved_settings":settings,"previous_program_unchanged":prior,"native_encoding":encoding,
             "saved_sha256":digest(&observed.raw),"observation_sha256":after.manifest,
             "working_unchanged":same_working,"other_slots_unchanged":98-modified.len(),"changed_other_slots":modified,
             "device_write_proven":false,"freshness_proven":false,"recall_verified":false,

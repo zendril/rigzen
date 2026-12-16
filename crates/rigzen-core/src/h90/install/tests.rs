@@ -92,6 +92,50 @@ fn requires_the_exact_init_and_rejects_protected_active_changed_or_unverified_ta
 }
 
 #[test]
+fn text_only_drift_can_explain_an_existing_slot_but_cannot_confirm_a_new_import() -> Result<()> {
+    let (s, mut policy) = setup();
+    policy.allowed.remove(&99);
+    let mut d = programs();
+    d.remove(&99);
+    let plan = s.plan("a", &d, &policy)?;
+    let staged = plan.stage(&s, plan.review["plan_id"].as_str().unwrap())?;
+    let mut after = s.clone();
+    let (ids, _) = Ids::read(&staged.programs[&1])?;
+    let mut variant = builder::with_lf(&d[&1], &ids)?;
+    after
+        .entries
+        .insert(1, Entry::decode(variant.clone().into())?);
+    let check = after.plan("a", &d, &policy)?;
+    assert_eq!(check.review["already_satisfied"], true);
+    assert_eq!(
+        check.review["actions"]["1"]["native_encoding"]["status"],
+        "algorithm_json_spelling_only"
+    );
+    assert_eq!(check.review["can_stage"], false);
+    assert!(plan.compare_saved(&staged, &after).is_err());
+
+    // An ignored suffix is still unrelated native data. A program with
+    // matching settings and extra bytes must block, even for a no-op.
+    variant.extend([0; 4]);
+    after.entries.insert(1, Entry::decode(variant.into())?);
+    assert!(after.entries[&1].matches(&d[&1]));
+    let blocked = after.plan("a", &d, &policy)?;
+    assert_eq!(blocked.review["actions"]["1"]["action"], "blocked");
+    assert_eq!(
+        blocked.review["blockers"][0]["reason"],
+        "unexplained_native_differences"
+    );
+    assert_ne!(blocked.review["already_satisfied"], true);
+    assert!(
+        blocked
+            .stage(&after, blocked.review["plan_id"].as_str().unwrap())
+            .is_err()
+    );
+    assert!(plan.compare_saved(&staged, &after).is_err());
+    Ok(())
+}
+
+#[test]
 fn accept_only_exact_created_content_preserve_the_other_slots_and_detect_bad_bindings() {
     let (s, p) = setup();
     let d = programs();

@@ -158,6 +158,14 @@ impl Playlist {
                 "action":action,"previous_sha256":digest(&entry.raw),"aliases_before":self.aliases(slot),
                 "name":d.name,"source_sha256":digest(&serde_json::to_vec(d)?),"dependencies":d.dependencies(),
             }));
+            if action == "already_present" {
+                let encoding = builder::encoding_evidence(d, &entry.ids, &entry.raw)?;
+                if encoding["status"] == "unexplained_native_differences" {
+                    blockers.push(json!({"slot":slot,"reason":"unexplained_native_differences"}));
+                    actions.get_mut(&slot).unwrap()["action"] = "blocked".into();
+                }
+                actions.get_mut(&slot).unwrap()["native_encoding"] = encoding;
+            }
         }
         let mut review = json!({
             "format":"rigzen.h90-install-plan","version":1,"offline_only":true,"hardware_ready":false,
@@ -407,10 +415,13 @@ impl Plan {
             &BTreeMap::from([(slot, candidate.to_vec())]),
         )?;
         let frame = packet::encode(&self.before.list, slot, candidate)?;
+        let encoding =
+            builder::encoding_evidence(&self.create[&slot], &Ids::read(candidate)?.0, candidate)?;
         Ok(
             json!({"format":"rigzen.h90-import-audit","version":1,"offline_only":true,"hardware_ready":false,
             "plan_id":id,"evidence":"historical_input_and_saved_playlist","slot":slot,
             "input_sha256":digest(candidate),"saved_sha256":digest(&after.entries[&slot].raw),
+            "native_encoding":encoding,
             "source_settings_match":true,"non_identity_bytes_match":true,
             "remapped_identities":Ids::read(candidate)?.0.identities().iter().zip(after.entries[&slot].ids.identities()).filter(|(a,b)|**a!=*b).count(),
             "other_slots_unchanged":98,"working_unchanged":true,"reencoded_frame_bytes":frame.len(),
