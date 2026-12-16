@@ -87,6 +87,26 @@ fn draft_build_and_verify_need_only_the_definition_and_exclusive_output() {
     assert_eq!(fs::read_dir(&f.0).unwrap().count(), 1);
     let check = f.json(&["source", "check", "demo.json"]);
     assert_eq!(check["hardware_ready"], false);
+    let firmware = f.json(&["source", "compatibility", "demo.json"]);
+    assert_eq!(
+        firmware["sections"]["qc"]["source_to_profile"],
+        "preserve_older_metadata"
+    );
+    assert_eq!(firmware["sections"]["qc"]["profile"], "4.1.0");
+    assert_eq!(firmware["firmware_detected"], false);
+    assert_eq!(firmware["hardware_ready"], false);
+    f.fail(
+        &[
+            "source",
+            "compatibility",
+            "demo.json",
+            "--coros",
+            "4.2.0",
+            "--require-supported",
+        ],
+        "unsupported_coros",
+    );
+    assert_eq!(fs::read_to_string(f.0.join("demo.json")).unwrap(), original);
     let build = ["source", "build", "demo.json", "--out", "local"];
     let report = f.json(&build);
     f.fail(&build, "new candidate directory");

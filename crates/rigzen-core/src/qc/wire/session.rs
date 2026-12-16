@@ -209,7 +209,7 @@ impl<T: Transport> Session<'_, T> {
         let client = Client {
             action: UPDATE,
             id: self.id,
-            compatibility: "4.1.0".into(),
+            compatibility: crate::firmware::COROS.into(),
         };
         self.send(VERSION, &client.encode_to_vec())?;
         self.receive(VERSION, self.id, |bytes| {
@@ -337,20 +337,7 @@ impl<T: Transport> Session<'_, T> {
             version.compatible != Some(false),
             "QC reported incompatible client"
         );
-        // Some versions place the release string in the git hash field.
-        let dotted = |s: &str| {
-            let s = s.strip_prefix('v').unwrap_or(s);
-            s.contains('.') && s.split('.').all(|n| n.parse::<u32>().is_ok())
-        };
-        let fw = if dotted(&version.version) {
-            version.version
-        } else {
-            version.app
-        };
-        ensure!(
-            matches!(fw.as_str(), "4.1.0" | "v4.1.0"),
-            "only CorOS 4.1.0 is supported"
-        );
+        crate::firmware::check_qc_identity(&version.version, &version.app)?;
         Ok(version.serial)
     }
 
@@ -467,7 +454,7 @@ impl<T: Transport> Session<'_, T> {
         ensure!(self.identity()? == serial, "QC identity changed");
         Ok(LiveSnapshot {
             device: "Quad Cortex",
-            firmware: "4.1.0".into(),
+            firmware: crate::firmware::COROS.into(),
             position,
             binding,
             directory,

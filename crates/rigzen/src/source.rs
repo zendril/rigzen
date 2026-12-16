@@ -111,6 +111,23 @@ pub enum Action {
         #[arg(long)]
         collection: bool,
     },
+    /// Check the target firmware and source layouts without contacting a device.
+    Compatibility {
+        source: PathBuf,
+        /// Check every preset and program in a collection.
+        #[arg(long, conflicts_with = "preset")]
+        collection: bool,
+        /// Select a single preset and all its declared programs.
+        #[arg(long)]
+        preset: Option<String>,
+        #[arg(long,default_value=rigzen_core::firmware::COROS)]
+        coros: String,
+        #[arg(long,default_value=rigzen_core::firmware::H90)]
+        h90_firmware: String,
+        /// Fail without JSON output if any section is incompatible.
+        #[arg(long)]
+        require_supported: bool,
+    },
     /// Validate dependencies, rebuild in memory and show explicit blockers.
     Check { source: PathBuf },
     /// Reconstruct local candidates and read them back. Does not contact devices.
@@ -552,6 +569,37 @@ impl Action {
             Self::Mcp(selection) => return serve(selection),
             Self::McpConfig { selection, format } => {
                 println!("{}", selection.config(format)?);
+                return Ok(());
+            }
+            Self::Compatibility {
+                source,
+                collection,
+                preset,
+                coros,
+                h90_firmware,
+                require_supported,
+            } => {
+                let target = rigzen_core::firmware::Target {
+                    coros,
+                    h90: h90_firmware,
+                };
+                let review = if collection {
+                    let index = IndexFiles::open(&source)?;
+                    resolve_collection(&index.bytes, None, |n| index.member(n))?
+                        .compatibility(&target)?
+                } else {
+                    Selection {
+                        source,
+                        preset,
+                        manual: false,
+                    }
+                    .open()?
+                    .compatibility(&target)
+                };
+                if require_supported {
+                    review.require_supported()?;
+                }
+                println!("{}", serde_json::to_string_pretty(&review)?);
                 return Ok(());
             }
             Self::Check { source } => (source, None, false),

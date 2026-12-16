@@ -39,6 +39,34 @@ pub struct CollectionReview {
     pub files: BTreeMap<String, Vec<u8>>,
 }
 
+impl CollectionReview {
+    /// Review every independent definition once, including unused programs.
+    pub fn compatibility(
+        &self,
+        target: &crate::firmware::Target,
+    ) -> Result<crate::firmware::Assessment> {
+        let mut inputs = Vec::new();
+        for group in ["presets", "programs"] {
+            for (key, member) in self.report[group]
+                .as_object()
+                .context("missing collection group")?
+            {
+                let candidate = &member["candidate"];
+                let catalog = &candidate["catalog"];
+                let known = group == "programs"
+                    || (catalog["unknown_models"] == json!({})
+                        && catalog["missing_parameters"] == json!([]));
+                inputs.push((format!("{group}/{key}"), &candidate["dependencies"], known));
+            }
+        }
+        Ok(target.assess(
+            inputs
+                .iter()
+                .map(|(key, deps, known)| (key.as_str(), *deps, *known)),
+        ))
+    }
+}
+
 pub(super) fn filename(file: &str) -> Result<()> {
     let stem = file
         .strip_suffix(".json")

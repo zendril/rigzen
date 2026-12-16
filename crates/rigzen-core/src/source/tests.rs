@@ -22,6 +22,29 @@ fn draft() -> Source {
     .unwrap()
 }
 
+#[test]
+fn firmware_review_checks_both_roles_and_respects_single_device_sources() {
+    let target = crate::firmware::Target::default();
+    let mut candidate = target.clone();
+    candidate.h90 = "2.0.4-beta".to_string();
+    let session = draft().session(false).unwrap();
+    let assessment = session.compatibility(&candidate);
+    assert!(assessment.require_supported().is_err());
+    let value = json!(assessment);
+    let gaps = value["blockers"].as_array().unwrap();
+    assert!(gaps.contains(&json!("h90.unsupported_h90_firmware")));
+    assert!(gaps.contains(&json!("manual_h90.unsupported_h90_firmware")));
+    let source = Source::draft(None, Some(&program(false, None)), None, None, None).unwrap();
+    let mut h90_only = target;
+    h90_only.coros = "4.2.0".to_owned();
+    source
+        .session(false)
+        .unwrap()
+        .compatibility(&h90_only)
+        .require_supported()
+        .unwrap();
+}
+
 fn compile(v: &Value) -> Result<Built> {
     Source::parse(&serde_json::to_vec(v)?)?.build()
 }

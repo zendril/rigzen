@@ -95,6 +95,7 @@ impl Server {
     fn with_context(&self, mut data: serde_json::Value) -> serde_json::Value {
         if let Startup::Source(session) = &self.startup {
             data["source"] = session.info();
+            data["source"]["firmware"] = json!(session.compatibility(&Default::default()));
         }
         data
     }

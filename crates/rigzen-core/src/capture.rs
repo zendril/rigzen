@@ -104,7 +104,9 @@ impl Qc {
         let r: QcReport = serde_json::from_slice(report)?;
         let s = r.session;
         ensure!(
-            r.source == "live_working_grid" && s.device == "Quad Cortex" && s.firmware == "4.1.0",
+            r.source == "live_working_grid"
+                && s.device == "Quad Cortex"
+                && s.firmware == crate::firmware::COROS,
             "unexpected QC capture metadata"
         );
         ensure!(

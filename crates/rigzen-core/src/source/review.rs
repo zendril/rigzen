@@ -55,6 +55,10 @@ impl Session {
         &self.rig
     }
 
+    pub fn compatibility(&self, target: &crate::firmware::Target) -> crate::firmware::Assessment {
+        target.source_review(&self.report)
+    }
+
     pub fn info(&self) -> Value {
         let mut info = json!({"format":"rigzen.source","version":1,"offline_only":true,"hardware_ready":false,
             "definition_sha256":self.report["definition_sha256"],
