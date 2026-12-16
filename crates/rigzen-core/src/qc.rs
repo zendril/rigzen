@@ -6,6 +6,7 @@ mod observations;
 mod patch;
 mod performance;
 mod preset;
+pub(crate) mod source;
 pub use preset::MidiMessage;
 pub mod wire;
 

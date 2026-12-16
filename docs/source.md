@@ -1,0 +1,57 @@
+# Rebuild a rig from a source file
+
+Development builds from `0.2.0-dev.14` can reconstruct a QC grid, a saved H90 program or a paired rig offline. A collection needs only its JSON definition and a compatible Rigzen executable for this step. **The outputs are local test files.** They have no verified device identity, installation procedure or save and recall result. Keep your native backups.
+
+A [schema 1 recipe](recipes.md) describes selected changes against a baseline. A [QC patch](recipes.md#read-only-qc-patch) or [H90 patch](h90.md#saved-routing-and-assignments) describes observations and gaps. A source carries the settings needed to generate the supported native structures from scratch. These are separate formats.
+
+## Draft once
+
+Use a raw, unframed QC BinaryPreset and saved H90 program files. The inputs stay local. Check that they represent the material you intend to keep. A working QC grid may contain unsaved edits.
+
+```sh
+rigzen source draft --qc example.pb --out preset.json
+rigzen source draft --h90 example.pgm90 --out program.json
+```
+
+For a rig, provide the intended preset-load mapping explicitly. In this synthetic example the QC sends Program Change 0 on channel 6. The H90 playlist starts at PC 0, so the first program belongs at slot 1. Select the other program by hand at slot 12 when using scene F.
+
+```sh
+rigzen source draft --qc example.pb --h90 first.pgm90 --on-load-slot 1 --channel 6 --first-pc 0 --manual-h90 alternate.pgm90 --manual-slot 12 --manual-scene F --out rig.json
+```
+
+Omit all three manual options for a single pairing. Combined sources require one unambiguous unbanked preset-load PC and empty general message tables. The program number must equal `first_pc + slot - 1`. An active PC 0 remains distinct from an empty message even if a zero-valued field is omitted. The default scene comes from the QC. A manual pairing records intent and adds no scene-triggered MIDI. Rigzen cannot infer the device's channel, playlist, offset, cabling or actual recall from this declaration.
+
+Review the JSON before adding it to private version control. It retains names, labels, settings and asset references. It excludes capture IDs, source paths, native file payloads and device identity fields. Preset text and settings can still identify a musician or a project. Keep sources, reports and outputs outside the Rigzen repository.
+
+## Build from a clean checkout
+
+Only `rig.json` needs to be present in the collection for this example. A build creates a new output directory. Existing outputs are never overwritten.
+
+```sh
+rigzen source check rig.json
+rigzen source build rig.json --out review
+rigzen source verify rig.json --built review
+```
+
+- `check` validates the definition, rebuilds it in memory and re-decodes the result. Inspect `dependencies`, `pairings`, `blockers` and each device's `coverage`. A successful check establishes internal consistency. Actual firmware, licensed models, assets and MIDI settings still need independent confirmation.
+- `build` writes only the applicable files from `qc-offline.pb`, `h90-offline.pgm90`, `manual-h90-offline.pgm90` and `report.json`. It reads back every file. If a command fails, treat the directory as incomplete and use a new one.
+- `verify` rebuilds from the source and compares every byte, including the report, against the named directory. Missing, substituted and extra files fail. `file_readback_verified` refers only to local files. `hardware_ready` remains false.
+
+Use the [inspection commands](../README.md#work-with-exports) on the generated files to review the result. Do not send the candidates to hardware or import them in an editor.
+
+## Source contract
+
+`format` is `rigzen.source` and `version` is `1`. The top-level sections are `qc`, `h90`, `manual_h90`, `pairings`, `dependencies` and `protected_sha256`. An unused device section is null. Rigzen rejects duplicate keys, unknown fields and inconsistent mappings. The dependency list is derived from the settings and checked on every build.
+
+| Section | What survives reconstruction |
+| --- | --- |
+| QC | Four positional rows, including empty cells, ports, split and mix data, models, controls, all eight scene labels and colors, default scene, switch and bypass states, expression metadata, stomp assignments, tempo, global levels and three MIDI tables. |
+| H90 | Supported v3 Room, Spring and Rotary + Spring programs. Series or parallel routing, side labels, algorithm settings, global and per-side properties, target tables, supported HotSwitch, expression and MIDI CC mappings. Unrecognized layouts or inconsistent assignment evidence block drafting. |
+| Dependencies | QC firmware observations, model IDs, tempo model, mic selectors and H90 product versions. A combined source also declares logical playlist slots and the preset-load mapping. |
+| Identity | QC author, date, description and other identity metadata are omitted. H90 references are reproducible local placeholders. Device-assigned identities must be handled separately. |
+
+QC parameter indices are zero-based within each model. A control has one `values.shared` or a `values.scenes` table keyed A–H. The `scene` in a recipe refers to the same letter. Empty slots retain their position. Mic selectors and uncalibrated levels are distinct. Native values with unresolved display conversions keep their types. Check `qc.coverage.protected_controls` for reasons. A preserved value can still lack an approved edit conversion.
+
+Only catalog-backed continuous QC parameters and recognized H90 algorithm `controls` may be edited in a copy of the source. Keep the checksum in place. Re-run `check` to validate ranges and inspect `qc.rounding` for differences caused by native float precision. The requested and reconstructed values must encode to the same QC value. Routing, assignments, switches, unverified scales and other protected fields require a fresh supported draft. The checksum catches accidental changes. It is neither a signature nor authorization to write devices.
+
+The [complete rebuild acceptance test](roadmap.md#acceptance-test-for-rebuilding-a-complete-rig) also requires installation on authorized targets, save, recall, fresh device readback, verification of both pairings and preservation of unrelated material. Offline verification covers only the file portion.

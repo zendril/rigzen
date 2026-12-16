@@ -55,6 +55,7 @@ impl Kind {
 }
 
 mod mcp;
+mod source;
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
 use rigzen_core::{MAX_INPUT_BYTES, Rig, recipe::Recipe};
@@ -73,6 +74,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Draft, check or build independent offline source definitions.
+    #[command(subcommand)]
+    Source(source::Action),
     /// Show decoded settings as JSON.
     Inspect(Inputs),
     /// List QC blocks and scenes, H90 sides and capture contents.
@@ -578,6 +582,7 @@ async fn serve_mcp(inputs: Inputs) -> Result<()> {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
+        Command::Source(action) => action.run()?,
         Command::Inspect(inputs) => println!("{}", serde_json::to_string_pretty(&inputs.load()?)?),
         Command::Summary(inputs) => println!(
             "{}",

@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-fn property_name(program: bool, id: u32) -> Option<(&'static str, u8)> {
+pub(super) fn property_name(program: bool, id: u32) -> Option<(&'static str, u8)> {
     let p = if program {
         match id {
             0 => ("Mix", 1),

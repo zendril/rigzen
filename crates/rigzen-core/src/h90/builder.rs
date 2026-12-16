@@ -1,0 +1,278 @@
+//! Small backwards encoder for the verified saved-program table shapes.
+//! Slots are distances from the end. No original file or template is used.
+use super::source::{Algorithm, Definition, Mapping, Properties, PropertyValue, Side, Targets};
+use crate::digest;
+use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+struct Writer {
+    reversed: Vec<u8>,
+    headers: BTreeMap<Vec<u16>, usize>,
+}
+impl Writer {
+    fn pad(&mut self, len: usize) {
+        let extra = (self.reversed.len() + len).next_multiple_of(4) - self.reversed.len() - len;
+        self.reversed.resize(self.reversed.len() + extra, 0);
+    }
+
+    fn push(&mut self, bytes: &[u8]) -> usize {
+        self.reversed.extend(bytes.iter().rev());
+        self.reversed.len()
+    }
+
+    fn text(&mut self, s: &str) -> usize {
+        self.pad(5 + s.len());
+        self.reversed.push(0);
+        self.push(s.as_bytes());
+        self.push(&(s.len() as u32).to_le_bytes())
+    }
+
+    fn payload(&mut self, a: &Algorithm) -> Result<usize> {
+        let raw = serde_json::to_vec(&a.payload()?)?;
+        let data = STANDARD.encode(raw);
+        self.pad(5 + data.len());
+        self.reversed.push(0);
+        self.push(data.as_bytes());
+        Ok(self.push(&((data.len() + 1) as u32).to_le_bytes()))
+    }
+
+    fn pointers(&mut self, targets: &[usize]) -> usize {
+        self.pad(0);
+        for &target in targets.iter().rev() {
+            self.push(&((self.reversed.len() + 4 - target) as u32).to_le_bytes());
+        }
+        self.push(&(targets.len() as u32).to_le_bytes())
+    }
+
+    // Byte offsets include the leading signed table displacement. Vtables
+    // are shared, including when their address lies after the table itself.
+    fn table(&mut self, slots: &[u16], mut body: Vec<u8>, links: &[(usize, usize)]) -> usize {
+        let end = self.reversed.len();
+        self.pad(0);
+        let start = self.reversed.len() + 4 + body.len();
+        let mut header = vec![(4 + slots.len() * 2) as u16, (start - end) as u16];
+        header.extend(slots);
+        let prior = self.headers.get(&header).copied();
+        let vt = prior.unwrap_or(start + 2 * header.len());
+        for &(pos, target) in links {
+            let distance = (start - pos - target) as u32;
+            body[pos - 4..pos].copy_from_slice(&distance.to_le_bytes());
+        }
+        self.push(&body);
+        self.push(&(vt as i32 - start as i32).to_le_bytes());
+        if prior.is_none() {
+            for word in header.iter().rev() {
+                self.push(&word.to_le_bytes());
+            }
+            self.headers.insert(header, vt);
+        }
+        start
+    }
+
+    fn property_list(&mut self, props: &Properties) -> Result<usize> {
+        let mut rows = vec![];
+        for (&id, p) in props {
+            let (kind, bits) = match p.scalar {
+                PropertyValue::Float(f) => {
+                    ensure!(f.is_finite(), "invalid H90 property");
+                    (1, f.to_bits())
+                }
+                PropertyValue::Integer(i) => (3, i),
+            };
+            let value = if bits == 0 {
+                self.table(&[], vec![], &[])
+            } else {
+                self.table(&[4], bits.to_le_bytes().to_vec(), &[])
+            };
+            let mut body = vec![0; if id == 0 { 8 } else { 12 }];
+            body[3] = kind;
+            if id > 0 {
+                body[4..8].copy_from_slice(&id.to_le_bytes());
+            }
+            let offset = body.len();
+            rows.push(self.table(
+                &[if id == 0 { 0 } else { 8 }, 7, offset as u16],
+                body,
+                &[(offset, value)],
+            ));
+        }
+        Ok(self.pointers(&rows))
+    }
+
+    fn targets(&mut self, targets: &Targets, second: bool) -> Result<usize> {
+        let mut rows = vec![];
+        for (&index, t) in targets {
+            ensure!(
+                t.object.len() <= 64 && t.bank > 0 && t.side_index <= 1,
+                "invalid H90 target"
+            );
+            let name = self.text(&t.object);
+            let mut body = vec![0; if index == 0 { 8 } else { 12 }];
+            let offset = body.len();
+            let key = if index == 0 {
+                0
+            } else {
+                body[4..8].copy_from_slice(&index.to_le_bytes());
+                8
+            };
+            let (bank, side) = if t.side_index == 0 {
+                body[3] = t.bank;
+                (7, 0)
+            } else {
+                body[2] = t.bank;
+                body[3] = t.side_index;
+                (6, 7)
+            };
+            let slots = if second {
+                vec![key, 0, 0, bank, side, offset as u16]
+            } else {
+                vec![key, bank, side, offset as u16]
+            };
+            rows.push(self.table(&slots, body, &[(offset, name)]));
+        }
+        Ok(self.pointers(&rows))
+    }
+
+    fn general(&mut self, definition: &Definition) -> Result<usize> {
+        let controls = self.property_list(&definition.program)?;
+        let first = self.targets(&definition.targets[0], false)?;
+        let second = self.targets(&definition.targets[1], true)?;
+        Ok(self.table(
+            &[4, 8, 12],
+            vec![0; 12],
+            &[(4, controls), (8, first), (12, second)],
+        ))
+    }
+
+    fn mapping(&mut self, m: &Mapping) -> Result<usize> {
+        let name = self.text(&format!("tjknobs-knob{}", m.knob));
+        let (signature, high, start, end) = m.record()?;
+        let mut body = vec![0; 40];
+        body[4] = 1;
+        body[8..24].copy_from_slice(&signature);
+        for (offset, f) in [(24, 0_f32), (28, high), (32, start), (36, end)] {
+            body[offset..offset + 4].copy_from_slice(&f.to_le_bytes());
+        }
+        Ok(self.table(&[4, 8, 12], body, &[(4, name)]))
+    }
+
+    fn side(&mut self, s: &Side) -> Result<usize> {
+        let payload = s.algorithm.as_ref().map(|a| self.payload(a)).transpose()?;
+        let props = self.property_list(&s.properties)?;
+        if let Some(a) = &s.algorithm {
+            let mut rows = vec![];
+            for item in &a.assignments {
+                rows.push(self.mapping(item)?);
+            }
+            let vector = self.pointers(&rows);
+            Ok(self.table(
+                &[4, 8, 0, 0, 12],
+                vec![0; 12],
+                &[
+                    (4, payload.context("missing payload")?),
+                    (8, props),
+                    (12, vector),
+                ],
+            ))
+        } else {
+            Ok(self.table(&[0, 4], vec![0; 4], &[(4, props)]))
+        }
+    }
+
+    fn side_metadata(&mut self, s: &Side, key: &str, ids: &Ids) -> usize {
+        let id = self.text(&ids.placeholder(key));
+        let name = self.text(&s.label);
+        let reference = self.text(&ids.placeholder(&format!("{key}/reference")));
+        let program = self.text(&ids.placeholder("program"));
+        let scope = self.text(&ids.placeholder("scope"));
+        if let Some(a) = &s.algorithm {
+            let mut body = vec![0; 24];
+            body[8..12].copy_from_slice(&a.code.to_le_bytes());
+            self.table(
+                &[4, 8, 12, 16, 20, 0, 24],
+                body,
+                &[
+                    (4, id),
+                    (8, name),
+                    (16, reference),
+                    (20, program),
+                    (24, scope),
+                ],
+            )
+        } else {
+            self.table(
+                &[4, 8, 0, 12, 16, 0, 20],
+                vec![0; 20],
+                &[
+                    (4, id),
+                    (8, name),
+                    (12, reference),
+                    (16, program),
+                    (20, scope),
+                ],
+            )
+        }
+    }
+
+    fn metadata(&mut self, d: &Definition, ids: &Ids) -> Result<usize> {
+        let id = self.text(&ids.placeholder("program"));
+        let name = self.text(&d.name);
+        let a = self.side_metadata(&d.a, "a", ids);
+        let b = self.side_metadata(&d.b, "b", ids);
+        let scope = self.text(&ids.placeholder("scope"));
+        match d.routing.as_str() {
+            "series" => Ok(self.table(
+                &[4, 8, 0, 12, 16, 0, 0, 0, 0, 0, 20],
+                vec![0; 20],
+                &[(4, id), (8, name), (12, a), (16, b), (20, scope)],
+            )),
+            "parallel" => {
+                let mut body = vec![0; 24];
+                body[3] = 1;
+                Ok(self.table(
+                    &[8, 12, 0, 16, 20, 7, 0, 0, 0, 0, 24],
+                    body,
+                    &[(8, id), (12, name), (16, a), (20, b), (24, scope)],
+                ))
+            }
+            _ => anyhow::bail!("unsupported H90 routing"),
+        }
+    }
+}
+
+// Reproducible UUID-shaped placeholders for local comparison only. A
+// future installer must supply independently verified device identities.
+struct Ids(String);
+impl Ids {
+    fn placeholder(&self, key: &str) -> String {
+        let h = digest(format!("rigzen/offline/{}/{key}", self.0).as_bytes());
+        format!(
+            "{}-{}-8{}-a{}-{}",
+            &h[..8],
+            &h[8..12],
+            &h[13..16],
+            &h[17..20],
+            &h[20..32]
+        )
+    }
+}
+
+pub(super) fn build(d: &Definition) -> Result<Vec<u8>> {
+    let ids = Ids(digest(&serde_json::to_vec(d)?));
+    let mut writer = Writer::default();
+    let meta = writer.metadata(d, &ids)?;
+    let general = writer.general(d)?;
+    let a = writer.side(&d.a)?;
+    let b = writer.side(&d.b)?;
+    let root = writer.table(
+        &[4, 8, 12, 16],
+        vec![0; 16],
+        &[(4, meta), (8, general), (12, a), (16, b)],
+    );
+    let offset = writer.reversed.len() + 4 - root;
+    writer.push(&(offset as u32).to_le_bytes());
+    writer.reversed.reverse();
+    Ok(writer.reversed)
+}

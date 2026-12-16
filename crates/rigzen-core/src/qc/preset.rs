@@ -47,6 +47,30 @@ pub(super) struct Preset {
     #[serde(default)]
     #[prost(bool, optional, tag = "36")]
     pub side_chain_follow_exists: Option<bool>,
+    #[serde(default)]
+    #[prost(uint32, repeated, tag = "20")]
+    pub layout_code_1: Vec<u32>,
+    #[serde(default)]
+    #[prost(uint32, repeated, tag = "21")]
+    pub layout_code_2: Vec<u32>,
+    #[serde(default)]
+    #[prost(string, repeated, tag = "22")]
+    pub created_version: Vec<String>,
+    #[serde(default)]
+    #[prost(string, repeated, tag = "23")]
+    pub modified_version: Vec<String>,
+    #[serde(default)]
+    #[prost(string, repeated, tag = "24")]
+    pub oldest_compatible_version: Vec<String>,
+    #[serde(default)]
+    #[prost(uint32, repeated, tag = "29")]
+    pub recompile_code_1: Vec<u32>,
+    #[serde(default)]
+    #[prost(uint32, repeated, tag = "30")]
+    pub recompile_code_2: Vec<u32>,
+    #[serde(default)]
+    #[prost(bool, optional, tag = "37")]
+    pub migration_flag: Option<bool>,
     #[prost(uint32, optional, tag = "7")]
     pub default_scene: Option<u32>,
     #[prost(message, repeated, tag = "11")]
@@ -85,9 +109,9 @@ pub struct MidiMessage {
 
 #[derive(Deserialize, Message)]
 pub(super) struct Chain {
-    #[prost(uint32, tag = "1")]
+    #[prost(uint32, required, tag = "1")]
     pub in_portid: u32,
-    #[prost(uint32, tag = "2")]
+    #[prost(uint32, required, tag = "2")]
     pub out_portid: u32,
     #[prost(message, repeated, tag = "5")]
     pub models: Vec<Block>,
@@ -117,7 +141,7 @@ pub(super) struct Chain {
     pub input_control: Vec<Block>,
 }
 
-#[derive(Deserialize, Serialize, Message)]
+#[derive(Clone, PartialEq, Deserialize, Serialize, Message)]
 pub(super) struct Split {
     #[prost(int32, tag = "1")]
     pub split: i32,
@@ -128,12 +152,14 @@ pub(super) struct Split {
 #[derive(Deserialize, Message)]
 #[serde(default)]
 pub(super) struct Block {
-    #[prost(uint32, tag = "1")]
+    #[prost(uint32, required, tag = "1")]
     pub hash: u32,
     #[prost(message, repeated, tag = "2")]
     pub params: Vec<Param>,
     #[prost(message, repeated, tag = "3")]
     pub bypass_expression: Vec<Expression>,
+    #[prost(bool, optional, tag = "6")]
+    pub notify_flag: Option<bool>,
     #[prost(message, repeated, tag = "4")]
     pub expression_bypass_info: Vec<BypassInfo>,
     #[prost(bool, optional, tag = "7")]
@@ -159,7 +185,7 @@ pub(super) struct Param {
     pub dynamic_icons: Vec<String>,
     #[prost(string, repeated, tag = "10")]
     pub dynamic_metadata: Vec<String>,
-    #[prost(bool, tag = "4")]
+    #[prost(bool, required, tag = "4")]
     pub scene_mode: bool,
     #[prost(message, repeated, tag = "5")]
     pub param_values: Vec<ParamValue>,
@@ -232,7 +258,7 @@ pub(super) struct LegacyStomp {
     #[prost(uint32, tag = "2")]
     pub column: u32,
 }
-#[derive(Deserialize, Serialize, Message)]
+#[derive(Clone, PartialEq, Deserialize, Serialize, Message)]
 #[serde(default)]
 pub(super) struct Stomp {
     #[prost(uint32, tag = "1")]
@@ -258,7 +284,7 @@ fn stomp_kind<'de, D: serde::Deserializer<'de>>(
     }
 }
 
-#[derive(Deserialize, Serialize, Message)]
+#[derive(Clone, PartialEq, Deserialize, Serialize, Message)]
 #[serde(default)]
 pub(super) struct Expression {
     #[prost(int32, optional, tag = "1")]
@@ -269,7 +295,7 @@ pub(super) struct Expression {
     pub expression_max: Option<f32>,
 }
 
-#[derive(Deserialize, Serialize, Message)]
+#[derive(Clone, PartialEq, Deserialize, Serialize, Message)]
 #[serde(default)]
 pub(super) struct BypassInfo {
     #[prost(uint32, optional, tag = "1")]

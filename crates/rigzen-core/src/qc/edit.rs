@@ -6,15 +6,15 @@ use anyhow::{Context, Result, bail, ensure};
 use prost::encoding::{WireType, decode_key, decode_varint};
 use std::{collections::BTreeMap, ops::Range};
 
-struct Field {
-    tag: u32,
-    wire: WireType,
-    body: Range<usize>,
+pub(super) struct Field {
+    pub(super) tag: u32,
+    pub(super) wire: WireType,
+    pub(super) body: Range<usize>,
 }
 
 // All offsets are absolute in the original byte slice. Descend only through
 // known message fields. Never scan opaque payloads for patterns.
-fn fields(data: &[u8], range: Range<usize>) -> Result<Vec<Field>> {
+pub(super) fn fields(data: &[u8], range: Range<usize>) -> Result<Vec<Field>> {
     let end = range.end;
     let mut rest = &data[range];
     let mut out = Vec::new();

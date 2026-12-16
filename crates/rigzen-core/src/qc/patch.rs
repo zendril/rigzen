@@ -46,7 +46,7 @@ fn switch(v: &Value) -> Option<bool> {
 
 // Only recognized, nonempty catalog selector strings are exposed. File
 // paths, unknown text and free-form IR metadata are not dependencies by ID.
-fn mic(v: &Value) -> Option<&str> {
+pub(super) fn mic(v: &Value) -> Option<&str> {
     v.get("string_value")?.as_str().filter(|s| {
         !s.trim().is_empty()
             && s.len() <= 256

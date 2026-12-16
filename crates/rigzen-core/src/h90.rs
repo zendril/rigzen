@@ -1,10 +1,12 @@
 //! Read H90 program tables. Decode selected routing and assignment evidence separately.
 mod assignments;
+mod builder;
 pub mod comparison;
 pub mod edit;
 pub mod effects;
 mod general;
 mod patch;
+pub(crate) mod source;
 pub mod sysex;
 
 use anyhow::{Context, Result, ensure};

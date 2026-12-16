@@ -51,7 +51,8 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] [Count QC grid and lane coverage separately](recipes.md#coverage-by-position), including omitted positions and partial recipes. Observe stereo and mono mic settings, typed native values, stomp mappings, scene colors and expression metadata. Keep unverified ranges out of recipes.
 - [ ] Resolve remaining symbolic ranges, quantization, dynamic controls, expression semantics, tempo data and required assets before treating a QC patch as rebuildable.
 - [x] [Report saved H90 routing, HotSwitch, expression and MIDI assignments](h90.md#saved-routing-and-assignments) with separate observed, absent and unresolved states and explicit editability. Compare program and side properties, controller targets and assignments across files.
-- [ ] Define a portable, reproducible source format with validated dependencies, routing, assignments and explicit manual pairing.
+- [x] [Reconstruct offline files from an independent source](source.md) with a checked dependency manifest, QC routing and scene assignments, saved H90 settings and separate preset-load and manual pairings. Verify the output files and report from the definition alone.
+- [ ] Confirm actual model and asset availability, device identities, safe import paths and playlist mapping before installation. Require independent saved-state evidence for the complete rebuild test below.
 - [x] Group potential shared H90 programs by identity using supplied QC exports and an explicit MIDI mapping.
 - [x] Generate versioned YAML, validate control addresses and preview manual edits, conflicts and already applied changes.
 - [x] Render reviewed local H90 files for Room, Spring and Rotary + Spring v3 layouts. Check readback and preserve unedited data.

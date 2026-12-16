@@ -36,6 +36,18 @@ Use `rigzen h90-patch --h90 program.pgm90` to review [saved routing and assignme
 
 Use `rigzen qc-patch --qc baseline --out patch.json` for a [read-only report](docs/recipes.md#read-only-qc-patch) including switches, mic selectors, bypass, stomp mappings, scene labels and colors, routing and MIDI. Plans show [grid and lane coverage](docs/recipes.md#coverage-by-position) separately. Add `--scene B` for one scene. The report identifies gaps in schema 1 recipes and cannot be applied to hardware.
 
+## Rebuild from a private collection
+
+With development builds from `0.2.0-dev.14`, [draft a standalone source](docs/source.md) for a QC preset, an H90 program or a pair of programs linked to a preset. Rebuild offline with only the executable and your JSON file.
+
+```sh
+rigzen source check rig.json
+rigzen source build rig.json --out review
+rigzen source verify rig.json --built review
+```
+
+The candidates use local placeholder identities and are for file inspection only. Device installation, save and recall remain [open acceptance work](docs/roadmap.md#acceptance-test-for-rebuilding-a-complete-rig).
+
 ## Try edits on local copies
 
 In 0.2.0-dev.5 and later development builds, [stage a reviewed plan](docs/recipes.md#stage-and-recover-local-files) for the QC, H90 or both. Rigzen backs up the exact input bytes for each changed device and checks the proposed files before reporting success. Recovery copies those originals to a fresh folder. Keep the plan ID separately and keep the files private.
