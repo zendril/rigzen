@@ -1,7 +1,10 @@
 //! Offline QC snapshots from decoded JSON envelopes or raw BinaryPreset messages.
 pub mod catalog;
+mod coverage;
 pub(crate) mod edit;
+mod observations;
 mod patch;
+mod performance;
 mod preset;
 pub use preset::MidiMessage;
 pub mod wire;
@@ -31,6 +34,7 @@ pub struct Parameter {
 
 #[derive(Serialize)]
 pub struct Snapshot {
+    catalog_revision: u8,
     #[serde(skip)]
     pub(crate) native: Option<Vec<u8>>,
     pub name: String,
@@ -49,6 +53,8 @@ pub struct Snapshot {
     // unchanged so existing manifests and reviews remain verifiable.
     #[serde(skip)]
     bypass_modes: BTreeMap<String, bool>,
+    #[serde(skip)]
+    performance: performance::Performance,
 }
 
 #[derive(Serialize)]
@@ -84,6 +90,10 @@ pub struct Change<'a> {
     pub before_state: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after_state: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_label: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_label: Option<&'a str>,
     pub before: &'a Value,
     pub after: &'a Value,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -113,6 +123,33 @@ fn index(letter: &str) -> Result<usize> {
 }
 
 impl Snapshot {
+    /// A report without a revision must match the entire original projection.
+    /// Never accept an arbitrary subset of the catalog or trust saved ranges.
+    pub(crate) fn original_report(&self, mut current: Value) -> Value {
+        let map = current.as_object_mut().expect("serialized snapshot");
+        map.remove("catalog_revision");
+        map.get_mut("model_names")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .retain(|key, _| catalog::original_model_name(self.models[key]).is_some());
+        map.get_mut("parameters")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .retain(|key, _| {
+                let (block, index) = key
+                    .rsplit_once(".param[")
+                    .expect("generated parameter address");
+                let index = index
+                    .trim_end_matches(']')
+                    .parse()
+                    .expect("generated parameter index");
+                catalog::original_range(self.models[block], index).is_some()
+            });
+        current
+    }
+
     pub(crate) fn compare(&self, from: &str, to: &str) -> Result<Comparison<'_>> {
         let (a, b) = (index(from)?, index(to)?);
         let changes = self
@@ -128,6 +165,8 @@ impl Snapshot {
                     recipe_covered: info.recipe_covered,
                     before_state: info.state(&values[a]),
                     after_state: info.state(&values[b]),
+                    before_label: info.label(&values[a]),
+                    after_label: info.label(&values[b]),
                     before: &values[a],
                     after: &values[b],
                     name: info.name,
@@ -166,8 +205,10 @@ impl Snapshot {
         if let Some(name) = catalog::model_name(block.hash) {
             self.model_names.insert(address.clone(), name);
         }
+        self.performance.block(&address, &block)?;
         for (i, param) in block.params.into_iter().enumerate() {
             let key = format!("{address}.param[{i}]");
+            self.performance.parameter(&key, &param)?;
             ensure!(param.param_values.len() <= 8, "too many values for {key}");
             let raw: Vec<Value> = param
                 .param_values
@@ -245,6 +286,8 @@ fn snapshot(p: Preset, firmware: Option<String>, active_scene: Option<usize>) ->
     ensure!(p.scene_labels.len() == 8, "expected eight scene labels");
     ensure!(!p.name.is_empty(), "missing QC preset name");
     let mut out = Snapshot {
+        catalog_revision: 2,
+        performance: performance::Performance::from_preset(&p)?,
         native: None,
         name: p.name,
         firmware,

@@ -73,6 +73,8 @@ pub struct Plan {
     pub conflicts: usize,
     pub unchanged: usize,
     pub differences: Vec<Difference>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qc_coverage: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,7 +167,7 @@ impl Recipe {
                     continue;
                 };
                 let scene = snapshot.scene_controls.contains_key(address);
-                if !scene && p.display.windows(2).any(|pair| pair[0] != pair[1]) {
+                if !snapshot.recipe_control(address) {
                     continue;
                 }
                 for (i, v) in p.display.iter().take(if scene { 8 } else { 1 }).enumerate() {
@@ -243,7 +245,15 @@ impl Recipe {
     }
 
     pub fn plan(&self, rig: &Rig) -> Result<Plan> {
-        Ok(self.review(rig)?.0)
+        let (mut plan, _) = self.review(rig)?;
+        // Derived scope is presentation data. Keep existing review IDs and
+        // staged recovery records bound to the original review serialization.
+        plan.qc_coverage = rig
+            .qc
+            .as_ref()
+            .zip(self.qc.as_ref())
+            .map(|(q, s)| q.coverage(Some(s)));
+        Ok(plan)
     }
 
     pub fn stage(&self, rig: &Rig, expected_id: &str) -> Result<stage::Bundle> {
@@ -295,6 +305,7 @@ impl Recipe {
             conflicts: 0,
             unchanged: 0,
             differences: vec![],
+            qc_coverage: None,
         };
         for (device, section, current) in [
             ("qc", &self.qc, &observed.qc),

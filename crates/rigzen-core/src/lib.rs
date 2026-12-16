@@ -107,7 +107,8 @@ impl Rig {
                 })
                 .collect::<Vec<_>>();
             json!({"name":q.name,"firmware":q.firmware,"active_scene":q.active_scene,
-                "default_scene":q.default_scene, "scenes":q.scenes, "blocks":blocks})
+                "default_scene":q.default_scene, "scenes":q.scenes, "blocks":blocks,
+                "schema_1":q.coverage(None)})
         });
         let h90=self.h90.as_ref().map(|p|json!({"name":p.name, "preset_labels":p.preset_labels,
             "algorithms":p.algorithm_data.iter().map(|(side,alg)|json!({"side":side,"algorithm":alg.get("algorithm_name"),"version":alg.get("version")})).collect::<Vec<_>>() }));

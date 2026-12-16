@@ -32,7 +32,7 @@ Repeat `--qc` for other captures or add `--reference-qc earlier.pb` to check an 
 
 ## Document a QC sound
 
-Use `rigzen qc-patch --qc baseline --out patch.json` for a [read-only report](docs/recipes.md#read-only-qc-patch) including BRIGHT switches, bypass, shared controls, scene labels, routing and MIDI. Add `--scene B` for one scene. The report identifies gaps in schema 1 recipes and cannot be applied to hardware.
+Use `rigzen qc-patch --qc baseline --out patch.json` for a [read-only report](docs/recipes.md#read-only-qc-patch) including switches, mic selectors, bypass, stomp mappings, scene labels and colors, routing and MIDI. Plans show [grid and lane coverage](docs/recipes.md#coverage-by-position) separately. Add `--scene B` for one scene. The report identifies gaps in schema 1 recipes and cannot be applied to hardware.
 
 ## Try edits on local copies
 

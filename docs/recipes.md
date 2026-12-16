@@ -6,7 +6,7 @@ For [capture folders and profiles](profiles.md), keep the generated `capture_id`
 
 ## Read-only QC patch
 
-Use `qc-patch` alongside a schema 1 recipe when documenting a sound or comparing scenes. Available in dev.12. This command runs offline against a QC capture directory, raw preset, diagnostic JSON, profile or the demo. Output is JSON on stdout unless you choose a new file with `--out`. Keep these reports private because they include preset names, scene labels, routing and MIDI data.
+Use `qc-patch` alongside a schema 1 recipe when documenting a sound or comparing scenes. Available since dev.12, with broader coverage in dev.13. This command runs offline against a QC capture directory, raw preset, diagnostic JSON, profile or the demo. Output is JSON on stdout unless you choose a new file with `--out`. Keep these reports private because they include preset names, scene and stomp labels, mic selectors, routing and MIDI data.
 
 ```sh
 rigzen qc-patch --qc baseline --out patch.json
@@ -21,13 +21,29 @@ Use `qc.controls[ADDRESS]` to look up a control by position. For example, `R2C3.
 | Kind | Meaning |
 | --- | --- |
 | `continuous` | Display value with catalog unit. `recipe_covered` refers to a full unfiltered schema 1 draft. The scene filter on `recipe` excludes static controls. |
-| `switch` | BRIGHT on Smooth Operator or Headroom Hero, parameter 1. True means on. All native values must be float 0 or 1. |
+| `switch` | A known two-state control such as BRIGHT. True corresponds to native float 1. Every value must be float 0 or 1. |
+| `selector` | A catalog label for an exact native step. Scene comparisons add `before_label` and `after_label` when known. |
+| `mic_selector` | A nonempty microphone selector on a supported cab. |
 | `bypass` | True means bypassed. A false value means the block is enabled. |
 | `unresolved` | No proven conversion for this control or table. The report leaves the interpreted value null. |
 
 `coverage.schema_1_omissions` lists controls absent from the editable QC recipe. `unresolved` and `unknown_bypass_assignment` identify narrower gaps. `compare` and MCP `compare_scenes` include the omission and unresolved lists for changed addresses only. They retain raw values and add `kind`, `recipe_covered` and boolean `before_state` and `after_state` where known. A switch or bypass change can explain a difference even when two continuous recipes agree.
 
 `qc.models`, `routes`, `scene_labels`, `default_scene` and `midi` preserve the decoded QC context. `dependencies.qc_on_load_table` points to `qc.midi.midi_messages`. Messages do not prove a recall or a scene-specific target. `dependencies.h90_manual_pairing` stays null. Document a manually chosen program separately. `coverage.gaps` also identifies missing topology, assets, assignments and H90 routing. Supply a separate H90 recipe for its supported controls.
+
+### Coverage by position
+
+In dev.13, `qc-patch` reports `coverage.schema_1` for a full draft. The summary includes the same counts at `qc.schema_1`. A recipe plan includes `qc_coverage` for the actual selection. Check these fields even if `differences` is empty.
+
+- `grid` counts occupied cells. `lanes` counts input, splitter, combined splitter, mixer and output controls separately. `without_schema_1` lists positions where a full draft would produce zero settings. `not_selected` includes positions left out by a partial recipe.
+- `blocks[ADDRESS]` gives the model, parameter count, unresolved parameter count, number of recipe parameters, available rows and selected rows. An assigned parameter contributes eight rows to a full draft. A static parameter contributes one. Bypass and stomp assignments are independent of these counts.
+- `complete_preset` stays false. A full draft can miss switches, selectors, dependencies, native settings and performance behavior. Review IDs still cover the original inputs, recipe and staging decision. Counts are derived for display. Older reports must match their entire original catalog projection before Rigzen uses the new one.
+
+The offline catalog adds controls for models 8, 10, 1028, 5011, 6012, 7024, 8012, 12025, 12036, 18001, 24003 and 32078. It also includes amp graphic faders and splitter balance. Live edit permissions are unchanged. Model 32078 uses BALANCE from −1 to 1 on both microphones. Mono cabinets use PAN from 0 to 10. Check both selectors, microphone bypass and polarity in the patch. Microphone levels retain their native floats. No dB conversion is inferred. Model 24003 FREQ and RESO retain their values with reason `unresolved_LOG_SKEW`. Pitch settings with uncertain quantization also remain read-only.
+
+For each control, `native_count` records the original table length. `native_values` maps selected scene letters to typed values. Static copies use `native_shared` when identical and `native_table` when they disagree. A nonempty opaque string becomes `{"string_redacted":true}`. Only recognized mic selectors can expose text. Review `dependencies.mic_selectors` against the target's available assets. The report does not include audio or prove that assets are installed.
+
+`qc.scene_colors` uses native color codes when all eight are present. `qc.stomps` retains zero-based switch indices, roles, grid addresses, labels, momentary settings and unresolved mappings. A missing momentary setting is null. `qc.model_metadata`, control `metadata` and `qc.global` retain observed expression, sidechain, level and tempo information. These fields give evidence for a future rebuild. They do not authorize edits. A diagnostic JSON export can omit data present in a native file.
 
 ## One scene
 

@@ -24,7 +24,7 @@ impl Range {
     }
 }
 
-pub fn model_name(id: u32) -> Option<&'static str> {
+pub(super) fn original_model_name(id: u32) -> Option<&'static str> {
     Some(match id {
         45 => "John Mayer Justa Boost",
         46 => "John Mayer Tealbreaker",
@@ -50,7 +50,7 @@ pub fn model_name(id: u32) -> Option<&'static str> {
 
 /// Only continuous controls with established bounds. Switch ordinals and unresolved
 /// symbolic ranges (e.g. mic levels, loop trims) must never be normalized here.
-pub fn range(id: u32, index: usize) -> Option<Range> {
+pub(super) fn original_range(id: u32, index: usize) -> Option<Range> {
     let knob = |name| (name, "knob", 0., 10., 1.);
     let level = |name| (name, "dB", -40., 12., 1.);
     let (name, unit, min, max, skew) = match (id, index) {
@@ -133,6 +133,112 @@ pub fn range(id: u32, index: usize) -> Option<Range> {
         (28000, 0) => ("NOISE REDUCTION", "%", 0., 100., 1.),
         (28000, 3) => ("INPUT GAIN", "dB", -24., 24., 1.),
         _ => return None,
+    };
+    Some(Range {
+        name,
+        unit,
+        min,
+        max,
+        skew,
+    })
+}
+
+/// Additional observed models. Keep the original projection stable for
+/// verifying existing archives, even when a new model inherits old controls.
+pub fn model_name(id: u32) -> Option<&'static str> {
+    Some(match id {
+        8 => "Freeman BOD",
+        10 => "Chief DS1",
+        1028 => "Freeman 100 Rhythm",
+        5011 => "Jewel",
+        6012 => "Dual Delay",
+        7024 => "Chief CE2W (ST)",
+        8012 => "Plate Lush",
+        12025 => "212 Zila Open Gold 19 (M)",
+        12036 => "412 CA Stand OS A V30 03 (M)",
+        18001 => "Pitch Shifter",
+        24003 => "Envelope Filter",
+        32078 => "John Mayer Smooth Operator Cab (ST)",
+        _ => return original_model_name(id),
+    })
+}
+
+/// Only exposed numeric parameters with established conversions. Do not
+/// expand the live edit allowlist when extending this offline catalog.
+pub fn range(id: u32, index: usize) -> Option<Range> {
+    let knob = |name| (name, "knob", 0., 10., 1.);
+    let percent = |name| (name, "%", 0., 100., 1.);
+    let bipolar = |name| (name, "bipolar", -1., 1., 1.);
+    let (name, unit, min, max, skew) = match (id, index) {
+        (8, 0..=6) => knob(
+            [
+                "GAIN", "BASS", "TREBLE", "PRESENCE", "TIGHT", "TRIM", "VOLUME",
+            ][index],
+        ),
+        (10, 0..=2) => knob(["DISTORTION", "TONE", "LEVEL"][index]),
+        (1028, 2) => knob("GAIN"),
+        (1028, 5..=9) => knob(["BASS", "MID", "TREBLE", "MASTER", "PRESENCE"][index - 5]),
+        (1028, 10) => ("OUTPUT", "dB", -60., 12., 3.8018),
+        (1139, 10..=14) => knob(["80 Hz", "240 Hz", "750 Hz", "2200 Hz", "6600 Hz"][index - 10]),
+        (5011, 0..=2) => knob(["COMP", "EQ", "VOLUME"][index]),
+        (5011, 4) | (6012 | 7024 | 8012 | 18001, 0) | (24003, 9) => percent("MIX"),
+        (6012, 3 | 8) => (
+            if index == 3 {
+                "DELAY TIME L"
+            } else {
+                "DELAY TIME R"
+            },
+            "ms",
+            7.,
+            6000.,
+            0.6,
+        ),
+        (6012, 4) => percent("FEEDBACK L"),
+        (6012, 5) => percent("X-FEEDBACK"),
+        (6012, 9) => percent("FEEDBACK R"),
+        (6012, 10) => ("HIGH PASS", "Hz", 20., 800., 0.6),
+        (6012, 11) => ("LOW PASS", "Hz", 1000., 16000., 0.6),
+        (6012, 12) => ("MOD RATE", "Hz", 0.1, 10., 0.6),
+        (6012, 13) | (8012, 7) => percent("MOD DEPTH"),
+        (6012, 16) => ("DYN DEPTH", "dB", 0., 60., 0.6),
+        (6012, 18) => ("THRESHOLD", "dB", -65., -10., 1.),
+        (6012, 19 | 20) => (
+            if index == 19 { "ATTACK" } else { "RELEASE" },
+            "ms",
+            1.,
+            2000.,
+            0.6,
+        ),
+        (6012, 21) => ("KNEE", "dB", 1., 20., 1.),
+        (6012, 22) => percent("FEEDBACK DEPTH"),
+        (7024, 1) => percent("RATE"),
+        (7024, 4) => percent("DEPTH"),
+        (7024, 6) => percent("WIDTH"),
+        (7024, 7) => ("OUTPUT", "dB", -12., 12., 1.),
+        (8012, 1) => percent("DECAY"),
+        (8012, 2) => ("PRE DELAY", "ms", 1., 200., 0.5),
+        (8012, 3) => ("HIGH PASS", "Hz", 20., 800., 0.5),
+        (8012, 4) => ("LOW PASS", "Hz", 800., 12000., 0.5),
+        (8012, 5) => percent("LF DAMPING"),
+        (8012, 6) => percent("HF DAMPING"),
+        (10002, 0) | (10004, 2) => knob("BALANCE"),
+        // Only these model variants have matching scales at these indices.
+        (12025 | 12036, 3..=5 | 11..=13 | 16..=18) => return original_range(12033, index),
+        (32078, 3 | 11) => ("BALANCE", "balance", -1., 1., 1.),
+        (32078, 4 | 5 | 12 | 13 | 16..=18 | 25 | 27) => return original_range(12079, index),
+        (24003, 0) => ("SENS", "dB", 18., 54., 1.),
+        (24003, 1 | 2) => (
+            if index == 1 { "ATTACK" } else { "DECAY" },
+            "ms",
+            10.,
+            1000.,
+            1.,
+        ),
+        (24003, 3) => bipolar("LP/BP/HP"),
+        (24003, 4) => ("LEVEL", "dB", -60., 12., 3.8018),
+        (24003, 6) => bipolar("FREQ ENV AMT"),
+        (24003, 8) => bipolar("RESO ENV AMT"),
+        _ => return original_range(id, index),
     };
     Some(Range {
         name,

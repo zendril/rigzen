@@ -134,10 +134,13 @@ impl Qc {
             .context("invalid QC capture scene")?;
         snapshot.firmware = Some(s.firmware);
         snapshot.active_scene = Some(active_scene);
-        ensure!(
-            r.qc == projection(&snapshot)?,
-            "QC report and working grid disagree"
-        );
+        let current = projection(&snapshot)?;
+        let expected = if r.qc.get("catalog_revision").is_none() {
+            snapshot.original_report(current)
+        } else {
+            current
+        };
+        ensure!(r.qc == expected, "QC report and working grid disagree");
         let state = QcState {
             name: snapshot.name.clone(),
             origin: QcOrigin::WorkingCapture {

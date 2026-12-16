@@ -48,6 +48,8 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] Decode H90 program exports and recorded H90 SysEx and QC HID traffic under size limits. Reject malformed or incomplete captures.
 - [x] Compare QC scenes and pairs of files. Distinguish a byte change from a change to a decoded field.
 - [x] [Report QC switches, bypass, continuous controls and schema 1 gaps](recipes.md#read-only-qc-patch) offline with separate preset-load MIDI and manual pairing context.
+- [x] [Count QC grid and lane coverage separately](recipes.md#coverage-by-position), including omitted positions and partial recipes. Observe stereo and mono mic settings, typed native values, stomp mappings, scene colors and expression metadata. Keep unverified ranges out of recipes.
+- [ ] Resolve remaining symbolic ranges, quantization, dynamic controls, expression semantics, tempo data and required assets before treating a QC patch as rebuildable.
 - [ ] Distinguish observed, editable and unresolved H90 routing, HotSwitch, expression and MIDI assignments in machine-readable offline reports.
 - [ ] Define a portable, reproducible source format with validated dependencies, routing, assignments and explicit manual pairing.
 - [x] Group potential shared H90 programs by identity using supplied QC exports and an explicit MIDI mapping.
