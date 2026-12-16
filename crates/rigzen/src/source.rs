@@ -63,6 +63,9 @@ pub enum Action {
         /// Only existing supported QC switch and bypass scene assignments.
         #[arg(long)]
         scene_states: bool,
+        /// Supported shared switches and grid bypass. Affects every scene.
+        #[arg(long,conflicts_with_all=["scene","scene_states","h90_performance","remap_slot"])]
+        shared_states: bool,
         /// Reviewable H90 assignment and routing settings in the selected program.
         #[arg(long,conflicts_with_all=["scene_states","scene"])]
         h90_performance: bool,
@@ -457,6 +460,7 @@ impl Action {
                 block,
                 scene,
                 scene_states,
+                shared_states,
                 h90_performance,
                 remap_slot,
                 out,
@@ -464,6 +468,9 @@ impl Action {
                 let session = selection.open()?;
                 if let Some(to) = remap_slot {
                     return emit(out, &session.remap_slot(to)?);
+                }
+                if shared_states {
+                    return emit(out, &session.shared_states(block.as_deref())?);
                 }
                 if scene_states {
                     return emit(out, &session.scene_states(block.as_deref(), scene)?);

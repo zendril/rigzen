@@ -183,8 +183,10 @@ fn explicit_pc_zero_survives_default_omission_but_duplicates_and_extensions_are_
 fn scene_boolean_scope_excludes_expression_assignments_and_unproven_switches() {
     let keys = |mut def: Definition| {
         let mut found = BTreeSet::new();
-        def.visit_scene_states(|key, _, _, _, _| {
-            found.insert(key.to_owned());
+        def.visit_states(|key, _, _, scene, _| {
+            if scene.is_some() {
+                found.insert(key.to_owned());
+            }
             Ok(())
         })
         .unwrap();
@@ -214,4 +216,107 @@ fn scene_boolean_scope_excludes_expression_assignments_and_unproven_switches() {
     assert!(keys.contains("R1C1.param[0]"));
     assert!(!keys.contains("R1C1.param[1]"));
     assert_eq!(keys.len(), 2);
+}
+
+fn stereo_test_preset() -> preset::Preset {
+    let mut p = preset();
+    let mut cabinet = block(32078, 32);
+    for idx in [0, 6, 7, 8, 14, 15, 24, 26, 28] {
+        cabinet.params[idx] = param([0.; 8], false);
+    }
+    cabinet.params[23] = param([0.5; 8], false);
+    for (idx, label) in [(1, "Demo near"), (9, "Demo far"), (29, ""), (30, "")] {
+        for x in &mut cabinet.params[idx].param_values {
+            *x = serde_json::from_value(json!({"string_value":label})).unwrap();
+        }
+    }
+    p.chains[1].models[2] = cabinet;
+    p.bypass[1].columns[2].scene_mode = Some(false);
+    p
+}
+
+#[test]
+fn shared_state_rebuild_preserves_stereo_mics_levels_balance_and_assignments() {
+    use crate::source::Source;
+    let mut p = stereo_test_preset();
+    let source = Source::draft(Some(&p.encode_to_vec()), None, None, None, None).unwrap();
+    let session = source.session(false).unwrap();
+    let mut doc: Value =
+        serde_json::from_slice(&session.shared_states(Some("R2C3")).unwrap()).unwrap();
+    assert_eq!(doc["format"], "rigzen.shared-states");
+    let expected = [
+        "R2C3.bypass",
+        "R2C3.param[0]",
+        "R2C3.param[6]",
+        "R2C3.param[8]",
+        "R2C3.param[14]",
+    ];
+    let mut seen = vec![];
+    for row in doc["controls"].as_array_mut().unwrap() {
+        assert_eq!(row["model"], 32078);
+        assert_eq!(row["scene"], Value::Null);
+        assert_eq!(row["base"], false);
+        seen.push(row["address"].as_str().unwrap().to_owned());
+        row["value"] = json!(true);
+    }
+    assert_eq!(seen, expected);
+    let bytes = serde_json::to_vec(&doc).unwrap();
+    let review = session.plan_document(&bytes).unwrap();
+    assert_eq!(review["changes"], 5);
+    assert_eq!(review["intent"], "rigzen.shared-states");
+    let edited = session
+        .apply_document(&bytes, review["plan_id"].as_str().unwrap())
+        .unwrap();
+    for idx in [0, 6, 8, 14] {
+        p.chains[1].models[2].params[idx] = param([1.; 8], false);
+    }
+    p.bypass[1].columns[2].scenes = flags(&[true; 8]);
+    let result = Source::parse(&edited).unwrap();
+    let rebuilt = result.build().unwrap();
+    assert_eq!(rebuilt.files["qc-offline.pb"], p.encode_to_vec());
+    assert!(
+        result
+            .session(false)
+            .unwrap()
+            .plan_document(&bytes)
+            .is_err()
+    );
+    for (field, change) in [
+        ("/format", json!("rigzen.scene-states")),
+        ("/controls/0/scene", json!("A")),
+        ("/controls/0/address", json!("R1C1.bypass")),
+        ("/controls/1/address", json!("R2C3.param[7]")),
+        ("/controls/2/address", json!("R2C3.param[2]")),
+        ("/controls/2/value", json!(1)),
+    ] {
+        let mut bad = doc.clone();
+        *bad.pointer_mut(field).unwrap() = change;
+        assert!(
+            session
+                .plan_document(&serde_json::to_vec(&bad).unwrap())
+                .is_err(),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn shared_states_refuse_stomp_bypass_unknown_layouts_and_expression_controls() {
+    use crate::source::Source;
+    let mut p = stereo_test_preset();
+    p.stomp_mode_assignments[0].row = 1;
+    p.stomp_mode_assignments[0].column = 2;
+    p.chains[1].models[2].params[6].expression = Some(1);
+    p.chains[0].models[3].params.pop();
+    let session = Source::draft(Some(&p.encode_to_vec()), None, None, None, None)
+        .unwrap()
+        .session(false)
+        .unwrap();
+    assert_eq!(
+        session.qc_patch(None).unwrap()["coverage"]["shared_state_proposals"],
+        json!(["R2C3.param[0]", "R2C3.param[14]", "R2C3.param[8]"])
+    );
+    assert!(session.shared_states(Some("R1C4")).is_err());
+    assert!(session.shared_states(Some("R1C1")).is_err());
+    assert!(session.scene_states(Some("R2C3"), None).is_err());
 }

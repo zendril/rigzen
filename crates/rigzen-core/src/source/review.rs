@@ -69,8 +69,9 @@ impl Session {
 
     pub fn qc_patch(&self, scene: Option<char>) -> Result<Value> {
         let mut patch = self.rig.qc_patch(scene)?;
-        patch["coverage"]["scene_state_proposals"] =
-            self.report["qc"]["coverage"]["scene_state_proposals"].clone();
+        for field in ["scene_state_proposals", "shared_state_proposals"] {
+            patch["coverage"][field] = self.report["qc"]["coverage"][field].clone();
+        }
         patch["source"] = self.info();
         Ok(patch)
     }
@@ -116,7 +117,7 @@ impl Session {
             let super::strict::Unique(input) = serde_json::from_slice(bytes)?;
             match value["format"].as_str() {
                 Some(collection::remap::FORMAT) => return self.review_remap(input),
-                Some(states::FORMAT) => self.review_states(input),
+                Some(states::FORMAT | states::SHARED) => self.review_states(input),
                 Some(performance::FORMAT) => self.review_performance(input),
                 _ => anyhow::bail!("unrecognized source proposal"),
             }?

@@ -254,8 +254,13 @@ impl Source {
                 .as_object()
                 .context("missing QC controls")?;
             let mut reviewable = std::collections::BTreeSet::new();
-            fresh.visit_scene_states(|key, _, _, _, _| {
-                reviewable.insert(key.to_owned());
+            let mut shared = std::collections::BTreeSet::new();
+            fresh.visit_states(|key, _, _, scene, _| {
+                if scene.is_some() {
+                    reviewable.insert(key.to_owned());
+                } else {
+                    shared.insert(key.to_owned());
+                }
                 Ok(())
             })?;
             if coverage["catalog"]["unknown_models"] != json!({})
@@ -276,7 +281,7 @@ impl Source {
             report["qc"] = json!({"name":definition.name,"default_scene":definition.default_scene,"rounding":rounding,
             "bytes":data.len(),"sha256":digest(&data),"coverage":{
                 "schema_1":coverage["schema_1"],"protected_controls":protected,
-                "scene_state_proposals":reviewable,"catalog":coverage["catalog"],
+                "scene_state_proposals":reviewable,"shared_state_proposals":shared,"catalog":coverage["catalog"],
                 "unresolved":coverage["unresolved"],
                 "unknown_bypass_assignment":coverage["unknown_bypass_assignment"],
                 "scene_count":definition.scenes.len(),

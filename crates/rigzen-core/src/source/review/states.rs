@@ -1,4 +1,4 @@
-//! Standalone source proposals for existing QC scene switch assignments.
+//! Standalone source proposals for shared and scene-assigned QC booleans.
 //! No numeric recipe, staging, live edit or assignment changes use this path.
 use super::{Session, Source, selected};
 use crate::digest;
@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub(super) const FORMAT: &str = "rigzen.scene-states";
+pub(super) const SHARED: &str = "rigzen.shared-states";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -24,7 +25,7 @@ struct State {
     address: String,
     model: u32,
     control: String,
-    scene: char,
+    scene: Option<char>,
     base: bool,
     value: bool,
 }
@@ -33,16 +34,29 @@ impl Session {
     /// A focused draft may omit rows. Every requested row must still match
     /// this exact validated definition, including any paired programs.
     pub fn scene_states(&self, block: Option<&str>, scene: Option<char>) -> Result<Vec<u8>> {
-        let scene = scene.map(|c| c.to_ascii_uppercase());
+        self.state_proposal(block, scene.map(|c| c.to_ascii_uppercase()), FORMAT)
+    }
+
+    pub fn shared_states(&self, block: Option<&str>) -> Result<Vec<u8>> {
+        self.state_proposal(block, None, SHARED)
+    }
+
+    fn state_proposal(
+        &self,
+        block: Option<&str>,
+        scene: Option<char>,
+        format: &str,
+    ) -> Result<Vec<u8>> {
         let mut controls = vec![];
         let mut qc = self
             .source
             .qc
             .clone()
-            .context("scene states require a QC source")?;
-        qc.visit_scene_states(|address, model, name, letter, state| {
+            .context("switches and bypass require a QC source")?;
+        qc.visit_states(|address, model, name, letter, state| {
             if block.is_none_or(|b| address.split('.').next() == Some(b))
-                && scene.is_none_or(|s| s == letter)
+                && letter.is_none() == (format == SHARED)
+                && (scene.is_none() || scene == letter)
             {
                 controls.push(State {
                     address: address.into(),
@@ -57,10 +71,11 @@ impl Session {
         })?;
         ensure!(
             !controls.is_empty(),
-            "no supported QC scene switches or bypass for this selection"
+            "no supported QC {} switches or bypass for this selection",
+            if format == FORMAT { "scene" } else { "shared" }
         );
         let draft = Proposal {
-            format: FORMAT.into(),
+            format: format.into(),
             version: 1,
             definition_sha256: self.report["definition_sha256"]
                 .as_str()
@@ -75,23 +90,29 @@ impl Session {
         let input: Proposal = serde_json::from_value(value.clone())?;
         ensure!(
             value == serde_json::to_value(&input)?,
-            "invalid scene state fields"
+            "invalid QC state fields"
         );
         ensure!(
-            input.format == FORMAT && input.version == 1 && !input.controls.is_empty(),
-            "invalid scene state proposal"
+            matches!(input.format.as_str(), FORMAT | SHARED)
+                && input.version == 1
+                && !input.controls.is_empty(),
+            "invalid QC state proposal"
         );
         ensure!(
             self.report["definition_sha256"] == input.definition_sha256,
-            "source changed since the scene draft"
+            "source changed since the switch or bypass draft"
         );
         let mut requests = BTreeMap::new();
         for row in &input.controls {
             ensure!(
+                row.scene.is_none() == (input.format == SHARED),
+                "proposal and QC state scope disagree"
+            );
+            ensure!(
                 requests
                     .insert((row.address.clone(), row.scene), row)
                     .is_none(),
-                "duplicate scene state"
+                "duplicate QC state"
             );
         }
         let mut next = Source::parse(&serde_json::to_vec(&self.source)?)?;
@@ -99,14 +120,14 @@ impl Session {
         let grid = next
             .qc
             .as_mut()
-            .context("scene states require a QC source")?;
-        grid.visit_scene_states(|key, model, name, scene, observed| {
+            .context("switches and bypass require a QC source")?;
+        grid.visit_states(|key, model, name, scene, observed| {
             let Some(row) = requests.remove(&(key.to_owned(), scene)) else {
                 return Ok(());
             };
             ensure!(
                 row.model == model && row.control == name && row.base == *observed,
-                "scene state metadata or base mismatch at {key} scene {scene}"
+                "QC state metadata or base mismatch at {key} scope {scene:?}"
             );
             if row.value != *observed {
                 differences.push(
@@ -117,12 +138,9 @@ impl Session {
             }
             Ok(())
         })?;
-        ensure!(
-            requests.is_empty(),
-            "unsupported or unassigned QC scene state"
-        );
+        ensure!(requests.is_empty(), "unsupported or unassigned QC state");
         let count = differences.len();
-        let mut plan = json!({"format":"rigzen.source-plan","version":1,"intent":FORMAT,
+        let mut plan = json!({"format":"rigzen.source-plan","version":1,"intent":input.format,
             "offline_only":true,"hardware_ready":false,"source":self.info(),
             "changes":count,"unchanged":input.controls.len()-count,"conflicts":0,
             "differences":differences,"can_apply":count>0});
@@ -138,11 +156,19 @@ impl Session {
             for row in &input.controls {
                 let item = &fresh["qc"]["controls"][&row.address];
                 ensure!(
-                    item["scene_mode"] == true
+                    item["scene_mode"] == row.scene.is_some()
                         && item["model"] == row.model
                         && item["name"] == row.control
-                        && item["values"][row.scene.to_string()] == row.value,
-                    "scene state failed readback at {} scene {}",
+                        && match row.scene {
+                            Some(letter) => item["values"][letter.to_string()] == row.value,
+                            None if item["kind"] == "bypass" =>
+                                ('A'..='H').all(|c| item["values"][c.to_string()] == row.value),
+                            None =>
+                                item["shared"] == row.value
+                                    && item["native_count"] == 8
+                                    && item.get("native_shared").is_some(),
+                        },
+                    "QC state failed readback at {} scope {:?}",
                     row.address,
                     row.scene
                 );
@@ -151,7 +177,7 @@ impl Session {
             Some(bytes)
         };
         plan["plan_id"] = json!(digest(&serde_json::to_vec(&(
-            "rigzen.scene-states.v1",
+            format!("{}.v1", input.format),
             input,
             &plan
         ))?));

@@ -81,7 +81,7 @@ rigzen source collection revised-set/collection.json --verify review-revised
 - `source.collection` identifies both roles and every use of each linked program. In this example, changing the primary program affects both `main` and `second`. A QC-only edit affects just the selected preset. Review `affected_presets`, `affected_program_slots` and `changed_files` under `collection_revision`. This section appears only for an applicable change.
 - Include `--manual` throughout to address the manual program. The [scene](#change-an-assigned-qc-switch-or-bypass) and [performance](#review-h90-routing-and-assignments) proposals work here too. To review the same set in an AI client, generate configuration with `rigzen source mcp-config collection.json --preset main`.
 - The plan binds the index, the exact bytes of every listed file, the selected preset, the role and the proposal. A change to any member requires fresh review. Reopen an MCP session to see changes on disk.
-- The new folder contains only the original index and its declared JSON members. Rigzen verifies the assembled revision, reads back each file and keeps untouched members byte for byte. Exports, notes, earlier assembled files and the recipe are excluded. Treat a folder as incomplete if the command fails.
+- The new folder contains only the index and its declared JSON members. Rigzen verifies the assembled revision, reads back each file and keeps untouched members byte for byte. Exports, notes, earlier assembled files and the recipe are excluded. Treat a folder as incomplete if the command fails.
 - Use a portable JSON filename for the index. Collection editing and MCP keep a local snapshot of up to 64 MiB including the index, with the usual 4 MiB limit per input.
 
 ### Move a logical H90 slot
@@ -165,8 +165,23 @@ rigzen source check revised.json
 ```
 
 - This `rigzen.scene-states` version 1 proposal supports assigned grid bypass, BRIGHT on models 1181 and 1183, and FAT on 1028. Omit either filter to include more rows. A selection with no eligible rows fails. `source check` lists eligible addresses under `qc.coverage.scene_state_proposals`. They remain protected from direct edits. A source MCP session includes the same list in the coverage section of `draft_qc_patch`.
-- A proposal cannot add assignments, change shared states, edit expression assignments, or set arbitrary controls to 0 or 1. Input duplication, an altered base or another source fails the review. The plan binds the exact proposal, source and program selection. Only a verified revision refreshes the protection checksum for these edits.
+- A scene proposal cannot add assignments, change shared states, edit expression assignments, or set arbitrary controls to 0 or 1. Input duplication, an altered base or another source fails the review. The plan binds the exact proposal, source and program selection. Only a verified revision refreshes the protection checksum for these edits.
 - Use `source plan` and `source apply` for these proposals. Schema 1, file staging and live editing do not accept them. In a source MCP session use `draft_recipe` with `{"scene_states":true}` and pass its `recipe` string to `plan_changes`. The server can only preview changes.
+
+### Change a shared QC switch or bypass
+
+Use `--shared-states` for a setting that applies across A–H. For instance, if a supported stereo cabinet is at R2C3, draft its shared states and edit just the boolean `value` for the desired microphone.
+
+```sh
+rigzen source recipe rig.json --shared-states --block R2C3 --out shared.json
+rigzen source plan rig.json shared.json
+rigzen source apply rig.json shared.json --plan-id REVIEWED_ID --out revised.json
+```
+
+- A `rigzen.shared-states` version 1 row has `"scene": null`. Keep that field and the original `base`. The plan lists one change per shared control. The output keeps the shared assignment and encodes all eight native values. This proposal accepts no scene filter.
+- Inspect `qc.coverage.shared_state_proposals` for the exact eligible addresses. Shared grid bypass requires a known layout without a stomp or expression bypass assignment. Eligible switches exclude expression controls. In source MCP sessions use `draft_recipe` with `{"shared_states":true}` and an optional `block`.
+- On supported mono and stereo cabinets, MIC BYPASS at indices 0 and 8 is true when that mic is bypassed. POLARITY at 6 and 14 uses the stored on/off state. The first index in each pair addresses mic 1. The proposal preserves both selectors, levels, position, distance and pan or balance. A polarity flag cannot establish acoustic alignment.
+- The other supported switches are BOOST on 45, FAT, C45, VOICE and SAT on 1028, BRIGHT on 1181 and 1183, MID on 1183, HIGH CUT on 5011 and PHASE INVERT on 16005. Timing, grid modes, trails and other unlisted switches remain protected. Review every change before applying.
 
 ### Review H90 routing and assignments
 
@@ -252,6 +267,6 @@ Neither an earlier blank record nor a preservation report establishes a safe des
 
 QC parameter indices are zero-based within each model. A control has one `values.shared` or a `values.scenes` table keyed A–H. The `scene` in a recipe refers to the same letter. Empty slots retain their position. Mic selectors and uncalibrated levels are distinct. Native values with unresolved display conversions keep their types. Check `qc.coverage.protected_controls` for reasons. A preserved value can still lack an approved edit conversion.
 
-Only catalog-backed continuous QC parameters and recognized H90 algorithm `controls` may be edited directly in a copy of the source. Keep the checksum in place. Re-run `check` to validate ranges and inspect `qc.rounding` for differences caused by native float precision. The requested and reconstructed values must encode to the same QC value. For eligible scene switches and bypass, use a [reviewed scene proposal](#change-an-assigned-qc-switch-or-bypass). Some [H90 routing and assignment changes](#review-h90-routing-and-assignments) also support reviewed proposals. Other protected fields require a fresh supported draft. The checksum catches accidental changes. It is neither a signature nor authorization to write devices.
+Only catalog-backed continuous QC parameters and recognized H90 algorithm `controls` may be edited directly in a copy of the source. Keep the checksum in place. Re-run `check` to validate ranges and inspect `qc.rounding` for differences caused by native float precision. The requested and reconstructed values must encode to the same QC value. For eligible switches and bypass, use the corresponding [scene](#change-an-assigned-qc-switch-or-bypass) or [shared](#change-a-shared-qc-switch-or-bypass) proposal. Some [H90 routing and assignment changes](#review-h90-routing-and-assignments) also support reviewed proposals. Other protected fields require a fresh supported draft. The checksum catches accidental changes. It is neither a signature nor authorization to write devices.
 
 The [complete rebuild acceptance test](roadmap.md#acceptance-test-for-rebuilding-a-complete-rig) also requires installation on authorized targets, save, recall, fresh device readback, verification of both pairings and preservation of unrelated material. Offline verification covers only the file portion.
