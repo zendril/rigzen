@@ -138,6 +138,7 @@ enum CopyCase {
     SourceRecord,
     PostDirty,
     DelayedDirty,
+    DelayedClean,
     Opaque,
     ChangedMidi,
     PostPointer,
@@ -209,7 +210,10 @@ impl Replay {
                         .filter(|&&v| v == 34)
                         .count()
                         == 1;
-                    (self.level.is_some() && case != PostDirty && !(case == DelayedDirty && first))
+                    (self.level.is_some()
+                        && case != PostDirty
+                        && !(case == DelayedDirty && first)
+                        && (case != DelayedClean || first))
                         || (last_guard && case == BeforeDirty)
                 } else {
                     (saved && case == PostDirty) || (last_guard && case == BeforeDirty)
@@ -639,9 +643,7 @@ fn one_unsaved_level_then_separately_reviewed_inverse() -> Result<()> {
         check_edit(&record, &id, &journal[0], &journal[1])?.unchanged_records,
         256
     );
-    let mut undo = Replay::editing(Normal);
-    undo.level = live.level;
-    assert_ne!(undo.level, Some(0.6));
+    assert_ne!(live.level, Some(0.6));
     let inverse = original.undo(&record, &journal[0], &journal[1])?;
     let inverse_id = inverse.edit_id.clone();
     assert_ne!(id, inverse_id);
@@ -661,11 +663,33 @@ fn one_unsaved_level_then_separately_reviewed_inverse() -> Result<()> {
         assert!(edit_gain(&mut invalid, check, |_, _| Ok(())).is_err());
         assert_eq!(invalid.edits, 0);
     }
-    let reverse = inverse.authorize(&inverse_id)?;
-    let result = edit_gain(&mut undo, reverse, |_, _| Ok(()))?;
-    assert!(result.working_bytes_match);
-    assert_eq!(undo.level, Some(0.6));
-    assert_eq!(undo.edits, 1);
+    // The first reply may still say dirty while the original value
+    // takes effect. Also accept an exact restoration that stays dirty.
+    for (case, dirty) in [(CopyCase::DelayedClean, false), (Normal, true)] {
+        let mut undo = Replay {
+            level: live.level,
+            ..Replay::editing(case)
+        };
+        let reverse = inverse.clone().authorize(&inverse_id)?;
+        let result = edit_gain(&mut undo, reverse, |_, _| Ok(()))?;
+        assert_eq!(result.dirty, dirty);
+        assert!(result.working_bytes_match);
+        assert_eq!(undo.level, Some(0.6));
+        assert_eq!(undo.edits, 1);
+    }
+    for case in [
+        CopyCase::PostPointer,
+        CopyCase::ChangedMidi,
+        CopyCase::Uncertain,
+    ] {
+        let mut undo = Replay {
+            level: live.level,
+            ..Replay::editing(case)
+        };
+        let reverse = inverse.clone().authorize(&inverse_id)?;
+        assert!(edit_gain(&mut undo, reverse, |_, _| Ok(())).is_err());
+        assert_eq!(undo.edits, 1);
+    }
     Ok(())
 }
 

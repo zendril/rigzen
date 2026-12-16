@@ -33,7 +33,8 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] Verify a native copy on Windows, including a separate read and a manual round trip. The original working bytes and all unrelated directory records matched.
 - [x] [Edit one active-scene Gain level](qc-usb.md#single-unsaved-gain-edit) on a verified copy. Confirm the exact unsaved working grid and all directory records in a fresh Windows session after an immediate selection or dirty flag mismatch.
 - [x] Check delayed dirty flags and a separately reviewed inverse in synthetic USB tests. Verify the inverse preview offline against the independent readback.
-- [ ] Confirm same-session verification with the added dirty flag checks and test a live inverse on a disposable copy.
+- [x] Send one reviewed inverse on a Windows QC. A separate read after interrupted immediate verification showed the clean flag, exact original grid, unchanged MIDI and unchanged directory records.
+- [ ] Verify same-session readback on hardware with the revised polling for both dirty flag transitions.
 - [ ] Require an approved plan bound to fresh device state and destination checks. Stop on selection changes, ambiguous responses and partial writes.
 - [ ] Validate independent readback and recovery on disposable destinations. Keep staged changes distinct from saved state. Do not expose device writes through MCP before these checks pass.
 

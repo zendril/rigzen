@@ -106,7 +106,7 @@ In 0.2.0-dev.6 development builds, [compare three working captures](docs/qc-usb.
 
 ## Try one unsaved QC change
 
-**Experimental in 0.2.0-dev.9.** [Preview one active-scene Gain level](docs/qc-usb.md#single-unsaved-gain-edit) from a clean capture of the native copy. Execution requires a separate edit ID and a new backup directory. Rigzen verifies the entire working grid, leaves the change unsaved and never retries automatically. A separately reviewed inverse can return that level to its original value only while the exact edited grid is still active. Live inverse testing remains open.
+**Experimental in 0.2.0-dev.9.** [Preview one active-scene Gain level](docs/qc-usb.md#single-unsaved-gain-edit) from a clean capture of the native copy. Execution requires a separate edit ID and a new backup directory. Rigzen verifies the entire working grid, leaves the change unsaved and never retries automatically. A separately reviewed inverse can return that level to its original value only while the exact edited grid is still active. A Windows test verified the original working grid in a fresh session after the inverse.
 
 ## Check a manual scene change
 

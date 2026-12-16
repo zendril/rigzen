@@ -414,9 +414,10 @@ impl<T: Transport> Session<'_, T> {
         Ok(())
     }
 
-    // The first correlated state reply can still be clean after an edit.
+    // The first correlated state reply can still have the old dirty
+    // flag after an edit or its inverse.
     // Poll only read requests. Stop immediately on any selection change.
-    fn wait_for_dirty(&mut self, before: &LiveSnapshot) -> Result<()> {
+    fn wait_for_dirty_transition(&mut self, before: &LiveSnapshot) -> Result<()> {
         let deadline = Instant::now() + Duration::from_secs(1);
         loop {
             let (pointer, scene, dirty) = self.selection()?;
@@ -426,41 +427,43 @@ impl<T: Transport> Session<'_, T> {
                     && scene as usize == before.active_scene,
                 "QC selection changed after edit"
             );
-            if dirty || Instant::now() >= deadline {
-                // Even on timeout preserve a stable observation if possible.
-                // The final assessment still requires dirty and exact bytes.
+            if dirty != before.dirty || Instant::now() >= deadline {
+                // On timeout still gather stable evidence. Both directions
+                // require exact bytes. Only the forward edit requires dirty.
                 return Ok(());
             }
             std::thread::sleep(Duration::from_millis(50));
         }
     }
 
+    fn confirm_selection(&mut self, expected: &(Position, u32, bool)) -> Result<()> {
+        let (position, scene, dirty) = self.selection()?;
+        ensure!(
+            position == expected.0,
+            "QC preset selection changed during readback"
+        );
+        ensure!(scene == expected.1, "QC scene changed during readback");
+        ensure!(dirty == expected.2, "QC dirty flag changed during readback");
+        Ok(())
+    }
+
     fn observe(&mut self, serial: &str, observed_us: u64) -> Result<LiveSnapshot> {
         let before = self.selection()?;
         let position = before.0.index.context("missing position")?;
         let listing = self.directory(&before.0.folder)?;
-        ensure!(
-            self.selection()? == before,
-            "QC selection or dirty state changed"
-        );
+        self.confirm_selection(&before)?;
         let a: Grid = self.request(PRESET)?;
         let name = PresetName::decode(a.preset.as_slice())?.name;
         let (directory, binding) =
             Directory::checked(&listing, position, &name, serial, observed_us)?;
-        ensure!(
-            self.selection()? == before,
-            "QC selection or dirty state changed"
-        );
+        self.confirm_selection(&before)?;
         let b: Grid = self.request(PRESET)?;
         ensure!(a.preset == b.preset, "QC working preset changed");
         ensure!(
             self.directory(&before.0.folder)? == listing,
             "QC directory changed"
         );
-        ensure!(
-            self.selection()? == before,
-            "QC selection or dirty state changed"
-        );
+        self.confirm_selection(&before)?;
         ensure!(self.identity()? == serial, "QC identity changed");
         Ok(LiveSnapshot {
             device: "Quad Cortex",
@@ -600,9 +603,7 @@ pub fn edit_gain<T: Transport>(
             preset: EditedPreset { chain },
         };
         session.send(super::GRID, &request.encode_to_vec())?;
-        if !before.dirty {
-            session.wait_for_dirty(&before)?;
-        }
+        session.wait_for_dirty_transition(&before)?;
         let after = session.observe(serial, now_us()?)?;
         archive(CopyStep::After, &after)?;
         permit.assess(&baseline, &after.capture()?)

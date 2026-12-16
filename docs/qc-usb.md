@@ -108,7 +108,7 @@ rigzen qc-edit level.yaml --qc baseline --copy copy-run --copy-id COPY_ID --exec
 
 Rigzen recomputes the review, opens an exclusive session, verifies the selection and grid, and checks a new backup on disk. After recording intent, it rechecks identity, directory, working bytes, slot, scene and dirty flag. It sends one sparse Grid UPDATE containing a single positional float. The command never sends a full grid, changes scenes, recalls a preset or saves. The QC has no atomic lock on front-panel changes.
 
-The first dirty flag can lag the send. Rigzen checks the selection while waiting briefly for that flag, then requires stable reads. A verified forward result requires the expected dirty state, all 256 directory records intact and an exact byte match to the candidate, including other scenes, MIDI and unknown fields. Leave the working edit unsaved for inspection. A matched grid cannot establish sound quality or saved bytes.
+The dirty flag can lag the send. Starting in dev.10, Rigzen checks the selection while waiting briefly for either a clean-to-dirty edit or a dirty-to-clean undo, then requires stable reads. A switch of preset or scene during polling stops verification. A verified forward result requires the expected dirty state, all 256 directory records intact and an exact byte match to the candidate, including other scenes, MIDI and unknown fields. Leave the working edit unsaved for inspection. A matched grid cannot establish sound quality or saved bytes.
 
 ### Reconcile or undo
 
@@ -127,6 +127,8 @@ rigzen qc-edit level.yaml --qc baseline --copy copy-run --copy-id COPY_ID --undo
 ```
 
 Only after reviewing the reversed values, original grid hash and new ID, append `--execute --edit-id INVERSE_ID --out inverse-run` to that preview command to send the one original float. The same live precautions apply. The inverse requires the exact dirty edited grid on the same copy and scene. Any other working change blocks it. The QC can still report dirty after the original bytes return. No automatic undo or dirty-flag reset occurs.
+
+On Windows, the first live inverse returned the original working bytes with the dirty flag clear. Immediate verification stopped on a state change, so a separate read-only capture established the result. The revised polling has been tested with simulated replies for both a delayed clean flag and a flag that stays dirty.
 
 ## Experimental USB read
 
