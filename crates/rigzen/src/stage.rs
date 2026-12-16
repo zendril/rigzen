@@ -20,10 +20,10 @@ pub(crate) fn create(folder: &Path) -> Result<()> {
         parent
     };
     for ancestor in parent.canonicalize()?.ancestors() {
-        for marker in ["manifest.json", REVIEW, RECOVERY, "copy.json"] {
+        for marker in ["manifest.json", REVIEW, RECOVERY, "copy.json", "edit.json"] {
             ensure!(
                 !ancestor.join(marker).try_exists()?,
-                "choose an output folder outside captures, stages and recoveries"
+                "choose an output folder outside captures, stages and recoveries, and outside QC run folders"
             );
         }
     }

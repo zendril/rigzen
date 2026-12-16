@@ -137,6 +137,7 @@ enum CopyCase {
     OtherRecord,
     SourceRecord,
     PostDirty,
+    DelayedDirty,
     Opaque,
     ChangedMidi,
     PostPointer,
@@ -145,6 +146,9 @@ enum CopyCase {
 struct Replay {
     case: Option<CopyCase>,
     creates: usize,
+    editing: Option<CopyCase>,
+    level: Option<f32>,
+    edits: usize,
     inbox: VecDeque<[u8; 129]>,
     sent: Vec<u16>,
     fault: Fault,
@@ -159,11 +163,31 @@ impl Replay {
         }
     }
 
+    fn editing(case: CopyCase) -> Self {
+        Self {
+            creates: 1,
+            editing: Some(case),
+            ..Self::copying(CopyCase::Normal)
+        }
+    }
+
     fn simulation(&self, case: CopyCase, cmd: u16) -> Option<Vec<u8>> {
         use CopyCase::*;
         let saved = self.creates != 0 && case != Unchanged;
-        let last_guard =
-            self.sent.iter().filter(|&&n| n == 4).count() >= 3 && !saved && self.creates == 0;
+        let case = match self.editing {
+            Some(fault)
+                if self.edits != 0
+                    || matches!(
+                        fault,
+                        BeforePointer | BeforeDirty | BeforeDirectory | BeforeGrid
+                    ) =>
+            {
+                fault
+            }
+            _ => case,
+        };
+        let last_guard = self.sent.iter().filter(|&&n| n == 4).count() >= 3
+            && ((!saved && self.creates == 0) || (self.editing.is_some() && self.edits == 0));
         Some(match cmd {
             2 => {
                 let pos = if (last_guard && case == BeforePointer) || (saved && case == PostPointer)
@@ -176,7 +200,20 @@ impl Replay {
             }
             34 => vec![
                 24,
-                u8::from((saved && case == PostDirty) || (last_guard && case == BeforeDirty)),
+                u8::from(if self.editing.is_some() {
+                    let first = self
+                        .sent
+                        .iter()
+                        .rev()
+                        .take_while(|&&v| v != 1)
+                        .filter(|&&v| v == 34)
+                        .count()
+                        == 1;
+                    (self.level.is_some() && case != PostDirty && !(case == DelayedDirty && first))
+                        || (last_guard && case == BeforeDirty)
+                } else {
+                    (saved && case == PostDirty) || (last_guard && case == BeforeDirty)
+                }),
             ],
             4 => {
                 let mut folder = [field(10, b"q"), field(26, b"Test")].concat();
@@ -210,7 +247,7 @@ impl Replay {
                 [vec![24, 0], field(34, &folder)].concat()
             }
             15 => {
-                let mut grid = qc::grid(0.6, 8);
+                let mut grid = qc::grid(self.level.unwrap_or(0.6), 8);
                 if saved {
                     let mut renamed = field(18, b"Trial");
                     renamed.extend(qc::value(3, 42));
@@ -385,6 +422,30 @@ impl Transport for Replay {
                     self.inbox.extend(reports(1, cmd, &[8, 3]));
                 }
             }
+            1 if self.editing.is_some() => {
+                self.edits += 1;
+                assert_eq!(self.edits, 1);
+                assert_eq!(body[..3], [8, 1, 16]);
+                let n = body[3..].iter().position(|&v| v < 128).unwrap() + 4;
+                assert_ne!(&body[3..n], &[0]);
+                assert!(!self.requests.iter().any(|old| old == &body[3..n]));
+                self.requests.push(body[3..n].to_vec());
+                // Decode against independent wire bytes. Exactly one float,
+                // explicit parameter 0, column 6 and row 3, no assignment.
+                let data = &body[n..];
+                let float = f32::from_le_bytes(data[11..15].try_into().unwrap());
+                let scalar = [vec![21], float.to_le_bytes().to_vec()].concat();
+                let param = [field(42, &scalar), vec![48, 0]].concat();
+                let block = [field(18, &param), vec![40, 6]].concat();
+                let chain = [field(42, &block), vec![112, 3]].concat();
+                assert_eq!(data, field(26, &field(90, &chain)));
+                if self.editing == Some(CopyCase::Uncertain) {
+                    anyhow::bail!("delivery unknown")
+                }
+                if self.editing != Some(CopyCase::Unchanged) {
+                    self.level = Some(float)
+                }
+            }
             4 if self.case.is_some() && body.starts_with(&[8, 0, 16]) => {
                 self.creates += 1;
                 assert_eq!(self.creates, 1);
@@ -532,6 +593,155 @@ fn stop_on_disagreement_and_never_retry_or_recall() -> Result<()> {
     let mut replay = Replay::copying(Normal);
     assert!(copy_to_empty(&mut replay, permit, |_, _| anyhow::bail!("disk full")).is_err());
     assert_eq!(replay.creates, 0);
+    Ok(())
+}
+
+fn edit_plan(
+    change: impl FnOnce(&mut rigzen_core::recipe::Recipe),
+) -> Result<rigzen_core::capture::EditPlan> {
+    use CopyCase::Normal;
+    let (copy, id) = reviewed(Normal)?;
+    let source = archive_snapshot(&read_snapshot(&mut Replay::copying(Normal))?)?;
+    let baseline = read_snapshot(&mut Replay::editing(Normal))?;
+    let rig = Rig::from_captures(vec![archive_snapshot(&baseline)?], None, None)?;
+    let mut recipe = rigzen_core::recipe::Recipe::focused(&rig, Some("R4C7"), Some('H'))?;
+    recipe.qc.as_mut().unwrap().controls[0].value = 1.0;
+    change(&mut recipe);
+    rigzen_core::capture::plan_qc_edit(
+        &copy.record()?,
+        &id,
+        &source,
+        archive_snapshot(&baseline)?,
+        &recipe,
+    )
+}
+
+#[test]
+fn one_unsaved_level_then_separately_reviewed_inverse() -> Result<()> {
+    use CopyCase::Normal;
+    use rigzen_core::{capture::check_edit, qc::wire::edit_gain};
+    let plan = edit_plan(|_| {})?;
+    let id = plan.edit_id.clone();
+    let original = plan.clone();
+    let mut live = Replay::editing(CopyCase::DelayedDirty);
+    let permit = plan.authorize(&id)?;
+    let record = permit.record()?;
+    let mut journal = Vec::new();
+    let result = edit_gain(&mut live, permit, |_, s| {
+        journal.push(archive_snapshot(s)?);
+        Ok(())
+    })?;
+    assert!(result.dirty && result.working_bytes_match && !result.saved_bytes_verified);
+    assert_eq!((live.edits, live.creates), (1, 1));
+    assert!(check_edit(&record, "wrong", &journal[0], &journal[1]).is_err());
+    assert!(check_edit(&record, &id, &journal[0], &journal[0]).is_err());
+    assert_eq!(
+        check_edit(&record, &id, &journal[0], &journal[1])?.unchanged_records,
+        256
+    );
+    let mut undo = Replay::editing(Normal);
+    undo.level = live.level;
+    assert_ne!(undo.level, Some(0.6));
+    let inverse = original.undo(&record, &journal[0], &journal[1])?;
+    let inverse_id = inverse.edit_id.clone();
+    assert_ne!(id, inverse_id);
+    assert!(inverse.clone().authorize(&id).is_err());
+    for mut invalid in [
+        Replay::copying(Normal),
+        Replay {
+            level: Some(0.9),
+            ..Replay::editing(Normal)
+        },
+        Replay {
+            level: live.level,
+            ..Replay::editing(CopyCase::BeforePointer)
+        },
+    ] {
+        let check = inverse.clone().authorize(&inverse_id)?;
+        assert!(edit_gain(&mut invalid, check, |_, _| Ok(())).is_err());
+        assert_eq!(invalid.edits, 0);
+    }
+    let reverse = inverse.authorize(&inverse_id)?;
+    let result = edit_gain(&mut undo, reverse, |_, _| Ok(()))?;
+    assert!(result.working_bytes_match);
+    assert_eq!(undo.level, Some(0.6));
+    assert_eq!(undo.edits, 1);
+    Ok(())
+}
+
+#[test]
+fn edit_requires_one_current_scene_and_a_matching_review() -> Result<()> {
+    assert!(edit_plan(|r| r.qc.as_mut().unwrap().controls[0].scene = Some('A')).is_err());
+    assert!(edit_plan(|r| r.qc.as_mut().unwrap().controls[0].scene = None).is_err());
+    assert!(edit_plan(|r| r.qc.as_mut().unwrap().controls[0].value = 18.0).is_err());
+    assert!(edit_plan(|r| r.qc.as_mut().unwrap().controls[0].base = -40.0).is_err());
+    assert!(
+        edit_plan(|r| {
+            let v = &mut r.qc.as_mut().unwrap().controls;
+            v.push(v[0].clone());
+        })
+        .is_err()
+    );
+    assert!(edit_plan(|_| {})?.authorize("wrong").is_err());
+    Ok(())
+}
+
+#[test]
+fn edit_refuses_drift_and_never_retries_or_undoes_automatically() -> Result<()> {
+    use CopyCase::*;
+    use rigzen_core::qc::wire::edit_gain;
+    let plan = edit_plan(|_| {})?;
+    let id = plan.edit_id.clone();
+    for case in [
+        Normal,
+        BeforeDirty,
+        BeforeGrid,
+        BeforePointer,
+        BeforeDirectory,
+        Uncertain,
+        Unchanged,
+        PostDirty,
+        PostPointer,
+        Opaque,
+        ChangedMidi,
+        SourceRecord,
+        OtherRecord,
+    ] {
+        let mut replay = Replay::editing(case);
+        let mut archived = 0;
+        let result = edit_gain(&mut replay, plan.clone().authorize(&id)?, |_, _| {
+            if case == Normal {
+                anyhow::bail!("disk full")
+            }
+            archived += 1;
+            Ok(())
+        });
+        assert!(result.is_err(), "{case:?}");
+        let sent = usize::from(!matches!(
+            case,
+            Normal | BeforeDirty | BeforeGrid | BeforePointer | BeforeDirectory
+        ));
+        assert_eq!(replay.edits, sent, "{case:?}");
+        assert_eq!(replay.creates, 1);
+        // An unexpected pointer to an empty slot cannot produce a valid
+        // second capture. Retain only the verified baseline in that case.
+        let expected = match case {
+            Normal => 0,
+            Uncertain | PostPointer => 1,
+            _ => 1 + sent,
+        };
+        assert_eq!(archived, expected, "{case:?} {:#?}", result.err());
+    }
+    for mut replay in [
+        Replay::copying(Normal),
+        Replay {
+            level: Some(0.6),
+            ..Replay::editing(Normal)
+        },
+    ] {
+        assert!(edit_gain(&mut replay, plan.clone().authorize(&id)?, |_, _| Ok(())).is_err());
+        assert_eq!(replay.edits, 0);
+    }
     Ok(())
 }
 

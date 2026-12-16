@@ -78,9 +78,59 @@ rigzen qc-copy-check copy-run --copy-id REVIEWED_ID --after qc-fresh
 
 The first command uses the recorded after capture. The second uses a later capture from `read qc --out qc-fresh`. The comparison is offline and requires the original copy record and verified before capture. It reports success only for the expected copy. A different selection, changed source, unrelated directory changes or missing evidence require inspection. Nothing is written to the device during this check.
 
+## Single unsaved Gain edit
+
+**Experimental in 0.2.0-dev.9.** Use a verified native copy on a full-size QC with CorOS 4.1.0. The only supported change is the active scene's LEVEL on an existing scene-assigned Gain block without expression control. Each forward edit starts from the clean copy. Chained edits, scene switching, assignment changes and live file imports are unsupported. The MCP server cannot open USB.
+
+### Review offline
+
+Keep the original copy run and its full reviewed ID. Use a verified clean capture of the selected copy, preferably after checking a manual reload. In this example the active scene is B and the Gain block is at R4C7. Substitute your own address and active scene. Use separate private folders for inputs, runs and new captures.
+
+```sh
+rigzen recipe --qc baseline --block R4C7 --scene B --out level.yaml
+```
+
+Change only `value` in the single-setting recipe. Preview the edit without opening USB.
+
+```sh
+rigzen qc-edit level.yaml --qc baseline --copy copy-run --copy-id COPY_ID
+```
+
+Check the preset name, zero-based position, scene, address, dB values and grid hashes. The address is one-based for rows and columns. The wire row, column and parameter index are zero-based. Keep the full `edit_id` separately. It binds the copy, recipe plan, device and directory fingerprints, and the exact input and candidate bytes. IDs identify reviewed inputs and do not authenticate files.
+
+### Execute once
+
+Close other clients, mute monitoring and leave the preset, scene and controls untouched. Supply a new private folder outside any previous run. The next command can change the live output level.
+
+```sh
+rigzen qc-edit level.yaml --qc baseline --copy copy-run --copy-id COPY_ID --execute --edit-id EDIT_ID --out edit-run
+```
+
+Rigzen recomputes the review, opens an exclusive session, verifies the selection and grid, and checks a new backup on disk. After recording intent, it rechecks identity, directory, working bytes, slot, scene and dirty flag. It sends one sparse Grid UPDATE containing a single positional float. The command never sends a full grid, changes scenes, recalls a preset or saves. The QC has no atomic lock on front-panel changes.
+
+The first dirty flag can lag the send. Rigzen checks the selection while waiting briefly for that flag, then requires stable reads. A verified forward result requires the expected dirty state, all 256 directory records intact and an exact byte match to the candidate, including other scenes, MIDI and unknown fields. Leave the working edit unsaved for inspection. A matched grid cannot establish sound quality or saved bytes.
+
+### Reconcile or undo
+
+Keep `edit.json`, `before/`, `intent.json`, `after/` and `result.json` when present. **Do not resend after an interruption.** An intent file means delivery is possible. Check the existing after capture offline, or obtain a fresh read-only capture without switching or discarding working edits.
+
+```sh
+rigzen qc-edit-check edit-run --edit-id EDIT_ID
+rigzen read qc --out fresh
+rigzen qc-edit-check edit-run --edit-id EDIT_ID --after fresh
+```
+
+To preview an inverse offline, use the original recipe, clean baseline and copy ID. Use `--undo-after fresh` for an independently verified later observation or omit that option to use the run's `after/` folder.
+
+```sh
+rigzen qc-edit level.yaml --qc baseline --copy copy-run --copy-id COPY_ID --undo edit-run --undo-after fresh
+```
+
+Only after reviewing the reversed values, original grid hash and new ID, append `--execute --edit-id INVERSE_ID --out inverse-run` to that preview command to send the one original float. The same live precautions apply. The inverse requires the exact dirty edited grid on the same copy and scene. Any other working change blocks it. The QC can still report dirty after the original bytes return. No automatic undo or dirty-flag reset occurs.
+
 ## Experimental USB read
 
-The Windows reader has been tested on a full-size Quad Cortex running CorOS 4.1.0. Hardware checks on macOS, other firmware versions and unsaved edits remain open.
+The Windows reader has been tested on a full-size Quad Cortex running CorOS 4.1.0. A separate Windows session read back an unsaved Gain change with matching working bytes. Hardware checks on macOS and other firmware versions remain open.
 
 Close Cortex Control and other QC clients. Connect one full-size QC. Start on an occupied local user preset. Keep the selection, scene and controls unchanged while reading. Avoid changing presets to prepare for a test if that would discard working edits.
 

@@ -112,6 +112,30 @@ fn float_span(data: &[u8], value: Range<usize>) -> Result<Range<usize>> {
     Ok(leaf.body.clone())
 }
 
+// Live editing uses only an already-assigned Gain LEVEL. Locate the
+// native leaves independently of any display rounding in a recipe.
+pub(crate) fn gain(data: &[u8], key: &str) -> Result<(u32, u32, [f32; 8])> {
+    let (row, column) = (0..4u32)
+        .flat_map(|r| (0..8u32).map(move |c| (r, c)))
+        .find(|(r, c)| key == format!("R{}C{}.param[0]", r + 1, c + 1))
+        .context("expected a positional Gain level")?;
+    let index = addresses(data)?;
+    let param = index.get(key).context("missing Gain level")?;
+    let table = fields(data, param.span.clone())?;
+    ensure!(
+        param.model == 16005 && number(data, &table, 4)? == 1 && number(data, &table, 1)? == 0,
+        "expected scene-assigned Gain LEVEL without expression control"
+    );
+    let spans = messages(&table, 5)?;
+    ensure!(spans.len() == 8, "expected eight Gain values");
+    let mut values = [0.0; 8];
+    for (value, span) in values.iter_mut().zip(spans) {
+        *value = f32::from_le_bytes(data[float_span(data, span)?].try_into()?);
+        ensure!((0.0..=1.0).contains(value), "invalid normalized Gain level");
+    }
+    Ok((row, column, values))
+}
+
 pub(crate) fn render(source: &Snapshot, changes: &[&Difference]) -> Result<Vec<u8>> {
     let data = source
         .native

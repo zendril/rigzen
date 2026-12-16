@@ -2,6 +2,8 @@
 //! metadata as independent proof of the saved QC file or a physical device.
 mod copy;
 pub use copy::{CopyCheck, CopyPermit, CopyPlan, check_copy};
+mod edit;
+pub use edit::{EditCheck, EditPermit, EditPlan, check_edit, plan_qc_edit};
 mod guard;
 pub use guard::{Preflight, ReloadCheck};
 mod scene;

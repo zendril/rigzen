@@ -6,6 +6,12 @@ mod stage;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod live {
     use super::*;
+    pub fn edit(
+        _: rigzen_core::capture::EditPermit,
+        _: &Path,
+    ) -> Result<rigzen_core::capture::EditCheck> {
+        anyhow::bail!("live QC editing requires Windows or macOS")
+    }
     pub fn copy(
         _: rigzen_core::capture::CopyPermit,
         _: &Path,
@@ -138,6 +144,41 @@ enum Command {
         scene: Option<char>,
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Preview one unsaved active-scene Gain LEVEL change on a verified QC copy.
+    QcEdit {
+        recipe: PathBuf,
+        /// Clean working capture of the copy, also used for an inverse preview.
+        #[arg(long)]
+        qc: PathBuf,
+        /// Original native copy run and its reviewed ID.
+        #[arg(long)]
+        copy: PathBuf,
+        #[arg(long)]
+        copy_id: String,
+        /// Preview the inverse of a verified edit run. Requires its own edit ID to execute.
+        #[arg(long)]
+        undo: Option<PathBuf>,
+        /// Later matching readback when the edit run lacks an after capture.
+        #[arg(long, requires = "undo")]
+        undo_after: Option<PathBuf>,
+        /// Send one unsaved change. Keep all controls still and mute monitoring.
+        #[arg(long,requires_all=["edit_id","out"])]
+        execute: bool,
+        #[arg(long, requires = "execute")]
+        edit_id: Option<String>,
+        /// New private run folder for the backup, intent and readback.
+        #[arg(long, requires = "execute")]
+        out: Option<PathBuf>,
+    },
+    /// Compare the full QC working readback against a reviewed edit offline.
+    QcEditCheck {
+        folder: PathBuf,
+        #[arg(long)]
+        edit_id: String,
+        /// Defaults to the run's after folder. May be a later QC capture.
+        #[arg(long)]
+        after: Option<PathBuf>,
     },
     /// Preview a native save of the unedited working grid. Requires --execute to open USB.
     QcCopy {
@@ -546,6 +587,53 @@ async fn main() -> Result<()> {
             } else {
                 print!("{yaml}");
             }
+        }
+        Command::QcEdit {
+            recipe,
+            qc,
+            copy,
+            copy_id,
+            undo,
+            undo_after,
+            execute,
+            edit_id,
+            out,
+        } => {
+            let mut plan = rigzen_core::capture::plan_qc_edit(
+                &archive::member(&copy, "copy.json")
+                    .context("opening copy.json in the native copy run")?,
+                &copy_id,
+                &archive::checked(&copy.join("before"))?.qc()?,
+                archive::checked(&qc)?.qc()?,
+                &Recipe::parse(&read(&recipe)?)?,
+            )?;
+            if let Some(run) = undo {
+                plan = plan.undo(
+                    &archive::member(&run, "edit.json")?,
+                    &archive::checked(&run.join("before"))?.qc()?,
+                    &archive::checked(&undo_after.unwrap_or_else(|| run.join("after")))?.qc()?,
+                )?;
+            }
+            if execute {
+                let permit = plan.authorize(edit_id.as_deref().context("missing edit ID")?)?;
+                let result = live::edit(permit, out.as_deref().context("missing run folder")?)?;
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            } else {
+                println!("{}", serde_json::to_string_pretty(&plan)?);
+            }
+        }
+        Command::QcEditCheck {
+            folder,
+            edit_id,
+            after,
+        } => {
+            let result = rigzen_core::capture::check_edit(
+                &archive::member(&folder, "edit.json")?,
+                &edit_id,
+                &archive::checked(&folder.join("before"))?.qc()?,
+                &archive::checked(&after.unwrap_or_else(|| folder.join("after")))?.qc()?,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
         }
         Command::QcCopy {
             qc,

@@ -5,7 +5,7 @@
 mod directory;
 mod session;
 pub use directory::{Binding, Directory, Slot};
-pub use session::{CopyStep, LiveSnapshot, Transport, copy_to_empty, read_snapshot};
+pub use session::{CopyStep, LiveSnapshot, Transport, copy_to_empty, edit_gain, read_snapshot};
 
 use anyhow::{Context, Result, ensure};
 use flate2::bufread::GzDecoder;
@@ -19,6 +19,7 @@ const LAST: u8 = 0x80;
 const PAYLOAD: usize = 126;
 const MAX_MESSAGES: usize = 4096;
 
+const GRID: u16 = 1;
 const POSITION: u16 = 2;
 const FILE: u16 = 4;
 const VERSION: u16 = 10;
@@ -31,7 +32,7 @@ const ERROR: u16 = 56;
 
 fn command_name(command: u16) -> Option<&'static str> {
     Some(match command {
-        1 => "Grid",
+        GRID => "Grid",
         POSITION => "SetlistPosition",
         3 => "IOSettings",
         FILE => "File",

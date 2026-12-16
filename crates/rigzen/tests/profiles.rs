@@ -279,6 +279,35 @@ fn checks_manual_reload_without_implying_saved_bytes() {
 }
 
 #[test]
+fn edit_requires_all_execution_flags_and_an_intact_copy_before_opening_usb() {
+    let f = Fixture::new();
+    let args = [
+        "qc-edit",
+        "one.yaml",
+        "--qc",
+        "primary",
+        "--copy",
+        "missing",
+        "--copy-id",
+        "old",
+    ];
+    f.fail(&[&args[..], &["--execute"]].concat(), "required");
+    f.fail(
+        &[&args[..], &["--edit-id", "wrong", "--out", "attempt"]].concat(),
+        "--execute",
+    );
+    f.fail(
+        &[
+            &args[..],
+            &["--execute", "--edit-id", "wrong", "--out", "attempt"],
+        ]
+        .concat(),
+        "copy.json",
+    );
+    assert!(!f.0.join("attempt").exists());
+}
+
+#[test]
 fn copy_command_is_offline_by_default_and_rejects_stale_execution_before_usb() {
     let f = Fixture::new();
     let later = f.0.join("later");

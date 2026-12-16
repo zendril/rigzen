@@ -2,7 +2,7 @@
 
 Use one executable to inspect a Quad Cortex preset, trace its possible Eventide H90 program changes, and preview tone edits from a terminal or an AI assistant.
 
-**Development preview.** Offline analysis and local file editing work on Windows, macOS and Linux. The experimental readers passed initial Windows hardware checks on a full-size Quad Cortex running CorOS 4.1.0 and an H90. macOS hardware verification is pending. An explicit `qc-copy --execute` can save an unedited QC working grid to an empty position. Rigzen has no live parameter edit, overwrite, recall or restore command. This independent project is unaffiliated with Neural DSP and Eventide.
+**Development preview.** Offline analysis and local file editing work on Windows, macOS and Linux. The experimental readers passed initial Windows hardware checks on a full-size Quad Cortex running CorOS 4.1.0 and an H90. macOS hardware verification is pending. An explicit `qc-copy --execute` can save an unedited QC working grid to an empty position. The standalone CLI can also [edit one unsaved Gain level](docs/qc-usb.md#single-unsaved-gain-edit) on a verified copy. It cannot overwrite or recall a preset. This independent project is unaffiliated with Neural DSP and Eventide.
 
 ## Try it without a device
 
@@ -82,7 +82,7 @@ Try asking “Compare A and B. Draft a change to the final Gain on B only, targe
 
 ## Experimental live inspection
 
-**Hardware access requires `devices`, `read`, `monitor` or `qc-copy --execute`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
+**Hardware access requires `devices`, `read`, `monitor`, `qc-copy --execute` or `qc-edit --execute`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
 
 ```sh
 rigzen devices
@@ -103,6 +103,10 @@ In 0.2.0-dev.6 development builds, [compare three working captures](docs/qc-usb.
 ## Native QC copy
 
 **Experimental in 0.2.0-dev.8.** [Review a native copy](docs/qc-usb.md#native-copy-to-an-empty-position) with two verified captures. The standalone CLI previews by default. Execution requires the reviewed copy ID, a new backup directory and an explicit flag. It can permanently create a preset and select it, including any associated MIDI behavior. The command saves the clean working grid as observed. It cannot install a staged file. The MCP server has no hardware access.
+
+## Try one unsaved QC change
+
+**Experimental in 0.2.0-dev.9.** [Preview one active-scene Gain level](docs/qc-usb.md#single-unsaved-gain-edit) from a clean capture of the native copy. Execution requires a separate edit ID and a new backup directory. Rigzen verifies the entire working grid, leaves the change unsaved and never retries automatically. A separately reviewed inverse can return that level to its original value only while the exact edited grid is still active. Live inverse testing remains open.
 
 ## Check a manual scene change
 

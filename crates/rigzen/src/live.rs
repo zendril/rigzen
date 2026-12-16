@@ -5,12 +5,12 @@ use crate::{
     Device,
     archive::{self, Kind},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 
 use rigzen_core::{
-    capture::{CopyCheck, CopyPermit},
+    capture::{CopyCheck, CopyPermit, EditCheck, EditPermit},
     qc::wire::{CopyStep, LiveSnapshot},
 };
 
@@ -28,16 +28,18 @@ fn save_qc(session: &LiveSnapshot, folder: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn copy(permit: CopyPermit, folder: &Path) -> Result<CopyCheck> {
-    use crate::{stage, write_new};
-    let record = permit.record()?;
-    stage::create(folder)?;
-    write_new(&folder.join("copy.json"), &record)?;
+fn prepare(folder: &Path, filename: &str, record: &[u8]) -> Result<()> {
+    crate::stage::create(folder)?;
+    crate::write_new(&folder.join(filename), record)?;
     ensure!(
-        archive::member(folder, "copy.json")? == record,
-        "copy record readback mismatch"
+        archive::member(folder, filename)? == record,
+        "operation record readback mismatch"
     );
-    let result = quad::copy(permit, |step, session| {
+    Ok(())
+}
+
+fn journal(folder: &Path) -> impl FnMut(CopyStep, &LiveSnapshot) -> Result<()> + '_ {
+    move |step, session| {
         let sub = match step {
             CopyStep::Before => "before",
             CopyStep::After => "after",
@@ -45,18 +47,37 @@ pub fn copy(permit: CopyPermit, folder: &Path) -> Result<CopyCheck> {
         save_qc(session, &folder.join(sub))?;
         if matches!(step, CopyStep::Before) {
             // This is an intent marker, never proof of delivery.
-            write_new(
-                &folder.join("intent.json"),
-                br#"{"delivery":"unknown","automatic_retry":false}"#,
-            )?;
+            let intent = br#"{"delivery":"unknown","automatic_retry":false}"#;
+            crate::write_new(&folder.join("intent.json"), intent)?;
+            ensure!(
+                archive::member(folder, "intent.json")? == intent,
+                "intent readback mismatch"
+            );
         }
         Ok(())
-    })?;
-    write_new(
+    }
+}
+
+fn finish<T: serde::Serialize>(folder: &Path, result: T) -> Result<T> {
+    crate::write_new(
         &folder.join("result.json"),
         &serde_json::to_vec_pretty(&result)?,
     )?;
     Ok(result)
+}
+
+pub fn copy(permit: CopyPermit, folder: &Path) -> Result<CopyCheck> {
+    prepare(folder, "copy.json", &permit.record()?)?;
+    finish(folder, quad::copy(permit, journal(folder))?)
+}
+
+pub fn edit(permit: EditPermit, folder: &Path) -> Result<EditCheck> {
+    prepare(folder, "edit.json", &permit.record()?)
+        .context("QC edit setup failed before opening USB")?;
+    let check=quad::edit(permit, journal(folder)).context(
+        "QC edit incomplete. Do not resend. Inspect the run folder and use qc-edit-check with a fresh observation if delivery is uncertain"
+    )?;
+    finish(folder, check).context("QC edit verified but the result file failed. Do not resend")
 }
 
 pub fn monitor(name: Option<&str>, seconds: u8) -> Result<Value> {

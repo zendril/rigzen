@@ -48,6 +48,13 @@ pub(super) fn read() -> Result<LiveSnapshot> {
     exclusive_session(wire::read_snapshot)
 }
 
+pub(super) fn edit(
+    permit: rigzen_core::capture::EditPermit,
+    journal: impl FnMut(wire::CopyStep, &LiveSnapshot) -> Result<()> + Send,
+) -> Result<rigzen_core::capture::EditCheck> {
+    exclusive_session(move |queue| wire::edit_gain(queue, permit, journal))
+}
+
 pub(super) fn copy(
     permit: rigzen_core::capture::CopyPermit,
     journal: impl FnMut(wire::CopyStep, &LiveSnapshot) -> Result<()> + Send,

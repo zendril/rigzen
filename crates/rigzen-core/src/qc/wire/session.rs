@@ -3,7 +3,7 @@ use super::{
     CONNECTION, DEVICE, DIRTY, ERROR, FILE, FIRST, Fragments, HOST, KEEP_ALIVE, LAST, PAYLOAD,
     POSITION, PRESET, SCENE, VERSION, directory, directory::Directory,
 };
-use crate::capture::{CopyCheck, CopyPermit, Qc};
+use crate::capture::{CopyCheck, CopyPermit, EditCheck, EditPermit, Qc};
 use anyhow::{Context, Result, bail, ensure};
 use prost::Message;
 use serde::Serialize;
@@ -388,6 +388,53 @@ impl<T: Transport> Session<'_, T> {
         self.observe(serial, observed_us)
     }
 
+    fn revalidate(&mut self, serial: &str, before: &LiveSnapshot) -> Result<()> {
+        // Revalidate after all filesystem I/O, on the same exclusive handle.
+        ensure!(
+            self.identity()? == serial,
+            "QC identity changed before send"
+        );
+        ensure!(
+            self.directory(&before.folder)? == before.listing,
+            "QC directory changed before send"
+        );
+        let latest: Grid = self.request(PRESET)?;
+        ensure!(
+            latest.preset == before.preset,
+            "QC grid changed before send"
+        );
+        let (pointer, scene, dirty) = self.selection()?;
+        ensure!(
+            pointer.folder == before.folder
+                && pointer.index == Some(before.position)
+                && scene as usize == before.active_scene
+                && dirty == before.dirty,
+            "QC selection or dirty state changed before send"
+        );
+        Ok(())
+    }
+
+    // The first correlated state reply can still be clean after an edit.
+    // Poll only read requests. Stop immediately on any selection change.
+    fn wait_for_dirty(&mut self, before: &LiveSnapshot) -> Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            let (pointer, scene, dirty) = self.selection()?;
+            ensure!(
+                pointer.folder == before.folder
+                    && pointer.index == Some(before.position)
+                    && scene as usize == before.active_scene,
+                "QC selection changed after edit"
+            );
+            if dirty || Instant::now() >= deadline {
+                // Even on timeout preserve a stable observation if possible.
+                // The final assessment still requires dirty and exact bytes.
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn observe(&mut self, serial: &str, observed_us: u64) -> Result<LiveSnapshot> {
         let before = self.selection()?;
         let position = before.0.index.context("missing position")?;
@@ -459,28 +506,7 @@ pub fn copy_to_empty<T: Transport>(
         let (index, name) = permit.target();
         directory::check_keys(&before.listing, name)?;
         archive(CopyStep::Before, &before)?;
-        // Revalidate after all filesystem I/O, on the same exclusive handle.
-        ensure!(
-            session.identity()? == serial,
-            "QC identity changed before copy"
-        );
-        ensure!(
-            session.directory(&before.folder)? == before.listing,
-            "QC directory changed before copy"
-        );
-        let latest: Grid = session.request(PRESET)?;
-        ensure!(
-            latest.preset == before.preset,
-            "QC grid changed before copy"
-        );
-        let (pointer, scene, dirty) = session.selection()?;
-        ensure!(
-            pointer.folder == before.folder
-                && pointer.index == Some(before.position)
-                && scene as usize == before.active_scene
-                && !dirty,
-            "QC selection or dirty state changed before copy"
-        );
+        session.revalidate(serial, &before)?;
         session.id += 1;
         let request = Create {
             action: Some(0),
@@ -498,6 +524,85 @@ pub fn copy_to_empty<T: Transport>(
         // This is the only persistent operation. An acknowledgement alone
         // cannot verify the result. Only fresh, correlated reads count.
         session.send(FILE, &request.encode_to_vec())?;
+        let after = session.observe(serial, now_us()?)?;
+        archive(CopyStep::After, &after)?;
+        permit.assess(&baseline, &after.capture()?)
+    })
+}
+
+// Sparse Grid UPDATE. These types have no fields for a preset name,
+// model ID, assignment, switch, routing or any other parameter.
+// Required numeric fields encode zero even in the first row/column.
+#[derive(Message)]
+struct GridEdit {
+    #[prost(uint32, tag = "1")]
+    action: u32,
+    #[prost(uint64, tag = "2")]
+    id: u64,
+    #[prost(message, required, tag = "3")]
+    preset: EditedPreset,
+}
+#[derive(Message)]
+struct EditedPreset {
+    #[prost(message, required, tag = "11")]
+    chain: EditedChain,
+}
+#[derive(Message)]
+struct EditedChain {
+    #[prost(message, required, tag = "5")]
+    model: EditedModel,
+    #[prost(uint32, required, tag = "14")]
+    row: u32,
+}
+#[derive(Message)]
+struct EditedModel {
+    #[prost(message, required, tag = "2")]
+    param: EditedParameter,
+    #[prost(uint32, required, tag = "5")]
+    column: u32,
+}
+#[derive(Message)]
+struct EditedParameter {
+    #[prost(message, required, tag = "5")]
+    value: Level,
+    #[prost(uint32, required, tag = "6")]
+    index: u32,
+}
+#[derive(Message)]
+struct Level {
+    #[prost(float, required, tag = "2")]
+    normalized: f32,
+}
+
+/// One unsaved active-scene level. Never retry, recall, save or issue an
+/// inverse automatically, including on an indeterminate transport error.
+pub fn edit_gain<T: Transport>(
+    transport: &mut T,
+    permit: EditPermit,
+    mut archive: impl FnMut(CopyStep, &LiveSnapshot) -> Result<()>,
+) -> Result<EditCheck> {
+    connected(transport, |session, serial, start| {
+        let before = session.snapshot(serial, start)?;
+        let baseline = before.capture()?;
+        let (row, column, normalized) = permit.scalar(&baseline)?;
+        archive(CopyStep::Before, &before)?;
+        session.revalidate(serial, &before)?;
+        session.id += 1;
+        let param = EditedParameter {
+            value: Level { normalized },
+            index: 0,
+        };
+        let model = EditedModel { param, column };
+        let chain = EditedChain { model, row };
+        let request = GridEdit {
+            action: UPDATE,
+            id: session.id,
+            preset: EditedPreset { chain },
+        };
+        session.send(super::GRID, &request.encode_to_vec())?;
+        if !before.dirty {
+            session.wait_for_dirty(&before)?;
+        }
         let after = session.observe(serial, now_us()?)?;
         archive(CopyStep::After, &after)?;
         permit.assess(&baseline, &after.capture()?)
