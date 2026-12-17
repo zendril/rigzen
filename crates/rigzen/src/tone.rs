@@ -81,12 +81,15 @@ pub enum Action {
         /// Attach only to this already applied, unsaved session.
         #[arg(long, requires = "device")]
         session: Option<PathBuf>,
-        /// Authorize live previews and settings only for one hour, on Windows.
+        /// Authorize live previews and settings for one hour on Windows.
         #[arg(long,requires_all=["session","muted","approve"])]
         device: bool,
         /// Confirm monitoring is muted for edits.
         #[arg(long, requires = "device")]
         muted: bool,
+        /// Also authorize inserting blocks into empty QC cells on the current route.
+        #[arg(long,requires_all=["device","session","muted","approve"],conflicts_with="h90")]
+        allow_inserts: bool,
         /// Operator-approved start_id for the same active session.
         #[arg(long, requires = "device")]
         approve: Option<String>,
@@ -124,7 +127,7 @@ pub struct Iteration {
     /// Confirm muted monitoring for the authorized device operation.
     #[arg(long, requires = "device")]
     muted: bool,
-    /// Approved start_id for this editing session, or a separate save_id for CREATE and recall.
+    /// Session start_id for settings, preview_id for QC additions or separate save_id for persistence.
     /// Optional preview_id in simulation.
     #[arg(long)]
     approve: Option<String>,
@@ -330,6 +333,7 @@ impl Action {
                 session,
                 device,
                 muted,
+                allow_inserts,
                 approve,
             } => {
                 if h90 {
@@ -339,7 +343,7 @@ impl Action {
                 return match (session, device, muted, approve) {
                     (None, false, false, None) => assistant::serve(catalog(capture)?, mics, None),
                     (Some(dir), true, true, Some(id)) if capture.is_none() => {
-                        let (editor, data) = device::Editor::attach(dir, id)?;
+                        let (editor, data) = device::Editor::attach(dir, id, allow_inserts)?;
                         assistant::serve(Some(data), mics, Some(editor))
                     }
                     _ => anyhow::bail!("incomplete or mixed MCP authorization"),

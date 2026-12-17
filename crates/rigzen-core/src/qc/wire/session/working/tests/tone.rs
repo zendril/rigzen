@@ -242,6 +242,134 @@ fn a_manual_setting_can_be_kept_and_adopted_without_writing_it_back() -> Result<
     Ok(())
 }
 
+fn expanded() -> Result<Tone> {
+    let mut doc = serde_json::to_value(initial()?)?;
+    doc["blocks"]["R1C4"] = json!({"id":1181,"controls":{"TREBLE":7.75}});
+    Tone::parse(&serde_json::to_vec(&doc)?)
+}
+
+// A manually changed control on the old model and a distinct observed
+// insertion default on the new one. Neither may be reset by the revision.
+fn with_insert(settings: bool) -> Result<Preset> {
+    let mut p = changed(2)?;
+    let mut model = buffer(2)?.chains[0].models.remove(0);
+    model.params[3].param_values =
+        vec![ParamValue::from_float(if settings { 0.75 } else { 0.5 }); 8];
+    p.chains[0].models[3] = model;
+    p.bypass[0].columns[3].scene_mode = Some(false);
+    p.layout_code_1 = vec![2];
+    Ok(p)
+}
+
+#[test]
+fn insertion_replays_only_new_cells_then_uses_their_observed_defaults() -> Result<()> {
+    let tone = expanded()?;
+    let plan = |n| edited(false, 1)?.insertion(&tone, observation(n, true, changed(2)?, 0)?);
+    let first = plan(14)?;
+    let id = first.review()["preview_id"].as_str().unwrap();
+    assert_eq!(first.review()["grid"], json!({"R1C4":1181}));
+    assert_eq!(first.review()["request_count"], 1);
+    assert_eq!(
+        first.review()["pending_manual_changes"][0]["control"],
+        "R1C1.BASS"
+    );
+    assert!(
+        first
+            .require_preview(first.review()["start_id"].as_str().unwrap())
+            .is_err()
+    );
+    let placement = |i: usize| {
+        observation(
+            16 + i as u64,
+            true,
+            if i == 0 {
+                changed(2)?
+            } else {
+                with_insert(false)?
+            },
+            0,
+        )
+    };
+    let (intent, receipt) = exercise(plan(15)?.authorize(id)?, placement)?;
+    let update = || {
+        plan(15)?.verify(
+            &intent,
+            &receipt,
+            placement,
+            observation(18, true, with_insert(false)?, 0)?,
+        )
+    };
+    let apply = update()?;
+    assert_eq!(apply.review()["previous_definition_id"], initial()?.id()?);
+    assert_eq!(apply.review()["insertion_preview_id"], id);
+    assert_eq!(apply.review()["request_count"], 1);
+    assert_eq!(apply.review()["changes"][0]["at"], "R1C4");
+    assert_eq!(apply.review()["changes"][0]["from"], 5.5);
+    let key = build_id(apply.review());
+    let read = |i: usize| observation(19 + i as u64, true, with_insert(i == 1)?, 0);
+    let (record, resp) = exercise(apply.authorize(&key)?, read)?;
+    let live = update()?.verify(
+        Some((&record, &resp)),
+        read,
+        observation(21, true, with_insert(true)?, 0)?,
+    )?;
+    let info = live.status()?;
+    assert_eq!(info["revision"], 2);
+    assert_eq!(info["working"]["R1C1"]["controls"]["BASS"], 5.5);
+    assert_eq!(
+        info["insertion_defaults"]["R1C4"]["controls"]["TREBLE"],
+        5.5
+    );
+    assert_eq!(info["insertion_defaults"]["R1C1"]["controls"]["VOLUME"], 1.);
+    assert_eq!(live.preview_cached(&tone)?["request_count"], 0);
+    let mut doc = serde_json::to_value(&tone)?;
+    doc["blocks"]["R1C4"]
+        .as_object_mut()
+        .unwrap()
+        .remove("controls");
+    let reset = live.preview_cached(&Tone::parse(&serde_json::to_vec(&doc)?)?)?;
+    assert_eq!(reset["changes"][0]["value"], 5.5);
+    assert!(live.save_plan(&tone).is_err());
+    Ok(())
+}
+
+#[test]
+fn insertion_cannot_displace_a_model_or_ignore_a_conflict_or_stale_review() -> Result<()> {
+    let tone = expanded()?;
+    let before = edited(false, 1)?.preview_cached(&tone)?;
+    let check = |t: &Tone| edited(false, 1)?.insertion(t, observation(15, true, changed(2)?, 0)?);
+    let requested = tone.revise("R1C1", "BASS", None, json!(7))?;
+    let conflict = check(&requested)?;
+    let key = conflict.review()["preview_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(conflict.review()["can_apply"], false);
+    assert!(conflict.authorize(&key).is_err());
+    assert!(
+        check(&tone)?
+            .authorize(before["preview_id"].as_str().unwrap())
+            .is_err()
+    );
+    assert!(
+        edited(false, 1)?
+            .insertion(&tone, observation(15, true, with_insert(false)?, 0)?)
+            .is_err()
+    );
+    let plan = check(&tone)?;
+    let id = plan.review()["preview_id"].as_str().unwrap().to_string();
+    let mut permit = plan.authorize(&id)?;
+    permit.begin(observation(16, true, changed(2)?, 0)?)?;
+    let mut drift = with_insert(false)?;
+    drift.chains[0].models[0].params[2].param_values = vec![ParamValue::from_float(0.25); 8];
+    assert!(permit.accept(observation(17, true, drift, 0)?).is_err());
+    let mut absent = serde_json::to_value(&tone)?;
+    absent["blocks"]["R1C4"] = json!({"id":8012});
+    let unsupported = Tone::parse(&serde_json::to_vec(&absent)?)?;
+    assert!(edited(false, 1)?.preview_cached(&unsupported).is_err());
+    Ok(())
+}
+
 #[test]
 fn assistant_preview_requires_the_exact_working_state_but_allows_a_fresh_read() -> Result<()> {
     let proposed = requested(2)?;

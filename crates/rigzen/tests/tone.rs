@@ -126,7 +126,6 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
     }
     let file = "sound.yaml";
     let apply = ["apply", file, "--simulate", "--session", "work"];
-    let mut last = Value::Null;
     for (n, (at, key, v)) in [
         ("", "", 0.),
         ("R1C2", "GAIN", 3.5),
@@ -166,11 +165,41 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
                 .get("error")
                 .is_some()
         );
-        last = active;
+    }
+    // Ask for one new block on this grid, then adjust it using the same
+    // session. The CLI never receives a placement script or a second file.
+    let mut expanded = cli(&work, &["status", "--session", "work"])["definition"].clone();
+    expanded["blocks"]["R1C7"] = json!({"id":16005});
+    let mut last = Value::Null;
+    for n in 0..2 {
+        let mut review = if n == 0 {
+            call("tone_preview", json!({"definition":expanded.to_string()}))
+        } else {
+            call(
+                "tone_adjust",
+                json!({"at":"R1C7","control":"LEVEL (dB)","value":-3}),
+            )
+        };
+        assert!(review.get("error").is_none(), "{review}");
+        yaml = review
+            .as_object_mut()
+            .unwrap()
+            .remove("yaml")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned();
+        fs::write(&source, &yaml).unwrap();
+        assert_eq!(review, cli(&work, &["preview", file, "--session", "work"]));
+        last = call("tone_apply", json!({"preview_id":review["preview_id"]}));
+        assert_eq!(last, cli(&work, &apply));
+        assert_eq!(last["insertions"], 1 - n);
+        assert_eq!(last["request_count"], 1);
+        assert_eq!(last["preset_switches"], 0);
     }
     let unchanged = cli(&work, &apply);
     assert_eq!(unchanged["request_count"], 0);
-    assert_eq!(unchanged["revision"], 5);
+    assert_eq!(unchanged["revision"], 7);
     assert_eq!(unchanged["device_write_allowed"], false);
     assert_eq!(unchanged["offline_controls"][0]["hardware_verified"], false);
     assert_eq!(call("tone_status", json!({}))["yaml"], yaml);
@@ -266,6 +295,18 @@ fn state_changing_commands_require_a_mode_and_reject_mixed_authority() {
             "x",
         ],
         &["mcp", "--device"],
+        &["mcp", "--allow-inserts"],
+        &[
+            "mcp",
+            "--h90",
+            "--device",
+            "--muted",
+            "--session",
+            "x",
+            "--approve",
+            "x",
+            "--allow-inserts",
+        ],
         &["mcp", "--session", "x"],
         &["mcp", "--device", "--session", "x", "--muted"],
         &["mcp", "--device", "--session", "x", "--approve", "x"],

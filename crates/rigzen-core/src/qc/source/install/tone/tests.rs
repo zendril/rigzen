@@ -50,6 +50,59 @@ fn conversation_uses_one_grid_then_explicit_save() -> Result<()> {
 }
 
 #[test]
+fn additions_are_sparse_on_the_same_route_and_never_replace_existing_blocks() -> Result<()> {
+    let mut qc = Simulation::default();
+    let t = Tone::parse(PARALLEL.as_bytes())?;
+    let first = qc.apply(&t, None)?;
+    let prev = qc.snapshot()?;
+    for bad in [
+        PARALLEL.replace("R4C2:", "R4C3: {id: 16005}\n  R4C5:"),
+        PARALLEL
+            .replace("id: 1139", "id: 1183")
+            .replace("R1C1:", "R1C4: {id: 16005}\n  R1C1:"),
+        PARALLEL
+            .replace("merge: 6", "merge: 7")
+            .replace("R1C1:", "R1C4: {id: 16005}\n  R1C1:"),
+        PARALLEL.replace("R1C1:", "R1C4: {id: 16005, latch: C}\n  R1C1:"),
+    ] {
+        let bad = Tone::parse(bad.as_bytes())?;
+        assert!(qc.apply(&bad, None).is_err());
+        assert_eq!(prev, qc.snapshot()?);
+    }
+    let mut doc = serde_json::to_value(&t)?;
+    doc["blocks"]["R3C7"] = json!({"id":16005});
+    doc["blocks"]["R4C5"] = json!({"id":8012,"controls":{"MIX (%)":19}});
+    let proposed = Tone::parse(&serde_json::to_vec(&doc)?)?.revise(
+        "R3.mixer",
+        "LEVEL B (dB)",
+        None,
+        json!(-6),
+    )?;
+    let p = qc.preview(&proposed)?;
+    assert_eq!(p["working_sha256"], first["working_sha256"]);
+    assert_eq!(p["insertions"], 2);
+    assert_eq!(p["placement"].as_array().unwrap().len(), 2);
+    assert_eq!(p["placement"][0]["row"], 3);
+    assert_eq!(p["placement"][1]["column"], 6);
+    assert_eq!(p["request_count"], 4);
+    assert!(qc.apply(&proposed, first["preview_id"].as_str()).is_err());
+    assert_eq!(prev, qc.snapshot()?);
+    let applied = qc.apply(&proposed, p["preview_id"].as_str())?;
+    assert_eq!(applied["preset_switches"], 0);
+    assert_eq!(applied["rebuild"], false);
+    assert_eq!(applied["revision"], 2);
+    let mut restored = Simulation::restore(&qc.snapshot()?)?;
+    assert_eq!(restored.apply(&proposed, None)?["request_count"], 0);
+    let final_edit = proposed.revise("R4C5", "MIX (%)", None, json!(14))?;
+    assert_eq!(restored.apply(&final_edit, None)?["request_count"], 1);
+    assert_eq!(
+        restored.save(&final_edit)?["simulated_recall_matches"],
+        true
+    );
+    Ok(())
+}
+
+#[test]
 fn every_advertised_cell_has_a_valid_empty_override_shape() -> Result<()> {
     for m in models::all().filter(|m| m.role == Role::Cell) {
         let doc = json!({"format":"rigzen.tone","version":1,"name":"A new tone","blocks":{"R1C4":{"id":m.id}}});

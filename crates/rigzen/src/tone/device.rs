@@ -5,7 +5,7 @@ use super::*;
 use crate::{Device, live, qc_build, stage};
 use rigzen_core::{
     qc::wire::VacantGrid,
-    tone::{Placement, Session, Start, Update},
+    tone::{Insertion, Placement, Session, Start, Update},
 };
 use serde_json::json;
 
@@ -145,7 +145,16 @@ impl<'a> Journal<'a> {
         for n in 1..=count {
             let dir = self.revision(n);
             let tone = stored(&dir)?;
-            let update = if n == 1 {
+            let adds = n > 1 && session.needs_insertion(&tone);
+            for path in ["placement", "defaults"] {
+                ensure!(
+                    dir.join(path).try_exists()? == adds,
+                    "missing or unexpected insertion phase"
+                );
+            }
+            let update = if adds {
+                replay_insertion(session, &tone, &dir)?
+            } else if n == 1 {
                 ensure!(
                     tone.id()? == stored(self.dir)?.id()?,
                     "initial definition changed"
@@ -218,6 +227,70 @@ impl<'a> Journal<'a> {
         Ok(result)
     }
 
+    fn reserve(&self, n: usize, tone: &Tone, observed: &VacantGrid) -> Result<PathBuf> {
+        let dir = self.revision(n);
+        ensure!(
+            n <= 999999 && self.count()? + 1 == n,
+            "concurrent update or session revision limit"
+        );
+        stage::create(&dir)?;
+        write_new(&dir.join("tone.json"), &serde_json::to_vec(tone)?)?;
+        if n > 1 {
+            live::save_vacant(observed, &dir.join("observed"))?;
+        }
+        Ok(dir)
+    }
+
+    fn commit(
+        &self,
+        n: usize,
+        tone: &Tone,
+        revision: Revision,
+        preview: Option<&str>,
+    ) -> Result<Value> {
+        match revision {
+            Revision::Settings(update) => {
+                if let Some(key) = preview {
+                    update.require_preview(key)?;
+                }
+                self.apply(n, tone, *update)
+            }
+            Revision::Insert(insert) => {
+                let key =
+                    preview.context("review the insertion preview before adding QC blocks")?;
+                insert.require_preview(key)?;
+                let placed = insert.review().clone();
+                let dir = self.reserve(n, tone, insert.observed())?;
+                live::build_working(insert.authorize(key)?, &dir.join("placement"))?;
+                live::read(
+                    Device::Qc,
+                    Some(&dir.join("defaults")),
+                    false,
+                    true,
+                    Some(self.position),
+                )?;
+                let update = replay_insertion(self.reload(n - 1)?, tone, &dir)?;
+                ensure!(
+                    update.review()["insertion_preview_id"] == key,
+                    "insertion changed during readback. Preserve the QC and journal"
+                );
+                let mut report = self.apply(n, tone, update)?;
+                report["placement"] = placed["changes"].clone();
+                report["insertions"] = placed["insertions"].clone();
+                report["settings_requests"] = report["request_count"].clone();
+                report["request_count"] = json!(
+                    placed["insertions"]
+                        .as_u64()
+                        .context("missing insertion count")?
+                        + report["settings_requests"]
+                            .as_u64()
+                            .context("missing settings count")?
+                );
+                Ok(report)
+            }
+        }
+    }
+
     fn apply(&self, n: usize, tone: &Tone, update: Update) -> Result<Value> {
         let mut result = update.review().clone();
         ensure!(
@@ -228,7 +301,9 @@ impl<'a> Journal<'a> {
         let change_count = result["request_count"]
             .as_u64()
             .context("missing request count")?;
-        if change_count == 0
+        let inserted = result.get("insertion_preview_id").is_some();
+        if !inserted
+            && change_count == 0
             && n > 1
             && result["previous_definition_id"] == tone.id()?
             && result["working_changed_since_last_revision"] == false
@@ -241,20 +316,20 @@ impl<'a> Journal<'a> {
                 json!(result["pending_manual_changes"] == json!([]));
             return Ok(result);
         }
-        let dir = self.revision(n);
-        ensure!(
-            n <= 999999 && self.count()? + 1 == n,
-            "concurrent update or session revision limit"
-        );
-        stage::create(&dir)?;
-        write_new(&dir.join("tone.json"), &serde_json::to_vec(tone)?)?;
+        let dir = if inserted {
+            let dir = self.revision(n);
+            ensure!(
+                n > 1 && self.count()? == n && stored(&dir)?.id()? == tone.id()?,
+                "insertion revision changed before settings"
+            );
+            dir
+        } else {
+            self.reserve(n, tone, update.observed())?
+        };
         write_new(
             &dir.join("update.json"),
             &serde_json::to_vec_pretty(&result)?,
         )?;
-        if n > 1 {
-            live::save_vacant(update.observed(), &dir.join("observed"))?;
-        }
         if change_count > 0 {
             let permit = update.authorize(text_key(&result, "build_id")?)?;
             live::build_working(permit, &dir.join("changes"))?;
@@ -310,11 +385,12 @@ pub(super) struct Editor {
     id: String,
     count: usize,
     current: Tone,
+    allow_inserts: bool,
     expires: std::time::Instant,
 }
 
 impl Editor {
-    pub(super) fn attach(dir: PathBuf, id: String) -> Result<(Self, Vec<u8>)> {
+    pub(super) fn attach(dir: PathBuf, id: String, allow_inserts: bool) -> Result<(Self, Vec<u8>)> {
         ensure!(cfg!(windows), "interactive QC editing requires Windows");
         let journal = Journal::open(&dir)?;
         journal.editing()?;
@@ -340,6 +416,7 @@ impl Editor {
                 id,
                 count,
                 current,
+                allow_inserts,
                 expires: std::time::Instant::now() + std::time::Duration::from_secs(3600),
             },
             catalog,
@@ -374,24 +451,24 @@ impl Editor {
         let mut data = session.status()?;
         data["last_verified_only"] = true.into();
         data["permits_save"] = false.into();
+        data["permits_insertions"] = self.allow_inserts.into();
         Ok(data)
     }
 
     pub(super) fn preview(&self, tone: &Tone) -> Result<Value> {
         let (journal, session) = self.open()?;
-        let update = observe(session, tone, journal.position)?;
+        let update = observe(session, tone, journal.position, self.allow_inserts)?;
         Ok(update.review().clone())
     }
 
     pub(super) fn apply(&mut self, tone: &Tone, id: &str) -> Result<Value> {
         let (journal, session) = self.open()?;
-        let update = observe(session, tone, journal.position)?;
-        update.require_preview(id)?;
+        let update = observe(session, tone, journal.position, self.allow_inserts)?;
         ensure!(
             std::time::Instant::now() < self.expires,
             "QC editing authorization expired"
         );
-        let report = journal.apply(self.count + 1, tone, update)?;
+        let report = journal.commit(self.count + 1, tone, update, Some(id))?;
         let count = journal.count()?;
         drop(journal);
         self.count = count;
@@ -400,11 +477,47 @@ impl Editor {
     }
 }
 
-fn observe(session: Session, tone: &Tone, position: u8) -> Result<Update> {
-    // Reject structural edits even before asking the QC for a fresh grid.
+enum Revision {
+    Settings(Box<Update>),
+    Insert(Box<Insertion>),
+}
+
+impl Revision {
+    fn review(&self) -> &Value {
+        match self {
+            Self::Settings(u) => u.review(),
+            Self::Insert(i) => i.review(),
+        }
+    }
+}
+
+fn observe(session: Session, tone: &Tone, position: u8, allow_inserts: bool) -> Result<Revision> {
     tone.require_device_controls()?;
+    let insert = session.needs_insertion(tone);
+    ensure!(
+        !insert || allow_inserts,
+        "this QC session permits settings only. Ask the operator to authorize block insertion"
+    );
+    // Reject replacements, moves and unsupported models before opening the device.
     session.preview_cached(tone)?;
-    session.preview(tone, live::observe_tone(position)?)
+    let actual = live::observe_tone(position)?;
+    if insert {
+        Ok(Revision::Insert(Box::new(session.insertion(tone, actual)?)))
+    } else {
+        Ok(Revision::Settings(Box::new(session.preview(tone, actual)?)))
+    }
+}
+
+fn replay_insertion(session: Session, tone: &Tone, dir: &Path) -> Result<Update> {
+    let phase = dir.join("placement");
+    let insertion = session.insertion(tone, vacant(&dir.join("observed"))?)?;
+    check_steps(&phase, insertion.review())?;
+    insertion.verify(
+        &archive::member(&phase, "build.json")?,
+        &archive::member(&phase, "result.json")?,
+        |n| qc_build::observation(&phase, n),
+        vacant(&dir.join("defaults"))?,
+    )
 }
 
 fn prepare(dir: &Path, tone: &Tone, position: u8) -> Result<Start> {
@@ -505,7 +618,7 @@ pub(super) fn run(options: &Iteration, task: Task, dir: &Path, tone: &Tone) -> R
     } else if options.device {
         ensure!(
             options.muted && approval.is_some(),
-            "live changes require --muted and --approve with the reviewed session or separate save ID"
+            "live changes require --muted and --approve with the session, insertion preview or separate save ID"
         );
     } else {
         ensure!(
@@ -537,17 +650,15 @@ pub(super) fn run(options: &Iteration, task: Task, dir: &Path, tone: &Tone) -> R
     );
     let journal = Journal::open(dir)?;
     journal.editing()?;
-    if task == Task::Apply {
-        ensure!(
-            approval == Some(&journal.id),
-            "expected the approved start_id for this session"
-        );
-    }
     let n = journal.count()?;
     if n == 0 {
         ensure!(
             task == Task::Apply,
             "the initial tone has not yet been applied"
+        );
+        ensure!(
+            approval == Some(&journal.id),
+            "expected the approved start_id for this session"
         );
         return journal.begin(tone);
     }
@@ -558,9 +669,23 @@ pub(super) fn run(options: &Iteration, task: Task, dir: &Path, tone: &Tone) -> R
     if !options.device {
         return session.preview_cached(tone);
     }
-    let update = observe(session, tone, journal.position)?;
+    let adds = session.needs_insertion(tone);
+    if task == Task::Apply {
+        if adds {
+            ensure!(
+                approval != Some(&journal.id),
+                "the settings ID cannot approve adding blocks. Review tone preview and use its preview_id"
+            );
+        } else {
+            ensure!(
+                approval == Some(&journal.id),
+                "expected the approved start_id for this session"
+            );
+        }
+    }
+    let update = observe(session, tone, journal.position, true)?;
     if task == Task::Preview {
         return Ok(update.review().clone());
     }
-    journal.apply(n + 1, tone, update)
+    journal.commit(n + 1, tone, update, if adds { approval } else { None })
 }

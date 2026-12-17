@@ -8,6 +8,9 @@ use crate::{
     qc::models,
 };
 
+mod insertion;
+pub use insertion::Insertion;
+
 pub struct Start {
     review: Value,
     selection: SelectionPlan,
@@ -121,16 +124,7 @@ impl Start {
         self.tone.route(&mut routed)?;
         let (mut steps, existing) = compute::topology(&routed, &base)?;
         ensure!(existing.is_empty(), "unexpected model in starting grid");
-        let cells = self
-            .tone
-            .grid()
-            .into_iter()
-            .map(|(at, model)| {
-                let (row, column) = crate::qc::source::grid_address(&at)?;
-                Ok((row as u8, column as u8, model))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        steps.extend(compute::insertions(&routed, cells));
+        steps.extend(insert_cells(&routed, &self.tone.grid())?);
         for step in &steps {
             let approved = match step {
                 Action::Ports { row: 0 | 2, .. } | Action::Insert { row: 0 | 2, .. } => true,
@@ -176,6 +170,38 @@ impl Start {
     }
 }
 
+fn insert_cells(base: &Definition, grid: &BTreeMap<String, u32>) -> Result<Vec<Action>> {
+    let cells = grid
+        .iter()
+        .map(|(at, model)| {
+            let (row, column) = crate::qc::source::grid_address(at)?;
+            ensure!(
+                base.rows[row].cells[column].is_none(),
+                "the QC cell at {at} is occupied"
+            );
+            Ok((row as u8, column as u8, *model))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(compute::insertions(base, cells))
+}
+
+fn check_inserted(e: &mut Evidence, tone: &Tone, defaults: &Definition) -> Result<()> {
+    let goal = tone.resolve(defaults)?;
+    let catalog = e
+        .baseline
+        .catalog_requirements(&goal)
+        .context("missing tone catalog")?;
+    ensure!(
+        catalog.get("required_selector_changes").is_none()
+            && catalog["controls"]["issues"] == json!({}),
+        "unresolved catalog control or selector"
+    );
+    e.install["preflight"] = json!({"target_evidence":{"source_models":catalog}});
+    WorkingPlan::check_models(&goal, &e.install)?;
+    e.source = goal;
+    Ok(())
+}
+
 impl Placement {
     pub fn review(&self) -> &Value {
         self.plan.review()
@@ -196,19 +222,7 @@ impl Placement {
         let mut e = checked_phase(self.plan, record, receipt, read)?;
         e.confirm_same(&independent)?;
         let defaults = start::decode_working(independent.working_grid())?;
-        let goal = self.tone.resolve(&defaults)?;
-        let catalog = e
-            .baseline
-            .catalog_requirements(&goal)
-            .context("missing tone catalog")?;
-        ensure!(
-            catalog.get("required_selector_changes").is_none()
-                && catalog["controls"]["issues"] == json!({}),
-            "unresolved catalog control or selector"
-        );
-        e.install["preflight"] = json!({"target_evidence":{"source_models":catalog}});
-        WorkingPlan::check_models(&goal, &e.install)?;
-        e.source = goal;
+        check_inserted(&mut e, &self.tone, &defaults)?;
         e.current = independent;
         Ok(Session {
             defaults,
@@ -247,6 +261,12 @@ impl Session {
 
     pub fn preview_cached(&self, tone: &Tone) -> Result<Value> {
         ensure!(self.revision > 0, "initial settings are still pending");
+        if self.needs_insertion(tone) {
+            let mut review = self.cached_insertion(tone)?;
+            review["mode"] = json!("last_verified_qc");
+            review["device_access"] = false.into();
+            return Ok(review);
+        }
         let current = start::decode_working(self.evidence.current.working_grid())?;
         tone.check_catalog(self.evidence.current.target_data().1)?;
         let mut report = tone
@@ -264,7 +284,7 @@ impl Session {
     pub fn initial(self) -> Result<Update> {
         ensure!(self.revision == 0, "initial settings already verified");
         let tone = self.tone.clone();
-        self.plan(&tone, false, false)
+        self.plan(&tone, false, false, None)
     }
 
     pub fn preview(self, tone: &Tone, observed: VacantGrid) -> Result<Update> {
@@ -279,6 +299,11 @@ impl Session {
     fn update(mut self, tone: &Tone, observed: VacantGrid, mic_trial: bool) -> Result<Update> {
         ensure!(self.revision > 0, "verify the initial tone first");
         self.tone.require_continuation(tone)?;
+        let changed = self.observe(observed)?;
+        self.plan(tone, changed, mic_trial, None)
+    }
+
+    fn observe(&mut self, observed: VacantGrid) -> Result<bool> {
         let e = &mut self.evidence;
         e.baseline.check_vacant(&observed, e.position)?;
         ensure!(
@@ -292,10 +317,16 @@ impl Session {
         );
         let changed = !e.current.same_trial(&observed);
         e.current = observed;
-        self.plan(tone, changed, mic_trial)
+        Ok(changed)
     }
 
-    fn plan(self, tone: &Tone, changed: bool, mic_trial: bool) -> Result<Update> {
+    fn plan(
+        self,
+        tone: &Tone,
+        changed: bool,
+        mic_trial: bool,
+        insertion: Option<&Value>,
+    ) -> Result<Update> {
         if mic_trial {
             ensure!(
                 self.revision > 0 && !changed,
@@ -342,7 +373,12 @@ impl Session {
         review["revision"] = json!(rev);
         review["destination"] = json!(e.position);
         review["start_id"] = e.install["plan_id"].clone();
-        review["previous_definition_id"] = json!(self.tone.id()?);
+        if let Some(placed) = insertion {
+            review["previous_definition_id"] = placed["previous_definition_id"].clone();
+            review["insertion_preview_id"] = placed["preview_id"].clone();
+        } else {
+            review["previous_definition_id"] = json!(self.tone.id()?);
+        }
         // The preview survives a later read of exactly the same grid. The
         // write permit below additionally binds the new observation time.
         review["before_sha256"] = digest(e.current.working_grid()).into();

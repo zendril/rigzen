@@ -115,6 +115,26 @@ fn destination(q: &Qc, position: u8, expected_name: Option<&str>) -> Result<()> 
 }
 
 impl Qc {
+    pub(crate) fn tone_dependencies(
+        &self,
+        models: &std::collections::BTreeSet<u32>,
+    ) -> Result<Vec<u32>> {
+        let target = self.target.as_ref().context("missing tone target")?;
+        let mut dependencies = vec![];
+        for key in models {
+            let view = target.catalog.discover(Some(*key))?;
+            let model = &view["models"][0];
+            ensure!(
+                model["id"] == *key && model["status"] == "checked_declarations",
+                "QC catalog lacks the reviewed model or control declarations for {key}"
+            );
+            if model["has_plugin_dependency"] == true {
+                dependencies.push(*key);
+            }
+        }
+        Ok(dependencies)
+    }
+
     /// Same clean selection, full directory, catalog and native filename
     /// checks as installation, before any insertion defaults exist.
     pub(crate) fn tone_destination(
@@ -131,18 +151,7 @@ impl Qc {
         let target = anchor.target.as_ref().context("missing tone target")?;
         crate::qc::wire::check_keys(&target.listing, name)?;
         ensure!(!super::unsafe_native_name(name), "unsafe QC filename");
-        let mut dependencies = vec![];
-        for key in models {
-            let view = target.catalog.discover(Some(*key))?;
-            let model = &view["models"][0];
-            ensure!(
-                model["id"] == *key && model["status"] == "checked_declarations",
-                "QC catalog lacks the reviewed model or control declarations for {key}"
-            );
-            if model["has_plugin_dependency"] == true {
-                dependencies.push(*key);
-            }
-        }
+        let dependencies = anchor.tone_dependencies(models)?;
         let qc = crate::Rig::from_captures(vec![self], None, None)?;
         let guard = qc.destination_check(anchor, destination.into(), name, id)?;
         ensure!(

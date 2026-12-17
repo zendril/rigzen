@@ -133,8 +133,7 @@ pub(super) fn placement(tone: &Tone) -> Result<Definition> {
     }
 }
 
-fn place(tone: &Tone, goal: &Definition) -> Result<(Definition, Vec<Value>)> {
-    let mut grid = neutral_grid(tone)?;
+fn place(mut grid: Definition, goal: &Definition) -> Result<(Definition, Vec<Value>)> {
     let (routes, models) = compute::topology(goal, &grid)?;
     let mut steps = Vec::new();
     for action in routes.into_iter().chain(models) {
@@ -224,16 +223,28 @@ impl Simulation {
 
     fn plan(&self, tone: &Tone) -> Result<(Value, Vec<u8>)> {
         let defaults = placement(tone)?;
+        let previous = self.0.as_ref().map(|s| &s.definition);
+        let mut extended = None;
         let (actual, structure) = match &self.0 {
             Some(s) => {
                 ensure!(!s.saved, "this tone simulation was saved and closed");
-                s.definition.require_continuation(tone)?;
-                (Definition::read(&s.working)?, vec![])
+                let working = Definition::read(&s.working)?;
+                if tone.grows(&s.definition) {
+                    let add = tone.additions(&s.definition)?;
+                    add.existing
+                        .diff(previous, &placement(&s.definition)?, &working)?
+                        .ready()?;
+                    let mut after = working.clone();
+                    add.fill_empty(&mut after, &defaults)?;
+                    extended = Some(add.baseline);
+                    place(working, &after)?
+                } else {
+                    (working, vec![])
+                }
             }
-            None => place(tone, &defaults)?,
+            None => place(neutral_grid(tone)?, &defaults)?,
         };
-        let previous = self.0.as_ref().map(|s| &s.definition);
-        let delta = tone.diff(previous, &defaults, &actual)?;
+        let delta = tone.diff(extended.as_ref().or(previous), &defaults, &actual)?;
         let next = if delta.report["can_apply"] == true {
             receive(&actual, &delta)?
         } else {
@@ -253,7 +264,10 @@ impl Simulation {
                 .filter(|v| v["operation"] == "insert")
                 .count()
         );
-        summary["working_sha256"] = json!(digest(&actual.encode()?));
+        summary["working_sha256"] = json!(match &self.0 {
+            Some(s) => digest(&s.working),
+            None => digest(&actual.encode()?),
+        });
         summary["projected_sha256"] = json!(digest(&next));
         summary["preview_id"] = json!(digest(&serde_json::to_vec(&summary)?));
         Ok((summary, next))

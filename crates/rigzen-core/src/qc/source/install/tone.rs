@@ -8,6 +8,8 @@ use crate::qc::{
     source::{Cell, author::setting_key, grid_address, variation},
 };
 
+mod additions;
+pub(super) use additions::Additions;
 mod level;
 mod mics;
 pub use mics::MicMap;
@@ -15,7 +17,7 @@ mod reconcile;
 mod simulation;
 #[cfg(test)]
 mod tests;
-pub use super::working::tone_session::{Placement, Session, Start, Update};
+pub use super::working::tone_session::{Insertion, Placement, Session, Start, Update};
 pub use simulation::Simulation;
 
 pub const EXAMPLE: &str = include_str!("tone/example.yaml");
@@ -212,7 +214,8 @@ pub fn discover_with_mics(
         "blocks":"R1C1..R1C8, optionally R3C1..R3C8 in series or parallel with R4",
         "parallel":{"example":{"split":2,"merge":6},"mixer":{"at":"R3.mixer","id":models::lane(Role::Mixer)},"columns":"one-based inclusive, 2 <= split < merge <= 8","a":"R3 between split and merge","b":"R4 within the same span","common":"R1 and the rest of R3","requires":"each branch has an active block in every scene"},
         "lanes":["R1.input","R1.output or R3.output","R3.mixer for parallel only"],"scenes":"A through H, shared scalar or partial scene map",
-        "revisions":"controls, lane levels, bypass and scene labels on the same models and positions",
+        "revisions":"controls, lane levels, bypass, scene labels and extra blocks in empty cells on the same route",
+        "add_blocks":{"method":"resubmit the complete definition","preserves":"existing models, positions and assignments","requires":"unchanged routing, vacant cells and no new latch bindings","device":"separate approval of this preview, or operator-enabled insertions in a muted MCP session","defaults":"read after insertion before planning overrides"},
         "microphones":"Inspect the cabinet ID. Use working_level for supported shared dB edits. Use offline.key for estimates in simulation. Selector choices are dependencies only.",
         "save":"separate review for one new QC preset with recall"},
         "defaults":"Omitted controls inherit the settings observed immediately after insertion. Catalog declarations are advisory.",

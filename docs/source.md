@@ -116,7 +116,22 @@ rigzen tone preview sound.yaml --session rehearsal
 rigzen tone apply sound.yaml --simulate --session rehearsal
 ```
 
-No revision should insert another block or switch presets. Reapply the unchanged file for zero writes. `rigzen tone save sound.yaml --simulate --session rehearsal` explicitly simulates one save and recall and closes the rehearsal. `rigzen tone status --session rehearsal` inspects the last checkpoint offline.
+These control-only revisions leave the block list and preset selection unchanged. Reapply the unchanged file for zero writes. `rigzen tone save sound.yaml --simulate --session rehearsal` explicitly simulates one save and recall and closes the rehearsal. `rigzen tone status --session rehearsal` inspects the last checkpoint offline.
+
+### Add an effect in place
+
+Add an entry to `blocks` in the **same definition**. For example, if the final cell on row 1 is empty, use `R1C8: {id: 16005, controls: {"LEVEL (dB)": -3}}`. Keep the current route, existing model positions and latch bindings. You can also adjust existing controls in this revision. Preview and apply with the same simulation commands or send the full revision to `tone_preview`.
+
+Only the newly occupied cells get insert requests. Existing controls are checked for conflicts first. Rigzen reads the actual defaults of each new block, checks every other cell and then calculates the settings to change. Removing an override still restores the value originally observed for that block. A repeat needs zero writes. Moving, replacing or deleting blocks, changing the route or binding new footswitches is unsupported during revisions.
+
+On a live QC, review the insertion separately. The preview lists added cells in `grid`, the complete request in `requested`, and known changes to existing controls in `existing_changes`. Its request count covers insertions only. The final settings count depends on readback. A manual change after review invalidates approval. This path has been exercised offline with synthetic readbacks.
+
+```text
+rigzen tone preview sound.yaml --session SESSION --device
+rigzen tone apply sound.yaml --session SESSION --device --muted --approve PREVIEW_ID
+```
+
+Use the normal session ID again for subsequent settings. If insertion or verification is interrupted, preserve the device and journal and inspect `tone status`. Never repeat a possible delivery.
 
 ### Use a tone assistant
 
@@ -147,15 +162,17 @@ rigzen tone apply sound.yaml --session SESSION --device --muted --approve START_
 
 Initial apply selects the verified blank once, routes it, inserts the specified models, reads their actual defaults and applies the overrides. The sound remains unnamed and unsaved on Scene A. Use `tone status --session SESSION` offline for insertion defaults and the last verified settings. While playing between revisions, return to A and mute again before the next change.
 
-For subsequent edits, repeat the same apply command with the revised file and the same session authorization. No position or manual export is needed. `tone preview sound.yaml --session SESSION` uses the last verified state. Add `--device` for a fresh working preview. Apply always takes a fresh reading.
+For subsequent settings, repeat the same apply command with the revised file and the same session authorization. No position or manual export is needed. `tone preview sound.yaml --session SESSION` uses the last verified state. Add `--device` for a fresh working preview. Apply always takes a fresh reading.
 
-Alternatively, an operator can launch a **temporary** assistant for one hour on this active grid. Keep this invocation out of persistent client configuration. Only grant this access to a trusted client. The startup check is offline. The preview and adjustment tools read the QC and `tone_apply` can change its unsaved settings. They cannot switch presets, choose files, save, discard, change the signal chain or access the H90. Close the server to end its access sooner.
+Alternatively, an operator can launch a **temporary** assistant for one hour on this active grid. Keep this invocation out of persistent client configuration. Only grant this access to a trusted client. The startup check is offline. The preview and adjustment tools read the QC and `tone_apply` can change its unsaved settings. The default scope is settings only. They cannot switch presets, choose files, save, discard or access the H90. Close the server to end its access sooner.
 
 ```text
 rigzen tone mcp --session SESSION --device --muted --approve START_ID
 ```
 
-Rigzen compares previous intent, current readback and the new definition. If someone moves a different supported knob, that value is preserved and listed in `pending_manual_changes`. Adopt it by putting the observed value in the YAML and applying the revision. A competing change to the same knob blocks the entire request. A changed grid between MCP preview and apply requires a fresh preview. Unsupported assignment changes, unexplained drift and changes to model placement stop the edit. Rigzen never falls back to a full rebuild.
+To authorize [additions to empty cells](#add-an-effect-in-place) for this session, the operator can explicitly append `--allow-inserts` at launch. Keep monitoring muted for placement because new blocks can briefly pass factory levels. Confirm `permits_insertions` via `tone_status`. The assistant cannot enable this permission through a tool argument. The same preview and single-use apply tools cover the complete revision.
+
+Rigzen compares previous intent, current readback and the new definition. If someone moves a different supported knob, that value is preserved and listed in `pending_manual_changes`. Adopt it by putting the observed value in the YAML and applying the revision. A competing change to the same knob blocks the entire request. A changed grid between MCP preview and apply requires a fresh preview. Unsupported assignment changes, unexplained drift and changes to existing model positions stop the edit. Rigzen never falls back to a full rebuild.
 
 ### Save only the accepted result
 
