@@ -65,7 +65,7 @@ python -B -m unittest discover -s tools -p "test_*.py"
 python -B tools/release.py smoke
 ```
 
-The last command copies only the debug executable to a temporary folder with spaces in its name. It checks the version, demo, example source files, both simulated H90 selections and QC scene paths, then regenerates the installation and checks every output. It opens a local MCP session with the generated configuration, checks the read-only tool list and compares the selected preset's reconstruction and isolated source files against the CLI. It never needs device access.
+The last command copies only the debug executable to a temporary folder with spaces in its name. It checks the version, demo, example source files, both simulated H90 selections and QC scene paths, then regenerates the installation and checks every output. It also checks the [collection summary](install.md#find-missing-support-across-a-collection), composes both programs, applies a short YAML variation, and adds it to a separate library. One role shares the existing program and the other receives a new logical slot. A local MCP session checks the read-only tool list and compares the selected reconstruction, isolated sources and variation preview against the CLI. These checks use no device access.
 
 ## Maintainer workflow
 

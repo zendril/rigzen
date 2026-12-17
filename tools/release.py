@@ -99,7 +99,7 @@ def check_rehearsal(report):
             "Incorrect Program Change or manual pairing")
 
 
-def check_mcp(run, config, binary, index, expected, files):
+def check_mcp(run, config, binary, index, expected, files, change, preview):
     args = config["args"]
     require(Path(config["command"]).samefile(binary) and len(args) == 4
             and args[:2] == ["source", "mcp"] and Path(args[2]).samefile(index)
@@ -112,11 +112,13 @@ def check_mcp(run, config, binary, index, expected, files):
         {"id": 2, "method": "tools/list"},
         {"id": 3, "method": "tools/call", "params": {"name": "inspect_rig", "arguments": {
             "compact": True, "rehearse_installation": True, "isolate_source": True}}},
+        {"id": 4, "method": "tools/call", "params": {"name": "inspect_rig", "arguments": {
+            "variation_yaml": change}}},
     ]
     data = "".join(json.dumps({"jsonrpc": "2.0", **msg}) + "\n" for msg in requests)
     replies = [json.loads(line) for line in run(*args, data=data.encode()).splitlines()]
     by_id = {msg["id"]: msg["result"] for msg in replies}
-    require(len(replies) == 3 and set(by_id) == {1, 2, 3}
+    require(len(replies) == 4 and set(by_id) == {1, 2, 3, 4}
             and by_id[1]["serverInfo"]["version"] == version(), "Invalid MCP session")
     tools = by_id[2]["tools"]
     require({"inspect_rig", "draft_recipe", "plan_changes"} <= {t["name"] for t in tools}
@@ -128,6 +130,52 @@ def check_mcp(run, config, binary, index, expected, files):
     source = by_id[3]["structuredContent"]["source"]
     require(source["installation"] == expected and source["isolation"]["files"] == files,
             "CLI and MCP reconstruction disagree")
+    require(by_id[4]["isError"] is False and by_id[4]["structuredContent"] == preview,
+            "CLI and MCP variation previews disagree")
+
+
+def check_authoring(run, cli, work, index, compiled):
+    """Exercise data registries, PC 0, both program roles and isolated additions."""
+    coverage = cli("source", "capabilities", index, "--collection", "--summary")
+    require(coverage["device_write_allowed"] is False and coverage["h90"]["blocked_creations"] == [12]
+            and coverage["qc"]["presets"]["split"]["blocked_h90_creations"] == {"manual": 12},
+            "Lost the unsupported manual creation route")
+    base = index.parent
+    run("source", "compose", "--qc", base / "qc.json", "--h90", base / "first.json",
+        "--manual-h90", base / "second.json", "--on-load-slot", "1", "--channel", "6",
+        "--first-pc", "0", "--manual-slot", "12", "--manual-scene", "F", "--out", "paired.yaml")
+    require(compiled == cli("source", "compile", "paired.yaml"), "Composition mismatch")
+    change = """format: rigzen.variation
+version: 1
+qc:
+  name: Afternoon
+  blocks:
+    R1C2:
+      id: 46
+      controls: {GAIN: {E: 4.5}}
+h90:
+  performance:
+    A.diff.expression: {start: 0.75, end: 0.125}
+    A.mmix.midi_cc: {cc: 21, start: 0.25, end: 0.5}
+"""
+    (work / "change.yaml").write_bytes(change.encode())
+    vary = ["source", "vary", index, "change.yaml", "--preset", "split"]
+    preview = cli(*vary, "--preview")
+    run(*vary, "--out", "afternoon.yaml")
+    require(preview["pairings_preserved"] and preview["dependencies_preserved"]
+            and preview["device_write_allowed"] is False
+            and preview["yaml_sha256"] == hashlib.sha256((work / "afternoon.yaml").read_bytes()).hexdigest(),
+            "Variation preview does not match the exported source")
+    add = ["source", "add", index, "afternoon.yaml", "--key", "late", "--on-load-slot", "2"]
+    review = cli(*add)
+    result = cli(*add, "--review-id", review["review_id"], "--out", "library")
+    require(result == cli(*add, "--verify", "library") and result["file_readback_verified"]
+            and result["programs"]["2"]["action"] == "add"
+            and result["programs"]["12"]["action"] == "share"
+            and result["pairings"]["program_change"] == 1
+            and cli("source", "collection", "library/collection.json", "--preset", "split") == compiled,
+            "Adding a variation changed an original sound or role")
+    return change, preview
 
 
 def smoke(binary):
@@ -169,10 +217,11 @@ def smoke(binary):
         check_rehearsal(report)
         selected = cli(*rehearse, "--preset", "split")
         config = cli("source", "mcp-config", index, "--preset", "split")["mcpServers"]["rigzen"]
-        check_mcp(run, config, exe, index, selected, example["files"])
+        change, preview = check_authoring(run, cli, work, index, compiled)
+        check_mcp(run, config, exe, index, selected, example["files"], change, preview)
         require(example == cli("source", "example", "--verify", "sample"),
                 "Example changed after inspection")
-        print("Verified standalone CLI, example, rehearsal and read-only MCP")
+        print("Verified standalone CLI, example, authoring, rehearsal and read-only MCP")
 
 
 def pack(platform):

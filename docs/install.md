@@ -72,6 +72,16 @@ These queries run offline. The first lists reviewed models, algorithms and H90 s
 
 For read-only MCP, use `inspect_rig` with `{"models":true}`, `{"qc_model":46}` or `{"h90_model":"Spring"}`. Use one query at a time. Target paths are only accepted on the CLI.
 
+### Extending model support
+
+The Rust core embeds the two versioned JSON registries at build time. The CLI and MCP both query that core. A tone file can request an operation already supported by the executable. It cannot add a new writer.
+
+1. Start with a private source or target archive and inspect the declarations with `models`. Use [collection coverage](#find-missing-support-across-a-collection) to identify which presets, roles and positions need a new operation. Keep captures, identifiers, real settings and asset files out of the public project.
+2. For QC, match the numeric model and role in `crates/rigzen-core/src/qc/models.json`. Share a layout only when ordered fields, units, conditions and conversions agree. Mark an unknown scale as native with a reason. Register a scene bypass address only after checking its native position, including the extra protected field. Editing a source, sparse construction and a live parameter edit have separate permissions.
+3. For H90, match the effect name and class from the catalog with a saved code, product, version and ordered controls in `crates/rigzen-core/src/h90/models.json`. Include the exact side, knob, mapping kind and allowed variations. Check the A and B combination, Thru handling and routing separately. A new native layout or transport behavior may require Rust changes.
+4. Use synthetic round trips and refusal cases. Include wrong model IDs, unavailable mappings and unexpected changes to a neighboring control. Check the model lookup, full definition, variation preview and [standalone executable](build.md#test-the-standalone-executable) against the same data. Keep all tests offline.
+5. Record prior readbacks only after the corresponding physical operation and an independent check. Insertion, parameter assignment, value writes, creation and recall answer different questions. Neither catalog membership nor readback flags grant live access.
+
 ### Check the controls in one sound
 
 ```sh

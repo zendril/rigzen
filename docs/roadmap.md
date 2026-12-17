@@ -14,6 +14,8 @@ This table describes the development branch. The public prerelease above has a s
 | QC copy, editing and undo | Windows verified for supported controls | Native copy to a vacant position, guarded amp, pedal, EQ and Gain edits, and reverse-order working undo. |
 | [H90 program selection](h90.md#recall-a-matching-saved-program) | Windows verified for three layouts | One guarded Program Change per selection. Check the source, supported working settings, notifications and every saved program. |
 | [H90 installation](h90.md#reviewed-effect-layouts) | Windows verified for three series layouts | Create Room with Thru, Spring with Thru or Rotary with Spring, one program at a time. Check saved files, other positions, supported assignments and active recall. |
+| [Data-driven authoring](source.md#make-a-variation) | Verified offline | Compose independent sources, reuse blocks on known layouts and add variations to a new collection. Check model coverage, control permissions and shared roles. |
+| [Single-row QC construction](qc-usb.md#build-an-unsaved-qc-grid) | Windows working readback verified | Stereo cab, primary latch, effect loop and on-load MIDI on an unnamed working grid. Saving and recall of this layout remain open. |
 | QC construction, save and reload | Windows verified for the tested rig | Both amp paths, eight scenes, levels, switches, bypass, one preset-load PC, a named save and actual H90 selection after returning. |
 | [One reviewed QC installation](qc-usb.md#install-and-verify-a-paired-qc-preset) | Windows verified for the tested rig | One run selected a vacant position, built and saved the preset, switched away and verified the returning grid and automatic H90 recall. |
 | [Two-program H90 installation](install.md#review-two-h90-programs-together) | Windows verified for the tested pair | One ordered run checked the first save before the second. Fresh observations verified both active programs. |
@@ -202,6 +204,7 @@ Start with all three sounds absent from the devices. Use the collection's source
 - [x] Provide a [release workflow](build.md) with platform-specific archives, third-party notices, SHA-256 verification and draft preparation.
 - [x] Publish v0.1.0 and verify the five public downloads against the build outputs and SHA-256 manifest.
 - [x] Add a [standalone package check](build.md#test-the-standalone-executable) covering the CLI, example installation, both pairing roles and read-only MCP. Exercise the matching local Windows build and prevent unverified archives from reaching the draft stage.
+- [x] Exercise collection coverage, composition, an AI variation preview and separate program roles in the standalone Windows executable check. Keep every package subject to the same checks.
 - [ ] Choose a project license.
 - [ ] Arrange signing and macOS notarization for stable releases.
 
