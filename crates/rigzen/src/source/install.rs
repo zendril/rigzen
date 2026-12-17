@@ -245,6 +245,17 @@ pub enum Command {
     /// Check all 99 saved files and identify structural INIT candidates in a playlist archive.
     #[command(name = "h90-inventory")]
     Inventory { playlist: PathBuf },
+    /// Check existing H90 dependencies for each preset and list missing working observations.
+    H90References {
+        #[command(flatten)]
+        input: Input,
+        /// Full target archive. Its active selection is observation zero.
+        #[arg(long)]
+        playlist: PathBuf,
+        /// Another active program on the same complete saved playlist. Repeat once per slot.
+        #[arg(long, value_name = "ARCHIVE")]
+        working: Vec<PathBuf>,
+    },
     /// Review offline create-only operations, stage local files or verify a staged set.
     H90Plan(Box<H90Review>),
 }
@@ -785,6 +796,20 @@ impl Command {
                 }
             }
             Self::Inventory { playlist } => playlist_capture(&playlist)?.inventory()?,
+            Self::H90References {
+                input,
+                playlist,
+                working,
+            } => {
+                ensure!(working.len() < 99, "use at most 98 additional observations");
+                let source = input.open()?;
+                let saved = playlist_capture(&playlist)?;
+                let extra = working
+                    .iter()
+                    .map(|p| playlist_capture(p))
+                    .collect::<Result<Vec<_>>>()?;
+                source.h90_references(&saved, &extra)?
+            }
             Self::H90Plan(args) => args.review()?,
         };
         println!("{}", serde_json::to_string_pretty(&result)?);

@@ -17,6 +17,7 @@ mod origin;
 mod paired;
 mod qc;
 mod readiness;
+mod references;
 mod rehearsal;
 mod rig;
 pub use qc::{InstalledPrograms, ManualAnchor, ManualPhase, QcPlan};

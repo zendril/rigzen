@@ -246,6 +246,23 @@ rigzen rig-survey collection.json --before first --check second --playlist pedal
 
 For a **new Windows read-only survey** with both devices idle and explicit approval, use `rigzen rig-survey collection.json --read survey`. This performs a QC read, an H90 read and another QC read without switching, editing or saving. The folder must be new. Recheck the archives and host read order offline with `rigzen rig-survey collection.json --verify survey`. Use `survey/qc-start`, `survey/qc-end` and `survey/h90` as the three input folders for [preparing one session](#prepare-and-reopen-the-session-offline). Three separately supplied archives cannot prove their relative read order.
 
+## Check existing H90 references
+
+Before requesting more pedal selections, check which working observations are missing. These commands read existing files only. Each archive must be a complete [H90 target](#target-reads). Use `--collection` for all members or `--preset KEY` for a single QC preset.
+
+```sh
+rigzen source install h90-references collection.json --collection --playlist final
+rigzen source install h90-references collection.json --collection --playlist final --working other --working alternate
+```
+
+The active program in `final` is observation 0. Additional `--working` folders are numbered from 1 in command order. Each must observe a different active slot, with no edit marker and with the supported controls, performance fields, identities and labels in agreement. Rigzen checks the target, playlist and all 99 saved files against `final`. A duplicate, conflicting or unchecked observation rejects the review.
+
+- `programs` checks the declared slot against its source. `existing_reference_checked` requires the same saved layout and working evidence checks as [existing H90 references](#stage-one-qc-preset). `observation_index` identifies the input that satisfied that role. Each program records its QC users. One observation can supply several presets.
+- `missing_working_slots_for_presets` lists each missing active program once. A blocked saved program or unsupported working layout goes into `blocked_slots_for_presets` separately. Unused programs are checked without adding slots to either list.
+- `presets` distinguishes the preset-load and manual roles. A preset with both roles needs both working observations. `no_h90_role` applies to empty MIDI. Unpaired active MIDI stays unresolved.
+
+This report checks references only. It cannot demonstrate a new import, an automatic physical recall or the current state of the pedal. Keep the original evidence folders for any later plan. A change to the playlist invalidates earlier observations.
+
 ## Prepare a detached trial
 
 If protected originals already occupy the logical destinations, create a **separate** trial collection. Choose distinct names and logical slots. This example assumes both roles are present. Omit the two manual arguments for a preset with just the on-load role.

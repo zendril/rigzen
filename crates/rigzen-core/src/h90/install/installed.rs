@@ -10,6 +10,11 @@ pub(crate) struct Installed {
 }
 
 impl Playlist {
+    pub(crate) fn reference_observation(&self, observed: &Playlist) -> Result<u8> {
+        self.check_selection(&self.fingerprint()?, observed, None)?;
+        observed.working.context("missing H90 observation slot")
+    }
+
     pub(crate) fn require_known_start(&self) -> Result<()> {
         self.check_selection(&self.fingerprint()?, self, None)?;
         Ok(())
