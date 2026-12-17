@@ -40,7 +40,7 @@ pub struct SelectionPlan {
 
 pub struct SelectionPermit(SelectionPlan);
 
-fn pair(a: &Qc, b: &Qc, same: bool) -> Result<()> {
+fn common_targets(a: &Qc, b: &Qc, same: bool) -> Result<()> {
     ordered(&a.state, &b.state, same)?;
     let previous = a
         .target
@@ -58,6 +58,11 @@ fn pair(a: &Qc, b: &Qc, same: bool) -> Result<()> {
         previous.catalog.compare(&next.catalog).compatible,
         "QC catalog comparison failed"
     );
+    Ok(())
+}
+
+fn pair(a: &Qc, b: &Qc, same: bool) -> Result<()> {
+    common_targets(a, b, same)?;
     if same {
         let from = endpoint(&a.state)?;
         let now = endpoint(&b.state)?;
@@ -110,6 +115,43 @@ fn destination(q: &Qc, position: u8, expected_name: Option<&str>) -> Result<()> 
 }
 
 impl Qc {
+    /// Bound an observation to a recorded host read interval.
+    pub fn check_read_window(&self, start_us: u64, end_us: u64) -> Result<()> {
+        let instant = self
+            .state
+            .binding
+            .as_ref()
+            .context("missing QC read timestamp")?
+            .observed_us;
+        ensure!(
+            start_us > 0 && start_us < end_us && (start_us..=end_us).contains(&instant),
+            "QC capture falls outside its recorded interval"
+        );
+        Ok(())
+    }
+
+    pub(crate) fn observation_id(&self) -> &str {
+        &self.fingerprint
+    }
+
+    pub(crate) fn scene_successor(&self, later: &Qc, desired: char) -> Result<Value> {
+        let (position, name, from) = self.clean_local_position()?;
+        let (after, title, active) = later.clean_local_position()?;
+        common_targets(self, later, true)?;
+        ensure!(
+            position == after
+                && name == title
+                && active == desired
+                && self.working_grid()? == later.working_grid()?,
+            "wrong QC position, scene, title or changed working grid"
+        );
+        Ok(
+            json!({"position":position,"from_scene":from,"active_scene":active,
+            "earlier_capture_sha256":self.fingerprint,"later_capture_sha256":later.fingerprint,
+            "working_sha256":self.grid_sha256,"dirty":false,"unchanged_directory_records":256}),
+        )
+    }
+
     pub(crate) fn require_named_transition(&self, next: &Qc, position: u8) -> Result<()> {
         pair(self, next, false)?;
         ensure!(

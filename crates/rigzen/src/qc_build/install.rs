@@ -59,7 +59,54 @@ fn prepare(plan: WorkingPlan, step: &str, program: u8) -> Result<WorkingPlan> {
 
 impl Install {
     pub fn run(self) -> Result<()> {
-        let qc = self.inputs.plan()?;
+        let result = self.assess(self.inputs.plan()?)?;
+        println!("{}", serde_json::to_string_pretty(&result)?);
+        Ok(())
+    }
+
+    // Offline callers can only choose complete or earlier separate journals.
+    // Reconstruct the installation ID instead of trusting one from disk.
+    pub(crate) fn audit_files(
+        inputs: QcInputs,
+        qc: QcPlan,
+        program: u8,
+        via: u8,
+        dir: PathBuf,
+        separate_finish: Option<PathBuf>,
+    ) -> Result<Value> {
+        let (verify, audit) = if separate_finish.is_some() {
+            (None, Some(dir))
+        } else {
+            (Some(dir), None)
+        };
+        let review = qc.installation_sequence(&inputs.selection()?, program, via)?;
+        let check = Self {
+            inputs,
+            via,
+            program,
+            execute: false,
+            muted: false,
+            install_id: Some(
+                review["install_id"]
+                    .as_str()
+                    .context("missing QC installation ID")?
+                    .to_owned(),
+            ),
+            out: None,
+            verify,
+            audit,
+            finish_root: separate_finish,
+        };
+        let mut result = check.assess(qc)?;
+        ensure!(
+            result["install_id"] == review["install_id"],
+            "QC review changed during verification"
+        );
+        result["review"] = review;
+        Ok(result)
+    }
+
+    fn assess(&self, qc: QcPlan) -> Result<Value> {
         let selection = self.inputs.selection()?;
         let review = qc.installation_sequence(&selection, self.program, self.via)?;
         let Some(dir) = self
@@ -72,8 +119,7 @@ impl Install {
                 !self.execute && self.install_id.is_none(),
                 "use --install-id with --execute or --verify"
             );
-            println!("{}", serde_json::to_string_pretty(&review)?);
-            return Ok(());
+            return Ok(review);
         };
         if self.audit.is_none() {
             ensure!(
@@ -97,13 +143,12 @@ impl Install {
         }
         let result=self.perform(qc,selection,dir,&review).context(
             "QC installation incomplete. Keep the journals and inspect the current state. Never restart or restore automatically")?;
-        let data = serde_json::to_string_pretty(&result)?;
         if self.execute {
+            let data = serde_json::to_string_pretty(&result)?;
             crate::write_new(&dir.join("result.json"), data.as_bytes())
                 .context("installation checked but receipt failed. Use --verify, do not resend")?;
         }
-        println!("{data}");
-        Ok(())
+        Ok(result)
     }
 
     fn select(&self, selection: SelectionPlan, dir: &Path, review: &Value) -> Result<VacantGrid> {

@@ -15,6 +15,8 @@ This table describes the development branch. The public prerelease above has a s
 | H90 installation | Windows verified for the tested layout | Create a Room v3 and Thru series program at a time. Check saved files, other positions, supported assignments and active recall. |
 | QC construction, save and reload | Windows verified for the tested rig | Both amp paths, eight scenes, levels, switches, bypass, one preset-load PC, a named save and actual H90 selection after returning. |
 | [One reviewed QC installation](qc-usb.md#install-and-verify-a-paired-qc-preset) | Implemented and audited offline | Combines the previously exercised operations. Requires installed H90 roles. A single uninterrupted hardware run remains open. |
+| [Two-program H90 installation](install.md#review-two-h90-programs-together) | Implemented and audited offline | One review, ordered imports, strict readback and interruption checks. The combined physical run is pending. |
+| [Full trial audit](install.md#audit-a-complete-rig) | Verified offline | Replay both program histories and the QC installation, including the recovered recall. Review existing copies and separate manual evidence. |
 | [Complete clean-target acceptance](#acceptance-test-for-rebuilding-a-complete-rig) | Open | Demonstrate with the sounds absent, verify the separate manual pairing, and retain preservation evidence. |
 | Recovery and audio | Partial | Verified backups of observations, local revisions and supported undo. No general device restore, automatic rollback or listening verdict. |
 | Other firmware, models and platforms | Partial | Cross-platform offline builds. Other device firmware and macOS hardware need separate validation. |
@@ -115,6 +117,9 @@ This table describes the development branch. The public prerelease above has a s
 - [x] [Set one preset-load Program Change](qc-usb.md#configure-one-preset-load-program-change) on a full-size Windows QC. Verify the exact working bytes, 141 untouched MIDI entries, all directory records and a complete unsaved inspection. The name was pending at that stage.
 - [x] [Create the completed preset](qc-usb.md#save-a-finished-build-and-verify-recall) and verify persistence through a real reload on Windows. The QC initially kept an empty working title while reporting the requested directory name. A separate, selection-only run verified both titles after return, complete source settings, the paired H90 recall, all 255 unrelated QC records and the unchanged H90 playlist.
 - [x] Combine the component operations into one guarded plan. Recompute that workflow offline against the separate hardware journals, including the interrupted creation and recovery without resending.
+- [x] Recompute a [complete rig audit](install.md#audit-a-complete-rig) from separate archived operations. Rebuild the same files from standalone source-only checkouts with differing line endings. Keep prior sounds and missing evidence visible.
+- [x] Exercise the [manual pairing checks](install.md#observe-the-manual-pairing) offline, including wrong or stale scenes, changed grids, invalid timing, collateral changes and a repeated H90 program.
+- [ ] Observe the alternate QC scene with the preset-load program still active, followed by manual selection of the other H90 program. Verify both read-only observation sequences.
 - [ ] Complete one uninterrupted `qc-install` execution on a separate approved vacant position, with the H90 roles already installed. Keep independent QC stored-file verification separate.
 - [ ] Validate another firmware profile separately, including migration changes to controls, routing, assignments, identities and dependencies. Keep unverified targets blocked.
 

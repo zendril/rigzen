@@ -2,7 +2,7 @@
 
 The **source** is the portable JSON described in [Rebuild a rig](source.md). A compatible executable and the declared source files are enough for the first rehearsal. It starts with no sounds in its simulated stores. Set aside exports, backups and previous build products.
 
-Every `source` command works offline. MCP cannot contact a device. The separate Windows `h90-create` command has an experimental, explicitly gated persistent action. **Physical installation of a complete rig remains [unverified](roadmap.md#acceptance-test-for-rebuilding-a-complete-rig).** For a supported QC preset with the H90 roles installed, start with the [complete installation workflow](qc-usb.md#install-and-verify-a-paired-qc-preset). The standalone CLI also offers guarded QC [selection](qc-usb.md#guarded-preset-selection), [unsaved construction](qc-usb.md#build-an-unsaved-qc-grid), [preset-load MIDI settings](qc-usb.md#configure-one-preset-load-program-change), [copy](qc-usb.md#native-copy-to-an-empty-position) and [control edits](qc-usb.md#guarded-qc-edits).
+Every `source` command works offline. MCP cannot contact a device. The Windows `h90-create` and `h90-install` commands have experimental, explicitly gated persistent actions. **Physical installation of a complete rig remains [unverified](roadmap.md#acceptance-test-for-rebuilding-a-complete-rig).** For a supported QC preset with the H90 roles installed, start with the [complete installation workflow](qc-usb.md#install-and-verify-a-paired-qc-preset). The standalone CLI also offers guarded QC [selection](qc-usb.md#guarded-preset-selection), [unsaved construction](qc-usb.md#build-an-unsaved-qc-grid), [preset-load MIDI settings](qc-usb.md#configure-one-preset-load-program-change), [copy](qc-usb.md#native-copy-to-an-empty-position) and [control edits](qc-usb.md#guarded-qc-edits).
 
 ## Start with the collection alone
 
@@ -140,6 +140,49 @@ Inspect the pair ID, source, slots, both candidates and their dependencies. Impo
 - To audit two earlier individual `h90-create` operations, replace `--stage pair-stage` with `--load-stage first-stage --load-run first-run --manual-stage second-stage --manual-run second-run`. Keep the initial playlist and pin. The final readback of the first import must also match the baseline of the second. Both optional working observations must use the final saved playlist. Individual stages cannot authorize a joint execution.
 
 An active program observation alone says nothing about which device or user selected it. Keep the separate manual QC scene check open until both device states are observed.
+
+## Audit a complete rig
+
+`rig-audit` joins the two saved H90 histories, their later active observations and the QC build, save and recall. Keep the private evidence index outside your source collection. Paths in this index are **child directories relative to the index file**. Use forward slashes and ordinary directories. Never include evidence in the portable definition.
+
+```json
+{
+  "format": "rigzen.rig-evidence",
+  "version": 1,
+  "h90": {
+    "playlist": "pedal",
+    "init_sha256": "REVIEWED_INIT_SHA256",
+    "creation": {"mode": "paired", "stage": "pair-stage", "run": "pair-run"},
+    "load_working": "first-active",
+    "manual_working": "second-active"
+  },
+  "qc": {
+    "before": "first",
+    "check": "second",
+    "position": 47,
+    "via": 11,
+    "installation": {"mode": "combined", "run": "qc-run"}
+  }
+}
+```
+
+For prior individual imports replace `creation` with `{"mode":"separate","load_stage":"first-stage","load_run":"first-run","manual_stage":"second-stage","manual_run":"second-run"}`. For separate QC operations use `{"mode":"separate","phases":"build","finish_root":"saved"}` as `installation`. The phases directory holds the original switch and build journals. The finish root can include a later selection-only recovery. Use the original, unmodified observations. The combined check uses the full source title and both program roles.
+
+```sh
+rigzen rig-audit trial/collection.json --preset trial --evidence evidence/index.json
+```
+
+The command rebuilds the settings in memory before it opens the target archives. It then verifies every transition from the original stages, notifications, intents and readbacks. Both active program captures must match the final saved playlist and the exact observations used for QC planning. The QC journal must lead to the same source, MIDI message, named preset and H90 return. The report includes prior settings matches, remaining limitations, an audit digest and a separate manual pairing review. A missing or changed required record fails verification.
+
+Use `--saved-qc separate-file.pb` to compare a separately supplied native file. A match verifies its contents. The file alone cannot authenticate independent retrieval from QC storage. Likewise, regenerated files and a passing audit cannot prove an initially empty device or the provenance of the source checkout.
+
+## Observe the manual pairing
+
+Run `rig-observe` with the same source and evidence options for a file-only preview. Review the expected preset, starting program, alternate scene, manual program and `check_id`. The review requires distinct roles and a separate scene.
+
+**Optional live reads.** After explicit approval, close other clients and start with the reviewed preset and its load program active. Use an interactive terminal and append `--observe --check-id CHECK_ID --out observation` to the preview command. Follow its two prompts. First select the requested QC scene and leave the H90 alone. Only after that check succeeds, manually select the requested H90 program and leave the QC alone. No device is switched, edited or saved by Rigzen. A failed check stops the run. Keep the observations for inspection.
+
+Each phase reads the QC, the H90 target and the QC again. Rigzen checks the host read intervals, QC timestamps, unchanged directory and grid, clean scene, all 99 saved programs and the working pedal settings. The second phase is bound to the first. Repeat `rig-audit` with `--manual observation` to check the records offline. Operator confirmations and adjacent readbacks establish the reported sequence. They cannot independently prove the MIDI path or selection cause. This reader has only been exercised offline with synthetic data.
 
 ## Stage one H90 program
 

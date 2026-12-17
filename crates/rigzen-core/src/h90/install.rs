@@ -54,6 +54,31 @@ pub(crate) fn load_evidence(slot: u8, raw: &[u8]) -> Result<(Playlist, Playlist)
     Ok((saved, active))
 }
 
+/// Two independently observed program selections against one saved playlist.
+#[cfg(test)]
+pub(crate) fn two_roles(a: &[u8], b: &[u8]) -> Result<(Playlist, Playlist, Playlist)> {
+    let (mut saved, _) = load_evidence(1, a)?;
+    let slot = 3;
+    let d = Definition::read(b)?;
+    let bound = saved.bind(slot, &d, true, &mut saved.reserved())?;
+    let original = saved.entries[&slot].clone();
+    saved.manifest = None;
+    receive(&mut saved, slot, &bound.frame, &original)?;
+    saved.manifest = Some(digest(b"both roles"));
+    let read = |slot| -> Result<Playlist> {
+        let mut observed = saved.clone();
+        observed.working = Some(slot);
+        observed.working_sha256 = digest(&[slot, 1]);
+        observed.manifest = Some(digest(&[slot, 2]));
+        observed.working_performance = Some(builder::performance_example(
+            &observed.entries[&slot].raw,
+            slot,
+        )?);
+        Ok(observed)
+    };
+    Ok((saved.clone(), read(1)?, read(3)?))
+}
+
 #[derive(Default)]
 pub struct Policy {
     /// Explicit destinations for offline candidate creation. All others

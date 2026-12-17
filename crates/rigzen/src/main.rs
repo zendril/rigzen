@@ -6,6 +6,7 @@ mod live;
 mod profile;
 mod qc_build;
 mod qc_select;
+mod rig_audit;
 mod stage;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod live {
@@ -173,6 +174,10 @@ enum Command {
     H90Create(Box<h90_create::Create>),
     /// Review both H90 creations in role order. File-only unless explicitly executed.
     H90Install(Box<h90_pair::Install>),
+    /// Recompute a complete rig trial from the source and private evidence. No device access.
+    RigAudit(Box<rig_audit::Audit>),
+    /// Preview a manual pairing check. Requires --observe for read-only hardware access.
+    RigObserve(Box<rig_audit::Observe>),
     /// List MIDI input names or record a short input-only PC/CC window (live).
     Monitor {
         /// List input names without opening any input.
@@ -729,6 +734,8 @@ fn dispatch(command: Command) -> Result<()> {
             ensure!(read(&out)? == bytes, "extract readback mismatch");
             println!("{}", serde_json::json!({"extracted_bytes":bytes.len()}));
         }
+        Command::RigObserve(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
+        Command::RigAudit(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::H90Install(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::H90Create(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::Devices => println!("{}", serde_json::to_string_pretty(&live::devices()?)?),

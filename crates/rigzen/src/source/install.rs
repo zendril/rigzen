@@ -419,28 +419,28 @@ pub struct QcReview {
 #[derive(Args)]
 pub(crate) struct QcInputs {
     #[command(flatten)]
-    input: Input,
+    pub(crate) input: Input,
     /// First complete, clean QC archive with private record bindings.
     #[arg(long)]
-    before: PathBuf,
+    pub(crate) before: PathBuf,
     /// A second, later clean observation of the same grid and selection.
     #[arg(long)]
-    check: PathBuf,
+    pub(crate) check: PathBuf,
     /// Explicit zero-based setlist position.
     #[arg(long)]
-    position: u8,
+    pub(crate) position: u8,
     /// Explicit new display name for the destination only.
     #[arg(long)]
-    name: Option<String>,
+    pub(crate) name: Option<String>,
     /// Final H90 target archive after all programs were saved. No imports.
     #[arg(long, requires = "load_working")]
-    installed_playlist: Option<PathBuf>,
+    pub(crate) installed_playlist: Option<PathBuf>,
     /// Separate target observation with the preset-load program active.
     #[arg(long, requires = "installed_playlist")]
-    load_working: Option<PathBuf>,
+    pub(crate) load_working: Option<PathBuf>,
     /// Target observation of the manual program, if declared.
     #[arg(long, requires = "installed_playlist")]
-    manual_working: Option<PathBuf>,
+    pub(crate) manual_working: Option<PathBuf>,
 }
 
 impl QcInputs {
@@ -460,6 +460,10 @@ impl QcInputs {
     }
 
     pub(crate) fn plan(&self) -> Result<rigzen_core::source::QcPlan> {
+        self.plan_from(&self.input.open()?)
+    }
+
+    pub(crate) fn plan_from(&self, installer: &Installer) -> Result<rigzen_core::source::QcPlan> {
         let parse = |p: &Path| archive::checked(p)?.qc();
         let saved = self
             .installed_playlist
@@ -487,7 +491,7 @@ impl QcInputs {
                 anyhow::bail!("provide the final H90 playlist and a working capture for each role")
             }
         };
-        let plan = self.input.open()?.qc_plan_with_programs(
+        let plan = installer.qc_plan_with_programs(
             parse(&self.before)?,
             parse(&self.check)?,
             self.position,

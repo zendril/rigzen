@@ -10,7 +10,7 @@ mod collection;
 mod compare;
 pub use compare::RevisionSnapshot;
 mod install;
-pub use install::{InstalledPrograms, Installer, QcPlan, Rehearsal};
+pub use install::{InstalledPrograms, Installer, ManualAnchor, ManualPhase, QcPlan, Rehearsal};
 mod review;
 mod strict;
 pub use collection::{CollectionReview, resolve_collection};

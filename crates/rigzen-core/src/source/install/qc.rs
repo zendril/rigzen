@@ -11,6 +11,9 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod observed;
+pub use observed::{ManualAnchor, ManualPhase};
+
 /// Final saved inventory and independent working readbacks. These can
 /// only add preconditions to an offline QC plan.
 pub struct InstalledPrograms<'a> {

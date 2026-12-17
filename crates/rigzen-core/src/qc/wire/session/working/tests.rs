@@ -43,13 +43,24 @@ fn capture(t: u64) -> Result<Qc> {
     make_capture(t, listing(), 0, "Prior", prior()?.encode_to_vec())
 }
 fn make_capture(t: u64, dir: Vec<u8>, position: u32, name: &str, grid: Vec<u8>) -> Result<Qc> {
+    scene_capture(t, dir, position, name, grid, 'A', false)
+}
+fn scene_capture(
+    t: u64,
+    dir: Vec<u8>,
+    position: u32,
+    name: &str,
+    grid: Vec<u8>,
+    scene: char,
+    dirty: bool,
+) -> Result<Qc> {
     let (listing, binding) = Directory::read_listing(&dir, position, name, device(), t)?;
     let mut qc = qc::parse_binary(&grid)?;
     qc.firmware = Some(firmware::COROS.into());
-    qc.active_scene = Some('A');
+    qc.active_scene = Some(scene);
     let meta = serde_json::to_vec(&json!({"source":"live_working_grid","qc":qc,
-        "session":{"device":"Quad Cortex","firmware":firmware::COROS,"position":position,"active_scene":0,
-        "dirty":false,"directory":listing,"binding":binding}}))?;
+        "session":{"device":"Quad Cortex","firmware":firmware::COROS,"position":position,"active_scene":scene as u8 - b'A',
+        "dirty":dirty,"directory":listing,"binding":binding}}))?;
     Qc::decode(digest(&meta), &meta, &grid)?.with_target(&dir, &example("abc", false))
 }
 
@@ -715,6 +726,133 @@ fn ready_plan() -> Result<WorkingPlan> {
         };
         observation(12 + i as u64, true, p, 0)
     })
+}
+
+#[test]
+fn manual_observations_require_the_same_preset_scene_and_an_ordered_change_of_program() -> Result<()>
+{
+    use crate::{
+        h90,
+        source::{InstalledPrograms, Load, Manual},
+    };
+    let raw = save_grid(true)?.encode_to_vec();
+    let first = h90::source::tests::program(false, None);
+    let mut second = h90::source::Definition::read(&h90::source::tests::program(false, Some(11)))?;
+    second.name = "Alternate".into();
+    let second = second.encode()?;
+    let source = Source::draft(
+        Some(&raw),
+        Some(&first),
+        Some(&second),
+        Some(Load {
+            channel: 6,
+            first_pc: 0,
+            slot: 1,
+        }),
+        Some(Manual {
+            scene: 'F',
+            slot: 3,
+        }),
+    )?;
+    let (saved, load, manual) = h90::install::two_roles(&first, &second)?;
+    let plan = Installer::source(&source, &Default::default(), None)?.qc_plan_with_programs(
+        capture(1)?,
+        capture(2)?,
+        7,
+        None,
+        Some(InstalledPrograms {
+            saved: &saved,
+            on_load: &load,
+            manual: Some(&manual),
+        }),
+    )?;
+    let stored = plan.compare_stored_candidate(&raw)?;
+    assert_eq!(stored["settings_match"], true);
+    assert_eq!(stored["independent_origin_verified"], false);
+    let mut changed = save_grid(true)?;
+    changed.midi_messages[0] = pc(1);
+    assert!(
+        plan.compare_stored_candidate(&changed.encode_to_vec())
+            .is_err()
+    );
+    let active = |t, scene| {
+        scene_capture(
+            t,
+            saved_listing(Fault::None),
+            7,
+            "Stage",
+            raw.clone(),
+            scene,
+            false,
+        )
+    };
+    let sample = |t| active(t, 'F');
+    let start = || plan.manual_anchor(active(20, 'A')?, &saved, &load);
+    assert!(
+        plan.manual_anchor(active(20, 'A')?, &saved, &manual)
+            .is_err()
+    );
+    sample(21)?.check_read_window(20, 22)?;
+    assert!(sample(21)?.check_read_window(22, 24).is_err());
+    assert!(start()?.check_first(&sample(19)?).is_err());
+    assert!(start()?.check_first(&active(21, 'B')?).is_err());
+    assert!(
+        start()?
+            .check_first(&scene_capture(
+                21,
+                saved_listing(Fault::None),
+                7,
+                "Stage",
+                raw.clone(),
+                'F',
+                true
+            )?)
+            .is_err()
+    );
+    assert!(
+        start()?
+            .check_first(&scene_capture(
+                21,
+                saved_listing(Fault::None),
+                7,
+                "Stage",
+                changed.encode_to_vec(),
+                'F',
+                false
+            )?)
+            .is_err()
+    );
+    assert!(
+        start()?
+            .check_first(&scene_capture(
+                21,
+                saved_listing(Fault::Directory),
+                7,
+                "Stage",
+                raw.clone(),
+                'F',
+                false
+            )?)
+            .is_err()
+    );
+    assert!(start()?.before(&sample(21)?, &manual, sample(22)?).is_err());
+    let middle = || start()?.before(&sample(21)?, &load, sample(22)?);
+    assert!(
+        middle()?
+            .after(&sample(22)?, &manual, &sample(24)?)
+            .is_err()
+    );
+    assert!(middle()?.after(&sample(23)?, &load, &sample(24)?).is_err());
+    assert!(
+        middle()?
+            .after(&sample(23)?, &manual, &active(24, 'A')?)
+            .is_err()
+    );
+    let checked = middle()?.after(&sample(23)?, &manual, &sample(24)?)?;
+    assert_eq!(checked["observed_program_change_on_same_scene"], true);
+    assert_eq!(checked["selection_cause_proven"], false);
+    assert_eq!(checked["hardware_acceptance_passed"], false);
+    Ok(())
 }
 
 #[test]
