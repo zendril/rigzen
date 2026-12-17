@@ -56,6 +56,21 @@ An unsupported target, unknown required layout, inconsistent version tags or new
 
 A migration comparison separates `exact`, `version_tags_only`, `settings_changed`, `unrecognized_version_change` and `incompatible_provenance`. Review `differences` and `truncated` even when the command succeeds. The comparison covers the source projection. It does not migrate a device, rewrite tags, establish saved state or authorize a downgrade. For a new firmware profile retain independent before and after evidence, check actual setting changes and validate its transport separately.
 
+### Compare QC model catalogs
+
+When preparing a firmware review, compare two QC target archives against the same source definitions. Either path may instead point to a standalone `model-repo.bin` in a recognized format. A folder must pass archive verification. A loose file only supplies catalog data.
+
+```sh
+rigzen source install qc-catalog-diff collection.json --collection --before earlier --after later
+rigzen source install qc-catalog-diff collection.json --preset lead --before earlier --after later --require-stable
+```
+
+- Review the catalog-wide classification first. This separates compression differences and rotation of every nonempty model token from partial rotation or a change to the catalog definitions or envelope. The report omits opaque values.
+- Inspect `required_model_issues` for the affected preset keys and QC positions. Each entry lists dependencies on both sides. Parameter indices are zero-based after resolving inherited controls and overrides. Changes to field names, types, defaults, scales, step counts and switch conditions appear at the affected indices. Missing or ambiguous layouts stay unresolved. A parent can change while a child override keeps its resolved control unchanged.
+- Review `presets` for each side's comparison against the supported profile. A stable catalog can still lack a required model or use a different selector default. Conversely, a change outside the selected models still blocks the strict check.
+
+Use `--require-stable` to fail on an unexplained catalog difference, a required dependency change or a failed source check. Omit it for diagnosis. Unrecognized catalogs are rejected either way. This comparison cannot detect the running firmware, establish entitlements, verify device rounding or approve migration. A new profile needs separate validation.
+
 ### Trace a preset across working captures
 
 ```sh

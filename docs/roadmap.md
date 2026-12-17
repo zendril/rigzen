@@ -133,6 +133,7 @@ This table describes the development branch. The public prerelease above has a s
 - [x] Observe the alternate QC scene with the preset-load program still active, followed by manual selection of the other H90 program. Verify the two QC/H90/QC read sequences and recheck the saved playlist.
 - [x] Complete one uninterrupted `qc-install` execution on a separate approved vacant position with the H90 roles already installed. All 122 working operations and the save and return passed. Keep independent QC stored-file verification separate.
 - [x] [Trace QC changes across archives](install.md#trace-a-preset-across-working-captures) with separate record intervals, session firmware and preset settings. Compare every tracked grid against its source and predecessor, including a record that later reverted.
+- [x] [Compare two QC model catalogs](install.md#compare-qc-model-catalogs) against a single source or whole collection. Trace inherited parameter changes and missing layouts to affected positions while retaining the catalog-wide compatibility check.
 - [ ] Validate another firmware profile separately, including migration changes to controls, routing, assignments, identities and dependencies. Keep unverified targets blocked.
 
 ## Acceptance test for rebuilding a complete rig

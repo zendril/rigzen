@@ -153,6 +153,19 @@ impl Installer {
         }
     }
 
+    /// File-only projection of two catalogs onto the original supported
+    /// source profile. No later firmware or new layout is implicitly trusted.
+    pub fn qc_catalog_diff(&self, before: &[u8], after: &[u8]) -> Result<Value> {
+        use crate::qc::source::repository::Repository;
+        let mut report =
+            Repository::read(before).impact(&Repository::read(after), &self.presets)?;
+        report["source_sha256"] = self.fingerprint.clone().into();
+        report["source_profile"] = self.firmware.clone();
+        self.annotate(&mut report);
+        report["comparison_id"] = digest(&serde_json::to_vec(&report)?).into();
+        Ok(report)
+    }
+
     pub fn h90_plan(&self, playlist: &Playlist, policy: &Policy) -> Result<Plan> {
         playlist
             .plan(&self.fingerprint, &self.programs, policy)?

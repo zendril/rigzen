@@ -120,6 +120,20 @@ pub enum Command {
         #[arg(long)]
         capture: Option<PathBuf>,
     },
+    /// Compare two QC model catalogs and show the impact on the declared sources.
+    QcCatalogDiff {
+        #[command(flatten)]
+        input: Input,
+        /// Earlier QC target folder or unbound model-repo.bin.
+        #[arg(long)]
+        before: PathBuf,
+        /// Later QC target folder or unbound model-repo.bin.
+        #[arg(long)]
+        after: PathBuf,
+        /// Fail if catalog continuity or the supported source layouts cannot be established.
+        #[arg(long)]
+        require_stable: bool,
+    },
     /// Inspect a QC readback, separating provenance drift from other settings.
     QcMigration {
         #[command(flatten)]
@@ -568,6 +582,27 @@ impl QcReview {
 impl Command {
     pub fn run(self) -> Result<()> {
         let result = match self {
+            Self::QcCatalogDiff {
+                input,
+                before,
+                after,
+                require_stable,
+            } => {
+                let source = input.open()?;
+                let open = |path: &Path| -> Result<Vec<u8>> {
+                    if path.is_dir() {
+                        Ok(archive::checked(path)?.qc_catalog()?.to_vec())
+                    } else {
+                        read(path)
+                    }
+                };
+                let result = source.qc_catalog_diff(&open(&before)?, &open(&after)?)?;
+                ensure!(
+                    !require_stable || result["stable_for_source_review"] == true,
+                    "QC catalog or source layout requires review. Inspect again without --require-stable"
+                );
+                result
+            }
             Self::Readiness {
                 input,
                 capture,

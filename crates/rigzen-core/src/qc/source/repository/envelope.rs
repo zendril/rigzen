@@ -131,6 +131,7 @@ impl Index {
         let mut categories = std::collections::BTreeSet::new();
         let mut id = 0;
         let mut opaque = Vec::new();
+        let mut model_ranges = BTreeMap::<u32, std::ops::Range<usize>>::new();
         for tag in body.split_inclusive('>') {
             let start = offset;
             offset += tag.len();
@@ -144,6 +145,12 @@ impl Index {
             );
             if let Some(end) = tag.strip_prefix('/') {
                 ensure!(parent.pop() == Some(end), "unbalanced catalog");
+                if end == "Model" {
+                    model_ranges
+                        .get_mut(&id)
+                        .context("missing model extent")?
+                        .end = offset;
+                }
                 closed = parent.is_empty();
                 continue;
             }
@@ -179,6 +186,7 @@ impl Index {
                             && data.models.insert(id, entry).is_none(),
                         "invalid or duplicate catalog model"
                     );
+                    model_ranges.insert(id, start..offset);
                     if let Some(value) = attrs.get("blob") {
                         const PREFIX: &str = "Model blob=\"";
                         ensure!(
@@ -236,6 +244,12 @@ impl Index {
         for range in opaque {
             decoded[range].fill(0);
         }
+        // Keep ordering, parameter attributes, padding and unknown fields in
+        // each model's fingerprint. No opaque model value is retained here.
+        data.model_encodings = model_ranges
+            .into_iter()
+            .map(|(id, span)| (id, digest(&decoded[span])))
+            .collect();
         data.definitions = digest(&decoded);
         Ok(data)
     }

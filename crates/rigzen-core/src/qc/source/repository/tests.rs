@@ -186,6 +186,101 @@ pub(crate) fn example(blob: &str, omit_tempo: bool) -> Vec<u8> {
 }
 
 #[test]
+fn catalog_impact_follows_inherited_parameters_and_does_not_relax_global_checks() -> Result<()> {
+    use crate::source::{Installer, Source};
+    let source = crate::qc::source::tests::install_grid("Voice");
+    let voice = Source::draft(Some(&source), None, None, None, None)?;
+    let review = Installer::source(&voice, &Default::default(), None)?;
+    let original = example("abc", false);
+    let rotated = example("xyz", false);
+    let stable = review.qc_catalog_diff(&original, &rotated)?;
+    assert_eq!(stable["stable_for_source_review"], true);
+    assert_eq!(stable["changed_model_definitions"], json!([]));
+    assert_eq!(stable["migration_approved"], false);
+    // An unrelated change is a global compatibility failure even when
+    // every required control and dependency still matches.
+    let mut decoded = Vec::new();
+    std::io::Read::read_to_end(
+        &mut flate2::read::GzDecoder::new(original.as_slice()),
+        &mut decoded,
+    )?;
+    let body = std::str::from_utf8(&decoded[512..])?.trim_end_matches('\0');
+    let extra = body.replace("</Category>", r#"<Model id="90" name="Extra"/></Category>"#);
+    let unrelated = review.qc_catalog_diff(&original, &zip(&member(&extra), 1))?;
+    assert_eq!(unrelated["added_models"], json!([90]));
+    assert_eq!(unrelated["required_model_issues"], json!({}));
+    assert_eq!(unrelated["presets_with_profile_issues"], json!([]));
+    assert_eq!(unrelated["stable_for_source_review"], false);
+    let missing = review.qc_catalog_diff(&original, &example("abc", true))?;
+    assert_eq!(missing["removed_models"], json!([25000]));
+    assert_eq!(
+        missing["required_model_issues"]["25000"]["parameters_after"],
+        Value::Null
+    );
+    assert_eq!(missing["stable_for_source_review"], false);
+    assert!(
+        review
+            .qc_catalog_diff(&original, b"invalid opaque")
+            .is_err()
+    );
+
+    let d = Definition::read(&source)?;
+    let uses = BTreeMap::from([("left".into(), d.clone()), ("right".into(), d)]);
+    let sample = |base: &str, over: &str, extra: &str| {
+        let xml = xml(&format!(
+            r#"<Model blob="original" id="80" name="Base">{base}</Model><Model clones="80" id="1181" name="Clone">{over}</Model>{extra}"#
+        ));
+        Repository::read(&zip(&member(&xml), 1))
+    };
+    let layout = r#"<Parameter defaultValue="1" min="1" name="Control" steps="7" type="float"/>"#;
+    let extra = r#"<Model id="90" name="Extra"/>"#;
+    let a = sample(layout, "", extra);
+    let modified = layout
+        .replace("steps=\"7\"", "steps=\"8\"")
+        .replace("min=\"1\"", "min=\"0\"");
+    let b = sample(&modified, "", extra);
+    let result = a.impact(&b, &uses)?;
+    let delta = &result["required_model_issues"]["1181"];
+    assert_eq!(
+        delta["parameters"],
+        json!([{"index":0,"change":"modified","fields":["min","steps"]}])
+    );
+    assert_eq!(delta["changed_dependencies"], json!([80]));
+    assert_eq!(delta["used_by"], json!({"left":["R1C1"],"right":["R1C1"]}));
+    assert_eq!(result["changed_model_definitions"], json!([80]));
+    let override_at_zero = r#"<Parameter name="Other" replaces="0" type="float"/>"#;
+    let masked = sample(layout, override_at_zero, extra)
+        .impact(&sample(&modified, override_at_zero, extra), &uses)?;
+    assert_eq!(
+        masked["required_model_issues"]["1181"]["status"],
+        "dependency_bytes_changed"
+    );
+    assert_eq!(
+        masked["required_model_issues"]["1181"]["parameters"],
+        json!([])
+    );
+    let hidden = sample(layout, "<Padding/>", extra);
+    assert_eq!(
+        a.impact(&hidden, &uses)?["required_model_issues"]["1181"]["status"],
+        "dependency_bytes_changed"
+    );
+    let invalid = sample(
+        layout,
+        "<Parameter name=\"Invalid\" replaces=\"7\" type=\"float\"/>",
+        extra,
+    );
+    assert_eq!(
+        a.impact(&invalid, &uses)?["required_model_issues"]["1181"]["status"],
+        "missing_or_unresolved_layout"
+    );
+    let removed = a.impact(&sample(layout, "", ""), &uses)?;
+    assert_eq!(removed["removed_models"], json!([90]));
+    assert!(removed["required_model_issues"].get("1181").is_none());
+    assert_eq!(removed["stable_for_source_review"], false);
+    Ok(())
+}
+
+#[test]
 fn positional_aliases_do_not_mask_other_models_or_controls() {
     let mut p = Parameter {
         name: "phi".into(),

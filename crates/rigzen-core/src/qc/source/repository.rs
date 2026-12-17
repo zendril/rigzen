@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod controls;
 mod envelope;
+mod impact;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -30,6 +31,7 @@ struct Entry {
 struct Index {
     models: BTreeMap<u32, Entry>,
     tokens: BTreeMap<u32, String>,
+    model_encodings: BTreeMap<u32, String>,
     count: usize,
     payload: String,
     definitions: String,

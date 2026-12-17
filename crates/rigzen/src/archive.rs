@@ -153,6 +153,13 @@ impl Checked {
                 .all(|(file, data)| observed.get(file).copied() == Some(data.as_slice()))
     }
 
+    pub(crate) fn qc_catalog(&self) -> Result<&[u8]> {
+        self.files
+            .get("model-repo.bin")
+            .map(Vec::as_slice)
+            .context("expected a QC capture with a model repository")
+    }
+
     pub fn checkpoint_grid(&self) -> Result<&[u8]> {
         if self.manifest.kind == Kind::QcVacant {
             self.vacant()?;
