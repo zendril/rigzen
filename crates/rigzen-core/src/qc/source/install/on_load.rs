@@ -46,10 +46,16 @@ pub(super) fn check(message: MidiMessage) -> Result<()> {
 /// native files and corresponding working observations for all roles.
 /// Never take a channel, bank or raw PC from a command line.
 pub(super) fn resolve(target: &Definition, installed: &Value, program: u8) -> Result<MidiMessage> {
+    let entry = &installed["programs"][program.to_string()];
+    let encoding = &entry["native_encoding"];
+    let strict = installed["mode"] == "installed_programs" && encoding == "exact";
+    let reference = installed["mode"] == "existing_references"
+        && entry["fresh_import_verified"] == false
+        && (encoding == "exact" || encoding == "algorithm_json_spelling_only")
+        && entry["layout_evidence"]["status"] == *encoding
+        && entry["layout_evidence"]["can_relax_saved_check"] == false;
     ensure!(
-        installed["mode"] == "installed_programs"
-            && installed["imports_required"] == 0
-            && installed["programs"][program.to_string()]["native_encoding"] == "exact",
+        installed["imports_required"] == 0 && (strict || reference),
         "missing installed H90 program evidence"
     );
     mapping(target, &installed["pairings"], program)

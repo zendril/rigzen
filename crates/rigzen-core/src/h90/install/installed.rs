@@ -90,6 +90,15 @@ impl Playlist {
 
 impl Plan {
     pub(crate) fn installed(&self, roles: &[(u8, &Playlist)]) -> Result<Installed> {
+        self.bind_saved(roles, false)
+    }
+
+    /// A separately requested, already existing program can be a QC
+    /// dependency. Never use this mode as evidence of a Rigzen import.
+    pub(crate) fn references(&self, roles: &[(u8, &Playlist)]) -> Result<Installed> {
+        self.bind_saved(roles, true)
+    }
+    fn bind_saved(&self, roles: &[(u8, &Playlist)], reference_only: bool) -> Result<Installed> {
         let saved = &self.before;
         ensure!(
             saved.profile.is_some() && saved.manifest.is_some(),
@@ -109,9 +118,12 @@ impl Plan {
         let mut observations = BTreeMap::new();
         for &(slot, working) in roles {
             let action = &self.review["actions"][slot.to_string()];
+            let encoding = &action["native_encoding"];
+            let status = &encoding["status"];
             ensure!(
                 action["action"] == "already_present"
-                    && action["native_encoding"]["status"] == "exact",
+                    && (status == "exact"
+                        || (reference_only && status == "algorithm_json_spelling_only")),
                 "H90 slot {slot} does not exactly match the rebuilt native layout"
             );
             ensure!(
@@ -130,10 +142,24 @@ impl Plan {
             );
             result["saved_sha256"] = digest(&entry.raw).into();
             result["observation_sha256"] = working.fingerprint()?.into();
-            result["native_encoding"] = "exact".into();
+            result["native_encoding"] = status.clone();
+            if reference_only {
+                // Recovering the saved text layout must explain *every* byte.
+                // Require the same source, identity and inventory as the review.
+                let observed = Definition::read(&entry.raw)?;
+                ensure!(
+                    action["previous_sha256"] == digest(&entry.raw)
+                        && action["source_sha256"] == digest(&serde_json::to_vec(&observed)?)
+                        && *encoding
+                            == builder::encoding_evidence(&observed, &entry.ids, &entry.raw)?,
+                    "saved H90 reference differs from reviewed source"
+                );
+                result["layout_evidence"] = encoding.clone();
+                result["fresh_import_verified"] = false.into();
+            }
             observations.insert(slot, result);
         }
-        let report = json!({"mode":"installed_programs","source_plan_id":self.review["plan_id"],
+        let report = json!({"mode":if reference_only{"existing_references"}else{"installed_programs"},"source_plan_id":self.review["plan_id"],
             "final_target_sha256":saved.fingerprint()?,"programs":observations,
             "saved_positions_compared_per_observation":saved.entries.len(),
             "imports_required":0,"write_allowed":false,"physical_pairings_verified":false});
@@ -230,6 +256,37 @@ mod tests {
             }
             assert!(plan.installed(&[(1, &a), (2, &changed)]).is_err(), "{case}");
         }
+        let mut existing = saved.clone();
+        let ids = &saved.entries[&1].ids;
+        let mut bytes = builder::with_lf(&defs[&1], ids)?;
+        existing
+            .entries
+            .insert(1, Entry::decode(bytes.clone().into())?);
+        let first = observe(&existing, 1)?;
+        let second = observe(&existing, 2)?;
+        let roles = [(1, &first), (2, &second)];
+        let plan = existing.plan("test", &defs, &Policy::default())?;
+        assert!(plan.installed(&roles).is_err());
+        let bound = plan.references(&roles)?;
+        assert_eq!(bound.report["mode"], "existing_references");
+        assert_eq!(
+            bound.report["programs"]["1"]["native_encoding"],
+            "algorithm_json_spelling_only"
+        );
+        assert_eq!(
+            bound.report["programs"]["1"]["fresh_import_verified"],
+            false
+        );
+        assert!(plan.references(&[(1, &first), (2, &b)]).is_err());
+        bytes.extend([0; 4]);
+        existing.entries.insert(1, Entry::decode(bytes.into())?);
+        let unexpected = existing.plan("test", &defs, &Policy::default())?;
+        assert!(
+            unexpected
+                .references(&[(1, &observe(&existing, 1)?), (2, &observe(&existing, 2)?)])
+                .is_err()
+        );
+
         let missing = start.plan("test", &defs, &Policy::default())?;
         assert!(missing.installed(&[(1, &a), (2, &b)]).is_err());
         Ok(())

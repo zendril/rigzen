@@ -471,6 +471,10 @@ pub(crate) struct QcInputs {
     /// Final H90 target archive after all programs were saved. No imports.
     #[arg(long, requires = "load_working")]
     pub(crate) installed_playlist: Option<PathBuf>,
+    /// Reference existing programs with fully explained numeric spelling or line endings.
+    /// Cannot be used as verification of a new import.
+    #[arg(long, requires = "installed_playlist")]
+    pub(crate) existing_h90: bool,
     /// Separate target observation with the preset-load program active.
     #[arg(long, requires = "installed_playlist")]
     pub(crate) load_working: Option<PathBuf>,
@@ -527,6 +531,15 @@ impl QcInputs {
                 anyhow::bail!("provide the final H90 playlist and a working capture for each role")
             }
         };
+        if self.existing_h90 {
+            return installer.qc_plan_with_references(
+                parse(&self.before)?,
+                parse(&self.check)?,
+                self.position,
+                self.name.as_deref(),
+                programs.context("expected complete H90 references")?,
+            );
+        }
         let plan = installer.qc_plan_with_programs(
             parse(&self.before)?,
             parse(&self.check)?,

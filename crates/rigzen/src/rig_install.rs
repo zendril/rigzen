@@ -174,6 +174,7 @@ impl Request {
             check: dir.join("qc-check"),
             position: self.position,
             name: None,
+            existing_h90: false,
             installed_playlist: Some(
                 dir.join(PAIR)
                     .join(format!("slot-{:02}", self.slots[1]))

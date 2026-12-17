@@ -102,6 +102,7 @@ impl Installer {
         &self,
         reconstructed: &Definition,
         observed: InstalledPrograms<'_>,
+        reference_only: bool,
     ) -> Result<Value> {
         let key = self
             .presets
@@ -117,7 +118,11 @@ impl Installer {
             _ => anyhow::bail!("provide exactly one working archive per declared H90 role"),
         }
         let plan = self.h90_plan(observed.saved, &Default::default())?;
-        let mut installed = plan.installed(&roles)?;
+        let mut installed = if reference_only {
+            plan.references(&roles)?
+        } else {
+            plan.installed(&roles)?
+        };
         installed.report["pairings"] =
             self.exercise_pairing(key, reconstructed, &installed.programs)?;
         Ok(installed.report)
@@ -141,6 +146,31 @@ impl Installer {
         name: Option<&str>,
         programs: Option<InstalledPrograms<'_>>,
     ) -> Result<QcPlan> {
+        self.qc_review(before, later, position, name, programs, false)
+    }
+
+    /// Bind preexisting H90 programs to a QC installation without making
+    /// a new-import claim. The mode is included in every derived review ID.
+    pub fn qc_plan_with_references(
+        &self,
+        before: Qc,
+        later: Qc,
+        position: u8,
+        name: Option<&str>,
+        references: InstalledPrograms<'_>,
+    ) -> Result<QcPlan> {
+        self.qc_review(before, later, position, name, Some(references), true)
+    }
+
+    fn qc_review(
+        &self,
+        before: Qc,
+        later: Qc,
+        position: u8,
+        name: Option<&str>,
+        programs: Option<InstalledPrograms<'_>>,
+        reference_only: bool,
+    ) -> Result<QcPlan> {
         let mut target = self.one_qc()?.clone();
         if let Some(alias) = name {
             target.name = alias.to_owned();
@@ -159,7 +189,7 @@ impl Installer {
         if let Some(observed) = programs {
             // Read MIDI back from the output of the reconstruction.
             let compiled = Definition::read(&product.bytes)?;
-            review["installed_h90"] = self.check_programs(&compiled, observed)?;
+            review["installed_h90"] = self.check_programs(&compiled, observed, reference_only)?;
         }
         self.annotate(&mut review);
         let binding = digest(&serde_json::to_vec(&review)?);

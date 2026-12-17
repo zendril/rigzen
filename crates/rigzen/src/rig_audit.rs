@@ -247,6 +247,7 @@ impl Inputs {
             check: root.folder(&qc.check)?,
             position: qc.position,
             name: None,
+            existing_h90: false,
             installed_playlist: Some(programs.saved),
             load_working: Some(programs.load),
             manual_working: Some(programs.manual),
