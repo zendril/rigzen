@@ -448,6 +448,44 @@ pub(crate) fn fields(id: u32) -> Option<&'static [Control]> {
 pub(crate) fn control(id: u32, index: usize) -> Option<&'static Control> {
     fields(id)?.get(index)
 }
+/// The scale is a candidate for the two protected microphone controls
+/// only. Deliberately separate from Control::range and live permissions.
+pub(crate) fn mic_level(id: u32, index: usize) -> Option<Range> {
+    let m = model(id)?;
+    if BOOK.firmware != "4.1.0"
+        || !matches!(m.layout, 12025 | 12079 | 32078)
+        || !matches!(index, 2 | 10)
+    {
+        return None;
+    }
+    let c = control(id, index)?;
+    let Domain::Native {
+        unverified_display: Some(d),
+        ..
+    } = &c.domain
+    else {
+        return None;
+    };
+    // Registry validation also checks neighboring mic, pan/balance, role,
+    // scope and the absence of a build permission.
+    (c.replay_shared_level
+        && d["unit"] == "dB"
+        && d["min"] == "MIN_CABSIM_DB"
+        && d["max"] == "MAX_CABSIM_DB"
+        && d["skew"] == 4.9594844)
+        .then_some(Range {
+            name: c.name,
+            unit: "dB",
+            min: -40.,
+            max: 6.,
+            skew: 4.9594844,
+        })
+}
+
+pub(crate) fn mono_cabinet(id: u32) -> bool {
+    model(id).is_some_and(|m| matches!(m.layout, 12025 | 12079))
+}
+
 pub(crate) fn bypass(id: u32) -> Option<usize> {
     model(id)?.bypass_index
 }

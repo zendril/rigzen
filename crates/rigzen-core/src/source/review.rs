@@ -26,6 +26,7 @@ pub struct Session {
     rig: Rig,
     report: Value,
     collection: Option<Box<collection::Binding>>,
+    h90_working: Option<Box<crate::h90::install::WorkingObservation>>,
 }
 
 fn selected(built: &Built, manual: bool) -> Result<Rig> {
@@ -51,6 +52,7 @@ impl Source {
             manual,
             report: built.report,
             collection: None,
+            h90_working: None,
         })
     }
 }
@@ -58,7 +60,21 @@ impl Source {
 impl Session {
     /// Source-wide capabilities always describe both roles.
     pub fn capabilities(&self, compact: bool) -> Result<Value> {
-        self.source.capabilities(&self.report, compact)
+        let mut result = self.source.capabilities(&self.report, compact)?;
+        self.describe_h90_preview(&mut result);
+        Ok(result)
+    }
+
+    fn describe_h90_preview(&self, result: &mut Value) {
+        if self.source.h90.is_some() {
+            result["h90_parameter_preview"] = json!({
+                "format":"rigzen.variation","max_algorithm_controls":1,
+                "archive_bound":self.h90_working.is_some(),
+                "scope":if self.h90_working.is_some() {"archived_working_value"} else {"source_intent_only"},
+                "mapping_edits":false,"device_write_allowed":false,
+                "hardware_verified":false
+            });
+        }
     }
 
     pub fn yaml(&self) -> Result<String> {
@@ -71,7 +87,32 @@ impl Session {
         self.source.vary(changes)?.yaml()
     }
 
+    /// Bind read-only archive evidence once at CLI/MCP startup. A variation
+    /// can never supply a capture path, an address or a property index.
+    pub fn with_h90_working(
+        mut self,
+        observed: crate::h90::install::WorkingObservation,
+    ) -> Result<Self> {
+        ensure!(
+            self.source.h90.is_some(),
+            "working preview requires an H90 source"
+        );
+        self.h90_working = Some(Box::new(observed));
+        Ok(self)
+    }
+
     pub fn preview_variation(&self, changes: &[u8]) -> Result<Value> {
+        let base = &self.report["definition_sha256"];
+        let parameter = self
+            .source
+            .h90_parameter(changes, base, self.h90_working.as_deref())?;
+        if self.h90_working.is_some() {
+            let mut review=parameter.context("working preview needs exactly one named H90 algorithm control and no other changes")?;
+            review["base_sha256"] = base.clone();
+            review["variation_sha256"] = digest(changes).into();
+            review["candidate_rebuilt"] = false.into();
+            return Ok(review);
+        }
         let new = self.source.vary(changes)?;
         let yaml = new.yaml()?;
         let before = super::RevisionSnapshot::source(self.source.json()?)?;
@@ -79,7 +120,7 @@ impl Session {
         let report = new.build()?.report;
         let limits = new.capabilities(&report, true)?;
         let qc = &limits["qc"];
-        Ok(json!({"format":"rigzen.variation-review","version":1,
+        let mut review = json!({"format":"rigzen.variation-review","version":1,
             "base_sha256":self.report["definition_sha256"],"variation_sha256":digest(changes),
             "result_sha256":report["definition_sha256"], "yaml_sha256":digest(yaml.as_bytes()),
             "diff":before.diff(&after)?,
@@ -89,7 +130,11 @@ impl Session {
             "h90_creation_blockers":limits["h90"]["creation_blockers"],
             "manual_h90_creation_blockers":limits["manual_h90"]["creation_blockers"],
             "pairings_preserved":true,"dependencies_preserved":true,
-            "source_rebuilt":true,"offline_only":true,"device_write_allowed":false}))
+            "source_rebuilt":true,"offline_only":true,"device_write_allowed":false});
+        if let Some(estimate) = parameter {
+            review["h90_parameter"] = estimate;
+        }
+        Ok(review)
     }
 
     pub fn rig(&self) -> &Rig {
@@ -121,6 +166,7 @@ impl Session {
             "selected_h90":if self.manual {Some("manual_h90")} else if self.source.h90.is_some() {Some("h90")} else {None},
             "pairings":self.report["pairings"],"dependencies":self.report["dependencies"],
             "blockers":self.report["blockers"]});
+        self.describe_h90_preview(&mut info);
         if let Some(binding) = &self.collection {
             info["collection"] = binding.info();
         }

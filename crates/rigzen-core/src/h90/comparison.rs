@@ -48,6 +48,17 @@ fn value_pair(
     index: usize,
     field: &edit::Field,
 ) -> Result<(f32, f32), &'static str> {
+    let (_, saved, working) = checked_control(program, work, side, index, field)?;
+    Ok((saved, working))
+}
+
+pub(super) fn checked_control<'a>(
+    program: &Program,
+    work: &'a Working,
+    side: char,
+    index: usize,
+    field: &edit::Field,
+) -> Result<(&'a super::sysex::Control, f32, f32), &'static str> {
     if program
         .preset_ids
         .get(&side)
@@ -98,7 +109,7 @@ fn value_pair(
             .filter(|v| c.value.is_f64() && effects::valid(field, *v))
             .ok_or("invalid_working_value")?
     };
-    Ok((saved as f32, working as f32))
+    Ok((c, saved as f32, working as f32))
 }
 
 pub(crate) fn from_inputs(

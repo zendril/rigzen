@@ -10,6 +10,7 @@ pub(in crate::qc::source::install) struct Delta {
 
 #[derive(Default)]
 struct Merge {
+    candidate_levels: bool,
     manual: Vec<Value>,
     pending: Vec<Value>,
     conflicts: Vec<Value>,
@@ -94,6 +95,28 @@ impl Merge {
             .enumerate()
         {
             let p = &old.parameters[i];
+            if self.candidate_levels
+                && let Some(scale) = models::mic_level(old.id, i)
+                && p.expression.is_none()
+                && matches!(p.values, States::Shared(_))
+            {
+                let s = &mut seen.parameters[i].values;
+                let n = &mut next.parameters[i].values;
+                for states in [&p.values, &*s, &*n] {
+                    ensure!(
+                        matches!(states, States::Shared(v) if level::display(scale,v).is_some()),
+                        "invalid or assigned microphone level at {at}"
+                    );
+                }
+                self.table(
+                    &format!("{at}.{}", level::key(old.id, i)),
+                    &p.values,
+                    s,
+                    n,
+                    |v| level::display(scale, v).unwrap_or_default(),
+                )?;
+                continue;
+            }
             if !supports(c, matches!(p.values, States::Scenes(_))) || p.expression.is_some() {
                 continue;
             }
@@ -180,6 +203,25 @@ fn describe(step: &Action, values: &Value) -> Result<Value> {
             index,
             scene,
             value,
+        } if models::mic_level(*model, *index).is_some() => {
+            let scale = models::mic_level(*model, *index).context("unknown microphone level")?;
+            ensure!(scene.is_none(), "no scene microphone edits");
+            let control = level::key(*model, *index);
+            let from = previous(&values[position(*at)]["offline_estimates"][&control], scene)?;
+            let to = level::display(
+                scale,
+                &crate::qc::source::parameter_out(*model, *index, value.clone())?,
+            )
+            .context("invalid microphone level")?;
+            json!({"operation":"set","at":position(*at),"control":control,"scene":null,
+                "from":from,"value":to,"status":"offline_candidate","hardware_verified":false})
+        }
+        Operation::Value {
+            at,
+            model,
+            index,
+            scene,
+            value,
         } => json!({"operation":"set","at":position(*at),
             "control":setting_key(*model,*index),"scene":scene,
             "from":previous(&values[position(*at)]["controls"][setting_key(*model,*index)],scene)?,
@@ -230,7 +272,11 @@ impl Tone {
         actual: &Definition,
     ) -> Result<Delta> {
         let mut goal = self.resolve(defaults)?;
-        let mut merge = Merge::default();
+        let mut merge = Merge {
+            candidate_levels: self.offline_levels().next().is_some()
+                || previous.is_some_and(|p| p.offline_levels().next().is_some()),
+            ..Merge::default()
+        };
         if let Some(prior) = previous {
             prior.require_continuation(self)?;
             let old = prior.resolve(defaults)?;
@@ -248,10 +294,12 @@ impl Tone {
             .iter()
             .map(|step| describe(step, &current))
             .collect::<Result<Vec<_>>>()?;
-        let report = json!({"definition_id":self.id()?,"name":self.name(),"changes":changes,
+        let mut report = json!({"definition_id":self.id()?,"name":self.name(),"changes":changes,
             "request_count":steps.len(),"can_apply":ok,"manual_changes":merge.manual,
             "pending_manual_changes":merge.pending,"conflicts":merge.conflicts,
             "rebuild":false,"saves":0,"preset_switches":0,"h90_required":false});
+        self.annotate(&mut report);
+        self.mic_requirements(&mut report, Some(actual))?;
         Ok(Delta {
             goal,
             steps,

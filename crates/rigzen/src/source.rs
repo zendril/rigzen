@@ -205,6 +205,9 @@ pub struct VaryArgs {
     /// Use one complete preset from a collection.
     #[arg(long)]
     preset: Option<String>,
+    /// Preview one H90 control against an existing verified working/playlist archive.
+    #[arg(long, requires = "preview")]
+    h90_working: Option<PathBuf>,
     /// Show an offline diff and installation limits instead of producing YAML.
     #[arg(long, conflicts_with = "out")]
     preview: bool,
@@ -221,6 +224,7 @@ impl VaryArgs {
             manual: false,
         }
         .open()?;
+        let session = bind_working(session, self.h90_working)?;
         let changes = read(&self.variation)?;
         if self.preview {
             return emit(
@@ -468,7 +472,13 @@ pub enum Action {
         out: PathBuf,
     },
     /// Serve an immutable source view over local MCP stdio.
-    Mcp(Selection),
+    Mcp {
+        #[command(flatten)]
+        selection: Selection,
+        /// Bind H90 variation previews to an existing playlist archive. Read-only.
+        #[arg(long)]
+        h90_working: Option<PathBuf>,
+    },
     /// Print client configuration after validating the chosen source.
     McpConfig {
         #[command(flatten)]
@@ -665,9 +675,18 @@ impl Selection {
     }
 }
 
+fn bind_working(session: Session, archive: Option<PathBuf>) -> Result<Session> {
+    match archive {
+        None => Ok(session),
+        Some(dir) => {
+            session.with_h90_working(crate::archive::checked(&dir)?.working_observation()?)
+        }
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
-async fn serve(selection: Selection) -> Result<()> {
-    super::mcp::serve_source(selection.open()?).await
+async fn serve(selection: Selection, h90_working: Option<PathBuf>) -> Result<()> {
+    super::mcp::serve_source(bind_working(selection.open()?, h90_working)?).await
 }
 
 fn save(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
@@ -1090,7 +1109,10 @@ impl Action {
                 println!("{}", serde_json::to_string_pretty(&result)?);
                 return Ok(());
             }
-            Self::Mcp(selection) => return serve(selection),
+            Self::Mcp {
+                selection,
+                h90_working,
+            } => return serve(selection, h90_working),
             Self::McpConfig { selection, format } => {
                 println!("{}", selection.config(format)?);
                 return Ok(());

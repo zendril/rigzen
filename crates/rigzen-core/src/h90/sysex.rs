@@ -46,7 +46,11 @@ pub struct Working {
     #[serde(skip)]
     pub(super) tables: super::comparison::Tables,
 }
-#[derive(Serialize)]
+/// Main value in a decoded working reply. Separate from the row address,
+/// formatted display property and any controller mapping.
+pub(super) const WORKING_VALUE: i32 = 0;
+
+#[derive(Serialize, Clone, PartialEq)]
 pub struct Control {
     pub address: [u32; 3],
     pub object: String,
@@ -58,7 +62,7 @@ pub struct Control {
     pub midi_cc: Option<MidiCc>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone, PartialEq)]
 pub struct MidiCc {
     pub number: u8,
     pub raw_endpoints: [f32; 2],
@@ -172,7 +176,7 @@ impl Buffer<'_> {
         let mut props = BTreeMap::new();
         for prop in self.tables(table, 3, 128)? {
             let key = i32::from_le_bytes(self.scalar(prop, 0)?);
-            if !matches!(key, 0 | 2 | -65536 | -65531 | -65526) {
+            if !matches!(key, WORKING_VALUE | 2 | -65536 | -65531 | -65526) {
                 continue;
             }
             let value = self.required(prop, 2)?;
@@ -214,7 +218,9 @@ impl Buffer<'_> {
             display: text(2)?,
             key: text(-65531)?,
             label: text(-65536)?,
-            value: props.remove(&0).context("missing H90 control value")?,
+            value: props
+                .remove(&WORKING_VALUE)
+                .context("missing H90 control value")?,
             has_mapping: mapping.is_some(),
             midi_cc,
         })

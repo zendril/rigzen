@@ -3,7 +3,7 @@
 use crate::{archive, read, write_new};
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
-use rigzen_core::tone::{self, Simulation, Tone};
+use rigzen_core::tone::{self, MicMap, Simulation, Tone};
 use serde_json::Value;
 use std::{
     fs,
@@ -21,6 +21,9 @@ pub enum Action {
         /// Optional previously verified QC target archive for declared defaults.
         #[arg(long)]
         capture: Option<PathBuf>,
+        /// Optional private rigzen.mics YAML or JSON for cabinet-specific lookup.
+        #[arg(long)]
+        mic_map: Option<PathBuf>,
     },
     /// Print a complete standalone YAML example, or create a new file.
     Example {
@@ -33,6 +36,12 @@ pub enum Action {
         /// Print the normalized standalone YAML instead of JSON.
         #[arg(long)]
         yaml: bool,
+        /// Optional private rigzen.mics YAML or JSON for cabinet-specific lookup.
+        #[arg(long)]
+        mic_map: Option<PathBuf>,
+        /// Optional previously verified target catalog for candidate levels.
+        #[arg(long)]
+        capture: Option<PathBuf>,
     },
     /// Calculate changes without applying them. Defaults to a simulated empty QC.
     Preview(Iteration),
@@ -50,6 +59,9 @@ pub enum Action {
         /// Optional verified local catalog for simulation.
         #[arg(long, conflicts_with = "session")]
         capture: Option<PathBuf>,
+        /// Optional private rigzen.mics YAML or JSON for cabinet-specific lookup.
+        #[arg(long)]
+        mic_map: Option<PathBuf>,
         /// Attach only to this already applied, unsaved session.
         #[arg(long, requires = "device")]
         session: Option<PathBuf>,
@@ -69,6 +81,9 @@ pub enum Action {
 pub struct Iteration {
     /// A standalone rigzen.tone YAML or JSON document.
     file: PathBuf,
+    /// Optional private rigzen.mics YAML or JSON for cabinet-specific lookup.
+    #[arg(long)]
+    mic_map: Option<PathBuf>,
     /// One private session directory, outside version control.
     #[arg(long)]
     session: Option<PathBuf>,
@@ -101,6 +116,12 @@ fn catalog(capture: Option<PathBuf>) -> Result<Option<Vec<u8>>> {
     capture
         .map(|path| Ok(archive::checked(&path)?.qc_catalog()?.to_owned()))
         .transpose()
+}
+
+fn microphones(path: Option<&Path>) -> Result<MicMap> {
+    path.map(|p| MicMap::parse(&read(p)?))
+        .transpose()
+        .map(Option::unwrap_or_default)
 }
 
 fn simulation(dir: &Path) -> Result<(Simulation, usize)> {
@@ -142,7 +163,8 @@ fn simulation(dir: &Path) -> Result<(Simulation, usize)> {
 
 impl Iteration {
     fn run(self, task: Task) -> Result<Value> {
-        let tone = Tone::parse(&read(&self.file)?)?;
+        let tone =
+            Tone::parse_with_mics(&read(&self.file)?, &microphones(self.mic_map.as_deref())?)?;
         if let Some(dir) = self.session.as_deref()
             && (self.device || (!self.simulate && device::exists(dir)?))
         {
@@ -189,7 +211,15 @@ impl Iteration {
 impl Action {
     pub fn run(self) -> Result<()> {
         let response = match self {
-            Self::Models { id, capture } => tone::discover(id, catalog(capture)?.as_deref())?,
+            Self::Models {
+                id,
+                capture,
+                mic_map,
+            } => tone::discover_with_mics(
+                id,
+                catalog(capture)?.as_deref(),
+                &microphones(mic_map.as_deref())?,
+            )?,
             Self::Example { out } => {
                 Tone::parse(tone::EXAMPLE.as_bytes())?;
                 if let Some(p) = out {
@@ -199,8 +229,16 @@ impl Action {
                 }
                 return Ok(());
             }
-            Self::Check { file, yaml } => {
-                let t = Tone::parse(&read(&file)?)?;
+            Self::Check {
+                file,
+                yaml,
+                mic_map,
+                capture,
+            } => {
+                let t = Tone::parse_with_mics(&read(&file)?, &microphones(mic_map.as_deref())?)?;
+                if let Some(target) = catalog(capture)? {
+                    t.check_catalog(&target)?;
+                }
                 if yaml {
                     print!("{}", t.yaml()?);
                     return Ok(());
@@ -220,16 +258,18 @@ impl Action {
             }
             Self::Mcp {
                 capture,
+                mic_map,
                 session,
                 device,
                 muted,
                 approve,
             } => {
+                let mics = microphones(mic_map.as_deref())?;
                 return match (session, device, muted, approve) {
-                    (None, false, false, None) => assistant::serve(catalog(capture)?, None),
+                    (None, false, false, None) => assistant::serve(catalog(capture)?, mics, None),
                     (Some(dir), true, true, Some(id)) if capture.is_none() => {
                         let (editor, data) = device::Editor::attach(dir, id)?;
-                        assistant::serve(Some(data), Some(editor))
+                        assistant::serve(Some(data), mics, Some(editor))
                     }
                     _ => anyhow::bail!("incomplete or mixed MCP authorization"),
                 };

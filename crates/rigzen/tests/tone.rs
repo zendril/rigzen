@@ -63,7 +63,7 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
     for t in listing["tools"].as_array().unwrap() {
         assert_eq!(t["annotations"]["openWorldHint"], false);
         for key in [
-            "capture", "path", "device", "session", "execute", "position",
+            "capture", "path", "device", "session", "execute", "position", "mic_map",
         ] {
             assert!(t["inputSchema"]["properties"].get(key).is_none());
         }
@@ -87,6 +87,7 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
         ("R1C2", "GAIN", 3.5),
         ("R1C2", "TREBLE", 3.25),
         ("R1C5", "MIX (%)", 18.),
+        ("R1C4", "LEVEL [10] (dB)", -6.),
     ]
     .into_iter()
     .enumerate()
@@ -124,7 +125,9 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
     }
     let unchanged = cli(&work, &apply);
     assert_eq!(unchanged["request_count"], 0);
-    assert_eq!(unchanged["revision"], 4);
+    assert_eq!(unchanged["revision"], 5);
+    assert_eq!(unchanged["device_write_allowed"], false);
+    assert_eq!(unchanged["offline_controls"][0]["hardware_verified"], false);
     assert_eq!(call("tone_status", json!({}))["yaml"], yaml);
     assert!(
         call("tone_save", json!({"definition_id":"old"}))

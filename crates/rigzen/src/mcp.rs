@@ -50,7 +50,8 @@ struct NoArgs {}
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Inspect {
-    /// Inline rigzen.variation YAML. Preview only, or request the resulting document with rig_yaml.
+    /// Inline rigzen.variation YAML or JSON. A bound H90 archive limits the preview
+    /// to one named algorithm control. rig_yaml requests only a source revision.
     variation_yaml: Option<String>,
     /// Return just the standalone editable YAML for the complete startup source, including both H90 roles.
     rig_yaml: Option<bool>,
@@ -266,7 +267,7 @@ impl Server {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Inspect supplied QC and H90 exports, protocol captures or audio comparisons. Audio pass labels are unverified, trim suggestions are advisory. Use models=true for reviewed models or qc_model and h90_model separately for control and layout details. Start with compact=true for block addresses and scenes. Use captures.scene_check or captures.preset_check to compare supplied endpoints and PC/CC traffic. A MIDI log cannot prove the source or cause. Use only reported conversions. Use capabilities=true with optional compact=true to separate source edits, writer support and previous Windows readbacks. Use rig_yaml=true to export startup YAML. Supply variation_yaml with inline rigzen.variation YAML for a read-only source diff, optionally with rig_yaml=true for the new standalone YAML. For a collection preset, isolate_source=true checks the minimal source files in memory. Source sessions support rehearse_installation=true for an offline rebuild of both pairings and source creation blockers. These files may be unrelated and cannot establish live state."
+        description = "Inspect supplied QC and H90 exports, protocol captures or audio comparisons. Audio pass labels are unverified, trim suggestions are advisory. Use models=true for reviewed models or qc_model and h90_model separately for control and layout details. Start with compact=true for block addresses and scenes. Use captures.scene_check or captures.preset_check to compare supplied endpoints and PC/CC traffic. A MIDI log cannot prove the source or cause. Use only reported conversions. Use capabilities=true with optional compact=true to separate source edits, writer support and previous Windows readbacks. Use rig_yaml=true to export startup YAML. Supply variation_yaml with inline rigzen.variation YAML or JSON for a read-only source diff. If h90_parameter_preview.archive_bound is true, preview just one H90 algorithm control against the archive. Use rig_yaml=true for a standalone source revision. For a collection preset, isolate_source=true checks the minimal source files in memory. Source sessions support rehearse_installation=true for an offline rebuild of both pairings and source creation blockers. These files may be unrelated and cannot establish live state."
     )]
     fn inspect_rig(
         &self,

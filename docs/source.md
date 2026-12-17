@@ -37,10 +37,47 @@ blocks:
 ```
 
 - Use `tone models ID` for exact control keys, units, valid domains and shared or scene permissions. The optional `model` string must agree with the ID. The model list reflects Rigzen support. Available licenses and DSP headroom still depend on the target.
-- Supply `--capture FOLDER` to `tone models` or `tone mcp` for declarations from a previously verified target archive. Declared defaults are advisory. Omitted values inherit the observed insertions on a real QC. A simulation uses synthetic defaults and cannot certify real settings or audio.
+- Supply `--capture FOLDER` to `tone models`, `tone check` or `tone mcp` for declarations from a previously verified target archive. Declared defaults are advisory. Omitted values inherit the observed insertions on a real QC. A simulation uses synthetic defaults and cannot certify real settings or audio.
 - Place blocks left to right on row 1, columns 1–8. Adding row 3 continues the serial path there. Use `lanes` with `R1.input` and `R1.output` or `R3.output` for supported lane controls. Parallel paths and external MIDI are outside this format.
 - A number or boolean applies to a shared setting. A map such as `{"LEVEL (dB)": {A: -2, B: 1}}` assigns scenes. Unspecified scenes inherit the original insertion value. Use `bypass` at block level and check the model's scene permission. Optional `latch` binds an available primary footswitch during construction. Top-level `scenes: {A: Clean, B: Lift}` sets labels. The default and final active scene is A.
-- `tone check sound.yaml --yaml` also renders JSON as standalone YAML. Validation rejects unknown fields, duplicate keys, unconfirmed ranges, unsupported scopes and hidden native payloads.
+- `tone check sound.yaml --yaml` also renders JSON as standalone YAML. Validation rejects unknown fields, duplicate keys, values outside the declared ranges, unsupported scopes and hidden native payloads.
+
+### Preview cabinet microphone levels offline
+
+In `tone models ID`, look for `offline.status: offline_candidate` on a mic level. The nested `offline.key` is the key for a shared, simulation-only override. The original native control stays protected. These estimates use a −40 to +6 dB range on the two matching mic controls in the 4.1.0 registry.
+
+```yaml
+format: rigzen.tone
+version: 1
+name: Paper Lantern
+blocks:
+  R1C2: {id: 1139, controls: {GAIN: 3.2}}
+  R1C3:
+    id: 12079
+    controls: {"LEVEL [2] (dB)": -6, "LEVEL [10] (dB)": -12}
+```
+
+Try `tone_adjust` on `R1C3` with `LEVEL [2] (dB)` and `-3` in a simulation. Only that level changes. A repeat produces zero requests. Leaving the level out inherits the original normalized value. Re-entering the original value rounded to hundredths also preserves it. The rounding convention is local to Rigzen. Firmware display precision and behavior at the minimum remain unverified.
+
+Use `tone check sound.yaml --capture FOLDER` to require compatible archived level declarations. An offline `tone preview sound.yaml --session FOLDER` can also estimate a revision against an existing session's last readback. A device request with an unverified mic override fails before contacting the QC. Scene or expression edits of these levels are unsupported.
+
+#### Check a microphone dependency
+
+Provide an optional, private `--mic-map FILE` to `tone models ID`, `tone check`, `tone preview` or `tone mcp`. The operator chooses the file at startup. A synthetic example follows.
+
+```yaml
+format: rigzen.mics
+version: 1
+firmware: "4.1.0"
+cabinets:
+  - id: 12079
+    model: John Mayer Smooth Operator Cab (M)
+    selectors:
+      "IR SELECTOR [1]": [{label: Blue, key: Example_One_Blue}]
+      "IR SELECTOR [9]": [{label: Blue, key: Example_Two_Blue}]
+```
+
+In a tone block's `controls`, use `"IR SELECTOR [1]": {label: Blue}` or `{key: Example_One_Blue}`. Each lookup requires that exact cabinet and channel. Normalized YAML keeps the resolved key so a reused label cannot silently change the sound. An ambiguous label needs the full key. Ordinals, paths, and unsupported stereo mappings are rejected. Use `{custom_ir: ExampleAsset}` to declare a separate external dependency. The report lists `microphone_dependencies`. A dependency blocks application even if its key matches. Selector writes and asset loading are unavailable. Omit these fields to preserve the existing microphones during a level adjustment.
 
 ### Make conversational changes
 
@@ -185,6 +222,8 @@ The preview shows the diff, changed candidate hashes and any remaining installat
 - Unknown fields, wrong models, duplicate keys, file references, aliases, unsupported changes and variations that generate identical device files fail without writing an output. Use a single UTF-8 document of at most 128 KiB. The variation editor also protects expression-assigned controls and unsupported scene changes.
 
 In a read-only MCP source session call `inspect_rig` with `variation_yaml` set to the inline text for the same preview. Include `rig_yaml: true` for the resulting YAML instead. The source stays fixed at startup. No path or device operation is accepted in a variation.
+
+For one algorithm control you can also [preview the working H90 value](h90.md#preview-one-working-parameter-offline) against an existing checked archive. This path can return a no-op or conflict without generating a new source file.
 
 ### Change QC row levels
 

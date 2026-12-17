@@ -60,6 +60,7 @@ fn approved(review: &Value, id: &str) -> Result<()> {
 
 impl Tone {
     pub fn start(&self, before: Qc, check: Qc, position: u8) -> Result<Start> {
+        self.require_device_controls()?;
         let prior = before.clean_local_position()?.0;
         let alternate = save::qc_alternate(&before).ok();
         let mut ids: BTreeSet<_> = self.grid().into_values().collect();
@@ -211,6 +212,9 @@ impl Session {
     pub fn status(&self) -> Result<Value> {
         let e = &self.evidence;
         let current = start::decode_working(e.current.working_grid())?;
+        let [defaults, observed] =
+            self.tone
+                .observed_values(&self.defaults, &current, e.current.target_data().1);
         let pending = if self.revision > 0 {
             self.preview_cached(&self.tone)?["pending_manual_changes"].clone()
         } else {
@@ -221,17 +225,21 @@ impl Session {
             "revision":self.revision,"position":e.position,"definition_id":self.tone.id()?,
             "definition":self.tone,"working_sha256":digest(e.current.working_grid()),
             "observation_sha256":fingerprint(&e.current)?,"active_scene":e.current.scene(),
-            "saved":false,"insertion_defaults":self.tone.values(&self.defaults),
-            "working":self.tone.values(&current),"h90_required":false}),
+            "saved":false,"insertion_defaults":defaults,
+            "working":observed,"h90_required":false}),
         )
     }
 
     pub fn preview_cached(&self, tone: &Tone) -> Result<Value> {
         ensure!(self.revision > 0, "initial settings are still pending");
         let current = start::decode_working(self.evidence.current.working_grid())?;
+        tone.check_catalog(self.evidence.current.target_data().1)?;
         let mut report = tone
             .diff(Some(&self.tone), &self.defaults, &current)?
             .report;
+        if tone.require_device_controls().is_err() {
+            report["can_apply"] = false.into();
+        }
         report["mode"] = json!("last_verified_qc");
         report["position"] = json!(self.position());
         report["device_access"] = false.into();
@@ -264,6 +272,7 @@ impl Session {
     }
 
     fn plan(self, tone: &Tone, changed: bool) -> Result<Update> {
+        tone.require_device_controls()?;
         let mut e = self.evidence;
         let current = start::decode_working(e.current.working_grid())?;
         let prior = (self.revision > 0).then_some(&self.tone);
@@ -307,6 +316,7 @@ impl Session {
     }
 
     pub fn save_plan(self, tone: &Tone) -> Result<SavePlan> {
+        tone.require_device_controls()?;
         ensure!(
             self.revision > 0 && self.tone.id()? == tone.id()?,
             "apply and verify this exact definition before saving"

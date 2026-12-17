@@ -19,7 +19,11 @@ pub struct WorkingObservation {
     working_body: String,
     list_body: String,
     against_saved: Comparison,
+    working: sysex::Working,
 }
+
+#[path = "parameter.rs"]
+mod parameter;
 
 impl WorkingObservation {
     /// A validated capture contains a playlist and working reply in order.
@@ -49,6 +53,7 @@ impl WorkingObservation {
             working_body,
             list_body,
             against_saved,
+            working: snapshot.working.context("missing H90 working model")?,
         })
     }
 
@@ -121,7 +126,7 @@ mod tests {
     use crate::h90::{builder, install::guarded_target};
     use serde_json::json;
 
-    fn sample(marker: Option<u8>, mix: Option<f32>) -> Result<WorkingObservation> {
+    pub(super) fn sample(marker: Option<u8>, mix: Option<f32>) -> Result<WorkingObservation> {
         let p = guarded_target()?;
         let syx = builder::working_example(
             &p.list,

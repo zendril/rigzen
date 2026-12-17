@@ -245,6 +245,10 @@ impl Simulation {
             "stale tone preview"
         );
         ensure!(
+            report.get("microphone_dependencies").is_none(),
+            "selector dependencies can be checked but cannot be applied"
+        );
+        ensure!(
             report["can_apply"] == true,
             "working conflict: {}",
             report["conflicts"]

@@ -8,6 +8,9 @@ use crate::qc::{
     source::{Cell, author::setting_key, grid_address, variation},
 };
 
+mod level;
+mod mics;
+pub use mics::MicMap;
 mod reconcile;
 mod simulation;
 #[cfg(test)]
@@ -36,7 +39,8 @@ struct Block {
 /// Parsed only via `parse`. There are deliberately no commands, native
 /// templates, captures, device identities or MIDI routes in this format.
 #[derive(Clone, Serialize)]
-pub struct Tone(Document);
+#[serde(transparent)]
+pub struct Tone(Document, #[serde(skip)] MicMap);
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,6 +69,10 @@ fn display(id: u32, index: usize, value: &Value) -> Value {
     let Some(x) = value.as_f64() else {
         return value.clone();
     };
+    short_number(r, x)
+}
+
+fn short_number(r: crate::qc::catalog::Range, x: f64) -> Value {
     let native = |d| r.normalize(d).map(|v| (v as f32).to_bits());
     if let Some(bits) = native(x) {
         for places in 0..=8 {
@@ -78,7 +86,7 @@ fn display(id: u32, index: usize, value: &Value) -> Value {
             }
         }
     }
-    value.clone()
+    json!(x)
 }
 
 fn lane(key: &str, linked: bool) -> Result<u32> {
@@ -94,6 +102,14 @@ fn lane(key: &str, linked: bool) -> Result<u32> {
 /// The very same keys, domains and permissions consumed by `Tone::parse`.
 /// Catalog defaults are declarations, distinct from measured insertion values.
 pub fn discover(query: Option<u32>, catalog: Option<&[u8]>) -> Result<Value> {
+    discover_with_mics(query, catalog, &MicMap::default())
+}
+
+pub fn discover_with_mics(
+    query: Option<u32>,
+    catalog: Option<&[u8]>,
+    mics: &MicMap,
+) -> Result<Value> {
     let target = catalog.map(crate::qc::source::repository::Repository::read);
     let listed = target.as_ref().map(|r| r.discover(query)).transpose()?;
     let mut rows = Vec::new();
@@ -125,6 +141,7 @@ pub fn discover(query: Option<u32>, catalog: Option<&[u8]>) -> Result<Value> {
                 json!({"shared":true,"scenes":models::bypass(id).is_some(),"primary_latch":true});
         }
         if query.is_some() {
+            let evidence = target.as_ref().map(|_| found.unwrap_or(&Value::Null));
             let controls = fields
                 .iter()
                 .enumerate()
@@ -135,6 +152,12 @@ pub fn discover(query: Option<u32>, catalog: Option<&[u8]>) -> Result<Value> {
                     "shared":supports(c,false),"scenes":supports(c,true),
                     "shared_write_observed":read.is_some_and(|r|r.shared.contains(&i)),
                     "scene_write_observed":read.is_some_and(|r|r.scene.contains(&i))});
+                    if let Some(offline) = level::discovery(id, i, evidence) {
+                        v["offline"] = offline;
+                    }
+                    if matches!(c.domain, Domain::Mic) {
+                        v["selector"] = mics.discovery(id, i, evidence);
+                    }
                     if let Some(condition) = &c.condition {
                         v["condition"] = json!(condition);
                     }
@@ -157,6 +180,7 @@ pub fn discover(query: Option<u32>, catalog: Option<&[u8]>) -> Result<Value> {
         "blocks":"R1C1..R1C8, optionally R3C1..R3C8 in series",
         "lanes":["R1.input","R1.output or R3.output"],"scenes":"A through H, shared scalar or partial scene map",
         "revisions":"controls, lane levels, bypass and scene labels on the same models and positions",
+        "microphones":"Inspect the cabinet ID. Use offline.key for shared dB estimates in simulation. Selector choices are dependencies only. Neither grants a device edit.",
         "save":"separate review for one new QC preset with recall"},
         "defaults":"Omitted controls inherit the settings observed immediately after insertion. Catalog declarations are advisory.",
         "catalog_supplied":target.is_some(),"device_access":false,"h90_required":false}),
@@ -166,6 +190,14 @@ pub fn discover(query: Option<u32>, catalog: Option<&[u8]>) -> Result<Value> {
 fn verify_controls(at: &str, id: u32, controls: &Controls) -> Result<()> {
     let fields = models::fields(id).context("unregistered QC model")?;
     for (key, v) in controls {
+        if mics::selector(id, key).is_some() {
+            // Checked against the operator catalog when constructing Tone.
+            continue;
+        }
+        if let Some((_, scale)) = level::find(id, key) {
+            level::normalize(scale, v).with_context(|| format!("invalid {at} {key}"))?;
+            continue;
+        }
         let (i, c) = fields
             .iter()
             .enumerate()
@@ -213,7 +245,11 @@ fn verify_controls(at: &str, id: u32, controls: &Controls) -> Result<()> {
 
 impl Tone {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let doc: Document =
+        Self::parse_with_mics(bytes, &MicMap::default())
+    }
+
+    pub fn parse_with_mics(bytes: &[u8], mics: &MicMap) -> Result<Self> {
+        let mut doc: Document =
             crate::source::change_document(bytes).context("invalid rigzen.tone YAML or JSON")?;
         ensure!(
             doc.format == "rigzen.tone" && doc.version == 1,
@@ -231,7 +267,7 @@ impl Tone {
         );
         let mut first = false;
         let mut linked = false;
-        for (at, b) in &doc.blocks {
+        for (at, b) in &mut doc.blocks {
             let (r, _) = grid_address(at)?;
             ensure!(
                 r == 0 || r == 2,
@@ -248,13 +284,14 @@ impl Tone {
                 b.id,
                 m.name
             );
+            mics.bind(at, b)?;
             verify_controls(at, b.id, &b.controls)?;
         }
         ensure!(first, "start the signal path on row 1");
         for (at, c) in &doc.lanes {
             verify_controls(at, lane(at, linked)?, c)?;
         }
-        let tone = Self(doc);
+        let tone = Self(doc, mics.clone());
         // This also checks bypass, scene scope, switches, conflicts and
         // routing through the existing source editor and sparse encoders.
         let fixture = simulation::placement(&tone)?;
@@ -266,7 +303,7 @@ impl Tone {
     pub fn yaml(&self) -> Result<String> {
         let yaml = serde_saphyr::to_string(&self.0)?;
         ensure!(
-            Self::parse(yaml.as_bytes())?.id()? == self.id()?,
+            Self::parse_with_mics(yaml.as_bytes(), &self.1)?.id()? == self.id()?,
             "lossy tone YAML conversion"
         );
         Ok(yaml)
@@ -315,7 +352,7 @@ impl Tone {
             ensure!(!v.is_object(), "choose a scene for this assigned control");
             *v = value;
         }
-        Self::parse(&serde_json::to_vec(&next)?)
+        Self::parse_with_mics(&serde_json::to_vec(&next)?, &self.1)
     }
 
     pub fn id(&self) -> Result<String> {
@@ -375,6 +412,16 @@ impl Tone {
                 }
             }
             let mut row = json!({"id":m.id,"controls":controls});
+            for i in level::INDICES {
+                if let Some(scale) = models::mic_level(m.id, i)
+                    && d.firmware.modified == models::BOOK.firmware
+                    && m.parameters[i].expression.is_none()
+                    && let States::Shared(raw) = &m.parameters[i].values
+                    && let Some(db) = level::display(scale, raw)
+                {
+                    row["offline_estimates"][level::key(m.id, i)] = db;
+                }
+            }
             if let Ok((r, c)) = grid_address(&at)
                 && let Some(cell) = &d.rows[r].cells[c]
             {
@@ -390,12 +437,13 @@ impl Tone {
         for (at, b) in &self.0.blocks {
             signal.push(json!({"at":at,"id":b.id,"model":models::model(b.id).unwrap().name}));
         }
-        Ok(
-            json!({"format":"rigzen.tone.check","valid":true,"definition_id":self.id()?,
+        let mut result = json!({"format":"rigzen.tone.check","valid":true,"definition_id":self.id()?,
             "name":self.0.name,"firmware":models::BOOK.firmware,"routing":self.layout(),
             "signal_chain":signal,"default_scene":"A","h90_required":false,"midi":false,
-            "requires_actual_insertion_defaults":true,"target_checked":false,"device_access":false}),
-        )
+            "requires_actual_insertion_defaults":true,"target_checked":false,"device_access":false});
+        self.annotate(&mut result);
+        self.mic_requirements(&mut result, None)?;
+        Ok(result)
     }
 
     // Reuse the existing source variation semantics, including assignment
@@ -417,6 +465,14 @@ impl Tone {
             let mut change = serde_json::to_value(b)?;
             let obj = change.as_object_mut().unwrap();
             obj.remove("model");
+            if let Some(controls) = obj.get_mut("controls").and_then(Value::as_object_mut) {
+                controls.retain(|key, _| {
+                    level::find(b.id, key).is_none() && mics::selector(b.id, key).is_none()
+                });
+                if controls.is_empty() {
+                    obj.remove("controls");
+                }
+            }
             if obj.len() > 1 {
                 blocks.insert(at, change);
             }
@@ -433,6 +489,7 @@ impl Tone {
         }))?;
         let mut result = placement.clone();
         result.vary(variation)?;
+        self.project_levels(&mut result)?;
         compute::check_target(&result)?;
         // All further comparisons use the exact native quantization.
         Definition::read(&result.encode()?)

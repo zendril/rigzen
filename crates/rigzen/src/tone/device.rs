@@ -394,6 +394,7 @@ impl Editor {
 
 fn observe(session: Session, tone: &Tone, position: u8) -> Result<Update> {
     // Reject structural edits even before asking the QC for a fresh grid.
+    tone.require_device_controls()?;
     session.preview_cached(tone)?;
     session.preview(tone, live::observe_tone(position)?)
 }
@@ -481,6 +482,7 @@ pub(super) fn status(dir: &Path) -> Result<Value> {
 
 pub(super) fn run(options: &Iteration, task: Task, dir: &Path, tone: &Tone) -> Result<Value> {
     if options.device {
+        tone.require_device_controls()?;
         ensure!(
             cfg!(windows),
             "interactive QC device sessions require Windows"

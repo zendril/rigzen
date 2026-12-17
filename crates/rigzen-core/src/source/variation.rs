@@ -13,20 +13,46 @@ struct Variation {
     manual_h90: Option<h90::source::variation::Changes>,
 }
 
-impl Source {
-    pub(super) fn vary(&self, bytes: &[u8]) -> Result<Self> {
-        let v: Variation = author::change_document(bytes)?;
+impl Variation {
+    fn read(bytes: &[u8], digest: &Value) -> Result<Self> {
+        let v: Self = author::change_document(bytes)?;
         ensure!(
             v.format == "rigzen.variation" && v.version == 1,
             "expected rigzen.variation version 1"
         );
-        let base = self.build()?;
-        if let Some(hash) = v.base_sha256 {
-            ensure!(
-                base.report["definition_sha256"] == hash,
-                "variation requires a different source"
-            );
+        if let Some(hash) = v.base_sha256.as_deref() {
+            ensure!(digest == hash, "variation requires a different source");
         }
+        Ok(v)
+    }
+}
+
+impl Source {
+    pub(super) fn h90_parameter(
+        &self,
+        bytes: &[u8],
+        digest: &Value,
+        obs: Option<&h90::install::WorkingObservation>,
+    ) -> Result<Option<Value>> {
+        let v = Variation::read(bytes, digest)?;
+        let (source, change, role) = match (v.qc, v.h90, v.manual_h90) {
+            (None, Some(c), None) => (&self.h90, c, "h90"),
+            (None, None, Some(c)) => (&self.manual_h90, c, "manual_h90"),
+            _ => return Ok(None),
+        };
+        let base = source
+            .as_ref()
+            .context("variation requires the requested H90 member")?;
+        let mut preview = base.parameter_preview(&change, obs)?;
+        if let Some(data) = &mut preview {
+            data["role"] = role.into();
+        }
+        Ok(preview)
+    }
+
+    pub(super) fn vary(&self, bytes: &[u8]) -> Result<Self> {
+        let base = self.build()?;
+        let v = Variation::read(bytes, &base.report["definition_sha256"])?;
         if v.qc.as_ref().is_some_and(|q| q.extract_scene.is_some()) {
             ensure!(
                 self.manual_h90.is_none() && v.h90.is_none() && v.manual_h90.is_none(),
