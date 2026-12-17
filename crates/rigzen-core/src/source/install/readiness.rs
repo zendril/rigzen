@@ -98,7 +98,7 @@ impl Installer {
             let mut blockers = Vec::new();
             if !h90::install::creation_supported(d) {
                 unsupported.insert(slot);
-                blockers.push("creation_requires_room_v3_into_thru_in_series");
+                blockers.push("unsupported_h90_creation_layout_or_routing");
             }
             programs.insert(
                 slot,

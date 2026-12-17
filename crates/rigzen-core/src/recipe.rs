@@ -90,20 +90,17 @@ pub enum Layout {
 pub(crate) fn effects(
     program: &h90::Program,
 ) -> Result<(Layout, Vec<h90::effects::AddressedField>)> {
-    if h90::edit::is_room(program) {
-        Ok((
-            Layout::RoomV3,
+    let shape = h90::models::BOOK
+        .program(program)
+        .context("unsupported H90 effect layout")?;
+    if shape.recipe == Layout::RoomV3 {
+        // Retain partial-field diagnostics for loose Room files.
+        return Ok((
+            shape.recipe,
             h90::edit::ROOM.iter().map(|f| (('A', f.key), f)).collect(),
-        ))
-    } else {
-        let fields = h90::effects::fields(program)?;
-        let layout = if program.algorithm_data.contains_key(&'B') {
-            Layout::RotarySpringV3
-        } else {
-            Layout::SpringV3
-        };
-        Ok((layout, fields))
+        ));
     }
+    Ok((shape.recipe, shape.fields(program)?))
 }
 
 impl Recipe {

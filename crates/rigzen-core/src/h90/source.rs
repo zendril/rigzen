@@ -188,8 +188,9 @@ impl Algorithm {
             );
             if let Scalar::Text(name) = value {
                 ensure!(
-                    self.name == "Rotary"
-                        && matches!(key.as_str(), "x_switch" | "y_switch" | "z_switch")
+                    super::models::BOOK
+                        .code(self.code)
+                        .is_some_and(|m| m.control_references.contains(&key.as_str()))
                         && self.controls.contains_key(name),
                     "unsupported textual H90 setting"
                 );
@@ -222,10 +223,9 @@ impl Algorithm {
         let preset_name = take("preset_name")?;
         let version = take("version")?;
         ensure!(
-            matches!(
-                (name.as_str(), code),
-                ("Spring", 6161409) | ("Room", 6160897) | ("Rotary", 6030860)
-            ),
+            super::models::BOOK
+                .code(code)
+                .is_some_and(|m| m.name == name && m.product == product && m.version == version),
             "unknown H90 algorithm code"
         );
         let specs = recipe::effects(p)?.1;
@@ -398,9 +398,12 @@ impl Definition {
         for s in [&self.a, &self.b] {
             ensure!(s.properties.len() == 7, "incomplete H90 side properties");
             if let Some(alg) = &s.algorithm {
+                let spec = super::models::BOOK
+                    .code(alg.code)
+                    .context("unknown H90 effect code")?;
                 ensure!(
-                    (1..=3).contains(&alg.assignments.len())
-                        && alg.controls.len() <= 12
+                    (1..=spec.mappings.len()).contains(&alg.assignments.len())
+                        && alg.controls.len() == spec.controls.len()
                         && alg.auxiliary.len() <= 64,
                     "invalid H90 control counts"
                 );

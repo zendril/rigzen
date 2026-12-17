@@ -22,6 +22,18 @@ This table describes the development branch. The public prerelease above has a s
 | Recovery and audio | Partial | Verified backups of observations, local revisions and supported undo. No general device restore, automatic rollback or listening verdict. |
 | Other firmware, models and platforms | Partial | Cross-platform offline builds. Other device firmware and macOS hardware need separate validation. |
 
+### Data-driven authoring and installation
+
+A new sound that uses known capabilities should need only a definition. Reuse the same compilation, capability checks and verification for every collection. Require evidence for each new device operation. Keep read-only MCP and legacy recipes compatible.
+
+- [x] Use the [versioned H90 model registry](h90.md#reviewed-effect-layouts) to resolve identities, control domains, working switch names, knob assignments and supported creation layouts. Test both sides against simulated imports and independently decoded files.
+- [ ] Check Spring and Rotary creation, saved settings and active recall on the pedal. Preserve other programs and verify the supported controls and assignments for both layouts.
+- [ ] Derive QC model and control support from versioned descriptors and checked device catalogs. Report unknown scales, selectors and defaults explicitly. Never infer a native range.
+- [ ] Create QC stomp assignments with exact addressing and independent readback. Preserve labels, footswitch mode, bypass, scene state, unrelated groups and MIDI. Keep unverified operations disabled.
+- [ ] Author a complete rig in readable YAML. Compile it to standalone definitions, verify the build and support reversible source editing without original exports. Keep schema 1 recipes available for small edits.
+- [ ] Report capabilities for each model, control, route, assignment and program through the CLI and read-only MCP. Separate representable settings, editable fields, supported installation operations and physical verification.
+- [ ] Demonstrate expanded device support on safe targets with fresh checks and preservation evidence. Keep each hardware claim specific to the tested operation and firmware.
+
 ### Next end-to-end milestones
 
 1. Verify the direct H90 selection windows and the entire `rig-install` sequence in one uninterrupted Windows run on new approved destinations. Preserve the previous trials.

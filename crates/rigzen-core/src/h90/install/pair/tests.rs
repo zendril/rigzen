@@ -254,6 +254,56 @@ fn saved_pair_can_be_compiled_without_the_existing_program_catalog() -> Result<(
 }
 
 #[test]
+fn descriptors_drive_both_creates_and_reject_a_mismatched_second_route_before_delivery()
+-> Result<()> {
+    use crate::h90::source::tests::effects;
+    let base = guarded_target()?;
+    let policy = Policy {
+        allowed: ORDER.into(),
+        init_sha256: Some(digest(&base.entries[&ORDER[0]].raw)),
+    };
+    let first = Definition::read(&effects(false))?;
+    let mut second = Definition::read(&effects(true))?;
+    second.name = "Rotor pair".into();
+    let requested = BTreeMap::from([(ORDER[0], first), (ORDER[1], second)]);
+    let ready = |programs: &BTreeMap<u8, Definition>| -> Result<Pair> {
+        let plan = base.plan("test", programs, &policy)?;
+        let stage = plan.stage(&base, plan.report()["plan_id"].as_str().unwrap())?;
+        plan.pair(
+            ORDER,
+            BTreeMap::from([(16, "primary".into()), (2, "alternative".into())]),
+            PairInput::Joint(stage),
+        )
+    };
+    let mut other = requested.clone();
+    other.get_mut(&ORDER[1]).unwrap().routing = "parallel".into();
+    assert!(ready(&other).is_err());
+    let pair = ready(&requested)?;
+    let id = pair.review()["pair_id"].as_str().unwrap().to_owned();
+    let mut dev = Memory::start(&pair);
+    let saved = pair.deliver(&id, true, |slot, p| dev.child(slot, p))?;
+    assert_eq!(dev.submitted, ORDER);
+    let verified = base.verify_source_pair(&saved.saved, ORDER, &requested)?;
+    assert_eq!(verified["distinct_new_program_and_side_ids"], 6);
+    for (slot, count) in [(ORDER[0], 12), (ORDER[1], 22)] {
+        let actual = &saved.saved.entries[&slot].raw;
+        assert!(Definition::read(actual)? == requested[&slot]);
+        assert_eq!(
+            crate::recipe::effects(&crate::h90::parse_native(actual)?)?
+                .1
+                .len(),
+            count
+        );
+    }
+    for (slot, before) in &base.entries {
+        if !ORDER.contains(slot) {
+            assert!(before == &saved.saved.entries[slot]);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn inspecting_either_missing_recall_never_fills_the_delivery_gap() -> Result<()> {
     let pair = prepared(false)?;
     // Re-open the same staged identities. A new stage would have different

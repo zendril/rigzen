@@ -1,39 +1,16 @@
 //! Native Spring and Rotary+Spring program controls. No routing or assignment edits.
 use super::{
     Buffer, Program,
-    edit::{Field, checked_displacement, control, replace, shift_a},
+    edit::{Field, checked_displacement, replace, shift_a},
     parse,
 };
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const SPRING: &[Field] = &[
-    control("mmix", "Mix", "%", 0., 100.),
-    control("dcay", "Decay", "s", 0., 99.),
-    control("tnsn", "Tension", "raw", 0., 100.),
-    control("nspr", "Springs", "raw", 1., 3.),
-    control("styp", "Spring Type", "raw", 0., 1.),
-    control("mod_", "Mod Level", "raw", 0., 100.),
-    control("ldmp", "Low Damping", "raw", 0., 100.),
-    control("hdmp", "High Damping", "raw", 0., 100.),
-    control("reso", "Resonance", "raw", 0., 100.),
-    control("trpp", "Tremolo Position", "raw", 0., 1.),
-    control("tint", "Tremolo Intensity", "raw", 0., 100.),
-    control("tspd", "Tremolo Speed", "raw", 0., 100.),
-];
-pub const ROTARY: &[Field] = &[
-    control("mmis", "Mix", "%", 0., 100.),
-    control("type", "Type", "raw", 0., 1.),
-    control("rhmx", "Balance", "raw", 0., 198.),
-    control("rspd", "Rotor Speed", "raw", 0., 99.),
-    control("hspd", "Horn Speed", "raw", 0., 99.),
-    control("tone", "Tone", "raw", 0., 99.),
-    control("dmod", "Depth Mod", "raw", 0., 99.),
-    control("smod", "Speed Mod", "raw", 0., 99.),
-    control("mrat", "Mod Rate", "raw", 0.125, 0.25),
-    control("msrc", "Mod Source", "raw", 0., 1.),
-];
+use super::edit::Fields;
+pub const SPRING: Fields = Fields("Spring");
+pub const ROTARY: Fields = Fields("Rotary");
 
 pub type AddressedField = ((char, &'static str), &'static Field);
 
@@ -41,55 +18,16 @@ pub fn valid(field: &Field, value: f64) -> bool {
     if !(field.min..=field.max).contains(&value) {
         return false;
     }
-    match field.key {
-        "type" | "styp" | "msrc" | "trpp" | "nspr" => value.fract() == 0.,
-        "mrat" => matches!(value, 0.125 | 0.25),
-        _ => true,
-    }
+    (!field.integer || value.fract() == 0.)
+        && (field.choices.is_empty() || field.choices.contains(&value))
 }
 
 pub fn fields(program: &Program) -> Result<Vec<AddressedField>> {
-    let pair = program.algorithm_data.contains_key(&'B');
-    let mut fields = Vec::new();
-    ensure!(
-        program.algorithm_data.len() == if pair { 2 } else { 1 },
-        "unsupported effect count"
-    );
-    for (side, alg) in &program.algorithm_data {
-        let (name, product, controls) = if pair && *side == 'A' {
-            ("Rotary", "com.eventide.h9.rotary", ROTARY)
-        } else {
-            ("Spring", "com.eventide.h9.spring", SPRING)
-        };
-        ensure!(
-            alg.get("algorithm_name").is_some_and(|v| v == name)
-                && alg.get("product_id").is_some_and(|v| v == product)
-                && alg.get("version").is_some_and(|v| v == "3")
-                // Rotary's display label is editable. Require its typed payload above.
-                && program.preset_labels.get(side).is_some_and(|s| {
-                    if name == "Rotary" { !s.trim().is_empty() } else { s == name }
-                }),
-            "unsupported H90 effect layout"
-        );
-        for f in controls {
-            ensure!(
-                alg.get(f.key)
-                    .and_then(|v| v.as_f64())
-                    .is_some_and(|v| valid(f, v)),
-                "unsupported effect value {}",
-                f.key
-            );
-            fields.push(((*side, f.key), f));
-        }
-    }
-    ensure!(
-        pair || program
-            .preset_labels
-            .get(&'B')
-            .is_some_and(|s| s == "Default"),
-        "expected B Default"
-    );
-    Ok(fields)
+    super::models::BOOK
+        .program(program)
+        .filter(|s| s.recipe != crate::recipe::Layout::RoomV3)
+        .context("unsupported H90 effect layout")?
+        .fields(program)
 }
 
 fn span(buf: &Buffer<'_>, side: char) -> Result<(usize, usize)> {

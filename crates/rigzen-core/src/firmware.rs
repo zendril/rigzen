@@ -171,14 +171,10 @@ impl Target {
                 let valid = algorithms.as_array().is_some_and(|a| {
                     !a.is_empty()
                         && a.iter().all(|row| {
-                            matches!(
-                                row[0].as_str(),
-                                Some(
-                                    "com.eventide.h9.room"
-                                        | "com.eventide.h9.spring"
-                                        | "com.eventide.h9.rotary"
-                                )
-                            ) && row[1] == "3"
+                            crate::h90::models::BOOK
+                                .algorithms
+                                .iter()
+                                .any(|model| row[0] == model.product && row[1] == model.version)
                         })
                 });
                 if !valid || !known_layout {
@@ -188,7 +184,12 @@ impl Target {
                     "device":"h90","profile":H90,"profile_match":supported,
                     "algorithm_layouts":algorithms,"algorithm_availability_verified":false,
                     "existing_protocol":if supported {vec!["playlist_snapshot","target_identity_and_effects"]} else {vec![]},
-                    "separate_experimental_creation":if supported {Some("windows_cli_room_v3_thru_series_requires_verified_stage")}else{None},
+                    "separate_experimental_creation":if supported && valid {
+                        if algorithms.as_array().is_some_and(|rows|rows.iter().all(|row|row[0]=="com.eventide.h9.room")){
+                            // Preserve existing Room-only plan fingerprints.
+                            Some("windows_cli_room_v3_thru_series_requires_verified_stage")
+                        }else{Some("windows_cli_reviewed_pair_series_requires_verified_stage")}
+                    }else{None},
                     "source_install_on_device":false
                 })
             };

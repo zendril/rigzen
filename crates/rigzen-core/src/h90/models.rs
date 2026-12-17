@@ -1,0 +1,288 @@
+//! One reviewed description for decoding, comparisons, source mapping and
+//! target binding. No user-supplied file can expand the transport allowlist.
+use super::{Program, edit::Field};
+use crate::{firmware, recipe::Layout};
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use std::{collections::BTreeSet, sync::LazyLock};
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Kind {
+    HotSwitch,
+    Expression,
+    #[serde(rename = "midi_cc")]
+    Midi,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Target {
+    pub knob: u8,
+    pub key: &'static str,
+    pub kind: Kind,
+    pub sides: Vec<char>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Model {
+    pub name: &'static str,
+    pub product: &'static str,
+    pub version: &'static str,
+    pub code: u32,
+    pub class: u8,
+    pub custom_label: bool,
+    pub control_references: Vec<&'static str>,
+    pub edit_endpoints: bool,
+    pub controls: Vec<Field>,
+    pub(super) mappings: Vec<Target>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'static"))]
+pub(crate) struct Shape {
+    pub recipe: Layout,
+    pub effects: [&'static str; 2],
+    pub source_routing_edit: bool,
+    pub create: Vec<&'static str>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Thru {
+    pub name: &'static str,
+    pub class: u8,
+    pub code: u32,
+    pub label: &'static str,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Book {
+    version: u8,
+    firmware: &'static str,
+    pub thru: Thru,
+    pub algorithms: Vec<Model>,
+    pub layouts: Vec<Shape>,
+}
+
+pub(crate) static BOOK: LazyLock<Book> = LazyLock::new(|| {
+    let data: Book =
+        serde_json::from_str(include_str!("models.json")).expect("embedded H90 model data");
+    data.validate().expect("invalid H90 model data");
+    data
+});
+
+impl Book {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.version == 1 && self.firmware == firmware::H90 && self.thru.code == 0,
+            "unsupported H90 registry version"
+        );
+        let mut names = BTreeSet::from([self.thru.name]);
+        let mut codes = BTreeSet::from([self.thru.code]);
+        let mut products = BTreeSet::new();
+        for m in &self.algorithms {
+            ensure!(
+                !m.name.is_empty()
+                    && !m.product.is_empty()
+                    && !m.version.is_empty()
+                    && names.insert(m.name)
+                    && codes.insert(m.code)
+                    && products.insert(m.product),
+                "ambiguous H90 algorithm"
+            );
+            let mut controls = BTreeSet::new();
+            ensure!(
+                !m.controls.is_empty() && !m.mappings.is_empty(),
+                "incomplete H90 descriptor"
+            );
+            for c in &m.controls {
+                ensure!(
+                    !c.key.is_empty()
+                        && controls.insert(c.key)
+                        && c.min.is_finite()
+                        && c.max.is_finite()
+                        && c.min < c.max
+                        && c.choices
+                            .iter()
+                            .all(|v| v.is_finite() && (c.min..=c.max).contains(v))
+                        && c.choices.windows(2).all(|w| w[0] < w[1])
+                        && c.working_switch.is_none_or(|[k, l]| c.integer
+                            && c.min == 0.
+                            && c.max == 1.
+                            && !k.is_empty()
+                            && !l.is_empty()),
+                    "invalid H90 field in {}",
+                    m.name
+                );
+            }
+            let mut knobs = BTreeSet::new();
+            let mut keys = BTreeSet::new();
+            for t in &m.mappings {
+                ensure!(
+                    controls.contains(t.key)
+                        && knobs.insert(t.knob)
+                        && keys.insert(t.key)
+                        && !t.sides.is_empty()
+                        && t.sides.iter().all(|s| matches!(s, 'A' | 'B'))
+                        && t.sides.iter().copied().collect::<BTreeSet<_>>().len() == t.sides.len(),
+                    "ambiguous H90 assignment in {}",
+                    m.name
+                );
+            }
+        }
+        let mut routes = BTreeSet::new();
+        for layout in &self.layouts {
+            ensure!(
+                routes.insert(layout.effects)
+                    && layout.effects[0] != self.thru.name
+                    && layout.effects.iter().all(|s| names.contains(s))
+                    && layout
+                        .create
+                        .iter()
+                        .all(|s| matches!(*s, "series" | "parallel")),
+                "unknown or duplicate effect layout"
+            );
+            for (side, name) in ['A', 'B'].into_iter().zip(layout.effects) {
+                if let Some(m) = self.named(name) {
+                    ensure!(
+                        m.mappings.iter().any(|t| t.sides.contains(&side)),
+                        "no mapping profile on side {side}"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn code(&self, code: u32) -> Option<&Model> {
+        self.algorithms.iter().find(|m| m.code == code)
+    }
+    pub(crate) fn named(&self, name: &str) -> Option<&Model> {
+        self.algorithms.iter().find(|m| m.name == name)
+    }
+    pub(crate) fn codes(&self) -> impl Iterator<Item = u32> + '_ {
+        std::iter::once(self.thru.code).chain(self.algorithms.iter().map(|m| m.code))
+    }
+    pub(crate) fn layout(&self, codes: [u32; 2]) -> Option<&Shape> {
+        self.layouts.iter().find(|s| {
+            s.effects
+                .map(|name| self.named(name).map_or(self.thru.code, |m| m.code))
+                == codes
+        })
+    }
+
+    pub(crate) fn program(&'static self, p: &Program) -> Option<&'static Shape> {
+        let mut ids = [self.thru.code; 2];
+        if p.algorithm_data.keys().any(|c| !matches!(c, 'A' | 'B')) {
+            return None;
+        }
+        for (i, side) in ['A', 'B'].into_iter().enumerate() {
+            let label = p.preset_labels.get(&side)?;
+            if let Some(a) = p.algorithm_data.get(&side) {
+                let m = self.named(a.get("algorithm_name")?.as_str()?)?;
+                if a.get("product_id")?.as_str()? != m.product
+                    || a.get("version")?.as_str()? != m.version
+                    || label.trim().is_empty()
+                    || (!m.custom_label && label != m.name)
+                {
+                    return None;
+                }
+                ids[i] = m.code;
+            } else if label != self.thru.label {
+                return None;
+            }
+        }
+        self.layout(ids)
+    }
+}
+
+impl Shape {
+    pub(super) fn sides(&self) -> impl Iterator<Item = (char, &'static Model)> {
+        ['A', 'B']
+            .into_iter()
+            .zip(self.effects)
+            .filter_map(|(side, name)| Some((side, BOOK.named(name)?)))
+    }
+
+    pub(crate) fn fields(&self, program: &Program) -> Result<Vec<super::effects::AddressedField>> {
+        let mut fields = Vec::new();
+        for (side, model) in self.sides() {
+            let alg = program
+                .algorithm_data
+                .get(&side)
+                .context("missing H90 algorithm")?;
+            for f in &model.controls {
+                ensure!(
+                    alg.get(f.key)
+                        .and_then(|v| v.as_f64())
+                        .is_some_and(|v| super::effects::valid(f, v)),
+                    "unsupported effect value {}",
+                    f.key
+                );
+                fields.push(((side, f.key), f));
+            }
+        }
+        Ok(fields)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn read() -> Book {
+        serde_json::from_str(include_str!("models.json")).unwrap()
+    }
+
+    #[test]
+    fn conflicted_model_identifiers_domains_assignments_and_shapes_are_rejected() {
+        let mut b = read();
+        b.validate().unwrap();
+        b.algorithms[1].code = b.algorithms[0].code;
+        assert!(b.validate().is_err());
+        let mut b = read();
+        b.algorithms[0].controls[0].choices = vec![-1.0];
+        assert!(b.validate().is_err());
+        let mut b = read();
+        b.algorithms[0].mappings[0].key = "unknown";
+        assert!(b.validate().is_err());
+        let mut b = read();
+        b.algorithms[1].mappings[1].knob = b.algorithms[1].mappings[0].knob;
+        assert!(b.validate().is_err());
+        let mut b = read();
+        b.layouts[0].effects[1] = "missing";
+        assert!(b.validate().is_err());
+        let mut b = read();
+        b.layouts[0].create.push("unknown");
+        assert!(b.validate().is_err());
+    }
+
+    #[test]
+    fn metadata_never_substitutes_for_an_observed_layout() -> Result<()> {
+        use crate::h90::{parse_native, source::tests::effects};
+        let mut p = parse_native(&effects(true))?;
+        let shape = BOOK.program(&p).unwrap();
+        assert_eq!(shape.fields(&p)?.len(), 22);
+        assert!(BOOK.layout([6161409, 6030860]).is_none());
+        p.algorithm_data
+            .get_mut(&'B')
+            .unwrap()
+            .insert("version".into(), "4".into());
+        assert!(BOOK.program(&p).is_none());
+        let mut p = parse_native(&effects(false))?;
+        p.algorithm_data
+            .get_mut(&'A')
+            .unwrap()
+            .insert("nspr".into(), 2.5.into());
+        assert!(BOOK.program(&p).unwrap().fields(&p).is_err());
+        let mut p = parse_native(&effects(true))?;
+        p.algorithm_data
+            .get_mut(&'A')
+            .unwrap()
+            .insert("mrat".into(), 0.2.into());
+        assert!(BOOK.program(&p).unwrap().fields(&p).is_err());
+        Ok(())
+    }
+}

@@ -1,10 +1,12 @@
 //! The experimental writer and the source review must accept exactly
 //! the same program shape. Playlist similarity has no bearing on permits.
-use super::{Definition, Playlist, catalog, codes};
+use super::{Definition, Playlist, codes};
 use serde_json::{Value, json};
 
 pub(crate) fn creation_supported(item: &Definition) -> bool {
-    codes(item) == [catalog::ROOM, 0] && item.routing == "series"
+    crate::h90::models::BOOK
+        .layout(codes(item))
+        .is_some_and(|shape| shape.create.contains(&item.routing.as_str()))
 }
 
 impl Playlist {

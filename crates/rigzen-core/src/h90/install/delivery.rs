@@ -67,7 +67,7 @@ impl Plan {
         );
         ensure!(
             creation_supported(item),
-            "the experimental H90 create path requires Room v3 into Thru in series"
+            "H90 creation requires a reviewed algorithm pair and supported routing"
         );
         let mut preview = json!({
             "format":"rigzen.h90-create","version":1,"experimental":true,

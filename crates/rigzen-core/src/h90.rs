@@ -6,6 +6,7 @@ pub mod edit;
 pub mod effects;
 mod general;
 pub mod install;
+pub(crate) mod models;
 mod patch;
 pub(crate) mod source;
 pub mod sysex;

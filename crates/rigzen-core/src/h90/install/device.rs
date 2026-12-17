@@ -119,12 +119,13 @@ impl DeviceProfile {
             }
             // The wire catalog identifies effects by class and name.
             // Numeric codes are from the verified saved layouts, not row order.
-            let pair = match label.as_str() {
-                "Thru" => (0, 10),
-                "Room" => (catalog::ROOM, 4),
-                "Spring" => (catalog::SPRING, 4),
-                "Rotary" => (catalog::ROTARY, 1),
-                _ => continue,
+            let book = &crate::h90::models::BOOK;
+            let pair = if label == book.thru.name {
+                (book.thru.code, book.thru.class)
+            } else if let Some(m) = book.named(&label) {
+                (m.code, m.class)
+            } else {
+                continue;
             };
             ensure!(
                 basic && class == pair.1 && default.is_empty() == (pair.0 == 0),
@@ -133,7 +134,8 @@ impl DeviceProfile {
             references.insert(pair.0, id);
         }
         ensure!(
-            references.len() == 4 && reserved.is_disjoint(&defaults),
+            references.len() == crate::h90::models::BOOK.codes().count()
+                && reserved.is_disjoint(&defaults),
             "incomplete or inconsistent H90 effect catalog"
         );
         reserved.extend(defaults);

@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 #[derive(Args)]
 pub(crate) struct Create {
-    /// Standalone source for one Room v3 to Thru program in series.
+    /// Standalone source for one reviewed H90 effect pair in series.
     source: PathBuf,
     /// Private H90 target capture with the effect catalog and all saved programs.
     #[arg(long)]

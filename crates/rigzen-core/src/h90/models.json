@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "firmware": "1.13.3.91",
+  "thru": {
+    "name": "Thru",
+    "class": 10,
+    "code": 0,
+    "label": "Default"
+  },
+  "algorithms": [
+    {
+      "name": "Room",
+      "product": "com.eventide.h9.room",
+      "code": 6160897,
+      "class": 4,
+      "version": "3",
+      "custom_label": false,
+      "control_references": [],
+      "edit_endpoints": false,
+      "controls": [
+        {"key":"mmix","name":"Mix","unit":"%","min":0,"max":100},
+        {"key":"dcay","name":"Decay","unit":"s","min":0,"max":99},
+        {"key":"size","name":"Size","unit":"raw","min":0,"max":100},
+        {"key":"pdly","name":"Pre Delay","unit":"ms","min":0,"max":500},
+        {"key":"ermx","name":"Reflection","unit":"raw","min":0,"max":100},
+        {"key":"diff","name":"Diffusion","unit":"raw","min":0,"max":100},
+        {"key":"lolv","name":"Low Level","unit":"raw","min":-100,"max":100},
+        {"key":"hilv","name":"High Level","unit":"raw","min":-100,"max":100},
+        {"key":"hifq","name":"High Frequency","unit":"Hz","min":1000,"max":8000},
+        {"key":"mod_","name":"Mod Level","unit":"raw","min":0,"max":100}
+      ],
+      "mappings": [
+        {"knob":9,"key":"dcay","kind":"hot_switch","sides":["A"]},
+        {"knob":2,"key":"diff","kind":"expression","sides":["A"]},
+        {"knob":10,"key":"mmix","kind":"midi_cc","sides":["A"]}
+      ]
+    },
+    {
+      "name": "Spring",
+      "product": "com.eventide.h9.spring",
+      "code": 6161409,
+      "class": 4,
+      "version": "3",
+      "custom_label": false,
+      "control_references": [],
+      "edit_endpoints": true,
+      "controls": [
+        {"key":"mmix","name":"Mix","unit":"%","min":0,"max":100},
+        {"key":"dcay","name":"Decay","unit":"s","min":0,"max":99},
+        {"key":"tnsn","name":"Tension","unit":"raw","min":0,"max":100},
+        {"key":"nspr","name":"Springs","unit":"raw","min":1,"max":3,"integer":true},
+        {"key":"styp","name":"Spring Type","unit":"raw","min":0,"max":1,"integer":true,"working_switch":["spring type","Spring Type"]},
+        {"key":"mod_","name":"Mod Level","unit":"raw","min":0,"max":100},
+        {"key":"ldmp","name":"Low Damping","unit":"raw","min":0,"max":100},
+        {"key":"hdmp","name":"High Damping","unit":"raw","min":0,"max":100},
+        {"key":"reso","name":"Resonance","unit":"raw","min":0,"max":100},
+        {"key":"trpp","name":"Tremolo Position","unit":"raw","min":0,"max":1,"integer":true,"working_switch":["tremolo","Tremolo"]},
+        {"key":"tint","name":"Tremolo Intensity","unit":"raw","min":0,"max":100},
+        {"key":"tspd","name":"Tremolo Speed","unit":"raw","min":0,"max":100}
+      ],
+      "mappings": [
+        {"knob":1,"key":"tint","kind":"hot_switch","sides":["A","B"]},
+        {"knob":2,"key":"tspd","kind":"expression","sides":["A","B"]},
+        {"knob":10,"key":"mmix","kind":"midi_cc","sides":["A"]}
+      ]
+    },
+    {
+      "name": "Rotary",
+      "product": "com.eventide.h9.rotary",
+      "code": 6030860,
+      "class": 1,
+      "version": "3",
+      "custom_label": true,
+      "control_references": [
+        "x_switch",
+        "y_switch",
+        "z_switch"
+      ],
+      "edit_endpoints": true,
+      "controls": [
+        {"key":"mmis","name":"Mix","unit":"%","min":0,"max":100},
+        {"key":"type","name":"Type","unit":"raw","min":0,"max":1,"integer":true},
+        {"key":"rhmx","name":"Balance","unit":"raw","min":0,"max":198},
+        {"key":"rspd","name":"Rotor Speed","unit":"raw","min":0,"max":99},
+        {"key":"hspd","name":"Horn Speed","unit":"raw","min":0,"max":99},
+        {"key":"tone","name":"Tone","unit":"raw","min":0,"max":99},
+        {"key":"dmod","name":"Depth Mod","unit":"raw","min":0,"max":99},
+        {"key":"smod","name":"Speed Mod","unit":"raw","min":0,"max":99},
+        {"key":"mrat","name":"Mod Rate","unit":"raw","min":0.125,"max":0.25,"choices":[0.125,0.25]},
+        {"key":"msrc","name":"Mod Source","unit":"raw","min":0,"max":1,"integer":true}
+      ],
+      "mappings": [
+        {"knob":8,"key":"rspd","kind":"expression","sides":["A"]},
+        {"knob":7,"key":"hspd","kind":"expression","sides":["A"]},
+        {"knob":10,"key":"mmis","kind":"midi_cc","sides":["A"]}
+      ]
+    }
+  ],
+  "layouts": [
+    {
+      "recipe": "room_v3",
+      "effects": [
+        "Room",
+        "Thru"
+      ],
+      "source_routing_edit": true,
+      "create": [
+        "series"
+      ]
+    },
+    {
+      "recipe": "spring_v3",
+      "effects": [
+        "Spring",
+        "Thru"
+      ],
+      "source_routing_edit": false,
+      "create": [
+        "series"
+      ]
+    },
+    {
+      "recipe": "rotary_spring_v3",
+      "effects": [
+        "Rotary",
+        "Spring"
+      ],
+      "source_routing_edit": false,
+      "create": [
+        "series"
+      ]
+    }
+  ]
+}

@@ -7,18 +7,22 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const EMPTY: &str = "00000000-0000-0000-0000-000000000000";
+#[cfg(test)]
 pub(super) const ROOM: u32 = 6160897;
+#[cfg(test)]
 pub(super) const SPRING: u32 = 6161409;
+#[cfg(test)]
 pub(super) const ROTARY: u32 = 6030860;
 
 pub(super) fn symbol(code: u32) -> Result<&'static str> {
-    Ok(match code {
-        0 => "empty",
-        ROOM => "com.eventide.h9.room",
-        SPRING => "com.eventide.h9.spring",
-        ROTARY => "com.eventide.h9.rotary",
-        _ => anyhow::bail!("unrecognized H90 effect code"),
-    })
+    let book = &super::super::models::BOOK;
+    if code == book.thru.code {
+        return Ok("empty");
+    }
+    Ok(book
+        .code(code)
+        .context("unrecognized H90 effect code")?
+        .product)
 }
 
 pub(super) fn codes(program: &Definition) -> [u32; 2] {
@@ -182,8 +186,8 @@ impl Catalog {
     }
 
     pub(super) fn simulated() -> Self {
-        let entries = [0, ROOM, ROTARY, SPRING]
-            .into_iter()
+        let entries = super::super::models::BOOK
+            .codes()
             .map(|code| (code, synthetic(&format!("effect/{code}"))))
             .collect();
         Self {

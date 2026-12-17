@@ -1,6 +1,9 @@
 //! Saved H90 mappings are independent of the working controls. Follow table
 //! references, validate signatures and match by side and knob, never by order.
-use super::{Buffer, Program, edit, effects};
+use super::{
+    Buffer, Program,
+    models::{BOOK, Kind, Target},
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -90,42 +93,18 @@ pub(super) struct Record {
     cc: Option<u8>,
 }
 
-#[derive(Clone, Copy)]
-enum Kind {
-    HotSwitch,
-    Expression,
-    Midi,
-}
-
 use Kind::*;
-struct Target(u8, &'static str, Kind);
-const ROOM: &[Target] = &[
-    Target(9, "dcay", HotSwitch),
-    Target(2, "diff", Expression),
-    Target(10, "mmix", Midi),
-];
-const SPRING: &[Target] = &[
-    Target(1, "tint", HotSwitch),
-    Target(2, "tspd", Expression),
-    Target(10, "mmix", Midi),
-];
-const ROTARY: &[Target] = &[
-    Target(8, "rspd", Expression),
-    Target(7, "hspd", Expression),
-    Target(10, "mmis", Midi),
-];
-
 impl Target {
     fn kind(&self) -> &'static str {
-        match self.2 {
+        match self.kind {
             HotSwitch => "hot_switch",
             Expression => "expression",
             Midi => "midi_cc",
         }
     }
     fn fields(&self) -> Vec<String> {
-        let key = self.1;
-        match self.2 {
+        let key = self.key;
+        match self.kind {
             HotSwitch => vec![format!("{key}_hot_switch")],
             Expression => vec![format!("{key}_start_exp"), format!("{key}_end_exp")],
             Midi => vec![],
@@ -142,7 +121,7 @@ impl Target {
             ensure!((0.0..=1.0).contains(&v), "invalid algorithm endpoint");
             Ok(v as f32)
         };
-        let extra = match self.2 {
+        let extra = match self.kind {
             HotSwitch => {
                 ensure!(
                     rec.header == [0, 0, 3, 0, 3, 0, 0, 0, 255, 255, 255, 255, 0, 5, 0, 0]
@@ -180,21 +159,17 @@ pub(super) fn performance(program: &Program) -> Value {
             json!({"status":"unresolved","value":null,"editable":false,"reason":"unknown_routing_layout"})
         }
     };
-    let room = edit::is_room(program);
-    let effects = effects::fields(program).is_ok();
+    let shape = BOOK.program(program);
     for (&side, alg) in &program.algorithm_data {
-        let specs = if room {
-            ROOM
-        } else if effects && side == 'A' && program.algorithm_data.contains_key(&'B') {
-            ROTARY
-        } else if effects && side == 'B' {
-            // Only the A-side Mix binding has been established.
-            &SPRING[..2]
-        } else if effects {
-            SPRING
-        } else {
-            &[]
-        };
+        let specs = shape
+            .and_then(|s| s.sides().find(|(letter, _)| *letter == side))
+            .map(|(_, m)| {
+                m.mappings
+                    .iter()
+                    .filter(|t| t.sides.contains(&side))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         let records = buf.saved_mappings(side);
         let mut problems = Vec::new();
         let mut claimed = BTreeSet::new();
@@ -207,15 +182,15 @@ pub(super) fn performance(program: &Program) -> Value {
             problems.push("missing_or_invalid_assignment_table");
         }
         for t in specs {
-            let addr = format!("{side}.{}", t.1);
+            let addr = format!("{side}.{}", t.key);
             let key = format!("{}.{}", addr, t.kind());
             let fields = t.fields();
             let payload_present = fields.iter().any(|field| alg.contains_key(field));
             claimed.extend(fields.iter().cloned());
-            known.insert(t.0);
+            known.insert(t.knob);
             let mut item = json!({"status":"unresolved","editable":false,"target":addr,
-                "kind":t.kind(),"knob":t.0,"algorithm_fields":fields});
-            match records.as_ref().map(|v| v.get(&t.0)) {
+                "kind":t.kind(),"knob":t.knob,"algorithm_fields":fields});
+            match records.as_ref().map(|v| v.get(&t.knob)) {
                 Ok(Some(record)) => {
                     item["input_range"] = json!(record.input);
                     item["raw_endpoints"] = json!(record.endpoints);

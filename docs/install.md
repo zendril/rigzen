@@ -146,7 +146,7 @@ Review the paired `plan_id`, both nested plans, destinations, aliases, dependenc
 
 Use this experimental workflow when one QC preset and **both** H90 programs need creation. Use [qc-install](qc-usb.md#install-and-verify-a-paired-qc-preset) if the two H90 programs already exist. The first Windows run verified both imports and stopped during the first direct recall when the MIDI input was active. A separate read confirmed the expected selection. A separate guarded Program Change and readback verified the second role before an uninterrupted `qc-install`. The [notification checks](h90.md#check-selection-notifications) have been tested offline. The entire combined command still needs an uninterrupted run.
 
-The source must specify one bank-free preset-load Program Change at index zero, Scene A on load and another scene for the manual pairing. The current combined profile supports a full-size QC on CorOS 4.1.0, H90 firmware 1.13.3.91, Room v3 into Thru in series, channel 1 and PC 0 for program 1. Other mappings and USB MIDI paths require separate validation.
+The source must specify one bank-free preset-load Program Change at index zero, Scene A on load and another scene for the manual pairing. The current combined profile supports a full-size QC on CorOS 4.1.0, H90 firmware 1.13.3.91, [reviewed series effect layouts](h90.md#reviewed-effect-layouts), channel 1 and PC 0 for program 1. Other mappings and USB MIDI paths require separate validation.
 
 ### Prepare and reopen the session offline
 
@@ -241,7 +241,7 @@ For a supported source and a verified unnamed starting grid, [`qc-build`](qc-usb
 
 ## Review two H90 programs together
 
-Select one preset with an on-load and a manual role. Both programs must be Room v3 into Thru in series. Each destination must be a permitted, inactive INIT entry. Use the approved digest and actual slots from the reviewed inventory. These examples only stage and review files.
+Select one preset with an on-load and a manual role. Each role must use a [reviewed creation layout](h90.md#reviewed-effect-layouts). Both are checked before the first import. Each destination must be a permitted, inactive INIT entry. Use the approved digest and actual slots from the reviewed inventory. These examples only stage and review files.
 
 ```sh
 rigzen source install h90-plan trial/collection.json --preset trial --playlist pedal --allow-slot 73,74 --init-sha256 INIT_SHA
@@ -360,7 +360,7 @@ rigzen read h90 --playlist --target --out pedal
 
 **Experimental.** Two single-program Windows imports passed saved readback on H90 firmware 1.13.3.91. Each started from a different position in a shared INIT group. Rigzen verified the first result before planning the second against the new playlist. For each import the pedal assigned fresh program and side identities, all bytes outside the identity fields matched, the other 98 saved files and directory entries stayed unchanged, and the working reply was identical. Separate MIDI Program Changes later selected each program. Rigzen checked the active settings after each recall. All 99 files and playlist records matched the final post-import archive. Sound and power-cycle persistence remain unverified.
 
-Only the single-program Windows CLI implementation can deliver a persistent H90 import. It requires a standalone Room v3 into Thru program in series, one reviewed INIT slot, a separately captured full target and an intact stage. The active program must match the supported saved controls and performance data and be outside the destination alias group. Keep the rig idle and confirm any downstream use of the destination separately. No device check provides an atomic reservation.
+The Windows CLI delivers one persistent import at a time. Each creation requires a standalone definition for a [reviewed effect pair in series](h90.md#reviewed-effect-layouts), one reviewed INIT slot, a separately captured full target and an intact stage. The active program must match the supported saved controls and performance data and be outside the destination alias group. Keep the rig idle and confirm any downstream use of the destination separately. No device check provides an atomic reservation.
 
 The following preview uses files only.
 

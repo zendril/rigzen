@@ -3,66 +3,57 @@
 use super::{Buffer, Program, parse};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Field {
     pub key: &'static str,
     pub name: &'static str,
     pub unit: &'static str,
     pub min: f64,
     pub max: f64,
+    #[serde(default, skip_serializing)]
+    pub(crate) integer: bool,
+    #[serde(default, skip_serializing)]
+    pub(crate) choices: Vec<f64>,
+    #[serde(default, skip_serializing)]
+    pub(crate) working_switch: Option<[&'static str; 2]>,
 }
 
-pub(super) const fn control(
-    key: &'static str,
-    name: &'static str,
-    unit: &'static str,
-    min: f64,
-    max: f64,
-) -> Field {
-    Field {
-        key,
-        name,
-        unit,
-        min,
-        max,
+// Keep the measured native rendering API backed by the same controls.
+#[derive(Clone, Copy)]
+pub struct Fields(pub(super) &'static str);
+
+impl Fields {
+    fn data(self) -> &'static [Field] {
+        &super::models::BOOK.named(self.0).unwrap().controls
     }
 }
-
-/// Bounds are native values from the observed control properties. Some
-/// controls have a nonlinear or many-to-one display conversion.
-pub const ROOM: &[Field] = &[
-    control("mmix", "Mix", "%", 0., 100.),
-    control("dcay", "Decay", "s", 0., 99.),
-    control("size", "Size", "raw", 0., 100.),
-    control("pdly", "Pre Delay", "ms", 0., 500.),
-    control("ermx", "Reflection", "raw", 0., 100.),
-    control("diff", "Diffusion", "raw", 0., 100.),
-    control("lolv", "Low Level", "raw", -100., 100.),
-    control("hilv", "High Level", "raw", -100., 100.),
-    control("hifq", "High Frequency", "Hz", 1000., 8000.),
-    control("mod_", "Mod Level", "raw", 0., 100.),
-];
+impl std::ops::Deref for Fields {
+    type Target = [Field];
+    fn deref(&self) -> &Self::Target {
+        self.data()
+    }
+}
+impl IntoIterator for Fields {
+    type Item = &'static Field;
+    type IntoIter = std::slice::Iter<'static, Field>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.data().iter()
+    }
+}
+pub const ROOM: Fields = Fields("Room");
 
 pub fn field(key: &str) -> Option<&'static Field> {
     ROOM.iter().find(|f| f.key == key)
 }
 
 pub fn is_room(program: &Program) -> bool {
-    program.algorithm_data.len() == 1
-        && program.algorithm_data.get(&'A').is_some_and(|a| {
-            a.get("algorithm_name").is_some_and(|v| v == "Room")
-                && a.get("product_id")
-                    .is_some_and(|v| v == "com.eventide.h9.room")
-                && a.get("version").is_some_and(|v| v == "3")
-        })
-        && program.preset_labels.get(&'A').is_some_and(|v| v == "Room")
-        && program
-            .preset_labels
-            .get(&'B')
-            .is_some_and(|v| v == "Default")
+    super::models::BOOK
+        .program(program)
+        .is_some_and(|s| s.recipe == crate::recipe::Layout::RoomV3)
 }
 
 fn payload(buf: &Buffer<'_>) -> Result<usize> {

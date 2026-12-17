@@ -295,10 +295,24 @@ impl Playlist {
             "survey requires an H90 target archive"
         );
         let known = self.require_known_start().is_ok();
-        let room = self
-            .catalog
-            .bind([super::catalog::ROOM, 0], |_| Ok(String::new()))
-            .is_ok();
+        // Keep the original Room field for saved survey readers. Check every
+        // permitted pair separately before offering an INIT group.
+        let book = &crate::h90::models::BOOK;
+        let can_bind = |codes| self.catalog.bind(codes, |_| Ok(String::new())).is_ok();
+        let room = book
+            .named("Room")
+            .is_some_and(|m| can_bind([m.code, book.thru.code]));
+        let references = book
+            .layouts
+            .iter()
+            .filter(|shape| !shape.create.is_empty())
+            .all(|shape| {
+                can_bind(
+                    shape
+                        .effects
+                        .map(|name| book.named(name).map_or(book.thru.code, |m| m.code)),
+                )
+            });
         let mut by_digest = BTreeMap::<String, Vec<u8>>::new();
         let mut claimed = vec![];
         let mut other = vec![];
@@ -309,7 +323,7 @@ impl Playlist {
             } else if reserved.contains(&slot) {
                 claimed.push(slot);
             } else if !known
-                || !room
+                || !references
                 || self
                     .working
                     .is_some_and(|s| self.aliases(slot).contains(&s))

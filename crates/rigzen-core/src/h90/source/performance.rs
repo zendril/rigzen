@@ -1,6 +1,7 @@
 //! The writable subset of validated H90 sources. Keep normalized endpoint
 //! edits separate from native effect values and from the hardware transport.
 use super::{Algorithm, Definition, Mapping, Scalar};
+use crate::h90::models::{BOOK, Kind, Target};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -47,32 +48,34 @@ fn cc(value: u8) -> Result<u8> {
 }
 
 impl Algorithm {
-    fn mix(&self, side: char) -> Option<&'static str> {
-        match (side, self.name.as_str()) {
-            ('A', "Rotary") => Some("mmis"),
-            ('A', "Room" | "Spring") => Some("mmix"),
-            _ => None,
-        }
+    fn mix(&self, side: char) -> Option<&'static Target> {
+        BOOK.code(self.code)?
+            .mappings
+            .iter()
+            .find(|t| t.kind == Kind::Midi && t.sides.contains(&side))
     }
 
     fn collect(&self, side: char, out: &mut BTreeMap<String, Value>) {
-        let room = self.name == "Room";
+        let edit_endpoints = BOOK.code(self.code).is_some_and(|m| m.edit_endpoints);
         for m in &self.assignments {
             let row = match m.kind.as_str() {
                 "hot_switch" if m.hot_switch == Some(2) => json!({"normalized_end":m.end}),
-                "expression" if !room => json!({"start":m.start,"end":m.end}),
+                "expression" if edit_endpoints => json!({"start":m.start,"end":m.end}),
                 _ => continue,
             };
             out.insert(format!("{side}.{}.{}", m.control, m.kind), row);
         }
-        let Some(key) = self.mix(side) else { return };
+        let Some(mapping) = self.mix(side) else {
+            return;
+        };
+        let key = mapping.key;
         let m = self.assignments.iter().find(|m| m.kind == "midi_cc");
         let value = match m {
-            Some(m) if matches!(m.cc, Some(20 | 21)) && room => json!({"cc":m.cc}),
+            Some(m) if matches!(m.cc, Some(20 | 21)) && !edit_endpoints => json!({"cc":m.cc}),
             Some(m) if matches!(m.cc, Some(20 | 21)) => {
                 json!({"cc":m.cc,"start":m.start,"end":m.end})
             }
-            None if !room => Value::Null,
+            None if edit_endpoints => Value::Null,
             _ => return,
         };
         out.insert(format!("{side}.{key}.midi_cc"), value);
@@ -90,7 +93,7 @@ impl Algorithm {
             cc: u8,
         }
         ensure!(value.is_object(), "expected complete H90 mapping fields");
-        let room = self.name == "Room";
+        let edit_endpoints = BOOK.code(self.code).is_some_and(|m| m.edit_endpoints);
         let fields = self
             .assignments
             .iter_mut()
@@ -101,12 +104,12 @@ impl Algorithm {
                     let field: HotSwitch = serde_json::from_value(value.clone())?;
                     update(&mut m.end, field.normalized_end)?;
                 }
-                "expression" if !room => {
+                "expression" if edit_endpoints => {
                     let field: Range = serde_json::from_value(value.clone())?;
                     update(&mut m.start, field.start)?;
                     update(&mut m.end, field.end)?;
                 }
-                "midi_cc" if room => {
+                "midi_cc" if !edit_endpoints => {
                     let field: Number = serde_json::from_value(value.clone())?;
                     m.cc = Some(cc(field.cc)?);
                 }
@@ -121,17 +124,17 @@ impl Algorithm {
         } else {
             let mix = self.mix(side).context("Mix mapping requires side A")?;
             ensure!(
-                !room
-                    && address == format!("{mix}.midi_cc")
-                    && !self.assignments.iter().any(|m| m.knob == 10),
+                edit_endpoints
+                    && address == format!("{}.midi_cc", mix.key)
+                    && !self.assignments.iter().any(|m| m.knob == mix.knob),
                 "unsupported new assignment"
             );
             let field: Mix = serde_json::from_value(value.clone())?;
             self.assignments.insert(
                 0,
                 Mapping {
-                    knob: 10,
-                    control: mix.into(),
+                    knob: mix.knob,
+                    control: mix.key.into(),
                     kind: "midi_cc".into(),
                     hot_switch: None,
                     source_code: None,
@@ -149,7 +152,10 @@ impl Definition {
     pub(crate) fn performance_controls(&self) -> BTreeMap<String, Value> {
         let mut controls = BTreeMap::new();
         if let Some(a) = &self.a.algorithm {
-            if a.name == "Room" {
+            if BOOK
+                .layout([a.code, self.b.algorithm.as_ref().map_or(0, |alg| alg.code)])
+                .is_some_and(|s| s.source_routing_edit)
+            {
                 controls.insert("routing".into(), json!(self.routing));
             }
             a.collect('A', &mut controls);

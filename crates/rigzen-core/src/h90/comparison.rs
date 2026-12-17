@@ -60,11 +60,9 @@ fn value_pair(
     }
     // Spring switches carry a readable key, and their saved field name
     // is the leading token of the working object. Check both identities.
-    let (key, switch_label) = match field.key {
-        "styp" => ("spring type", Some("Spring Type")),
-        "trpp" => ("tremolo", Some("Tremolo")),
-        other => (other, None),
-    };
+    let (key, switch_label) = field
+        .working_switch
+        .map_or((field.key, None), |[k, l]| (k, Some(l)));
     let bank = u32::from(side == 'B');
     let mut hits = work
         .controls
@@ -114,16 +112,17 @@ pub(crate) fn from_inputs(
 // same layout. An empty or unfamiliar effect cannot prove a recall.
 type SideFields = (char, &'static [edit::Field]);
 
-pub(super) fn recall_fields(program: &Program) -> Option<&'static [SideFields]> {
-    if edit::is_room(program) {
-        Some(&[('A', edit::ROOM)])
-    } else if effects::fields(program).is_err() {
-        None
-    } else if program.algorithm_data.contains_key(&'B') {
-        Some(&[('A', effects::ROTARY), ('B', effects::SPRING)])
-    } else {
-        Some(&[('A', effects::SPRING)])
+pub(super) fn recall_fields(program: &Program) -> Option<Vec<SideFields>> {
+    let shape = super::models::BOOK.program(program)?;
+    if !edit::is_room(program) {
+        shape.fields(program).ok()?;
     }
+    Some(
+        shape
+            .sides()
+            .map(|(side, m)| (side, m.controls.as_slice()))
+            .collect(),
+    )
 }
 
 fn compare(program: &Program, work: &Working) -> Comparison {
@@ -146,7 +145,7 @@ fn compare(program: &Program, work: &Working) -> Comparison {
     let mut matched = 0;
     let mut differences = Vec::new();
     let mut unresolved = Vec::new();
-    for &(side, fields) in sides {
+    for (side, fields) in sides {
         for (index, field) in fields.iter().enumerate() {
             let key = field.key;
             match value_pair(program, work, side, index, field) {
