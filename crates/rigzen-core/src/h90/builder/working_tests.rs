@@ -142,6 +142,73 @@ fn frame(saved: &[u8], slot: u8, edit: impl FnOnce(&mut Definition)) -> Result<V
     Ok(sysex::wire::frame_body(1, 0x15, w.reversed))
 }
 
+// Construct notifications from synthetic typed controls. No wire capture.
+fn tempo_event(tempo: f32, field: u32) -> Vec<u8> {
+    let mut w = Writer::default();
+    let scalar = w.table(&[4], tempo.to_bits().to_le_bytes().to_vec(), &[]);
+    let property = w.table(&[0, 7, 8], vec![0, 0, 0, 1, 0, 0, 0, 0], &[(8, scalar)]);
+    let props = w.pointers(&[property]);
+    let mut fields = vec![0; 12];
+    fields[3] = 7;
+    fields[4..8].copy_from_slice(&field.to_le_bytes());
+    let row = w.table(&[0, 7, 8, 12], fields, &[(12, props)]);
+    let rows = w.pointers(&[row]);
+    let inner = w.table(&[4], vec![0; 4], &[(4, rows)]);
+    let payload = w.table(&[4], vec![0; 4], &[(4, inner)]);
+    let root = w.table(&[7, 8], vec![0, 0, 0, 0x19, 0, 0, 0, 0], &[(8, payload)]);
+    let delta = w.reversed.len() + 4 - root;
+    w.push(&(delta as u32).to_le_bytes());
+    w.reversed.reverse();
+    sysex::wire::frame_body(1, 0x19, w.reversed)
+}
+
+#[test]
+fn selection_events_need_a_matching_independent_working_response() -> Result<()> {
+    use crate::h90::Buffer;
+    use sysex::recall::compare;
+    let saved = program(false, None);
+    let tempo = 112.5;
+    let working = frame(&saved, 3, |d| {
+        d.program.get_mut(&23).unwrap().scalar = PropertyValue::Float(tempo);
+    })?;
+    let mut budget = crate::MAX_INPUT_BYTES;
+    let (_, mut body) = sysex::wire::decode(&working, &mut budget)?;
+    let b = Buffer(&body);
+    let tag = b.field_pos(b.follow(0)?, 0, 1)?.unwrap();
+    body[tag] = 0x17;
+    let full = sysex::wire::frame_body(1, 0x17, body);
+    let delta = tempo_event(tempo, 9);
+    let pair = [full.as_slice(), delta.as_slice()].concat();
+    let checked = compare(&pair, &working, 3)?;
+    assert_eq!(checked["working_body_match"], true);
+    assert_eq!(checked["property_value_match"], true);
+    assert_eq!(checked["physical_cause_verified"], false);
+    let other = frame(&saved, 3, |d| {
+        d.program.get_mut(&23).unwrap().scalar = PropertyValue::Float(tempo);
+        d.routing = "parallel".into();
+    })?;
+    assert!(compare(&pair, &other, 3).is_err());
+    assert!(compare(&pair, &working, 2).is_err());
+    assert!(compare(&pair, &full, 3).is_err());
+    let mut broken = full.clone();
+    broken[5] ^= 1;
+    for invalid in [
+        vec![],
+        full.clone(),
+        delta.clone(),
+        [delta.as_slice(), full.as_slice()].concat(),
+        [full.as_slice(), &tempo_event(tempo + 1., 9)].concat(),
+        [full.as_slice(), &tempo_event(tempo, 10)].concat(),
+        [working.as_slice(), delta.as_slice()].concat(),
+        [broken.as_slice(), delta.as_slice()].concat(),
+        [pair.as_slice(), delta.as_slice()].concat(),
+        pair[..pair.len() - 1].to_vec(),
+    ] {
+        assert!(compare(&invalid, &working, 3).is_err());
+    }
+    Ok(())
+}
+
 fn compared(saved: &[u8], reply: &[u8]) -> Result<Box<Performance>> {
     let p = parse_native(saved)?;
     let snapshot = sysex::inspect(reply)?;

@@ -6,7 +6,7 @@ Use one executable to inspect a Quad Cortex preset, trace its possible Eventide 
 
 On Windows, Rigzen has built, saved and recalled a supported dual-amp preset on a full-size Quad Cortex running CorOS 4.1.0 and verified the resulting H90 selection. It has also [created and verified two H90 programs](docs/install.md#windows-h90-creation-preview-and-recovery) on firmware 1.13.3.91.
 
-To create both H90 programs and the preset together, [survey the original collection and targets](docs/install.md#survey-possible-destinations) and [prepare one private installation session](docs/install.md#review-one-complete-installation) with `rig-prepare`. Reopen, inspect and verify it offline with `rig-install`. The combined Windows operation has been tested on simulated devices. The [combined QC installation command](docs/qc-usb.md#install-and-verify-a-paired-qc-preset) brings the tested operations together under one review. Its complete sequence has been checked offline against the separate hardware runs. macOS hardware verification remains open.
+To create both H90 programs and the preset together, [survey the original collection and targets](docs/install.md#survey-possible-destinations) and [prepare one private installation session](docs/install.md#review-one-complete-installation) with `rig-prepare`. Reopen, inspect and verify it offline with `rig-install`. A Windows trial verified both H90 saves and the [QC installation](docs/qc-usb.md#install-and-verify-a-paired-qc-preset), including the automatic and manual pairings. The combined installer stopped during its first direct H90 recall. The remaining steps were verified separately. An uninterrupted `rig-install` run and macOS hardware verification remain open.
 
 For smaller tasks, [switch presets](docs/qc-usb.md#guarded-preset-selection), [copy to a blank position](docs/qc-usb.md#native-copy-to-an-empty-position), [edit or undo controls](docs/qc-usb.md#guarded-qc-edits) or [build an unsaved preset](docs/qc-usb.md#build-an-unsaved-qc-grid). Rigzen is an independent project unaffiliated with Neural DSP and Eventide.
 
@@ -73,7 +73,7 @@ rigzen source install rehearse collection.json --collection --out rehearsal
 rigzen source install rehearse collection.json --collection --verify rehearsal
 ```
 
-The rehearsal builds a blank QC grid, simulates H90 imports, saves and recalls in memory, and checks both program roles. Use the [paired plan](docs/install.md#rehearse-against-inventories) to repeat this on copies of actual inventories. Use [QC checkpoints](docs/install.md#inspect-a-qc-working-grid-offline) to see which settings a sparse edit could reproduce on an observed layout and which would remain different. Keep all generated files private. [Review both H90 programs together](docs/install.md#review-two-h90-programs-together) and [audit a complete trial](docs/install.md#audit-a-complete-rig) from private journals. A clean-target demonstration and manual pairing remain [open acceptance work](docs/roadmap.md#acceptance-test-for-rebuilding-a-complete-rig).
+The rehearsal builds a blank QC grid, simulates H90 imports, saves and recalls in memory, and checks both program roles. Use the [paired plan](docs/install.md#rehearse-against-inventories) to repeat this on copies of actual inventories. Use [QC checkpoints](docs/install.md#inspect-a-qc-working-grid-offline) to see which settings a sparse edit could reproduce on an observed layout and which would remain different. Keep all generated files private. [Review both H90 programs together](docs/install.md#review-two-h90-programs-together) and [audit a complete trial](docs/install.md#audit-a-complete-rig) from private journals. A clean-target demonstration remains [open acceptance work](docs/roadmap.md#acceptance-test-for-rebuilding-a-complete-rig).
 
 ## Try edits on local copies
 
@@ -129,7 +129,7 @@ Try asking “Compare A and B. Draft a change to the final Gain on B only, targe
 
 ## Experimental live inspection
 
-**Hardware access requires `devices`, `read`, `monitor`, `qc-select --execute`, `qc-build --execute`, `qc-on-load --execute`, `qc-finish --execute`, `qc-install --execute`, `qc-copy --execute`, `qc-edit --execute`, `h90-create --execute`, `h90-install --execute` or `rig-observe --observe`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
+**Hardware access requires `devices`, `read`, `monitor`, `rig-survey --read`, `rig-install --execute`, `qc-select --execute`, `qc-build --execute`, `qc-on-load --execute`, `qc-finish --execute`, `qc-install --execute`, `qc-copy --execute`, `qc-edit --execute`, `h90-create --execute`, `h90-install --execute` or `rig-observe --observe`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
 
 ```sh
 rigzen devices

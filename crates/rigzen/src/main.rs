@@ -176,6 +176,18 @@ enum Command {
     H90Create(Box<h90_create::Create>),
     /// Review both H90 creations in role order. File-only unless explicitly executed.
     H90Install(Box<h90_pair::Install>),
+    /// Compare captured H90 selection notifications with a separate target archive offline.
+    H90RecallCheck {
+        /// Raw pair of post-selection H90 notifications in wire order.
+        #[arg(long)]
+        events: PathBuf,
+        /// Complete H90 target observation including the saved playlist.
+        #[arg(long)]
+        after: PathBuf,
+        /// Expected displayed program number.
+        #[arg(long,value_parser=clap::value_parser!(u8).range(1..=99))]
+        slot: u8,
+    },
     /// Check target choices for a collection. Only --read can open the devices.
     RigSurvey(Box<survey::Survey>),
     /// Stage two H90 roles and review the whole installation offline in a private folder.
@@ -748,6 +760,19 @@ fn dispatch(command: Command) -> Result<()> {
         Command::RigObserve(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::RigAudit(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::H90Install(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
+        Command::H90RecallCheck {
+            events,
+            after,
+            slot,
+        } => {
+            let target = source::install::playlist_capture(&after)?;
+            let report = target.check_recall_events(
+                slot,
+                &archive::member(&after, "snapshot.syx")?,
+                &read(&events)?,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
         Command::H90Create(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::Devices => println!("{}", serde_json::to_string_pretty(&live::devices()?)?),
         Command::Monitor {

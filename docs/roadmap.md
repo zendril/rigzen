@@ -14,17 +14,17 @@ This table describes the development branch. The public prerelease above has a s
 | QC copy, editing and undo | Windows verified for supported controls | Native copy to a vacant position, guarded amp, pedal, EQ and Gain edits, and reverse-order working undo. |
 | H90 installation | Windows verified for the tested layout | Create a Room v3 and Thru series program at a time. Check saved files, other positions, supported assignments and active recall. |
 | QC construction, save and reload | Windows verified for the tested rig | Both amp paths, eight scenes, levels, switches, bypass, one preset-load PC, a named save and actual H90 selection after returning. |
-| [One reviewed QC installation](qc-usb.md#install-and-verify-a-paired-qc-preset) | Implemented and audited offline | Combines the previously exercised operations. Requires installed H90 roles. A single uninterrupted hardware run remains open. |
-| [Two-program H90 installation](install.md#review-two-h90-programs-together) | Implemented and audited offline | One review, ordered imports, strict readback and interruption checks. The combined physical run is pending. |
-| [One combined installation](install.md#review-one-complete-installation) | Implemented and tested offline | One private session binds both H90 imports, two checked direct recalls and the QC build, save and return. No automatic resume. |
-| [Full trial audit](install.md#audit-a-complete-rig) | Verified offline | Replay both program histories and the QC installation, including the recovered recall. Review existing copies and separate manual evidence. |
-| [Complete clean-target acceptance](#acceptance-test-for-rebuilding-a-complete-rig) | Open | Demonstrate with the sounds absent, verify the separate manual pairing, and retain preservation evidence. |
+| [One reviewed QC installation](qc-usb.md#install-and-verify-a-paired-qc-preset) | Windows verified for the tested rig | One run selected a vacant position, built and saved the preset, switched away and verified the returning grid and automatic H90 recall. |
+| [Two-program H90 installation](install.md#review-two-h90-programs-together) | Windows verified for the tested pair | One ordered run checked the first save before the second. Fresh observations verified both active programs. |
+| [One combined installation](install.md#review-one-complete-installation) | Interrupted on hardware | Both saves passed. The first direct recall failed the quiet check. Handling of the observed [selection notifications](h90.md#check-selection-notifications) has passed offline checks. One continuous run remains open. |
+| [Full trial audit](install.md#audit-a-complete-rig) | Windows observations and offline replay verified | Separate vacant destinations, fresh recall of both roles and a manual scene pairing. Only the intended QC record and two H90 programs changed. |
+| [Complete clean-target acceptance](#acceptance-test-for-rebuilding-a-complete-rig) | Open | The separate-slot demonstration kept earlier sounds in place. A demonstration with the sounds absent remains open. |
 | Recovery and audio | Partial | Verified backups of observations, local revisions and supported undo. No general device restore, automatic rollback or listening verdict. |
 | Other firmware, models and platforms | Partial | Cross-platform offline builds. Other device firmware and macOS hardware need separate validation. |
 
 ### Next end-to-end milestones
 
-1. Run the paired workflow from one review on a new disposable target. Use the same session to check the separate manual pairing, with no automatic scene link inferred.
+1. Verify the direct H90 selection windows and the entire `rig-install` sequence in one uninterrupted Windows run on new approved destinations. Preserve the previous trials.
 2. Complete the clean-target acceptance test, documenting any missing licenses, external assets, independent QC saved evidence and recovery limits.
 3. Expand supported device profiles and native editing only with verified settings and preservation checks. Validate macOS hardware and prepare the next distributable release.
 
@@ -114,10 +114,10 @@ This table describes the development branch. The public prerelease above has a s
 - [x] Create two H90 programs from standalone sources on Windows in separate, approved single-slot operations. Verify the first saved result before planning the second. Check each notification, saved bytes, every other slot and the active working reply.
 - [x] [Review both H90 creations together](install.md#review-two-h90-programs-together). Check the second candidate against the verified successor playlist, stop on a missing response and reconcile an interruption without retrying. Test simulated delivery and audit two prior individual operations offline.
 - [x] [Survey candidate positions](install.md#survey-possible-destinations) across two QC archives and an H90 target. Keep unknown records, active or unsupported programs and all original collection declarations out of the candidates. Verify the inventory differences across a recorded installation.
-- [ ] Validate the combined read-only survey and its time records on Windows. Confirm continuity of the original preset and H90 working state.
+- [x] Validate the combined read-only survey and its host time records on Windows. Confirm continuity of the original preset and H90 working state.
 - [x] Prepare one joint review, reject known prior sounds by default, recheck the QC before either import and bind the installed roles to the exact QC sequence. Test both H90 recalls, early stops and replay using synthetic transports.
 - [ ] Verify both guarded USB Program Changes in one uninterrupted Windows `rig-install` session. Confirm no other device or unknown mapping is affected.
-- [ ] Verify one continuous paired H90 creation on approved INIT destinations and collect fresh active readback after both saves.
+- [x] Verify one continuous paired H90 creation on approved INIT destinations and collect fresh active readback after both saves. Only the two reviewed positions changed.
 - [x] Verify both new H90 programs after independent MIDI recalls on Windows. Supported active controls, properties, routing and mappings matched. All 99 saved files and playlist entries matched the final archive after both imports.
 - [x] Build and verify supported controls, scene assignments, labels, colors, bypass and a full scene cycle on the unsaved Windows QC grid. End in A and compare every working observation against the reviewed steps. Report missing on-load MIDI separately from the pending name.
 - [x] [Set one preset-load Program Change](qc-usb.md#configure-one-preset-load-program-change) on a full-size Windows QC. Verify the exact working bytes, 141 untouched MIDI entries, all directory records and a complete unsaved inspection. The name was pending at that stage.
@@ -125,12 +125,14 @@ This table describes the development branch. The public prerelease above has a s
 - [x] Combine the component operations into one guarded plan. Recompute that workflow offline against the separate hardware journals, including the interrupted creation and recovery without resending.
 - [x] Recompute a [complete rig audit](install.md#audit-a-complete-rig) from separate archived operations. Rebuild the same files from standalone source-only checkouts with differing line endings. Keep prior sounds and missing evidence visible.
 - [x] Exercise the [manual pairing checks](install.md#observe-the-manual-pairing) offline, including wrong or stale scenes, changed grids, invalid timing, collateral changes and a repeated H90 program.
-- [ ] Observe the alternate QC scene with the preset-load program still active, followed by manual selection of the other H90 program. Verify both read-only observation sequences.
-- [ ] Complete one uninterrupted `qc-install` execution on a separate approved vacant position, with the H90 roles already installed. Keep independent QC stored-file verification separate.
+- [x] Observe the alternate QC scene with the preset-load program still active, followed by manual selection of the other H90 program. Verify the two QC/H90/QC read sequences and recheck the saved playlist.
+- [x] Complete one uninterrupted `qc-install` execution on a separate approved vacant position with the H90 roles already installed. All 122 working operations and the save and return passed. Keep independent QC stored-file verification separate.
 - [x] [Trace QC changes across archives](install.md#trace-a-preset-across-working-captures) with separate record intervals, session firmware and preset settings. Compare every tracked grid against its source and predecessor, including a record that later reverted.
 - [ ] Validate another firmware profile separately, including migration changes to controls, routing, assignments, identities and dependencies. Keep unverified targets blocked.
 
 ## Acceptance test for rebuilding a complete rig
+
+A Windows trial rebuilt all three sounds from a source-only checkout in different, previously unused positions. Both pairings matched after save and recall. Each new H90 program had independent program and side identities. All 255 other QC directory records and 97 other H90 programs were preserved. This covers the separate-slot case. The earlier sounds were still present. The interrupted direct recall required independent observations and a separate selection for the second program before starting the QC installation.
 
 - [ ] From a clean checkout of a versioned collection and a compatible Rigzen installation, rebuild one dual-amp, eight-scene QC preset and two saved H90 programs. Keep this item open until the complete hardware demonstration below passes.
 

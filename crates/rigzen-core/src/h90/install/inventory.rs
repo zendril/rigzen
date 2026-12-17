@@ -218,6 +218,27 @@ impl Playlist {
         })
     }
 
+    /// Check observed post-PC events only against a separate, validated target
+    /// snapshot. No event can substitute for a fresh playlist/working read.
+    pub fn check_recall_events(&self, slot: u8, snapshot: &[u8], events: &[u8]) -> Result<Value> {
+        self.require_known_start()?;
+        ensure!(
+            self.working == Some(slot),
+            "wrong H90 program in independent snapshot"
+        );
+        let start = snapshot
+            .iter()
+            .position(|b| *b == 0xf7)
+            .context("missing H90 list")?
+            + 1;
+        let reply = &snapshot[start..];
+        ensure!(
+            digest(reply) == self.working_sha256,
+            "working reply differs from target archive"
+        );
+        h90::sysex::recall::compare(events, reply, slot)
+    }
+
     pub(super) fn checked_working(&self) -> Option<usize> {
         self.working_controls.filter(|_| {
             self.working_performance

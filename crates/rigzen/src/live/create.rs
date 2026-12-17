@@ -10,6 +10,7 @@ struct Journal<'a> {
     run: &'a Path,
     attempt: &'a Path,
     prior: Option<(archive::Checked, Playlist)>,
+    notifications: Option<Vec<u8>>,
 }
 
 fn persist(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -72,7 +73,13 @@ impl rigzen_core::h90::install::RecallTransport for Journal<'_> {
         Delivery::journal(self, intent)
     }
     fn select(&mut self, change: rigzen_core::h90::install::ProgramChange) -> Result<()> {
-        self.midi.select_role(change)
+        ensure!(self.notifications.is_none(), "H90 role already attempted");
+        let bytes = self.midi.select_role(change)?;
+        if !bytes.is_empty() {
+            persist(&self.run.join("events.syx"), &bytes)?;
+        }
+        self.notifications = Some(bytes);
+        Ok(())
     }
 }
 
@@ -87,10 +94,23 @@ pub(crate) fn h90_role(
         run,
         attempt,
         prior: None,
+        notifications: None,
     };
-    let checked = permit
+    let mut checked = permit
         .deliver(&mut session)
         .context("H90 recall incomplete. Inspect the actual selection before any further action")?;
+    let events = session
+        .notifications
+        .context("missing H90 selection window")?;
+    let slot = u8::try_from(checked["slot"].as_u64().context("missing H90 selection")?)?;
+    checked["feedback"] = if events.is_empty() {
+        Value::Null
+    } else {
+        let after = run.join("after");
+        archive::checked(&after)?
+            .installation_playlist()?
+            .check_recall_events(slot, &archive::member(&after, "snapshot.syx")?, &events)?
+    };
     finish(run, checked)
 }
 
@@ -106,6 +126,7 @@ pub(crate) fn h90_create(permit: Permit, run: &Path, attempt: &Path) -> Result<V
         run,
         attempt,
         prior: None,
+        notifications: None,
     };
     let result=permit.deliver(&mut session).context(
         "H90 creation incomplete. Do not retry. If the journal has an intent, use --check-run with a separate target observation"

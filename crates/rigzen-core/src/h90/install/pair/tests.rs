@@ -161,7 +161,7 @@ pub(crate) fn paired_receiver(
             memory.replace(Some(dev));
             Ok(receipt)
         },
-        |_, permit| {
+        |slot, permit| {
             let mut handle = memory.borrow_mut();
             let dev = handle.as_mut().unwrap();
             let before = dev.current.clone();
@@ -171,13 +171,19 @@ pub(crate) fn paired_receiver(
                 sent: &mut sent,
                 intent: vec![],
             };
-            permit.deliver(&mut transport)?;
+            let mut expected = permit.deliver(&mut transport)?;
             let intent = transport.intent;
             let log = RecallObservation {
                 before,
                 intent,
                 after: dev.current.clone(),
             };
+            expected["feedback"] = serde_json::Value::Null;
+            assert_eq!(log.selection_receipt(slot, None)?, expected);
+            assert!(log.selection_receipt(slot, Some((&[], &[]))).is_err());
+            let mut stale = log.clone();
+            stale.after = stale.before.clone();
+            assert!(stale.selection_receipt(slot, None).is_err());
             recalls.push_back(log.clone());
             Ok(log)
         },

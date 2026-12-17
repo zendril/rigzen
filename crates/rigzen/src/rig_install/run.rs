@@ -2,22 +2,72 @@ use super::*;
 use crate::{h90_pair, rig_audit, source::install::playlist_capture};
 use rigzen_core::h90::install::RecallObservation;
 
-fn attempt(review: &Value) -> Value {
-    json!({"format":"rigzen.rig-attempt","version":1,"rig_id":review["rig_id"],
+fn attempt(review: &Value, version: u8) -> Value {
+    json!({"format":"rigzen.rig-attempt","version":version,"rig_id":review["rig_id"],
         "muted":true,"confirm_clean":true,"confirm_pc_map":true,
         "automatic_retry":false,"continuation_allowed":false})
 }
 
-fn recall(dir: &Path) -> Result<RecallObservation> {
+const VERSION: u8 = 2;
+
+fn read_attempt(claim: &[u8], review: &Value) -> Result<u8> {
+    for v in [VERSION, 1] {
+        if claim == serde_json::to_vec_pretty(&attempt(review, v))? {
+            return Ok(v);
+        }
+    }
+    anyhow::bail!("missing or changed combined attempt record")
+}
+
+fn recall(dir: &Path, slot: u8, version: u8) -> Result<(RecallObservation, Value)> {
     ensure!(
         dir.symlink_metadata()?.is_dir(),
         "expected a private role observation"
     );
-    Ok(RecallObservation {
-        before: playlist_capture(&dir.join("before"))?,
-        intent: archive::member(dir, "intent.json")?,
-        after: playlist_capture(&dir.join("after"))?,
-    })
+    let log = RecallObservation {
+        before: playlist_capture(&dir.join("before")).context("missing or invalid pre-selection H90 archive")?,
+        intent: archive::member(dir, "intent.json").context("missing H90 selection intent")?,
+        after: playlist_capture(&dir.join("after")).with_context(||format!("missing or invalid readback after H90 selection {slot}. Inspect --status without resending"))?,
+    };
+    let events = match dir.join("events.syx").symlink_metadata() {
+        Ok(meta) => {
+            ensure!(
+                version == VERSION && meta.is_file(),
+                "unexpected H90 event file"
+            );
+            Some(archive::member(dir, "events.syx")?)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    if version == 1 {
+        // Older runs required silence and did not record the selection window.
+        if dir.join("result.json").try_exists()? {
+            let result: Value = serde_json::from_slice(&archive::member(dir, "result.json")?)?;
+            ensure!(
+                result.get("feedback").is_none(),
+                "unexpected events in legacy recall"
+            );
+        }
+        return Ok((log, Value::Null));
+    }
+    let result = match events {
+        Some(events) => log.selection_receipt(
+            slot,
+            Some((
+                &archive::member(&dir.join("after"), "snapshot.syx")?,
+                &events,
+            )),
+        )?,
+        None => log.selection_receipt(slot, None)?,
+    };
+    ensure!(
+        archive::member(dir, "result.json")
+            .context("missing H90 selection receipt. Do not retry")?
+            == serde_json::to_vec_pretty(&result)?,
+        "H90 recall result differs from the observation"
+    );
+    Ok((log, result["feedback"].clone()))
 }
 
 impl Session<'_> {
@@ -28,10 +78,8 @@ impl Session<'_> {
             request,
         } = self;
         let review = plan.review();
-        ensure!(
-            archive::member(root, ATTEMPT)? == serde_json::to_vec_pretty(&attempt(review))?,
-            "missing or changed combined attempt record"
-        );
+        let version = read_attempt(&archive::member(root, ATTEMPT)?, review)?;
+        let mut windows = Vec::new();
         let id = review["rig_id"].clone();
         let start = archive::checked(&root.join("qc-preflight"))?.qc()?;
         let checked = plan.verify(
@@ -46,7 +94,12 @@ impl Session<'_> {
                 );
                 pair.verify(|slot| h90_pair::observation(&dir.join(format!("slot-{slot:02}"))))
             },
-            |slot| recall(&root.join(request.role(slot)?)),
+            |slot| {
+                let (observation, feedback) =
+                    recall(&root.join(request.role(slot)?), slot, version)?;
+                windows.push(json!({"slot":slot,"feedback":feedback}));
+                Ok(observation)
+            },
         )?;
         let inputs = request.qc_inputs(root, input.clone());
         let expected = checked.qc_sequence(&inputs.plan()?, &inputs.selection()?)?;
@@ -58,16 +111,18 @@ impl Session<'_> {
                     == checked.report()["program_observations"]["manual"]["observation_sha256"],
             "combined run differs from the independently reconstructed histories"
         );
-        Ok(
-            json!({"format":"rigzen.rig-install-result","version":1,"rig_id":id,
+        let mut receipt = json!({"format":"rigzen.rig-install-result","version":version,"rig_id":id,
             "verified":audit["verified"],"combined_journals_checked":true,
             "prior_matches":audit["prior_matches"],"limitations":audit["limitations"],
             "hardware_acceptance_passed":false,"manual_review":audit["manual_review"],
             "source_sha256":audit["source_sha256"],"qc_install_id":expected["install_id"],
             "h90_pair_id":checked.report()["pair_id"],"audit_sha256":rigzen_core::digest(&serde_json::to_vec(&audit)?),
             "independent_saved_qc_bytes_verified":false,"device_write_allowed":false,
-            "physical_midi_delivery_proven":false,"audio_verified":false}),
-        )
+            "physical_midi_delivery_proven":false,"audio_verified":false});
+        if version == VERSION {
+            receipt["h90_selection_windows"] = windows.into();
+        }
+        Ok(receipt)
     }
 
     pub(super) fn verify(self, input: Input) -> Result<Value> {
@@ -138,7 +193,7 @@ impl Session<'_> {
                 .into(),
             "unexpected or prior installation files. Inspect the session without retrying"
         );
-        persist(root, ATTEMPT, &attempt(plan.review()))?;
+        persist(root, ATTEMPT, &attempt(plan.review(), VERSION))?;
         let preflight = root.join("qc-preflight");
         live::read(Device::Qc, Some(&preflight), false, true, None)?;
         let start = archive::checked(&preflight)?.qc()?;
@@ -148,7 +203,7 @@ impl Session<'_> {
             let role=request.role(slot)?;
             let path=root.join(role);
             live::h90_role(permit,&path,&root.join(format!("{role}.attempt.json")))?;
-            recall(&path)
+            Ok(recall(&path,slot,VERSION)?.0)
         }).context("installation stopped before QC selection. Inspect the journals and both devices without retrying")?;
 
         let inputs = request.qc_inputs(root, input.clone());
@@ -169,5 +224,25 @@ impl Session<'_> {
         persist(root, "result.json", &receipt)
             .context("verified run but no final receipt. Use --verify without resending")?;
         Ok(receipt)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn attempt_format_preserves_old_silence_rules_and_binds_new_event_checks() -> Result<()> {
+        let review = json!({"rig_id":"example"});
+        for v in [1, VERSION] {
+            let mut record = attempt(&review, v);
+            let bytes = serde_json::to_vec_pretty(&record)?;
+            assert_eq!(read_attempt(&bytes, &review)?, v);
+            assert!(read_attempt(&bytes, &json!({"rig_id":"other"})).is_err());
+            record["automatic_retry"] = Value::Bool(true);
+            assert!(read_attempt(&serde_json::to_vec_pretty(&record)?, &review).is_err());
+        }
+        let unsupported = serde_json::to_vec_pretty(&attempt(&review, VERSION + 1))?;
+        assert!(read_attempt(&unsupported, &review).is_err());
+        Ok(())
     }
 }

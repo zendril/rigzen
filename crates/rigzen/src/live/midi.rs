@@ -139,6 +139,51 @@ impl Inbox {
         }
     }
 
+    /// Keep the full guard interval even when notifications arrive quickly.
+    /// This queue is never used as input to a subsequent query.
+    #[cfg(any(windows, test))]
+    fn post_selection(&self, wait: Duration) -> Result<Vec<u8>> {
+        let start = Instant::now();
+        let mut events = Vec::new();
+        let mut partial = None;
+        let mut count = 0;
+        loop {
+            let left = wait.saturating_sub(start.elapsed());
+            let chunk = match self.queue.recv_timeout(left) {
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => bail!("H90 disconnected after selection"),
+                Ok(data) => data,
+            };
+            ensure!(
+                !self.failed.load(Ordering::Acquire),
+                "H90 selection input overflow"
+            );
+            ensure!(!chunk.is_empty(), "empty H90 MIDI event");
+            for piece in chunk.split_inclusive(|b| *b == 0xf7) {
+                ensure!(
+                    count < 2,
+                    "unexpected extra traffic after H90 Program Change"
+                );
+                let packet = partial.get_or_insert_with(ReplyBuffer::default);
+                if let Some(frame) = packet.push(piece)? {
+                    let expected = if count == 0 { 0x17 } else { 0x19 };
+                    ensure!(
+                        frame[6] == 0 && frame[7] == expected,
+                        "unexpected SysEx after H90 selection"
+                    );
+                    events.extend_from_slice(&frame);
+                    partial = None;
+                    count += 1;
+                }
+            }
+        }
+        ensure!(
+            !self.failed.load(Ordering::Acquire) && partial.is_none() && matches!(count, 0 | 2),
+            "incomplete or lost H90 recall notifications"
+        );
+        Ok(events)
+    }
+
     fn receive(&self, limit: Duration) -> Result<Vec<u8>> {
         let start = Instant::now();
         let mut packet = ReplyBuffer::default();
@@ -227,13 +272,12 @@ impl MidiSession {
     pub(super) fn select_role(
         &mut self,
         request: rigzen_core::h90::install::ProgramChange,
-    ) -> Result<()> {
+    ) -> Result<Vec<u8>> {
         self.inbox.quiet(Duration::from_millis(100))?;
         self.sender.send(&request.into_bytes())?;
-        // A Program Change has no acknowledgement. Do not accept queued
-        // messages as fresh responses or resend on an uncertain transition.
-        self.inbox.quiet(Duration::from_millis(1500))?;
-        Ok(())
+        // The pedal can publish two events here. Never treat these as
+        // acknowledgments or substitute them for the independent queries.
+        self.inbox.post_selection(Duration::from_millis(1500))
     }
 
     fn query(&mut self, bytes: &[u8]) -> Result<Vec<u8>> {
@@ -326,6 +370,57 @@ mod tests {
         assert_eq!(queue.try_recv().unwrap().len(), CHUNK_BYTES);
         enqueue(&tx, &failed, &[0xf7]);
         assert!(queue.try_recv().is_err());
+    }
+
+    #[test]
+    fn selection_window_accepts_only_silence_or_a_complete_ordered_pair() {
+        let frame = |kind| vec![0xf0, 0x1c, 0x77, 0, 1, 0, 0, kind, 1, 2, 0xf7];
+        let first = frame(0x17);
+        let second = frame(0x19);
+        let paired = [first.as_slice(), second.as_slice()].concat();
+        let window = |chunks: Vec<Vec<u8>>, lost: bool| {
+            let (tx, queue) = sync_channel(64);
+            let inbox = Inbox {
+                queue,
+                failed: Default::default(),
+            };
+            for chunk in chunks {
+                tx.send(chunk).unwrap();
+            }
+            inbox.failed.store(lost, Ordering::Release);
+            let messages = inbox.post_selection(Duration::ZERO);
+            drop(tx);
+            messages
+        };
+        assert!(window(vec![], false).unwrap().is_empty());
+        for size in [1, 5, first.len(), paired.len()] {
+            assert_eq!(
+                window(paired.chunks(size).map(Vec::from).collect(), false).unwrap(),
+                paired
+            );
+        }
+        for bad in [
+            vec![first.clone()],
+            vec![second.clone(), first.clone()],
+            vec![first.clone(), first.clone()],
+            vec![frame(0x15), second.clone()],
+            vec![vec![0xc0, 1]],
+            vec![paired.clone(), vec![0xf0]],
+            vec![paired.clone(), second.clone()],
+            vec![paired[..paired.len() - 1].to_vec()],
+            vec![vec![]],
+        ] {
+            assert!(window(bad, false).is_err());
+        }
+        assert!(window(vec![paired], true).is_err());
+        assert!(window(vec![], true).is_err());
+        let (tx, queue) = sync_channel(1);
+        let inbox = Inbox {
+            queue,
+            failed: Default::default(),
+        };
+        drop(tx);
+        assert!(inbox.post_selection(Duration::ZERO).is_err());
     }
 
     #[test]

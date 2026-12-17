@@ -27,6 +27,31 @@ pub struct RecallObservation {
     pub after: Playlist,
 }
 
+impl RecallObservation {
+    /// Reconstruct a role receipt from independent target archives and any
+    /// intervening notifications. The reviewed transition checks the intent
+    /// and the exact predecessor again before advancing the installation.
+    pub fn selection_receipt(
+        &self,
+        slot: u8,
+        notifications: Option<(&[u8], &[u8])>,
+    ) -> Result<Value> {
+        self.before.require_known_start()?;
+        ensure!(
+            self.before.working != Some(slot),
+            "H90 selection did not change"
+        );
+        let mut checked =
+            self.before
+                .check_selection(&self.before.fingerprint()?, &self.after, Some(slot))?;
+        checked["feedback"] = match notifications {
+            Some((snapshot, data)) => self.after.check_recall_events(slot, snapshot, data)?,
+            None => Value::Null,
+        };
+        Ok(checked)
+    }
+}
+
 struct Transition<'a> {
     prior: &'a Playlist,
     slot: u8,

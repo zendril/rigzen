@@ -1,5 +1,6 @@
 //! Inspect playlist (0x28), working (0x15) and saved (0x2f) replies.
 //! A matching slot and title alone do not establish program identity.
+pub(super) mod recall;
 pub(super) mod wire;
 use super::{Buffer, Program, parse_native};
 use anyhow::{Context, Result, ensure};
