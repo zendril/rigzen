@@ -41,8 +41,14 @@ impl Defaults {
         });
         let mut matched = Vec::new();
         let mut candidates = BTreeMap::new();
+        let mut differences = BTreeMap::new();
         for (sha, layout) in examples {
-            if !checkpoint::placements(stage, layout).is_empty() {
+            let shape = checkpoint::placements(stage, layout);
+            let matches = shape.is_empty();
+            if let Some(diff) = observations::differences(stage, layout, shape) {
+                differences.insert(sha, diff);
+            }
+            if !matches {
                 continue;
             }
             // Two titles do not make distinct factory settings.
@@ -54,6 +60,7 @@ impl Defaults {
                 .or_insert(layout);
         }
         report["matching_placements"] = json!(matched);
+        report["placement_differences"] = json!(differences);
         let issues = compute::target_issues(stage, &paths::audit(stage));
         let reason = if !issues.is_empty() {
             report["issues"] = json!(issues);
@@ -74,6 +81,7 @@ impl Defaults {
                 Ok(steps) => {
                     report["status"] = json!("matched_except_name_and_midi");
                     report["request_count"] = json!(steps.len());
+                    report["windows_readbacks"] = observations::coverage(stage, &steps)?;
                     report["changes"] = json!(steps);
                     if let Some((_, trial)) = stored {
                         report["stored_port_trial"] = trial;

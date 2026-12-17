@@ -220,6 +220,7 @@ pub(super) fn compare_cell(
         "study model or control count changed"
     );
     let mut defaults = Vec::new();
+    let mut required = Vec::new();
     let mut writable = Vec::new();
     let mut blocked = Vec::new();
     for (i, (a, b)) in expected.params.iter().zip(&found.params).enumerate() {
@@ -229,6 +230,9 @@ pub(super) fn compare_cell(
             || a.expression_max != b.expression_max;
         if a.encode_to_vec() == b.encode_to_vec() {
             defaults.push(i);
+            if control["build"] == "match_default" {
+                required.push(i);
+            }
         } else if expression || control["build"] == "match_default" || control["build"].is_null() {
             blocked.push(
                 json!({"index":i,"key":control["key"],"expression_changed":expression,
@@ -245,6 +249,7 @@ pub(super) fn compare_cell(
         && expected.sidechain_source_flag == found.sidechain_source_flag
         && expected.sidechain_sink_flag == found.sidechain_sink_flag;
     Ok(json!({"model":expected.hash,"matching_parameters":defaults,
+                "matched_required_defaults":required,
                 "parameters_with_encoder":writable,"protected_mismatches":blocked,
                 "bypass_metadata_match":bypass_meta,"model_flags_match":fields_match,
                 "bypass_matches":json!(target.bypass)==json!(cell.bypass),
@@ -412,6 +417,77 @@ mod tests {
         );
         assert_eq!(review.report["device_write_allowed"], false);
         assert_eq!(placement["template_defaults_verified"], false);
+        Ok(())
+    }
+
+    #[test]
+    fn rehearsal_counts_only_required_model_writes_and_preserves_unknowns() -> Result<()> {
+        let (original, layout) = pair()?;
+        let (target, _) = adapt(&original, &layout, "New trial", &[])?;
+        let mut bank = Defaults::with_placements();
+        bank.insert(&layout, "observed")?;
+        let mut unverified = original.clone();
+        unverified.rows[0].cells[1].as_mut().unwrap().model.notify = Some(true);
+        unverified.stomps.momentary.clear();
+        let data = bank.report([
+            ("changed", &target),
+            ("same", &layout),
+            ("blocked", &unverified),
+        ])?;
+        let p = &data["presets"];
+        let changed = &p["changed"]["settings_rehearsal"];
+        let h = &changed["windows_readbacks"];
+        assert_eq!(h["grid_insertions"], 3);
+        assert_eq!(h["missing_insertions"], json!([]));
+        assert_eq!(h["non_model_requests"], json!({"select_scene":8,"label":1}));
+        assert_eq!(h["physical_verification"], false);
+        // The amplifier has an assignment readback but no scene-value
+        // history at this address. The four changed scenes need evidence.
+        let gaps = h["missing_setting_readbacks"].as_array().unwrap();
+        assert_eq!(gaps.len(), 4);
+        let letters = gaps
+            .iter()
+            .map(|g| {
+                let step = g["step"].as_u64().unwrap() as usize;
+                let op = &changed["changes"][step - 1]["change"];
+                assert_eq!(g["model"], 1181);
+                assert_eq!(g["index"], 1);
+                assert_eq!(g["operation"], "scene");
+                assert_eq!(g["address"], "R3C3");
+                assert_eq!(op["op"], "value");
+                assert_eq!(op["index"], 1);
+                op["scene"].as_str().unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(letters, ["C", "D", "G", "H"]);
+        let total = changed["request_count"].as_u64().unwrap();
+        assert_eq!(h["model_setting_requests"], total - 9);
+        assert_eq!(h["with_prior_readback"], total - 9 - 4);
+        let same = &p["same"];
+        assert_eq!(
+            same["settings_rehearsal"]["windows_readbacks"]["model_setting_requests"],
+            0
+        );
+        assert_eq!(
+            same["cells"]["R1C2"]["matched_required_defaults"],
+            json!([3, 4])
+        );
+        let blocked = &p["blocked"]["settings_rehearsal"];
+        assert_eq!(blocked["status"], "blocked");
+        assert!(blocked.get("windows_readbacks").is_none());
+        assert_eq!(blocked["matching_placements"], json!([]));
+        let diff = &blocked["placement_differences"]["observed"];
+        assert_eq!(diff["routing"].as_array().unwrap().len(), 2);
+        assert_eq!(diff["metadata"]["recompile_codes"]["source"], json!([5, 9]));
+        assert_eq!(diff["metadata"]["firmware"]["source"]["created"], "3.2.0");
+        assert_eq!(
+            diff["model_flags"]["R1C2"]["fields"]["notify"],
+            json!({"source":true,"example":false})
+        );
+        assert_eq!(
+            p["blocked"]["stomp_blockers"],
+            json!(["switch[2].missing_mode"])
+        );
         Ok(())
     }
 

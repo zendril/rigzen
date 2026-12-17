@@ -20,6 +20,7 @@ pub(crate) use capabilities::capabilities;
 mod compute;
 mod defaults;
 pub(crate) use defaults::Defaults;
+mod observations;
 mod on_load;
 mod working;
 pub(crate) use working::retain_stored_ports;

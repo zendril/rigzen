@@ -61,7 +61,7 @@ For a library, run [`rigzen source capabilities collection.json --collection --s
 
 Use [`rigzen models`](docs/install.md#look-up-models-and-controls) to see the model inventory without connecting either device. For example, `rigzen models --qc 46` shows parameter order, units, choices and edit limits. `rigzen models --h90 Spring` shows the supported side combinations and assignments. Use `--capture` with a target archive to check the QC declarations or count saved H90 effect usage, including unreviewed entries.
 
-To [rehearse settings across complete layouts](docs/install.md#rehearse-a-whole-placement), run `rigzen source compare-defaults collection.json --collection --defaults placement.yaml --rehearse`. Repeat `--defaults` for each placement. This shows when the model list is complete but there is no matching grid.
+To [rehearse settings across complete layouts](docs/install.md#rehearse-a-whole-placement), run `rigzen source compare-defaults collection.json --collection --defaults placement.yaml --rehearse`. Repeat `--defaults` for each placement. This shows when the model list is complete but there is no matching grid. Check `windows_readbacks` for the exact model operations still missing Windows evidence. `placement_differences` explains mismatched routing or flags on otherwise matching grids.
 
 ## Document a QC sound
 

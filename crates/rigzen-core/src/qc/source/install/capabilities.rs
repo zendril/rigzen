@@ -3,7 +3,7 @@
 use super::*;
 use crate::qc::{edit, models};
 
-fn owner(at: Address) -> String {
+pub(super) fn owner(at: Address) -> String {
     match at {
         Address::Cell { row, column } => format!("R{}C{}", row + 1, column + 1),
         Address::Tempo => "tempo".into(),
