@@ -104,6 +104,87 @@ fn fixture_grid(assigned: bool, name: &[u8], full: bool) -> Vec<u8> {
 }
 
 #[test]
+fn generated_example_rebuilds_from_four_checked_members_without_any_device_input() {
+    let f = Fixture::empty();
+    let preview = f.json(&["source", "example"]);
+    assert_eq!(preview["synthetic"], true);
+    assert_eq!(preview["file_readback_verified"], false);
+    assert_eq!(preview["files"].as_object().unwrap().len(), 4);
+    assert_eq!(fs::read_dir(&f.0).unwrap().count(), 0);
+    let create = ["source", "example", "--out", "demo"];
+    let verify = ["source", "example", "--verify", "demo"];
+    let made = f.json(&create);
+    assert_eq!(made["file_readback_verified"], true);
+    assert_eq!(made["output_sha256"], preview["output_sha256"]);
+    assert_eq!(made, f.json(&verify));
+    f.fail(&create, "new candidate directory");
+    let index = "demo/collection.json";
+    let sim = |mode| {
+        f.json(&[
+            "source",
+            "install",
+            "rehearse",
+            index,
+            "--collection",
+            mode,
+            "built",
+        ])
+    };
+    let report = sim("--out");
+    assert_eq!(report, sim("--verify"));
+    assert_eq!(report["simulation"]["complete"], true);
+    assert_eq!(report["simulation"]["qc_creates"], 1);
+    assert_eq!(report["simulation"]["h90_imports"], 2);
+    assert_eq!(report["simulation"]["hardware_acceptance_passed"], false);
+    assert_eq!(report["h90"]["import_order"], json!([1, 12]));
+    let qc = &report["qc"]["split"];
+    assert_eq!(qc["verified_after_all_creates"], true);
+    let path = &qc["signal_path"];
+    assert_eq!(path["status"], "traced");
+    assert_eq!(path["branch_a"], json!(["R3C3"]));
+    assert_eq!(path["branch_b"], json!(["R4C4"]));
+    let scenes = &path["scenes"];
+    assert_eq!(scenes.as_object().unwrap().len(), 8);
+    assert_eq!(scenes["A"]["bypassed"], json!(["R1C2"]));
+    assert_eq!(scenes["F"]["bypassed"], json!([]));
+    assert_eq!(
+        scenes["A"]["assigned_controls"]["R4C4.param[1]"]["value"],
+        false
+    );
+    assert_eq!(
+        scenes["F"]["assigned_controls"]["R4C4.param[1]"]["value"],
+        true
+    );
+    let roles = &qc["pairings"];
+    assert_eq!(roles["on_preset_load"]["program_change"], 0);
+    assert_eq!(roles["on_preset_load"]["slot"], 1);
+    assert_eq!(roles["manual"]["scene"], "F");
+    assert_eq!(roles["manual"]["slot_before_manual_selection"], 1);
+    assert_eq!(roles["manual"]["slot"], 12);
+    assert_eq!(roles["verified_on_device"], false);
+    f.ok(&[
+        "source",
+        "recipe",
+        index,
+        "--preset",
+        "split",
+        "--move-stomp",
+        "2",
+        "5",
+        "--out",
+        "move.json",
+    ]);
+    let plan = f.json(&["source", "plan", index, "--preset", "split", "move.json"]);
+    assert_eq!(plan["changes"], 1);
+    let member = f.0.join("demo/second.json");
+    fs::write(&member, b"{}").unwrap();
+    f.fail(&verify, "differs from reconstruction");
+    assert_eq!(fs::read(&member).unwrap(), b"{}");
+    fs::remove_file(member).unwrap();
+    f.fail(&verify, "missing file");
+}
+
+#[test]
 fn installed_qc_receipt_is_reproducible_and_requires_the_same_complete_source() {
     let f = Fixture::empty();
     fs::write(f.0.join("input.pb"), fixture_grid(true, b"Sample", true)).unwrap();

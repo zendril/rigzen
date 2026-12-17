@@ -73,6 +73,8 @@ This table describes the development branch. The public prerelease above has a s
 
 ## Offline analysis and planning
 
+- [x] Generate a [synthetic, source-only example](install.md#try-the-synthetic-collection), rebuild one eight-scene dual-amp preset and two H90 programs offline, and verify both pairings and saved simulation files.
+
 - [x] Read Quad Cortex diagnostic JSON and raw CorOS 4.1 presets. Report routing fields, typed values, scene assignments, bypass and MIDI.
 - [x] Show selected QC control names, units and conversions. Preserve unknown values in the inspection report.
 - [x] Decode H90 program exports and recorded H90 SysEx and QC HID traffic under size limits. Reject malformed or incomplete captures.

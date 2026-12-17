@@ -23,6 +23,19 @@ rigzen plan lead.yaml --demo
 
 The synthetic preset has a single Gain block. A fresh recipe should show one unchanged setting. Change only `value` in the file to `3.0`, then repeat the last command to preview the new dB setting. No device or account is required.
 
+### Try a complete rig offline
+
+With the development build, generate a [four-file example](docs/install.md#try-the-synthetic-collection) in a new folder. It contains one dual-amp QC preset with eight scenes and two H90 programs. All settings are synthetic.
+
+```sh
+rigzen source example --out sample
+rigzen source install rehearse sample/collection.json --collection --out rehearsal
+rigzen source install rehearse sample/collection.json --collection --verify rehearsal
+rigzen source mcp-config sample/collection.json --preset split
+```
+
+The rehearsal starts with empty simulated stores. Program Change 0 selects slot 1 on preset load. Scene F keeps slot 1 until the simulated manual selection of slot 12. The last command prints a read-only AI client configuration. These commands never open a device.
+
 ## Plan from verified captures
 
 **New in 0.2 development builds.** Open existing capture folders directly or keep their paths and MIDI settings in a [private rig profile](docs/profiles.md). The example uses a QC working capture and a full H90 playlist. Choose your own slot, MIDI channel and program offset.

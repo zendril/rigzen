@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod example;
+pub(crate) use example::room as example_room;
 mod performance;
 #[cfg(test)]
 pub(crate) mod tests;

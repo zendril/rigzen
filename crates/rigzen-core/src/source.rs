@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 mod collection;
 mod compare;
 pub use compare::RevisionSnapshot;
+mod example;
+pub use example::example;
 mod install;
 pub use install::{
     CheckedPrograms, InstalledPrograms, Installer, ManualAnchor, ManualPhase, QcPlan, Rehearsal,

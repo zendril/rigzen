@@ -58,6 +58,15 @@ pub enum Action {
         #[arg(long, requires = "preset")]
         out: Option<PathBuf>,
     },
+    /// Generate a synthetic dual-amp collection and two programs for offline use.
+    Example {
+        /// Create a new folder with four standalone JSON files.
+        #[arg(long, conflicts_with = "verify")]
+        out: Option<PathBuf>,
+        /// Compare a previously generated folder with this build's example.
+        #[arg(long)]
+        verify: Option<PathBuf>,
+    },
     /// Isolate one preset and its referenced programs as a source-only collection.
     Isolate {
         index: PathBuf,
@@ -492,6 +501,23 @@ fn verify_isolated(
     Ok(())
 }
 
+fn emit_collection(
+    mut isolated: rigzen_core::source::Rehearsal,
+    out: Option<PathBuf>,
+    verify: Option<PathBuf>,
+) -> Result<()> {
+    let create = out.is_some();
+    if let Some(dir) = out.or(verify) {
+        if create {
+            directory(dir, true, isolated.files, None)?;
+        } else {
+            verify_isolated(&dir, &isolated.files)?;
+        }
+        isolated.report["file_readback_verified"] = true.into();
+    }
+    emit(None, &serde_json::to_vec_pretty(&isolated.report)?)
+}
+
 fn emit(path: Option<PathBuf>, bytes: &[u8]) -> Result<()> {
     if let Some(path) = path {
         save(&path, bytes)?;
@@ -537,6 +563,9 @@ impl Action {
                 .json()?;
                 return emit(out, &bytes);
             }
+            Self::Example { out, verify } => {
+                return emit_collection(rigzen_core::source::example()?, out, verify);
+            }
             Self::Isolate {
                 index,
                 preset,
@@ -549,17 +578,7 @@ impl Action {
                     manual: false,
                 }
                 .open()?;
-                let mut isolated = selected.isolate()?;
-                let create = out.is_some();
-                if let Some(dir) = out.or(verify) {
-                    if create {
-                        directory(dir, true, isolated.files, None)?;
-                    } else {
-                        verify_isolated(&dir, &isolated.files)?;
-                    }
-                    isolated.report["file_readback_verified"] = true.into();
-                }
-                return emit(None, &serde_json::to_vec_pretty(&isolated.report)?);
+                return emit_collection(selected.isolate()?, out, verify);
             }
             Self::Collection {
                 index,
