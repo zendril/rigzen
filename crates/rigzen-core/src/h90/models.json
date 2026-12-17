@@ -121,7 +121,7 @@
         "series"
       ],
       "working_readback": ["series"],
-      "creation_readback": []
+      "creation_readback": ["series"]
     },
     {
       "recipe": "rotary_spring_v3",
@@ -134,7 +134,7 @@
         "series"
       ],
       "working_readback": ["series"],
-      "creation_readback": []
+      "creation_readback": ["series"]
     }
   ]
 }
