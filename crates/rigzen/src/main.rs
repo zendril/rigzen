@@ -414,7 +414,7 @@ struct Inputs {
     /// H90 capture folder or native .pgm90 program export.
     #[arg(long)]
     h90: Option<PathBuf>,
-    /// Earlier QC capture for a manual scene check. Use --qc for the later capture.
+    /// Earlier QC capture for a scene or preset check. Use --qc for the later capture.
     #[arg(long, requires_all=["before_h90","qc","h90"])]
     before_qc: Option<PathBuf>,
     /// Earlier H90 capture. Use --h90 for the later capture.
@@ -423,6 +423,15 @@ struct Inputs {
     /// Optional input-only JSON log for the interval between the two captures.
     #[arg(long, requires = "before_qc")]
     midi_log: Option<PathBuf>,
+    /// Compare different QC positions and the predicted H90 selection.
+    #[arg(long,requires_all=["before_qc","channel","first_pc"])]
+    preset_change: bool,
+    /// QC preset-load message channel for --preset-change (1 through 16).
+    #[arg(long, requires = "preset_change")]
+    channel: Option<u8>,
+    /// Raw PC that maps to H90 slot 1 under the assumed linear mapping.
+    #[arg(long, requires = "preset_change")]
+    first_pc: Option<u8>,
     /// Captured H90 replies (.syx), distinct from a native program export.
     #[arg(long)]
     sysex: Option<PathBuf>,
@@ -457,6 +466,15 @@ impl Inputs {
         let mut args = vec!["mcp".to_owned()];
         if self.demo {
             args.push("--demo".to_owned());
+        }
+        if self.preset_change {
+            args.extend([
+                "--preset-change".into(),
+                "--channel".into(),
+                self.channel.context("missing MIDI channel")?.to_string(),
+                "--first-pc".into(),
+                self.first_pc.context("missing first PC")?.to_string(),
+            ]);
         }
         if let Some(slot) = self.slot {
             args.extend(["--slot".to_owned(), slot.to_string()]);
@@ -528,15 +546,27 @@ impl Inputs {
                     && self.sysex.is_none()
                     && self.hid.is_none()
                     && self.slot.is_none(),
-                "scene check requires four capture folders and no slot override or loose exports"
+                "scene or preset check requires four capture folders and no slot override or loose exports"
             );
-            return Rig::scene_check(
-                archive::checked(before_qc)?.qc()?,
-                archive::checked(before_h90)?.h90(None)?,
-                archive::checked(self.qc.as_deref().context("missing QC capture")?)?.qc()?,
-                archive::checked(self.h90.as_deref().context("missing H90 capture")?)?.h90(None)?,
-                self.midi_log.as_deref().map(read).transpose()?.as_deref(),
-            );
+            let prior = archive::checked(before_qc)?.qc()?;
+            let pedal = archive::checked(before_h90)?.h90(None)?;
+            let qc = archive::checked(self.qc.as_deref().context("missing QC capture")?)?.qc()?;
+            let h90 =
+                archive::checked(self.h90.as_deref().context("missing H90 capture")?)?.h90(None)?;
+            let log = self.midi_log.as_deref().map(read).transpose()?;
+            return if self.preset_change {
+                Rig::preset_check(
+                    prior,
+                    pedal,
+                    qc,
+                    h90,
+                    log.as_deref(),
+                    self.channel.context("missing MIDI channel")?,
+                    self.first_pc.context("missing first PC")?,
+                )
+            } else {
+                Rig::scene_check(prior, pedal, qc, h90, log.as_deref())
+            };
         }
         if qc_dir || h90_dir {
             ensure!(

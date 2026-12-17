@@ -223,7 +223,7 @@ impl Server {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Predict on-load MIDI links. Use {} for profile mappings or declared source pairings. Provide channel and first_pc for separate inputs. Scene-specific MIDI is unverified."
+        description = "Predict on-load MIDI links. Use {} for preset checks, profile mappings or declared source pairings. Provide channel and first_pc for separate inputs. Scene-specific MIDI is unverified."
     )]
     fn inspect_links(
         &self,
@@ -244,7 +244,7 @@ impl Server {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Inspect supplied QC and H90 exports, protocol captures or audio comparisons. Audio pass labels are unverified, trim suggestions are advisory. Start with compact=true for block addresses and scenes. When present, captures.scene_check compares supplied endpoints. A MIDI log cannot prove the source or cause. Use only reported conversions. For a collection preset, isolate_source=true checks the minimal source files in memory. Source sessions support rehearse_installation=true for an offline rebuild of both pairings and source creation blockers. These files may be unrelated and cannot establish live state."
+        description = "Inspect supplied QC and H90 exports, protocol captures or audio comparisons. Audio pass labels are unverified, trim suggestions are advisory. Start with compact=true for block addresses and scenes. Use captures.scene_check or captures.preset_check to compare supplied endpoints and PC/CC traffic. A MIDI log cannot prove the source or cause. Use only reported conversions. For a collection preset, isolate_source=true checks the minimal source files in memory. Source sessions support rehearse_installation=true for an offline rebuild of both pairings and source creation blockers. These files may be unrelated and cannot establish live state."
     )]
     fn inspect_rig(
         &self,

@@ -83,6 +83,90 @@ impl Log {
     }
 }
 
+/// Counts refer only to the messages in this input window. A repeated
+/// number can be a legitimate second send or an intermediate preset.
+#[derive(Default, Serialize)]
+pub struct ChannelActivity {
+    programs: Vec<u8>,
+    repeated_program_values: usize,
+    control_changes: usize,
+    bank_select_messages: usize,
+}
+
+#[derive(Serialize)]
+pub struct Activity {
+    pub channels: std::collections::BTreeMap<u8, ChannelActivity>,
+    pub event_count: usize,
+}
+
+impl Log {
+    pub(crate) fn activity(&self) -> Activity {
+        let mut channels = std::collections::BTreeMap::<u8, ChannelActivity>::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for e in &self.events {
+            match *e {
+                Event::ProgramChange {
+                    channel, program, ..
+                } => {
+                    let group = channels.entry(channel).or_default();
+                    group.programs.push(program);
+                    group.repeated_program_values += usize::from(!seen.insert((channel, program)));
+                }
+                Event::ControlChange {
+                    channel,
+                    controller,
+                    ..
+                } => {
+                    let group = channels.entry(channel).or_default();
+                    group.control_changes += 1;
+                    group.bank_select_messages += usize::from(matches!(controller, 0 | 32));
+                }
+            }
+        }
+        Activity {
+            channels,
+            event_count: self.len(),
+        }
+    }
+}
+
+impl Activity {
+    /// Compare raw messages only. No assumption that the monitor spans
+    /// the transition or that this port feeds the physical playlist.
+    pub(crate) fn compare(&self, channel: u8, expected: u32) -> serde_json::Value {
+        let empty = ChannelActivity::default();
+        let target = self.channels.get(&channel).unwrap_or(&empty);
+        let count = target
+            .programs
+            .iter()
+            .filter(|&&pc| u32::from(pc) == expected)
+            .count();
+        let other = target.programs.len() - count;
+        let foreign = self.event_count - target.programs.len() - target.control_changes;
+        let status = if self.event_count == 0 {
+            "no_pc_or_cc"
+        } else if target.bank_select_messages > 0 {
+            "bank_select_observed"
+        } else if target.programs.is_empty() {
+            "no_pc_on_channel"
+        } else if count == 0 {
+            "expected_pc_absent"
+        } else if other != 0 {
+            "multiple_program_values"
+        } else if count > 1 {
+            "repeated_expected_pc"
+        } else if self.event_count > 1 {
+            "expected_pc_with_other_traffic"
+        } else {
+            "single_expected_pc"
+        };
+        serde_json::json!({"status":status,"matching_pc_count":count,"other_pc_count":other,
+            "other_channel_events":foreign,"channel_control_changes":target.control_changes,
+            "channel_bank_select":target.bank_select_messages!=0,
+            "last_pc_matches":target.programs.last().map(|&pc|u32::from(pc)==expected)})
+    }
+}
+
 /// The callback delivers one message at a time. Reject the entire window on
 /// overflow or malformed PC/CC instead of exposing a misleading partial log.
 pub struct Recorder {
@@ -175,6 +259,39 @@ mod tests {
             ]})
         );
         assert!(Recorder::new(1).unwrap().finish().unwrap().is_empty());
+    }
+
+    #[test]
+    fn counts_repeats_per_channel_and_keeps_bank_and_zero_messages_distinct() {
+        let mut recorder = Recorder::new(3).unwrap();
+        for (at, message) in [
+            &[0xc0, 0][..],
+            &[0xc1, 0],
+            &[0xc0, 2],
+            &[0xc0, 0],
+            &[0xb1, 32, 1],
+            &[0xb0, 14, 42],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            recorder.receive(at as u64, message);
+        }
+        let a = recorder.finish().unwrap().activity();
+        assert_eq!(a.channels[&1].repeated_program_values, 1);
+        assert_eq!(a.channels[&2].repeated_program_values, 0);
+        assert_eq!(
+            a.compare(1, 0),
+            json!({"status":"multiple_program_values",
+            "matching_pc_count":2,"other_pc_count":1,"last_pc_matches":true,
+            "other_channel_events":2,"channel_control_changes":1,"channel_bank_select":false})
+        );
+        assert_eq!(a.compare(2, 0)["status"], "bank_select_observed");
+        assert_eq!(a.compare(3, 0)["status"], "no_pc_on_channel");
+        assert_eq!(a.compare(3, 0)["last_pc_matches"], json!(null));
+        let empty = Recorder::new(1).unwrap().finish().unwrap().activity();
+        assert_eq!(empty.compare(1, 0)["status"], "no_pc_or_cc");
+        assert_eq!(empty.compare(1, 0)["last_pc_matches"], json!(null));
     }
 
     #[test]

@@ -11,7 +11,7 @@ mod select;
 pub use guard::{Preflight, ReloadCheck};
 pub use select::{SelectionPermit, SelectionPlan};
 mod scene;
-pub use scene::SceneCheck;
+pub use scene::{PresetCheck, SceneCheck};
 mod observations;
 mod preservation;
 
@@ -291,6 +291,8 @@ pub struct Evidence {
     pub warnings: Vec<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scene_check: Option<SceneCheck>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset_check: Option<PresetCheck>,
 }
 
 impl Rig {
@@ -476,6 +478,7 @@ impl Rig {
                 links,
                 warnings,
                 scene_check: None,
+                preset_check: None,
             }),
         })
     }

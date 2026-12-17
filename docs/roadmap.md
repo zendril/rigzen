@@ -34,6 +34,7 @@ This table describes the development branch. The public prerelease above has a s
 - [x] Show predicted preset-load links, captured QC scene, dirty state, H90 working controls and saved selection separately. Flag missing or unresolved evidence.
 - [x] Pin capture manifests, device aliases, MIDI mapping, protected positions and the selected saved slot in [private profiles](profiles.md). Bind recipe previews to the inputs.
 - [x] Compare [paired QC and H90 captures](profiles.md#check-a-manual-scene-change) with optional MIDI PC/CC evidence. Distinguish playlist aliases, missing logs and silent inputs in synthetic tests.
+- [x] [Check observed preset transitions](profiles.md#check-a-change-of-qc-preset) against explicit preset-load mappings, H90 program identities and optional MIDI windows. Distinguish direct, repeated and intervening messages in archived observations. Keep physical cause unverified.
 - [ ] Test the input-only monitor on a verified MIDI path with a known control event and check for missed or duplicate messages.
 - [ ] Establish which QC scene changes actually send MIDI and verify the resulting H90 selection. The scene at capture time alone cannot establish a link.
 - [x] Compare verified working and saved H90 controls in Room, Spring and Rotary + Spring v3 layouts. Report coverage, exact float differences and unresolved controls separately.

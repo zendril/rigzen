@@ -1027,6 +1027,158 @@ const PAIR: &[&str] = &[
     "list",
 ];
 
+const PRESET_MAP: &[&str] = &["--preset-change", "--channel", "4", "--first-pc", "0"];
+
+#[test]
+fn preset_check_binds_the_map_and_log_and_separates_slot_from_program() {
+    let f = Fixture::new();
+    qc_at(&f.0.join("earlier"), 5, 0, 2);
+    bound(&f.0.join("earlier"), 10);
+    bound(&f.0.join("primary"), 20);
+    playlist_at(&f.0.join("before-list"), true, 0, false);
+    let mut args = [PAIR, PRESET_MAP].concat();
+    let summary = |args: &[&str]| f.json(&[&["summary"][..], args].concat());
+    let initial = summary(&args);
+    let s = &initial["captures"]["preset_check"];
+    assert!(initial["captures"].get("scene_check").is_none());
+    assert_eq!(s["from_position"], 5);
+    assert_eq!(s["to_position"], 4);
+    assert_eq!(s["qc_identity_order_checked"], true);
+    assert_eq!(s["predicted_slot"], 2);
+    assert_eq!(s["predicted_pc"], 1);
+    assert_eq!(s["h90_program_changed"], true);
+    assert_eq!(s["working_slot_matches"], true);
+    assert_eq!(s["working_program_matches"], true);
+    assert_eq!(s["saved_files_unchanged"], 99);
+    assert_eq!(s["midi_comparison"]["status"], "no_log");
+    assert_eq!(s["recall_cause_verified"], false);
+    let path = f.0.join("events.json");
+    let pc = |t: u16, p: u8| json!({"kind":"program_change","at_ms":t,"program":p,"channel":4});
+    let events = |messages: Value| {
+        save(
+            &path,
+            json!({"schema":1,"duration_ms":5000,"events":messages}),
+        )
+    };
+    args.extend(["--midi-log", "events.json"]);
+    events(json!([]));
+    let silent = summary(&args);
+    assert_eq!(
+        silent["captures"]["preset_check"]["midi_comparison"]["status"],
+        "no_pc_or_cc"
+    );
+    assert_ne!(
+        silent["captures"]["capture_id"],
+        initial["captures"]["capture_id"]
+    );
+    events(json!([pc(20, 1)]));
+    let observed = summary(&args);
+    assert_eq!(
+        observed["captures"]["preset_check"]["midi_comparison"]["status"],
+        "single_expected_pc"
+    );
+    assert_eq!(
+        observed["captures"]["preset_check"]["midi_source_verified"],
+        false
+    );
+    let conf = f.json(&[&["mcp-config"][..], &args].concat());
+    let configured = conf["mcpServers"]["rigzen"]["args"].as_array().unwrap();
+    let flags = configured
+        .iter()
+        .skip(1)
+        .map(|v| v.as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(summary(&flags), observed);
+    let recipe = f.ok(&[&["recipe", "--scene", "C"][..], &args].concat());
+    fs::write(f.0.join("check.yaml"), recipe).unwrap();
+    fn plan<'a>(flags: &[&'a str]) -> Vec<&'a str> {
+        [&["plan", "check.yaml"][..], flags].concat()
+    }
+    assert_eq!(
+        f.json(&plan(&args))["captures"]["preset_check"],
+        observed["captures"]["preset_check"]
+    );
+    args[12] = "1";
+    let remapped = summary(&args);
+    assert_eq!(remapped["captures"]["preset_check"]["predicted_slot"], 1);
+    assert_eq!(
+        remapped["captures"]["preset_check"]["working_slot_matches"],
+        false
+    );
+    f.fail(&plan(&args), "binding");
+    args[12] = "0";
+    events(json!([pc(1, 0), pc(10, 1), pc(30, 1)]));
+    f.fail(&plan(&args), "binding");
+    playlist_at(&f.0.join("alias"), true, 2, false);
+    args[7] = "alias";
+    let alias = summary(&args);
+    let p = &alias["captures"]["preset_check"];
+    assert_eq!(p["working_slot_matches"], false);
+    assert_eq!(p["working_program_matches"], true);
+    assert_eq!(p["midi_comparison"]["matching_pc_count"], 2);
+    assert_eq!(p["midi_comparison"]["status"], "multiple_program_values");
+    assert_eq!(
+        p["midi_activity"]["channels"]["4"]["programs"],
+        json!([0, 1, 1])
+    );
+    assert_eq!(
+        p["midi_activity"]["channels"]["4"]["repeated_program_values"],
+        1
+    );
+    args[10] = "3";
+    let unresolved = summary(&args);
+    let p = &unresolved["captures"]["preset_check"];
+    assert!(p["predicted_pc"].is_null() && p["working_slot_matches"].is_null());
+    assert_eq!(p["midi_comparison"]["status"], "on_load_unresolved");
+    assert!(
+        !unresolved["captures"]["links"]["unresolved"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn preset_checks_refuse_stale_changed_and_unmapped_inputs() {
+    let f = Fixture::new();
+    qc_at(&f.0.join("earlier"), 5, 0, 3);
+    playlist_at(&f.0.join("before-list"), true, 0, false);
+    let args = [&["summary"][..], PAIR, PRESET_MAP].concat();
+    f.fail(&args, "unchanged directory");
+    bound(&f.0.join("earlier"), 20);
+    bound(&f.0.join("primary"), 15);
+    f.fail(&args, "capture_not_later");
+    bound(&f.0.join("primary"), 25);
+    f.fail(
+        &[&["summary"][..], PAIR].concat(),
+        "position or directory changed",
+    );
+    f.fail(
+        &[&["summary"][..], PAIR, &["--preset-change"]].concat(),
+        "--first-pc",
+    );
+    f.fail(
+        &[&["summary"][..], PAIR, &["--channel", "1"]].concat(),
+        "--preset-change",
+    );
+    f.fail(&[&["summary"][..], PRESET_MAP].concat(), "--before-qc");
+    let mut bad = args.clone();
+    bad[11] = "17";
+    f.fail(&bad, "MIDI channel");
+    bad[11] = "4";
+    bad[13] = "128";
+    f.fail(&bad, "first PC");
+    bad[13] = "0";
+    bad[2] = "primary";
+    f.fail(&bad, "different QC positions");
+    let folder = f.0.join("before-list");
+    for slot in [2, 3] {
+        fs::write(folder.join(format!("{slot:02}.pgm90")), native(SECOND, 26)).unwrap();
+    }
+    manifest(&folder, "h90_playlist");
+    f.fail(&args, "saved H90 files changed");
+}
+
 #[test]
 fn scene_check_separates_program_identity_from_alias_position_and_midi() {
     let f = Fixture::new();
@@ -1065,6 +1217,10 @@ fn scene_check_separates_program_identity_from_alias_position_and_midi() {
     let observed = f.json(&[&["summary"][..], &args].concat());
     let scene = &observed["captures"]["scene_check"];
     assert_eq!(scene["midi_log"], log);
+    assert_eq!(
+        scene["midi_activity"]["channels"]["4"]["programs"],
+        json!([1])
+    );
     assert_eq!(scene["midi_source_verified"], false);
     assert_eq!(scene["recall_cause_verified"], false);
     let config = f.json(&[&["mcp-config"][..], &args].concat());

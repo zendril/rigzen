@@ -93,6 +93,21 @@ The comparison requires different active scenes, the same QC position, matching 
 
 The second pair supplies the ordinary inspection and recipe target. All four manifests and any supplied log are bound to the recipe. Use the same flags with `inspect`, `mcp-config`, `recipe` and `plan`. MCP exposes the evidence through `inspect_rig` and `plan_changes`. It cannot operate the monitor. Profiles, loose exports and slot overrides cannot be mixed with a scene check.
 
+### Check a change of QC preset
+
+Use the four existing capture folders and **explicitly** request the preset comparison. A scene check continues to reject a different QC position. Supply the receiving channel and the raw program number for H90 slot 1. The example assumes a linear mapping.
+
+```sh
+rigzen summary --before-qc qc-before --before-h90 h90-before --qc qc-after --h90 h90-after \
+  --preset-change --channel 1 --first-pc 0 --midi-log events.json
+```
+
+Read `captures.preset_check` and `captures.links` together. The first identifies the QC positions, whether the new default scene was active, the predicted preset-load PC and slot, and the H90 selection actually observed. A matching native program can have a different slot when aliases exist. An ambiguous mapping, extra QC MIDI configuration or unknown bank keeps the prediction unresolved. The comparison checks both directory summaries and both playlist listings. When available at both ends, it also checks QC identity and order and every saved H90 file. Look for `qc_identity_order_checked` and `saved_files_unchanged`. Legacy captures can lack the former. A null count means the files were unavailable for comparison.
+
+Both scene and preset checks retain the ordered log and report `midi_activity` by channel. For preset changes, `midi_comparison` distinguishes a missing log, an empty window, unrelated traffic, bank select, a single expected PC and repeated or mixed values. A repeated value means the same number appeared more than once on that channel. Different presets can send the same PC. A matching final PC alone does not establish a direct switch, delivery or the cause of a recall.
+
+Use the same inputs with `inspect`, `recipe`, `plan` or `mcp-config`. Recipe bindings include the map, both pairs of captures and any log. Changing the mapping or log invalidates the review. All comparisons are offline.
+
 ### Optional input-only MIDI monitor
 
 The experimental monitor requires Windows or macOS. First establish that an input actually observes the path you want to test. A USB connection to a pedal alone cannot establish what travels over a separate MIDI cable. List the available input names and substitute an exact, unique name for the example below. Input names can be private.
