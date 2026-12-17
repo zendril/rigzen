@@ -598,7 +598,9 @@ pub use save::{SaveStep, save_working};
 mod working;
 pub use working::{WorkingStep, build_working};
 mod select;
-pub use select::{LeaveStep, SelectionStep, leave_created, select_position};
+pub use select::{
+    DiscardStep, LeaveStep, SelectionStep, discard_trial, leave_created, select_position,
+};
 
 fn now_us() -> Result<u64> {
     Ok(SystemTime::now()

@@ -202,6 +202,22 @@ fn records(folder: &Folder) -> Result<Vec<Record>> {
     Ok(records)
 }
 
+pub(super) fn named_destination(raw: &[u8], position: u8, name: &str) -> Result<String> {
+    let folder = local(raw)?;
+    let slots = records(&folder)?;
+    let destination = &slots[usize::from(position)];
+    ensure!(
+        !name.trim().is_empty()
+            && name == destination.name
+            && !destination.key.is_empty()
+            && slots.iter().filter(|r| r.key == destination.key).count() == 1
+            && !destination.readonly
+            && destination.cloud_id.is_empty(),
+        "expected an occupied local position with that exact name and unique key"
+    );
+    Ok(folder.name)
+}
+
 pub(super) fn title(raw: &[u8], position: u8) -> Result<String> {
     Ok(records(&local(raw)?)?[usize::from(position)].name.clone())
 }

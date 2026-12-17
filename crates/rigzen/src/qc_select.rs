@@ -39,6 +39,70 @@ pub struct Select {
     verify: Option<PathBuf>,
 }
 
+#[derive(Args)]
+pub struct Discard {
+    /// Archived unnamed trial whose exact working settings may be lost.
+    #[arg(long)]
+    trial: PathBuf,
+    /// Later QC vacant-position read confirming the identical trial.
+    #[arg(long)]
+    check: PathBuf,
+    /// Zero-based position of a named local preset in the same setlist.
+    #[arg(long)]
+    position: u8,
+    /// Expected title, including case and spaces.
+    #[arg(long)]
+    expect_name: String,
+    /// Lose the reviewed trial and load the named preset including on-load MIDI.
+    #[arg(long,requires_all=["out","discard_id","muted"],conflicts_with="verify")]
+    execute: bool,
+    /// Confirm muted monitoring for the switch.
+    #[arg(long, requires = "execute")]
+    muted: bool,
+    /// Full ID from the discard preview.
+    #[arg(long)]
+    discard_id: Option<String>,
+    /// New folder for the backup, intent and readback.
+    #[arg(long, requires = "execute")]
+    out: Option<PathBuf>,
+    /// Compare archived observations offline.
+    #[arg(long, requires = "discard_id")]
+    verify: Option<PathBuf>,
+}
+
+impl Discard {
+    pub fn run(self) -> Result<()> {
+        let trial = archive::checked(&self.trial)?.vacant()?;
+        let check = archive::checked(&self.check)?.vacant()?;
+        let plan = trial.plan_discard(check, self.position, &self.expect_name)?;
+        if !self.execute && self.verify.is_none() {
+            ensure!(
+                self.discard_id.is_none(),
+                "use --discard-id with --execute or --verify"
+            );
+            println!("{}", serde_json::to_string_pretty(&plan)?);
+            return Ok(());
+        }
+        let permit = plan.authorize(self.discard_id.as_deref().context("missing discard ID")?)?;
+        let result = if let Some(folder) = self.verify {
+            ensure!(
+                archive::member(&folder, "discard.json")? == permit.record()?
+                    && archive::member(&folder, "intent.json")? == crate::DELIVERY_INTENT,
+                "discard review or intent mismatch"
+            );
+            permit.verify(
+                &archive::checked(&folder.join("before"))?.vacant()?,
+                &archive::checked(&folder.join("after"))?.qc()?,
+            )?
+        } else {
+            ensure!(self.execute && self.muted, "missing discard authorization");
+            live::discard(permit, self.out.as_deref().context("missing run folder")?)?
+        };
+        println!("{}", serde_json::to_string_pretty(&result)?);
+        Ok(())
+    }
+}
+
 impl Select {
     pub fn run(self) -> Result<()> {
         ensure!(

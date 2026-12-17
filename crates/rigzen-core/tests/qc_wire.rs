@@ -274,7 +274,9 @@ impl Replay {
             }
             34 => vec![
                 24,
-                u8::from(if self.editing.is_some() {
+                u8::from(if self.vacant && !saved {
+                    !(last_guard && case == BeforeDirty)
+                } else if self.editing.is_some() {
                     let first = self
                         .sent
                         .iter()
@@ -299,7 +301,7 @@ impl Replay {
                 for i in 0..256 {
                     let mut record = vec![16];
                     prost::encoding::encode_varint(i, &mut record);
-                    if i == 0 {
+                    if i == 0 && !self.vacant {
                         record.extend(field(
                             10,
                             if case == Collision {
@@ -335,6 +337,8 @@ impl Replay {
                     renamed.extend(qc::bytes(4, b"now"));
                     renamed.extend_from_slice(&grid[field(18, b"Example").len()..]);
                     grid = renamed;
+                } else if self.vacant {
+                    grid.drain(..field(18, b"Example").len());
                 }
                 grid.extend(qc::bytes(
                     16,
@@ -788,6 +792,104 @@ fn selection_cannot_lose_a_dirty_source_or_retry_uncertain_delivery() -> Result<
     t.level = Some(0.7);
     assert!(select_position(&mut t, permit, |_| Ok(())).is_err());
     assert_eq!(t.switches, 0);
+    Ok(())
+}
+
+#[test]
+fn discard_binds_exact_trial_and_checks_last_guard_before_one_switch() -> Result<()> {
+    use CopyCase::*;
+    use rigzen_core::qc::wire::{DiscardStep, discard_trial, read_vacant};
+    let build = |case| Replay {
+        selecting: true,
+        named: true,
+        vacant: true,
+        ..Replay::copying(case)
+    };
+    let capture = || read_vacant(&mut build(Normal), 0);
+    let trial = capture()?;
+    let earlier = capture()?;
+    assert!(earlier.plan_discard(capture()?, 1, "Other").is_err());
+    assert!(earlier.plan_discard(capture()?, 0, "Trial").is_err());
+    assert!(earlier.plan_discard(capture()?, 2, "Trial").is_err());
+    assert!(earlier.plan_discard(trial, 1, "Trial").is_err());
+    let changed = || Replay {
+        level: Some(0.7),
+        ..build(Normal)
+    };
+    assert!(
+        earlier
+            .plan_discard(read_vacant(&mut changed(), 0)?, 1, "Trial")
+            .is_err()
+    );
+    let plan = || earlier.plan_discard(capture()?, 1, "Trial");
+    let id = |p: &rigzen_core::capture::DiscardPlan| -> Result<String> {
+        let value = serde_json::to_value(p)?;
+        assert_eq!(value["review"]["discards_unsaved_changes"], true);
+        Ok(value["discard_id"].as_str().unwrap().to_owned())
+    };
+    let old_id = id(&plan()?)?;
+    assert!(plan()?.authorize(&old_id).is_err());
+    let permit = || {
+        let p = plan()?;
+        let id = id(&p)?;
+        p.authorize(&id)
+    };
+
+    let mut run = build(Normal);
+    let mut steps = vec![];
+    let result = discard_trial(&mut run, permit()?, |s| {
+        steps.push(match s {
+            DiscardStep::Before(v) => {
+                assert_eq!(v.working_grid(), earlier.working_grid());
+                "backup"
+            }
+            DiscardStep::Intent => "intent",
+            DiscardStep::After(s) => {
+                assert_eq!(s.position, 1);
+                "named"
+            }
+        });
+        Ok(())
+    })?;
+    assert_eq!(steps, ["backup", "intent", "named"]);
+    assert_eq!((run.switches, run.creates, run.edits), (1, 0, 0));
+    assert_eq!(result["all_directory_records_unchanged"], 256);
+    assert_eq!(result["saved_bytes_verified"], false);
+    for (case, sends) in [
+        (BeforePointer, 0),
+        (BeforeDirty, 0),
+        (BeforeGrid, 0),
+        (BeforeDirectory, 0),
+        (Uncertain, 1),
+        (OtherRecord, 1),
+        (PostPointer, 1),
+        (PostDirty, 1),
+    ] {
+        let mut t = build(case);
+        assert!(
+            discard_trial(&mut t, permit()?, |_| Ok(())).is_err(),
+            "{case:?}"
+        );
+        assert_eq!((t.switches, t.creates, t.edits), (sends, 0, 0));
+    }
+    let mut t = changed();
+    assert!(discard_trial(&mut t, permit()?, |_| Ok(())).is_err());
+    assert_eq!(t.switches, 0);
+    for fail_at in 0..2 {
+        let mut t = build(Normal);
+        let mut entries = 0;
+        assert!(
+            discard_trial(&mut t, permit()?, |_| {
+                if entries == fail_at {
+                    anyhow::bail!("archive unavailable")
+                }
+                entries += 1;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(t.switches, 0);
+    }
     Ok(())
 }
 

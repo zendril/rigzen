@@ -3,6 +3,8 @@
 mod copy;
 pub(crate) use copy::unsafe_native_name;
 pub use copy::{CopyCheck, CopyPermit, CopyPlan, check_copy};
+mod discard;
+pub use discard::{DiscardPermit, DiscardPlan};
 mod edit;
 pub use edit::{EditCheck, EditPermit, EditPlan, check_edit, plan_qc_edit};
 mod guard;

@@ -78,7 +78,7 @@ fn save_vacant(sample: &rigzen_core::qc::wire::VacantGrid, dir: &Path) -> Result
 
 fn record_intent(folder: &Path) -> Result<()> {
     // This is an intent marker, never proof of delivery.
-    let intent = br#"{"delivery":"unknown","automatic_retry":false}"#;
+    let intent = crate::DELIVERY_INTENT;
     crate::write_new(&folder.join("intent.json"), intent)?;
     ensure!(
         archive::member(folder, "intent.json")? == intent,
@@ -130,6 +130,19 @@ pub fn leave(permit: &rigzen_core::qc::wire::LeavePermit<'_>, folder: &Path) -> 
     })
     .context("QC switch away incomplete. Inspect the recorded observations, do not repeat")?;
     finish(folder, result)
+}
+
+pub fn discard(permit: rigzen_core::capture::DiscardPermit, folder: &Path) -> Result<Value> {
+    use rigzen_core::qc::wire::DiscardStep;
+    prepare(folder, "discard.json", &permit.record()?)?;
+    let result = quad::discard(permit, |step| match step {
+        DiscardStep::Before(s) => save_vacant(s, &folder.join("before")),
+        DiscardStep::Intent => record_intent(folder),
+        DiscardStep::After(s) => save_qc(s, &folder.join("after"), true),
+    })
+    .context("QC trial discard stopped. Inspect the device and journal. Do not resend")?;
+    finish(folder, result)
+        .context("QC selection verified but receipt failed. Verify the archives offline")
 }
 
 pub fn select(permit: rigzen_core::capture::SelectionPermit, folder: &Path) -> Result<Value> {

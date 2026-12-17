@@ -36,6 +36,7 @@ impl<T: Transport> Session<'_, T> {
         folder: &str,
         from: u32,
         active: usize,
+        source_dirty: bool,
         requested: u32,
     ) -> Result<()> {
         self.id += 1;
@@ -57,7 +58,7 @@ impl<T: Transport> Session<'_, T> {
                 return Ok(());
             }
             ensure!(
-                p.index == Some(from) && scene as usize == active && !dirty,
+                p.index == Some(from) && scene as usize == active && dirty == source_dirty,
                 "unexpected selection or unsaved changes after QC position request"
             );
             ensure!(
@@ -91,7 +92,13 @@ pub fn select_position<T: Transport>(
         let catalog = before.target_data()?.1.to_vec();
         journal(SelectionStep::Before(&before))?;
         session.revalidate(serial, &before)?;
-        session.change_position(&before.folder, before.position, before.active_scene, index)?;
+        session.change_position(
+            &before.folder,
+            before.position,
+            before.active_scene,
+            false,
+            index,
+        )?;
         if permit.vacant() {
             let after = session.vacant(serial, now_us()?, pos, catalog)?;
             journal(SelectionStep::Vacant(&after))?;
@@ -102,6 +109,40 @@ pub fn select_position<T: Transport>(
             journal(SelectionStep::Named(&after))?;
             permit.verify_named(&source, &after.target_capture()?)
         }
+    })
+}
+
+pub enum DiscardStep<'a> {
+    Before(&'a VacantGrid),
+    Intent,
+    After(&'a LiveSnapshot),
+}
+
+/// One explicitly authorized transition from an unsaved, unnamed trial
+/// to a named local preset. A late failure must never lead to a retry.
+pub fn discard_trial<T: Transport>(
+    transport: &mut T,
+    permit: crate::capture::DiscardPermit,
+    mut journal: impl FnMut(DiscardStep<'_>) -> Result<()>,
+) -> Result<serde_json::Value> {
+    connected(transport, |session, serial, start| {
+        let catalog = session.catalog(serial)?;
+        let before = session.vacant(serial, start, permit.from(), catalog.clone())?;
+        permit.require_trial(&before)?;
+        journal(DiscardStep::Before(&before))?;
+        let pointer = session.working_guard(serial, permit.from(), &before)?;
+        journal(DiscardStep::Intent)?;
+        session.change_position(
+            &pointer.folder,
+            permit.from().into(),
+            (before.scene() as u8 - b'A') as usize,
+            true,
+            permit.to().into(),
+        )?;
+        let mut after = session.observe(serial, now_us()?)?;
+        after.model_repo = Some(catalog);
+        journal(DiscardStep::After(&after))?;
+        permit.verify(&before, &after.target_capture()?)
     })
 }
 
@@ -134,6 +175,7 @@ pub fn leave_created<T: Transport>(
             &pointer.folder,
             permit.from().into(),
             0,
+            false,
             permit.via().into(),
         )?;
         let mut after = session.observe(serial, now_us()?)?;

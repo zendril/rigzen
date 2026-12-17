@@ -7,6 +7,7 @@ mod live;
 mod profile;
 mod qc_build;
 mod qc_select;
+const DELIVERY_INTENT: &[u8] = br#"{"delivery":"unknown","automatic_retry":false}"#;
 mod rig_audit;
 mod rig_install;
 mod stage;
@@ -31,6 +32,9 @@ mod live {
         _: &Path,
     ) -> Result<serde_json::Value> {
         anyhow::bail!("live working construction requires Windows or macOS")
+    }
+    pub fn discard(_: rigzen_core::capture::DiscardPermit, _: &Path) -> Result<serde_json::Value> {
+        anyhow::bail!("live QC trial discard requires Windows or macOS")
     }
     pub fn select(_: rigzen_core::capture::SelectionPermit, _: &Path) -> Result<serde_json::Value> {
         anyhow::bail!("live QC selection requires Windows or macOS")
@@ -274,6 +278,8 @@ enum Command {
     },
     /// Preview one guarded QC position change. No save, edit or automatic return.
     QcSelect(Box<qc_select::Select>),
+    /// Preview discarding one exact unnamed, unsaved QC trial by switching away.
+    QcDiscard(Box<qc_select::Discard>),
     /// Preview or apply one verified unsaved QC construction phase. Never saves.
     QcBuild(Box<qc_build::Build>),
     /// Configure the verified H90 load role on a finished, still-unsaved QC build.
@@ -935,6 +941,7 @@ fn dispatch(command: Command) -> Result<()> {
             }
         }
         Command::QcSelect(args) => args.run()?,
+        Command::QcDiscard(args) => args.run()?,
         Command::QcBuild(args) => args.run()?,
         Command::QcOnLoad(args) => args.run()?,
         Command::QcFinish(args) => args.run()?,

@@ -59,6 +59,26 @@ Only the command with `--execute` contacts hardware. It requires exclusive acces
 
 If the attempt stops, preserve the run folder and inspect the current selection. An intent marker alone cannot prove delivery. Do not resend automatically. If needed, obtain a separate authorized observation of the current state. There is no device-side lock against a front-panel change.
 
+## Discard an unnamed trial
+
+**This permanently loses the selected working changes.** Keep the trial if you need to listen, save or inspect it. An archive records what was observed and cannot restore the buffer. Ordinary `qc-select` continues to refuse dirty sources.
+
+Use `qc-discard` only with a reviewed, populated, unnamed and dirty working grid over a blank directory entry. Take a second [vacant-position read](#experimental-usb-read) of the same grid. Use the original observation as `--trial` and the independent read as `--check`. The destination must be a different, named local preset in the same setlist. Check its title, zero-based position and on-load MIDI before proceeding. The example assumes a private archive of a disposable trial at position 47.
+
+```sh
+rigzen read qc --target --vacant-position 47 --out recheck
+rigzen qc-discard --trial trial --check recheck --position 12 --expect-name "Example"
+```
+
+Check the setlist, source position, scene, working digest and destination. Only after deciding to lose those exact settings, mute monitoring, isolate the MIDI path and leave both devices idle. Use the complete discard ID with a new private folder.
+
+```sh
+rigzen qc-discard --trial trial --check recheck --position 12 --expect-name "Example" --discard-id REVIEWED_ID --execute --muted --out departure
+rigzen qc-discard --trial trial --check recheck --position 12 --expect-name "Example" --discard-id REVIEWED_ID --verify departure
+```
+
+Execution takes a fresh observation, checks it against the review, backs it up and rechecks the pointer, identity, dirty flag, scene, full directory and exact grid before one position update. It never saves, deletes a file or sends a grid edit. The new preset can send MIDI. Verification compares the before and after archives, including the clean named selection and all 256 directory records. A stopped run may have switched. Inspect the device and keep the run folder. Do not retry automatically.
+
 ## Build an unsaved QC grid
 
 `qc-build` is an experimental standalone command for a full-size Quad Cortex on CorOS 4.1.0. It constructs one **unsaved** working grid from the source definition. Use a disposable blank position, leave monitoring muted throughout and close other editors. Loading a block can put its factory settings in the audio path. The example below uses a synthetic collection and a zero-based position. Choose your own position using the directory evidence.

@@ -77,6 +77,13 @@ pub(super) fn build_working(
     exclusive_session(move |queue| wire::build_working(queue, permit, journal))
 }
 
+pub(super) fn discard(
+    permit: rigzen_core::capture::DiscardPermit,
+    journal: impl FnMut(wire::DiscardStep<'_>) -> Result<()> + Send,
+) -> Result<serde_json::Value> {
+    exclusive_session(move |queue| wire::discard_trial(queue, permit, journal))
+}
+
 pub(super) fn select(
     permit: rigzen_core::capture::SelectionPermit,
     journal: impl FnMut(wire::SelectionStep<'_>) -> Result<()> + Send,

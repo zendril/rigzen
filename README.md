@@ -8,7 +8,7 @@ On Windows, Rigzen has built, saved and recalled a supported dual-amp preset on 
 
 To create both H90 programs and the preset together, [survey the original collection and targets](docs/install.md#survey-possible-destinations) and [prepare one private installation session](docs/install.md#review-one-complete-installation) with `rig-prepare`. Reopen, inspect and verify it offline with `rig-install`. A Windows trial verified both H90 saves and the [QC installation](docs/qc-usb.md#install-and-verify-a-paired-qc-preset), including the automatic and manual pairings. The combined installer stopped during its first direct H90 recall. The remaining steps were verified separately. An uninterrupted `rig-install` run and macOS hardware verification remain open.
 
-For smaller tasks, [switch presets](docs/qc-usb.md#guarded-preset-selection), [copy to a blank position](docs/qc-usb.md#native-copy-to-an-empty-position), [edit or undo controls](docs/qc-usb.md#guarded-qc-edits) or [build an unsaved preset](docs/qc-usb.md#build-an-unsaved-qc-grid). Rigzen is an independent project unaffiliated with Neural DSP and Eventide.
+For smaller tasks, [switch presets](docs/qc-usb.md#guarded-preset-selection), [copy to a blank position](docs/qc-usb.md#native-copy-to-an-empty-position), [edit or undo controls](docs/qc-usb.md#guarded-qc-edits) or [build an unsaved preset](docs/qc-usb.md#build-an-unsaved-qc-grid). Leaving a dirty trial requires a separate [discard review](docs/qc-usb.md#discard-an-unnamed-trial). Rigzen is an independent project unaffiliated with Neural DSP and Eventide.
 
 ## Try it without a device
 
@@ -156,7 +156,7 @@ Try asking “Compare A and B. Draft a change to the final Gain on B only, targe
 
 ## Experimental live inspection
 
-**Hardware access requires `devices`, `read`, `monitor`, `rig-survey --read`, `rig-install --execute`, `qc-select --execute`, `qc-build --execute`, `qc-on-load --execute`, `qc-finish --execute`, `qc-install --execute`, `qc-copy --execute`, `qc-edit --execute`, `h90-create --execute`, `h90-install --execute` or `rig-observe --observe`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
+**Hardware access requires `devices`, `read`, `monitor`, `rig-survey --read`, `rig-install --execute`, `qc-select --execute`, `qc-discard --execute`, `qc-build --execute`, `qc-on-load --execute`, `qc-finish --execute`, `qc-install --execute`, `qc-copy --execute`, `qc-edit --execute`, `h90-create --execute`, `h90-install --execute` or `rig-observe --observe`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
 
 ```sh
 rigzen devices

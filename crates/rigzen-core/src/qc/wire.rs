@@ -12,7 +12,10 @@ pub use super::source::install::{LeavePermit, SavePermit, SavePlan, WorkingPermi
 pub(crate) use directory::check_keys;
 pub use directory::{Binding, Directory, Slot};
 pub use session::{CopyStep, LiveSnapshot, Transport, copy_to_empty, edit_control, read_snapshot};
-pub use session::{LeaveStep, SelectionStep, leave_created, read_vacant, select_position};
+pub use session::{
+    DiscardStep, LeaveStep, SelectionStep, discard_trial, leave_created, read_vacant,
+    select_position,
+};
 pub use session::{SaveStep, save_working};
 pub use session::{WorkingStep, build_working};
 pub(super) use session::{match_scalar, read_save, rehearse_scalar, save_request};
