@@ -1,24 +1,18 @@
 //! Bind one QC installation and its H90 dependencies to archived targets.
 //! Only inventories may come from the archives. All settings must be built
-//! from the source. No staged file or device permit is issued by this API.
+//! from the source. Paired simulations never issue a device permit.
 use super::super::Pairings;
 use super::{Installer, Playlist, Policy};
-use crate::{capture::Qc, digest};
+use crate::{
+    capture::Qc,
+    digest,
+    h90::install::{Pair, PairInput},
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
 impl Installer {
-    /// An exact plan identifier runs the local rehearsal. A plan prepared
-    /// against these observations cannot authorize an import or a save.
-    pub fn paired_plan(
-        &self,
-        before: Qc,
-        check: Qc,
-        position: u8,
-        playlist: &Playlist,
-        policy: &Policy,
-        simulate: Option<&str>,
-    ) -> Result<Value> {
+    fn paired_roles(&self) -> Result<(&String, Pairings, Vec<u8>)> {
         ensure!(self.presets.len() == 1, "select a single paired preset");
         let key = self.presets.keys().next().context("missing QC preset")?;
         let roles: Pairings = serde_json::from_value(self.pairings[key].clone())
@@ -32,6 +26,46 @@ impl Installer {
                 && order.iter().all(|k| self.programs.contains_key(k)),
             "the selection must contain only the programs used by this preset"
         );
+        Ok((key, roles, order))
+    }
+
+    pub fn h90_pair_order(&self) -> Result<[u8; 2]> {
+        let (_, _, slots) = self.paired_roles()?;
+        slots
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("expected a preset-load and a manual H90 role"))
+    }
+
+    /// Bind the complete paired selection as well as each independently
+    /// reviewed standalone source. A change to either invalidates the pair.
+    pub fn h90_pair(&self, playlist: &Playlist, policy: &Policy, input: PairInput) -> Result<Pair> {
+        let order = self.h90_pair_order()?;
+        let mut hashes = std::collections::BTreeMap::new();
+        for slot in order {
+            let source = super::super::Source::draft(
+                None,
+                Some(&self.programs[&slot].encode()?),
+                None,
+                None,
+                None,
+            )?;
+            hashes.insert(slot, digest(&serde_json::to_vec(&source)?));
+        }
+        self.h90_plan(playlist, policy)?.pair(order, hashes, input)
+    }
+
+    /// An exact plan identifier runs the local rehearsal. A plan prepared
+    /// against these observations cannot authorize an import or a save.
+    pub fn paired_plan(
+        &self,
+        before: Qc,
+        check: Qc,
+        position: u8,
+        playlist: &Playlist,
+        policy: &Policy,
+        simulate: Option<&str>,
+    ) -> Result<Value> {
+        let (key, roles, order) = self.paired_roles()?;
         let qc = self.qc_plan(before, check, position, None)?;
         let h90 = self.h90_plan(playlist, policy)?;
         let mut blockers = vec![];

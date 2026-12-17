@@ -121,6 +121,26 @@ If `can_stage` is true, repeat with `--plan-id PLAN_ID --stage qc-stage`. Use `-
 
 For a supported source and a verified unnamed starting grid, [`qc-build`](qc-usb.md#build-an-unsaved-qc-grid) can apply routing, insert models and update supported settings in separately reviewed phases. The `qc-plan` and `qc-checkpoint` commands remain offline. The build command leaves the preset unsaved. When the only pending setting is a single H90 load role, [`qc-on-load`](qc-usb.md#configure-one-preset-load-program-change) can fill the first blank entry after checking the complete build history and installed H90 evidence. Include the same H90 evidence from the beginning. Use [`qc-finish`](qc-usb.md#save-a-finished-build-and-verify-recall) to name the new preset, save once and optionally check a real reload with H90 observations. Independent QC saved bytes and audio require separate checks. Do not remove an intended message from the source to clear a MIDI difference.
 
+## Review two H90 programs together
+
+Select one preset with an on-load and a manual role. Both programs must be Room v3 into Thru in series. Each destination must be a permitted, inactive INIT entry. Use the approved digest and actual slots from the reviewed inventory. These examples only stage and review files.
+
+```sh
+rigzen source install h90-plan trial/collection.json --preset trial --playlist pedal --allow-slot 73,74 --init-sha256 INIT_SHA
+rigzen source install h90-plan trial/collection.json --preset trial --playlist pedal --allow-slot 73,74 --init-sha256 INIT_SHA --stage pair-stage --plan-id PLAN_ID
+rigzen h90-install trial/collection.json --preset trial --playlist pedal --allow-slot 73,74 --init-sha256 INIT_SHA --stage pair-stage
+```
+
+Inspect the pair ID, source, slots, both candidates and their dependencies. Import order follows the preset-load role first, even if its slot number is higher. Each candidate has its own detached identities. Any source change, new stage or target change needs a new review.
+
+**Experimental Windows action.** Only after explicit approval of both destinations, confirm the pedal is idle, no other clients are using it and there are no unsaved changes. Append `--execute --confirm-clean --pair-id PAIR_ID --out pair-run` to the last command. This can permanently create two programs. The two imports are separate. A failure can leave just the first saved. The second permit depends on the first notification, full saved readback, unchanged working sound and 98 other programs. Rigzen checks the updated alias group and identities again before the second import. Neither program is automatically selected. This combined execution has only been tested with simulated transport.
+
+- To verify a previous joint run offline, use `--verify pair-run --pair-id PAIR_ID` in place of the execution options. Rigzen compares 97 unrelated saved programs across the whole run. Add `--load-working first-active --manual-working second-active` to compare the two active programs against that final playlist.
+- If interrupted after an intent, keep all files. Never repeat a possible import. Add `--after later-pedal` to the offline verification to inspect the last intent against a separate target read. A matching saved file with no reply cannot advance the sequence. An interruption before any intent has no submission record to reconcile.
+- To audit two earlier individual `h90-create` operations, replace `--stage pair-stage` with `--load-stage first-stage --load-run first-run --manual-stage second-stage --manual-run second-run`. Keep the initial playlist and pin. The final readback of the first import must also match the baseline of the second. Both optional working observations must use the final saved playlist. Individual stages cannot authorize a joint execution.
+
+An active program observation alone says nothing about which device or user selected it. Keep the separate manual QC scene check open until both device states are observed.
+
 ## Stage one H90 program
 
 Start from the detached standalone program. Each permission applies only to the indicated slot. Replace `INIT_SHA`, `PLAN_ID` and `STAGE_ID` with complete values from your own preceding review. A changed stage or a changed archive requires a new review.

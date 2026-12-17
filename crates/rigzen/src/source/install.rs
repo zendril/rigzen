@@ -33,7 +33,7 @@ pub struct Input {
 }
 
 impl Input {
-    fn open(&self) -> Result<Installer> {
+    pub(crate) fn open(&self) -> Result<Installer> {
         let target = Target {
             coros: self.coros.clone(),
             h90: self.h90_firmware.clone(),
@@ -332,7 +332,7 @@ impl H90Review {
     }
 }
 
-fn playlist_capture(path: &Path) -> Result<Playlist> {
+pub(crate) fn playlist_capture(path: &Path) -> Result<Playlist> {
     archive::checked(path)?.installation_playlist()
 }
 
@@ -355,23 +355,30 @@ fn write_stage(path: &Path, s: &Staged) -> Result<()> {
 }
 
 pub(crate) fn read_stage(path: &Path, plan: &Value) -> Result<Staged> {
+    let mut slots = Vec::new();
+    for (key, row) in plan["actions"]
+        .as_object()
+        .context("missing H90 plan actions")?
+    {
+        if row["action"] == "create_detached" {
+            slots.push(key.parse()?);
+        }
+    }
+    read_slots(path, &slots)
+}
+
+pub(crate) fn read_slots(path: &Path, slots: &[u8]) -> Result<Staged> {
     ensure!(
         path.symlink_metadata()?.is_dir(),
         "expected a staging directory"
     );
     let mut programs = BTreeMap::new();
     let mut files = BTreeMap::new();
-    for (key, row) in plan["actions"]
-        .as_object()
-        .context("missing H90 plan actions")?
-    {
-        if row["action"] == "create_detached" {
-            let slot = key.parse()?;
-            let name = native_name(slot);
-            let content = archive::member(path, &name)?;
-            files.insert(name, content.clone());
-            programs.insert(slot, content);
-        }
+    for &slot in slots {
+        let name = native_name(slot);
+        let content = archive::member(path, &name)?;
+        files.insert(name, content.clone());
+        programs.insert(slot, content);
     }
     let bytes = archive::member(path, "report.json")?;
     let report = serde_json::from_slice(&bytes)?;

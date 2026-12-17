@@ -24,6 +24,8 @@ mod inventory;
 use inventory::Entry;
 pub use inventory::Playlist;
 mod packet;
+mod pair;
+pub use pair::{Pair, PairInput, PairObservation, PairReceipt};
 mod readiness;
 #[cfg(test)]
 mod tests;
@@ -382,18 +384,28 @@ impl Plan {
     }
 
     pub fn verify_stage(&self, staged: &Staged) -> Result<()> {
+        ensure!(
+            staged.report == self.stage_report(&staged.programs)?,
+            "staging report changed"
+        );
+        Ok(())
+    }
+
+    // An individual operation can re-bind an already reviewed candidate
+    // to a checked successor playlist, without generating a new identity.
+    fn stage_report(&self, programs: &BTreeMap<u8, Vec<u8>>) -> Result<Value> {
         let id = self.review["plan_id"]
             .as_str()
             .context("missing H90 plan identifier")?;
         self.ready(&self.before, id)?;
         ensure!(
-            staged.programs.keys().eq(self.create.keys()),
+            programs.keys().eq(self.create.keys()),
             "staged program set mismatch"
         );
         let mut reserved = self.before.reserved();
         let mut prepared = BTreeMap::new();
         for (&slot, d) in &self.create {
-            let data = &staged.programs[&slot];
+            let data = &programs[&slot];
             let entry = Entry::decode(data.clone().into())?;
             entry.ids.ensure_fresh(&reserved)?;
             for id in entry.ids.identities() {
@@ -416,13 +428,10 @@ impl Plan {
                 "envelope_decoded":true,"detached_identities":3}),
             );
         }
-        ensure!(
-            staged.report
-                == json!({"format":"rigzen.h90-staging","version":1,"plan":self.review,
+        Ok(
+            json!({"format":"rigzen.h90-staging","version":1,"plan":self.review,
             "programs":prepared,"offline_only":true,"hardware_ready":false,"transmitted":false}),
-            "staging report changed"
-        );
-        Ok(())
+        )
     }
 
     // Use the actual pre-import input as independent evidence when auditing
