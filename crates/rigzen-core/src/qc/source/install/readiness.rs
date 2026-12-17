@@ -143,6 +143,9 @@ pub(crate) fn readiness(
         if data["listed_layouts_match"] != true {
             blockers.push("target_model_layout_mismatch".into());
         }
+        if data.get("required_selector_changes").is_some() {
+            blockers.push("selector_requires_nondefault_value".into());
+        }
         if data["mic_selector_positions"] != data["mic_selectors_matching_catalog_default"] {
             blockers.push("mic_selector_requires_nondefault_value".into());
         }

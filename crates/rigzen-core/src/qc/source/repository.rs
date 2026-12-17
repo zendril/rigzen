@@ -6,6 +6,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod controls;
 mod envelope;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -15,6 +16,7 @@ struct Parameter {
     name: String,
     kind: String,
     default: Option<String>,
+    fields: BTreeMap<String, String>,
 }
 struct Entry {
     name: String,
@@ -148,6 +150,7 @@ impl Index {
         let mut bases = BTreeSet::new();
         let mut licensed = BTreeSet::new();
         let mut gaps = Vec::new();
+        let mut selector_changes = Vec::new();
         let mut selectors = 0;
         let mut defaults = 0;
         let mut matched = 0;
@@ -183,7 +186,14 @@ impl Index {
                     gaps.push(format!("{at}.param[{i}].layout"));
                     continue;
                 }
+                if let Some(reason)=p.control_issue(m,i) {
+                    gaps.push(format!("{at}.param[{i}].{reason}"));
+                    continue;
+                }
                 matched+=1;
+                if p.selector_change(m, i) {
+                    selector_changes.push(format!("{at}.param[{i}]"));
+                }
                 if c.unit=="mic_selector" {
                     selectors+=1;
                     if matches!(&c.values,States::Shared(Value::String(s)) if Some(s)==p.default.as_ref()){
@@ -193,16 +203,18 @@ impl Index {
             }
         });
         let ok = gaps.is_empty();
-        (
-            ok,
-            json!({"listed_layouts_match":ok,"issues":gaps,"distinct_models":positions.len(),
+        let mut report = json!({"listed_layouts_match":ok,"issues":gaps,"distinct_models":positions.len(),
             "model_instances":instances,"positions":positions,"inherited_model_ids":bases,
             "plugin_model_ids":licensed,"matched_parameter_positions":matched,
             "mic_selector_positions":selectors,"mic_selectors_matching_catalog_default":defaults,
             "native_trailers_checked_by_source_profile":instances,
             "model_insertion_verified":false,"parameter_ranges_verified":false,
-            "entitlements_verified":false,"mic_assets_verified":false}),
-        )
+            "entitlements_verified":false,"mic_assets_verified":false});
+        // Preserve the review IDs of already supported installations.
+        if !selector_changes.is_empty() {
+            report["required_selector_changes"] = json!(selector_changes);
+        }
+        (ok, report)
     }
 }
 

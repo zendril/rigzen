@@ -150,7 +150,35 @@ pub(crate) fn example(blob: &str, omit_tempo: bool) -> Vec<u8> {
                 "mic_selector" => "string",
                 _ => "float",
             };
-            body.push_str(&format!(r#"<Parameter name="{label}" type="{kind}"/>"#));
+            let mut attrs = BTreeMap::from([("name", label.to_owned()), ("type", kind.to_owned())]);
+            let i = c.index;
+            if let Some(r) = crate::qc::catalog::range(m.id, i) {
+                if matches!((m.id, i), (11000, 0 | 2 | 5) | (23000, 0)) {
+                    attrs.insert("min", "MIN_MIXER_DB".into());
+                    attrs.insert("max", "MAX_MIXER_DB".into());
+                } else {
+                    attrs.insert("min", r.min.to_string());
+                    attrs.insert("max", r.max.to_string());
+                }
+                attrs.insert("units", controls::unit(r.unit).into());
+                attrs.insert("skew", r.skew.to_string());
+                if let Some(n) = controls::steps(m.id, i) {
+                    attrs.insert("steps", n.to_string());
+                }
+            } else if matches!(c.unit.as_str(), "switch" | "selector") {
+                attrs.insert("min", "0".into());
+                attrs.insert("max", "1".into());
+                attrs.insert("steps", "2".into());
+                if c.unit == "selector" {
+                    attrs.insert("stepNames", "Normal,Split".into());
+                    attrs.insert("defaultValue", "0".into());
+                }
+            }
+            body.push_str("<Parameter");
+            for (k, v) in attrs {
+                body.push_str(&format!(r#" {k}="{v}""#));
+            }
+            body.push_str("/>");
         }
         body.push_str("</Model>");
     });
@@ -164,6 +192,7 @@ fn positional_aliases_do_not_mask_other_models_or_controls() {
         kind: "switch".into(),
         default: None,
         replace: None,
+        fields: Default::default(),
     };
     assert!(p.label(12025, 6, "POLARITY"));
     assert!(!p.label(12025, 8, "POLARITY"));

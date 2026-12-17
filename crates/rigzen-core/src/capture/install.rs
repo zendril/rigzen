@@ -48,11 +48,10 @@ impl Qc {
     }
 
     pub(crate) fn catalog_requirements(&self, source: &Definition) -> Option<Value> {
-        self.target
-            .as_ref()?
-            .catalog
-            .requirements(source)
-            .map(|(_, v)| v)
+        let catalog = &self.target.as_ref()?.catalog;
+        let (_, mut review) = catalog.requirements(source)?;
+        review["controls"] = catalog.control_review(source)?;
+        Some(review)
     }
 
     pub(crate) fn check_vacant(
@@ -90,6 +89,9 @@ impl Qc {
                     layouts = review;
                     if !ok {
                         issues.push("model_layout_mismatch");
+                    }
+                    if layouts.get("required_selector_changes").is_some() {
+                        issues.push("selector_requires_nondefault_value");
                     }
                 }
                 if [&a.listing, &b.listing]

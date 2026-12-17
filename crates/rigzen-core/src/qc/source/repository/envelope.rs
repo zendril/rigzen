@@ -206,6 +206,20 @@ impl Index {
                         name: text(attr("name")?),
                         kind: attr("type")?.into(),
                         default: attrs.get("defaultValue").map(|s| text(s)),
+                        fields: [
+                            "min",
+                            "max",
+                            "units",
+                            "skew",
+                            "steps",
+                            "stepNames",
+                            "toggleOn",
+                            "toggleOff",
+                            "toggleStep",
+                        ]
+                        .into_iter()
+                        .filter_map(|k| attrs.get(k).map(|s| (k.to_owned(), text(s))))
+                        .collect(),
                     });
                     data.count += 1;
                 }
