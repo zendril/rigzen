@@ -59,9 +59,42 @@ fn prepare(plan: WorkingPlan, step: &str, program: u8) -> Result<WorkingPlan> {
 
 impl Install {
     pub fn run(self) -> Result<()> {
-        let result = self.assess(self.inputs.plan()?)?;
+        let result = self.assess(self.inputs.plan()?, None)?;
         println!("{}", serde_json::to_string_pretty(&result)?);
         Ok(())
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn execute_reviewed(
+        inputs: QcInputs,
+        qc: QcPlan,
+        sequence: &Value,
+        expected_active: &str,
+        dir: PathBuf,
+    ) -> Result<Value> {
+        let number = |item: &Value| -> Result<u8> {
+            Ok(u8::try_from(
+                item.as_u64().context("missing reviewed position")?,
+            )?)
+        };
+        let approved = Self {
+            inputs,
+            via: number(&sequence["route"]["via"]["position"])?,
+            program: number(&sequence["route"]["on_load"]["h90_program"])?,
+            execute: true,
+            muted: true,
+            out: Some(dir),
+            install_id: Some(
+                sequence["install_id"]
+                    .as_str()
+                    .context("missing QC review")?
+                    .to_owned(),
+            ),
+            verify: None,
+            audit: None,
+            finish_root: None,
+        };
+        approved.assess(qc, Some(expected_active))
     }
 
     // Offline callers can only choose complete or earlier separate journals.
@@ -97,7 +130,7 @@ impl Install {
             audit,
             finish_root: separate_finish,
         };
-        let mut result = check.assess(qc)?;
+        let mut result = check.assess(qc, None)?;
         ensure!(
             result["install_id"] == review["install_id"],
             "QC review changed during verification"
@@ -106,7 +139,7 @@ impl Install {
         Ok(result)
     }
 
-    fn assess(&self, qc: QcPlan) -> Result<Value> {
+    fn assess(&self, qc: QcPlan, expected_active: Option<&str>) -> Result<Value> {
         let selection = self.inputs.selection()?;
         let review = qc.installation_sequence(&selection, self.program, self.via)?;
         let Some(dir) = self
@@ -141,7 +174,7 @@ impl Install {
                 "installation journal differs from review"
             );
         }
-        let result=self.perform(qc,selection,dir,&review).context(
+        let result=self.perform(qc,selection,dir,&review,expected_active).context(
             "QC installation incomplete. Keep the journals and inspect the current state. Never restart or restore automatically")?;
         if self.execute {
             let data = serde_json::to_string_pretty(&result)?;
@@ -199,6 +232,7 @@ impl Install {
         selection: SelectionPlan,
         dir: &Path,
         review: &Value,
+        expected_active: Option<&str>,
     ) -> Result<Value> {
         let saved = self.inputs.installed()?;
         let initial = if self.audit.is_some() {
@@ -210,6 +244,13 @@ impl Install {
             }
             qc.check_install_playlist(&saved, &archive::checked(&path)?.installation_playlist()?)?
         };
+        let active = initial["observation_sha256"].as_str();
+        if let Some(expected) = expected_active {
+            ensure!(
+                active == Some(expected),
+                "H90 changed between role readback and QC selection"
+            );
+        }
         let blank = self.select(selection, dir, review)?;
         let mut working = qc.working(blank)?;
         let mut completed = vec![];
@@ -253,8 +294,14 @@ impl Install {
             "QC save or return would differ from the approved sequence"
         );
         let final_dir = self.finish_root.as_deref().unwrap_or(dir);
-        let result =
-            finish::complete(&plan, &saved, final_dir, self.execute, self.audit.is_some())?;
+        let result = finish::complete(
+            &plan,
+            &saved,
+            final_dir,
+            self.execute,
+            self.audit.is_some(),
+            active,
+        )?;
         ensure!(
             result["round_trip_checked"] == true,
             "paired QC recall missing"

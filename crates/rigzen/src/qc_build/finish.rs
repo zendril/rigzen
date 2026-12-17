@@ -77,7 +77,15 @@ impl Finish {
             .as_deref()
             .or(self.verify.as_deref())
             .context("missing run directory")?;
-        let result = run_finish(&plan, saved.as_ref(), dir, self.execute, review, recovered)?;
+        let result = run_finish(
+            &plan,
+            saved.as_ref(),
+            dir,
+            self.execute,
+            review,
+            recovered,
+            None,
+        )?;
         println!("{}", serde_json::to_string_pretty(&result)?);
         Ok(())
     }
@@ -141,6 +149,7 @@ pub(super) fn complete(
     root: &Path,
     execute: bool,
     allow_prior: bool,
+    active: Option<&str>,
 ) -> Result<Value> {
     let original = root.join("finish");
     let sample = root.join("post-create");
@@ -149,7 +158,7 @@ pub(super) fn complete(
     let prior = recover.then_some((original.as_path(), sample.as_path()));
     let (review, recovered) = review_finish(plan, prior, !execute)?;
     let dir = if recover { &paired } else { &original };
-    run_finish(plan, Some(saved), dir, execute, review, recovered)
+    run_finish(plan, Some(saved), dir, execute, review, recovered, active)
 }
 
 fn run_finish(
@@ -159,6 +168,7 @@ fn run_finish(
     execute: bool,
     review: Value,
     recovered: Option<Recovery>,
+    active: Option<&str>,
 ) -> Result<Value> {
     let permit = plan.authorize(
         plan.review()["save_id"]
@@ -189,7 +199,7 @@ fn run_finish(
         plan,
         permit,
     };
-    let report = run.perform(saved,recovered).context(
+    let report = run.perform(saved,recovered,active).context(
             "QC finish incomplete. Inspect recorded observations and device state. Never repeat a possible save or selection")?;
     if execute {
         let result = serde_json::to_string_pretty(&report)?;
@@ -283,11 +293,24 @@ impl Run<'_> {
         Ok(reached)
     }
 
-    fn perform(&self, saved: Option<&Playlist>, recovered: Option<Recovery>) -> Result<Value> {
+    fn perform(
+        &self,
+        saved: Option<&Playlist>,
+        recovered: Option<Recovery>,
+        active: Option<&str>,
+    ) -> Result<Value> {
         let start = saved
             .map(|p| self.h90("h90-start", p, None))
             .transpose()
             .context("H90 preflight failed before creating the QC preset")?;
+        if let Some(id) = active {
+            ensure!(
+                start
+                    .as_ref()
+                    .is_some_and(|check| check["observation_sha256"] == id),
+                "H90 working selection changed during the QC build. Stop before CREATE"
+            );
+        }
         let recovery_only = recovered.is_some();
         let (creation, after) = if let Some(r) = recovered {
             (r.creation, r.after)

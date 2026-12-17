@@ -17,7 +17,9 @@ mod paired;
 mod qc;
 mod readiness;
 mod rehearsal;
+mod rig;
 pub use qc::{InstalledPrograms, ManualAnchor, ManualPhase, QcPlan};
+pub use rig::{CheckedPrograms, RigConfirmation, RigPlan, RigTargets};
 
 pub struct Installer {
     presets: BTreeMap<String, crate::qc::source::Definition>,

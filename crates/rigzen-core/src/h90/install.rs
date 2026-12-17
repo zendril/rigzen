@@ -25,8 +25,12 @@ use inventory::Entry;
 pub use inventory::Playlist;
 mod packet;
 mod pair;
+#[cfg(test)]
+pub(crate) use pair::tests::paired_receiver;
 pub use pair::{Pair, PairInput, PairObservation, PairReceipt};
 mod readiness;
+mod recall;
+pub use recall::{ProgramChange, RecallObservation, RecallPermit, RecallTransport};
 #[cfg(test)]
 mod tests;
 mod transaction;

@@ -46,6 +46,17 @@ pub(super) fn check(message: MidiMessage) -> Result<()> {
 /// native files and corresponding working observations for all roles.
 /// Never take a channel, bank or raw PC from a command line.
 pub(super) fn resolve(target: &Definition, installed: &Value, program: u8) -> Result<MidiMessage> {
+    ensure!(
+        installed["mode"] == "installed_programs"
+            && installed["imports_required"] == 0
+            && installed["programs"][program.to_string()]["native_encoding"] == "exact",
+        "missing installed H90 program evidence"
+    );
+    mapping(target, &installed["pairings"], program)
+}
+
+// Checking the source mapping alone cannot authorize a settings write.
+pub(super) fn mapping(target: &Definition, links: &Value, program: u8) -> Result<MidiMessage> {
     let table = &target.midi;
     ensure!(
         table.on_load.len() == 1 && table.general.is_empty() && table.general_v2.is_empty(),
@@ -56,15 +67,12 @@ pub(super) fn resolve(target: &Definition, installed: &Value, program: u8) -> Re
         .get(&0)
         .context("only the first preset-load entry is supported")?;
     check(message)?;
-    let pairing = &installed["pairings"]["on_preset_load"];
+    let pairing = &links["on_preset_load"];
     let first = pairing["first_pc"]
         .as_u64()
         .context("missing verified H90 preset-load evidence")?;
     ensure!(
         (1..=99).contains(&program)
-            && installed["mode"] == "installed_programs"
-            && installed["imports_required"] == 0
-            && installed["programs"][program.to_string()]["native_encoding"] == "exact"
             && pairing["recalled_program_matches"] == true
             && pairing["scene"] == "A"
             && target.default_scene == 'A'

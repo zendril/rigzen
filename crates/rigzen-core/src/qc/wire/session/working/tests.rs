@@ -757,6 +757,153 @@ fn ready_plan() -> Result<WorkingPlan> {
 }
 
 #[test]
+fn a_single_rig_review_requires_current_qc_evidence_before_either_device_changes() -> Result<()> {
+    use crate::{
+        h90::{
+            self,
+            install::{Policy, Staged, guarded_target},
+        },
+        source::{InstalledPrograms, Load, Manual, RigConfirmation, RigTargets},
+    };
+    let target = |time| -> Result<Qc> {
+        let mut p = prior()?;
+        p.midi_messages[0].channel = 1;
+        make_capture(time, listing(), 0, "Prior", p.encode_to_vec())
+    };
+    let selection = |position| target(1)?.plan_selection(target(2)?, position, None);
+    let mut grid = save_grid(true)?;
+    grid.midi_messages[0].channel = 1;
+    let first = h90::source::tests::program(false, None);
+    let mut second = h90::source::Definition::read(&h90::source::tests::program(false, Some(11)))?;
+    second.name = "Room two".into();
+    let source = Source::draft(
+        Some(&grid.encode_to_vec()),
+        Some(&first),
+        Some(&second.encode()?),
+        Some(Load {
+            channel: 1,
+            slot: 1,
+            first_pc: 0,
+        }),
+        Some(Manual {
+            scene: 'G',
+            slot: 3,
+        }),
+    )?;
+    let installer = Installer::source(&source, &Default::default(), None)?;
+    let playlist = guarded_target()?;
+    let pin = playlist.inventory()?["init_candidates_by_sha256"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    let policy = Policy {
+        allowed: [1, 3].into(),
+        init_sha256: Some(pin),
+    };
+    let plan = installer.h90_plan(&playlist, &policy)?;
+    let staged = plan.stage(&playlist, plan.report()["plan_id"].as_str().unwrap())?;
+    let review = |pos, allow| {
+        installer.rig_plan(
+            RigTargets {
+                before: target(1)?,
+                check: target(2)?,
+                selection: selection(pos)?,
+                position: 7,
+                via: 0,
+                allow_existing_sounds: allow,
+            },
+            &playlist,
+            &policy,
+            Staged {
+                report: staged.report.clone(),
+                programs: staged.programs.clone(),
+            },
+        )
+    };
+    assert!(review(8, true).is_err());
+    let strict = review(7, false)?;
+    assert_eq!(strict.review()["prior_matching_settings_observed"], true);
+    assert_eq!(strict.review()["blocked_by_existing_sounds"], true);
+    let confirmed = |id| RigConfirmation {
+        rig_id: id,
+        clean: true,
+        muted: true,
+        confirmed_pc_map: true,
+    };
+    assert!(
+        strict
+            .check_confirmation(&confirmed(strict.review()["rig_id"].as_str().unwrap()))
+            .is_err()
+    );
+    let plan = review(7, true)?;
+    let id = plan.review()["rig_id"].as_str().unwrap().to_owned();
+    assert_ne!(strict.review()["rig_id"], id);
+    assert!(plan.check_confirmation(&confirmed("changed")).is_err());
+    assert!(
+        plan.check_confirmation(&RigConfirmation {
+            muted: false,
+            ..confirmed(&id)
+        })
+        .is_err()
+    );
+    assert!(
+        plan.check_confirmation(&RigConfirmation {
+            clean: false,
+            ..confirmed(&id)
+        })
+        .is_err()
+    );
+    assert!(
+        plan.check_confirmation(&RigConfirmation {
+            confirmed_pc_map: false,
+            ..confirmed(&id)
+        })
+        .is_err()
+    );
+    // A late change to the starting preset must prevent even the first
+    // H90 operation. A successful recheck still requires two role reads.
+    assert!(
+        plan.deliver(
+            confirmed(&id),
+            &capture(3)?,
+            |_, _| panic!(),
+            |_, _| panic!()
+        )
+        .is_err()
+    );
+    let (ready, saved, on_load, manual) =
+        h90::install::paired_receiver(review(7, true)?, review(7, true)?, &target(3)?)?;
+    let plan = |alias: Option<&str>| {
+        installer.qc_plan_with_programs(
+            target(1)?,
+            target(2)?,
+            7,
+            alias,
+            Some(InstalledPrograms {
+                saved: &saved,
+                on_load: &on_load,
+                manual: Some(&manual),
+            }),
+        )
+    };
+    let full = plan(None)?;
+    let actual = ready.qc_sequence(&full, &selection(7)?)?;
+    assert_eq!(actual["route"]["on_load"]["program_change"], 0);
+    assert_eq!(actual["route"]["manual"]["scene"], "G");
+    assert_eq!(actual["route"]["via"]["h90_program"], 99);
+    assert!(ready.qc_sequence(&full, &selection(8)?).is_err());
+    assert!(
+        ready
+            .qc_sequence(&plan(Some("Renamed"))?, &selection(7)?)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn manual_observations_require_the_same_preset_scene_and_an_ordered_change_of_program() -> Result<()>
 {
     use crate::{

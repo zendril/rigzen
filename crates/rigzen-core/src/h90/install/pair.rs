@@ -8,13 +8,14 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 pub enum PairInput {
     Joint(Staged),
     Historical([Staged; 2]),
 }
 
+#[cfg_attr(test, derive(Clone))]
 pub struct PairObservation {
     pub preview: Vec<u8>,
     pub before: Playlist,
@@ -33,8 +34,8 @@ pub struct Pair {
 }
 
 pub struct PairReceipt {
-    order: [u8; 2],
-    saved: Playlist,
+    pub(super) order: [u8; 2],
+    pub(super) saved: Playlist,
     report: Value,
 }
 

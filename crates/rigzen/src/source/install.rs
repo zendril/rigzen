@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 pub struct Input {
     source: PathBuf,
     /// Apply to every member of this collection index, including unused programs.
@@ -340,7 +340,7 @@ fn native_name(slot: u8) -> String {
     format!("h90-{slot:02}-staged.pgm90")
 }
 
-fn write_stage(path: &Path, s: &Staged) -> Result<()> {
+pub(crate) fn write_stage(path: &Path, s: &Staged) -> Result<()> {
     let files = s
         .programs
         .iter()

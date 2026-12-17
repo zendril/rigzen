@@ -14,6 +14,8 @@ The reader rejects missing boundaries, invalid flags, unfinished messages, inval
 
 ## Install and verify a paired QC preset
 
+To install two new H90 programs and the preset in the same session, see the experimental [combined review](install.md#review-one-complete-installation).
+
 `qc-install` is the shortest path when the H90 programs are already installed. It uses one review to select a vacant QC position, build from the standalone source, configure one on-load event, save once, switch away and return. It reads the H90 without sending it a Program Change. Use the lower-level commands below for an unsaved audition or for investigating a stopped run.
 
 **Scope.** Use a supported full-size QC running CorOS 4.1.0 with a local setlist, a compatible H90 playlist and the declared assets. Windows hardware checks covered the component operations. The complete command has passed offline replay of those separate operations. A fresh, uninterrupted hardware run remains open. Use a disposable destination. Mute external monitoring and close both editors. This can create a permanent preset, activate factory levels, and trigger MIDI on connected equipment.

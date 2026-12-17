@@ -75,13 +75,34 @@ impl WorkingPlan {
         program: u8,
         via: u8,
     ) -> Result<Value> {
-        Self::check_models(source, install)?;
         let installed = &install["installed_h90"];
-        let pc = on_load::resolve(source, installed, program)?;
+        on_load::resolve(source, installed, program)?;
+        Self::proposed_route(
+            source,
+            baseline,
+            install,
+            saved,
+            &installed["pairings"],
+            program,
+            via,
+        )
+    }
+
+    pub(crate) fn proposed_route(
+        source: &Definition,
+        baseline: &Qc,
+        install: &Value,
+        saved: &Playlist,
+        links: &Value,
+        program: u8,
+        via: u8,
+    ) -> Result<Value> {
+        Self::check_models(source, install)?;
+        let pc = on_load::mapping(source, links, program)?;
         let load = json!({"channel":pc.channel,"program_change":pc.param3,"h90_program":program,
-            "first_pc":installed["pairings"]["on_preset_load"]["first_pc"]});
+            "first_pc":links["on_preset_load"]["first_pc"]});
         let alternate = via_program(baseline, via, &load, saved)?;
-        Ok(json!({"on_load":load,"via":alternate,"manual":installed["pairings"]["manual"]}))
+        Ok(json!({"on_load":load,"via":alternate,"manual":links["manual"]}))
     }
 
     /// The optional round trip is bound to a specific previously observed

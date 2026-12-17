@@ -40,7 +40,7 @@ impl Delivery for Journal<'_> {
                 let (kind, files) = fresh.members(&data);
                 if !before.matches(kind, &files) {
                     fresh.save(&self.run.join("changed"))?;
-                    anyhow::bail!("H90 changed after intent, import cancelled");
+                    anyhow::bail!("H90 changed after intent, operation cancelled");
                 }
                 Ok(playlist)
             }
@@ -62,6 +62,36 @@ impl Delivery for Journal<'_> {
         persist(&self.run.join("response.syx"), &response)?;
         Ok(response)
     }
+}
+
+impl rigzen_core::h90::install::RecallTransport for Journal<'_> {
+    fn observe(&mut self, step: CaptureStep) -> Result<Playlist> {
+        Delivery::observe(self, step)
+    }
+    fn journal(&mut self, intent: &Value) -> Result<()> {
+        Delivery::journal(self, intent)
+    }
+    fn select(&mut self, change: rigzen_core::h90::install::ProgramChange) -> Result<()> {
+        self.midi.select_role(change)
+    }
+}
+
+pub(crate) fn h90_role(
+    permit: rigzen_core::h90::install::RecallPermit<'_>,
+    run: &Path,
+    attempt: &Path,
+) -> Result<Value> {
+    crate::stage::create(run)?;
+    let mut session = Journal {
+        midi: MidiSession::open()?,
+        run,
+        attempt,
+        prior: None,
+    };
+    let checked = permit
+        .deliver(&mut session)
+        .context("H90 recall incomplete. Inspect the actual selection before any further action")?;
+    finish(run, checked)
 }
 
 pub(crate) fn h90_create(permit: Permit, run: &Path, attempt: &Path) -> Result<Value> {

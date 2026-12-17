@@ -2,7 +2,7 @@
 
 The **source** is the portable JSON described in [Rebuild a rig](source.md). A compatible executable and the declared source files are enough for the first rehearsal. It starts with no sounds in its simulated stores. Set aside exports, backups and previous build products.
 
-Every `source` command works offline. MCP cannot contact a device. The Windows `h90-create` and `h90-install` commands have experimental, explicitly gated persistent actions. **Physical installation of a complete rig remains [unverified](roadmap.md#acceptance-test-for-rebuilding-a-complete-rig).** For a supported QC preset with the H90 roles installed, start with the [complete installation workflow](qc-usb.md#install-and-verify-a-paired-qc-preset). The standalone CLI also offers guarded QC [selection](qc-usb.md#guarded-preset-selection), [unsaved construction](qc-usb.md#build-an-unsaved-qc-grid), [preset-load MIDI settings](qc-usb.md#configure-one-preset-load-program-change), [copy](qc-usb.md#native-copy-to-an-empty-position) and [control edits](qc-usb.md#guarded-qc-edits).
+Every `source` command works offline. MCP cannot contact a device. The Windows `h90-create`, `h90-install` and [combined rig installation](#review-one-complete-installation) commands have experimental, explicitly gated persistent actions. **Physical installation of a complete rig remains [unverified](roadmap.md#acceptance-test-for-rebuilding-a-complete-rig).** For a supported QC preset with the H90 roles installed, start with the [complete installation workflow](qc-usb.md#install-and-verify-a-paired-qc-preset). The standalone CLI also offers guarded QC [selection](qc-usb.md#guarded-preset-selection), [unsaved construction](qc-usb.md#build-an-unsaved-qc-grid), [preset-load MIDI settings](qc-usb.md#configure-one-preset-load-program-change), [copy](qc-usb.md#native-copy-to-an-empty-position) and [control edits](qc-usb.md#guarded-qc-edits).
 
 ## Start with the collection alone
 
@@ -77,6 +77,48 @@ rigzen source install paired-plan trial/collection.json --preset trial --before 
 ```
 
 Review the paired `plan_id`, both nested plans, destinations, aliases, dependencies and blockers. Append `--simulate PLAN_ID` to that same command to apply the reviewed sequence to **copies** of the inventories. The H90 target must include identity and catalog evidence. Every role must require a new program. The first simulated import changes the baseline for the next. Replaying the QC reconstruction protects all 255 other directory record digests. The simulator has no saved QC files for those other positions. Both pairings are checked against the final simulated stores. Neither a passed review nor a rehearsal authorizes a multi-device write.
+
+## Review one complete installation
+
+Use this experimental workflow when one QC preset and **both** H90 programs need creation. Use [qc-install](qc-usb.md#install-and-verify-a-paired-qc-preset) if the two H90 programs already exist. The combined path is tested offline. A continuous physical run remains open.
+
+The source must specify one bank-free preset-load Program Change at index zero, Scene A on load and another scene for the manual pairing. The current combined profile supports a full-size QC on CorOS 4.1.0, H90 firmware 1.13.3.91, Room v3 into Thru in series, channel 1 and PC 0 for program 1. Other mappings and USB MIDI paths require separate validation.
+
+### Prepare and reopen the session offline
+
+Use the [detached trial](#prepare-a-detached-trial) and [target archives](#target-reads) from above. The QC destination and original position use zero-based indexes. H90 programs use the displayed numbers. In this example the original QC preset at 11 must select a distinct, verifiable H90 program. Both H90 destinations must match the exact reviewed INIT template.
+
+```sh
+rigzen rig-prepare trial/collection.json --preset trial --before first --check second --position 47 --via 11 --playlist pedal --allow-slot 73 --allow-slot 74 --init-sha256 INIT_SHA --out session
+rigzen rig-install trial/collection.json --preset trial --session session
+```
+
+Keep the entire new session private. It contains checked copies of the three target archives, two newly generated H90 candidates, the request, `rig-plan.json` and the relative paths in `rig-evidence.json`. The source stays external. Use the same unchanged source and reopen the session to review again. Preparing another session creates fresh identities and a different review.
+
+- Review `qc`, `h90`, `direct_recalls`, `coverage`, `deferred_checks` and `rig_id`. The detour and both returns must use verified program mappings. A required selector change or known unsupported route blocks preparation.
+- When `blocked_by_existing_sounds` is true, a matching or unresolved prior sound prevents execution. For a deliberate trial, `--allow-existing-sounds` during **preparation** accepts this limitation. The flag never permits overwriting a destination. A negative search covers only one QC working grid and one saved H90 playlist. Check other positions, collections, controllers, model licenses and external assets separately.
+- Neither command above contacts hardware. The session includes an inventory and a proposed sequence. Actual H90 saved identities, the vacant QC grid and freshly inserted model defaults still require device readback.
+
+### What an approved run can change
+
+**Experimental Windows action with permanent effects.** Review the exact devices, the three destinations, the detour and the MIDI path. Keep external monitoring muted and both devices idle with no pending edits or other clients. Direct MIDI may also affect connected equipment. Only with explicit authorization for the entire sequence, append `--execute --rig-id REVIEWED_ID --muted --confirm-clean --confirm-pc-map` to the `rig-install` preview. One approval covers these operations in order.
+
+1. Claim the new session and recheck the original QC preset and destination. Check the H90 again before each import. Save the load role, verify it and reconcile all other programs before attempting the manual role. Verify both against the final playlist.
+2. Recall those two H90 programs directly in role order. Each transition allows one USB Program Change. Verify the exact prior selection twice around the intent and check the active identity, settings, assignments and unchanged saved playlist after each selection. These direct recalls cannot demonstrate the manual QC scene pairing.
+3. Derive the QC review from the independently verified H90 observations. Require every pre-reviewed QC action and setting to match. Recheck both devices, select the blank slot, construct and check the grid, set its one load message and create the named preset once.
+4. Switch to the original preset and back. Verify the corresponding H90 selections, QC source settings and preservation of the other directory records. Reopen the inputs and replay the complete evidence independently.
+
+Installation can stop with one or both H90 programs saved, a changed working selection, unsaved QC edits or a saved QC preset. **Do not repeat or resume an interrupted session.** There is no automatic retry, overwrite or rollback. Keep all files, including partial journals. Use the checks below before deciding how to handle any interruption.
+
+### Check the session offline
+
+```sh
+rigzen rig-install trial/collection.json --preset trial --session session --status
+rigzen rig-install trial/collection.json --preset trial --session session --verify
+rigzen rig-audit trial/collection.json --preset trial --evidence session/rig-evidence.json
+```
+
+`--status` lists journal paths and flags recorded intents without intact post-action archives. File presence or a matching hash cannot establish success or non-delivery. `--verify` requires the combined preflight, the individual intents, both direct transitions and the entire installation. It rechecks the final receipt if present. `rig-audit` checks the underlying source and observation histories separately. A complete replay cannot establish the origin of a stored QC file, device-wide absence, physical MIDI causation, independent controller behavior or sound quality. Use the same evidence index for the separate [manual pairing observation](#observe-the-manual-pairing).
 
 ## Inspect a QC working grid offline
 

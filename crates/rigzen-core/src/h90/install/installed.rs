@@ -10,6 +10,11 @@ pub(crate) struct Installed {
 }
 
 impl Playlist {
+    pub(crate) fn require_known_start(&self) -> Result<()> {
+        self.check_selection(&self.fingerprint()?, self, None)?;
+        Ok(())
+    }
+
     /// Known prerequisites for verifying the detour after a QC save.
     /// Validate the actual saved entry even when it is not active yet.
     pub(crate) fn require_alternate(&self, slot: u8) -> Result<()> {

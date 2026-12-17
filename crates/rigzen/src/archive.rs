@@ -85,7 +85,6 @@ impl Kind {
 
 const MANIFEST: &str = "manifest.json";
 
-#[cfg(any(test, windows, target_os = "macos"))]
 pub fn save(folder: &Path, kind: Kind, files: &BTreeMap<String, &[u8]>) -> Result<Checked> {
     use crate::write_new;
     use rigzen_core::MAX_INPUT_BYTES;
@@ -129,7 +128,22 @@ pub struct Checked {
 }
 
 impl Checked {
-    #[cfg(any(test, windows, target_os = "macos"))]
+    // Duplicate only already checked members into a private installation
+    // session. A changed manifest cannot silently rebind the review.
+    pub(crate) fn duplicate(&self, folder: &Path) -> Result<()> {
+        let files = self
+            .files
+            .iter()
+            .map(|(k, v)| (k.clone(), v.as_slice()))
+            .collect();
+        let copy = save(folder, self.manifest.kind, &files)?;
+        ensure!(
+            copy.fingerprint == self.fingerprint,
+            "archive digest changed while preparing installation"
+        );
+        Ok(())
+    }
+
     pub(super) fn matches(&self, kind: Kind, observed: &BTreeMap<String, &[u8]>) -> bool {
         self.manifest.kind == kind
             && self.files.len() == observed.len()

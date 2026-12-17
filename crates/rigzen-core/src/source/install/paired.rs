@@ -12,7 +12,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
 impl Installer {
-    fn paired_roles(&self) -> Result<(&String, Pairings, Vec<u8>)> {
+    pub(super) fn paired_roles(&self) -> Result<(&String, Pairings, Vec<u8>)> {
         ensure!(self.presets.len() == 1, "select a single paired preset");
         let key = self.presets.keys().next().context("missing QC preset")?;
         let roles: Pairings = serde_json::from_value(self.pairings[key].clone())

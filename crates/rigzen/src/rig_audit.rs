@@ -204,6 +204,10 @@ pub(crate) struct Verified {
 }
 
 impl Inputs {
+    pub(crate) fn check_session(input: Input, evidence: PathBuf) -> Result<Value> {
+        Ok(Self { input, evidence }.verify(None)?.report)
+    }
+
     pub(crate) fn verify(self, candidate: Option<&Path>) -> Result<Verified> {
         let source = self.input.open()?;
         let slots = source.h90_pair_order()?;

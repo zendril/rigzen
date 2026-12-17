@@ -181,11 +181,19 @@ impl Install {
             "require explicit execution and a clean idle rig"
         );
         let out = self.out.as_deref().context("missing journal directory")?;
-        let stage = self
-            .stage
-            .as_deref()
-            .context("missing reviewed stage")?
-            .canonicalize()?;
+        let stage = self.stage.as_deref().context("missing reviewed stage")?;
+        Self::execute_reviewed(pair, id, out, stage)
+    }
+
+    /// Both callers have confirmed a clean idle rig and an exact review.
+    #[cfg(windows)]
+    pub(crate) fn execute_reviewed(
+        pair: Pair,
+        id: &str,
+        out: &Path,
+        stage: &Path,
+    ) -> Result<PairReceipt> {
+        let stage = stage.canonicalize()?;
         let parent = stage.parent().context("missing stage parent")?;
         let marker = parent.join(format!("h90-pair-{id}.attempt.json"));
         ensure!(
@@ -211,7 +219,7 @@ impl Install {
             archive::member(out, "pair.json")? == data && crate::read(&marker)? == data,
             "failed to preserve H90 pair review"
         );
-        let receipt=pair.deliver(id,self.confirm_clean,|slot,permit|{
+        let receipt=pair.deliver(id,true,|slot,permit|{
             let child=permit.record()["create_id"].as_str().context("missing H90 operation ID")?;
             let attempt=parent.join(format!("h90-{child}.attempt.json"));
             ensure!(!attempt.try_exists()?,"individual H90 attempt already recorded");

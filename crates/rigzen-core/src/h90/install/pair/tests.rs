@@ -91,6 +91,169 @@ impl Memory {
     }
 }
 
+struct Selector<'a> {
+    device: &'a mut Memory,
+    fault: &'static str,
+    sent: &'a mut Vec<[u8; 2]>,
+    intent: Vec<u8>,
+}
+
+impl install::RecallTransport for Selector<'_> {
+    fn observe(&mut self, step: CaptureStep) -> Result<Playlist> {
+        let mut now = self.device.current.clone();
+        match (step, self.fault) {
+            (CaptureStep::Before, "edit") => now.edit_marker = Some(1),
+            (CaptureStep::Check, "race") => now.working_sha256 = digest(b"changed"),
+            (CaptureStep::After, "other") => {
+                now.entries.insert(5, now.entries[&16].clone());
+            }
+            (CaptureStep::After, "missing") => anyhow::bail!("no return"),
+            (CaptureStep::After, "controls") => now.working_controls = None,
+            _ => {}
+        }
+        Ok(now)
+    }
+    fn journal(&mut self, intent: &Value) -> Result<()> {
+        ensure!(self.fault != "disk", "storage failed");
+        self.intent = serde_json::to_vec_pretty(intent)?;
+        Ok(())
+    }
+    fn select(&mut self, message: install::ProgramChange) -> Result<()> {
+        let bytes = message.into_bytes();
+        assert!(!self.intent.is_empty());
+        self.sent.push(bytes);
+        ensure!(self.fault != "error", "uncertain delivery");
+        if self.fault != "ignored" {
+            self.device.current = self.device.active(bytes[1] + 1)?;
+        }
+        Ok(())
+    }
+}
+
+/// Exercise both the authorized path on the synthetic receiver and replay
+/// from its journals. Replay never receives a transport or a permit.
+pub(crate) fn paired_receiver(
+    live: crate::source::RigPlan,
+    replay: crate::source::RigPlan,
+    fresh: &crate::capture::Qc,
+) -> Result<(crate::source::CheckedPrograms, Playlist, Playlist, Playlist)> {
+    use crate::{h90::install::RecallObservation, source::RigConfirmation};
+    let id = live.review()["rig_id"].as_str().unwrap().to_owned();
+    let memory = std::cell::RefCell::new(None::<Memory>);
+    let mut imports = std::collections::VecDeque::new();
+    let mut recalls = std::collections::VecDeque::new();
+    let mut sent = vec![];
+    let checked = live.deliver(
+        RigConfirmation {
+            rig_id: &id,
+            muted: true,
+            clean: true,
+            confirmed_pc_map: true,
+        },
+        fresh,
+        |pair, id| {
+            let mut dev = Memory::start(&pair);
+            let receipt = pair.deliver(id, true, |s, p| {
+                let log = dev.child(s, p)?;
+                imports.push_back(log.clone());
+                Ok(log)
+            })?;
+            memory.replace(Some(dev));
+            Ok(receipt)
+        },
+        |_, permit| {
+            let mut handle = memory.borrow_mut();
+            let dev = handle.as_mut().unwrap();
+            let before = dev.current.clone();
+            let mut transport = Selector {
+                device: dev,
+                fault: "success",
+                sent: &mut sent,
+                intent: vec![],
+            };
+            permit.deliver(&mut transport)?;
+            let intent = transport.intent;
+            let log = RecallObservation {
+                before,
+                intent,
+                after: dev.current.clone(),
+            };
+            recalls.push_back(log.clone());
+            Ok(log)
+        },
+    )?;
+    assert_eq!(sent, [[0xc0, 0], [0xc0, 2]]);
+    let saved = imports[1].after.clone();
+    let load = recalls[0].after.clone();
+    let manual = recalls[1].after.clone();
+    let recomputed = replay.verify(
+        fresh,
+        |pair| pair.verify(|_| Ok(imports.pop_front().unwrap())),
+        |_| Ok(recalls.pop_front().unwrap()),
+    )?;
+    assert!(imports.is_empty() && recalls.is_empty());
+    assert_eq!(
+        recomputed.report()["program_observations"],
+        checked.report()["program_observations"]
+    );
+    assert_eq!(recomputed.report()["offline_only"], true);
+    Ok((checked, saved, load, manual))
+}
+
+#[test]
+fn only_two_ordered_role_recalls_can_advance_after_imports() -> Result<()> {
+    for (fault, count) in [
+        ("edit", 0),
+        ("disk", 0),
+        ("race", 0),
+        ("ignored", 1),
+        ("other", 1),
+        ("missing", 1),
+        ("controls", 1),
+        ("error", 1),
+        ("intent", 1),
+        ("success", 2),
+    ] {
+        let pair = prepared(false)?;
+        let mut dev = Memory::start(&pair);
+        let id = pair.review()["pair_id"].as_str().unwrap().to_owned();
+        let done = pair.deliver(&id, true, |slot, p| dev.child(slot, p))?;
+        let mut sent = vec![];
+        let result = done.check_recalls("rig", true, |_, permit| {
+            let before = dev.current.clone();
+            let mut selector = Selector {
+                device: &mut dev,
+                fault,
+                sent: &mut sent,
+                intent: vec![],
+            };
+            permit.unwrap().deliver(&mut selector)?;
+            let mut intent = selector.intent;
+            if fault == "intent" {
+                intent.push(0);
+            }
+            Ok(install::RecallObservation {
+                before,
+                intent,
+                after: dev.current.clone(),
+            })
+        });
+        assert_eq!(sent.len(), count, "{fault}");
+        assert_eq!(
+            result.is_ok(),
+            fault == "success",
+            "{fault} {:?}",
+            result.as_ref().err()
+        );
+        if let Ok(receipt) = result {
+            assert_eq!(sent, [[0xc0, 15], [0xc0, 1]]);
+            assert_eq!(receipt.report()["active_programs_checked"], true);
+            assert_eq!(receipt.report()["manual_pairing_verified"], false);
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn order_is_defined_by_roles_and_both_recalls_must_use_the_final_playlist() -> Result<()> {
     let pair = prepared(false)?;

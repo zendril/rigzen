@@ -10,7 +10,10 @@ mod collection;
 mod compare;
 pub use compare::RevisionSnapshot;
 mod install;
-pub use install::{InstalledPrograms, Installer, ManualAnchor, ManualPhase, QcPlan, Rehearsal};
+pub use install::{
+    CheckedPrograms, InstalledPrograms, Installer, ManualAnchor, ManualPhase, QcPlan, Rehearsal,
+    RigConfirmation, RigPlan, RigTargets,
+};
 mod review;
 mod strict;
 pub use collection::{CollectionReview, resolve_collection};

@@ -223,6 +223,19 @@ impl MidiSession {
         self.inbox.receive(Duration::from_secs(10))
     }
 
+    #[cfg(windows)]
+    pub(super) fn select_role(
+        &mut self,
+        request: rigzen_core::h90::install::ProgramChange,
+    ) -> Result<()> {
+        self.inbox.quiet(Duration::from_millis(100))?;
+        self.sender.send(&request.into_bytes())?;
+        // A Program Change has no acknowledgement. Do not accept queued
+        // messages as fresh responses or resend on an uncertain transition.
+        self.inbox.quiet(Duration::from_millis(1500))?;
+        Ok(())
+    }
+
     fn query(&mut self, bytes: &[u8]) -> Result<Vec<u8>> {
         self.inbox.quiet(Duration::ZERO)?;
         self.sender.send(bytes)?;
