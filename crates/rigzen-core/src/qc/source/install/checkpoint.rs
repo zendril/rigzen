@@ -115,6 +115,20 @@ pub(super) fn apply(p: &mut Preset, op: &Operation) -> Result<bool> {
             at,
             model,
             index,
+            value,
+            ..
+        } if sparse::shared_level(op) => {
+            value.normalized()?;
+            let observed = param(p, *at, *model, *index)?;
+            for v in &observed.param_values {
+                v.normalized()?;
+            }
+            apply_value(observed, None, value)
+        }
+        Operation::Value {
+            at,
+            model,
+            index,
             scene,
             value,
         } if sparse::support(*at, *model, *index) => {

@@ -315,7 +315,7 @@
     {"id":32078,"controls":[
       {"name":"MIC BYPASS","domain":{"kind":"switch","source_edit":"shared"},"alias":["bypass","switch"],"build":true},
       {"name":"IR SELECTOR","domain":{"kind":"mic"}},
-      {"name":"LEVEL","domain":{"kind":"native","reason":"unverified_cab_level_limits","unverified_display":{"max":"MAX_CABSIM_DB","min":"MIN_CABSIM_DB","skew":4.9594844,"unit":"dB"}}},
+      {"name":"LEVEL","domain":{"kind":"native","reason":"unverified_cab_level_limits","unverified_display":{"max":"MAX_CABSIM_DB","min":"MIN_CABSIM_DB","skew":4.9594844,"unit":"dB"}},"replay_shared_level":true},
       {"name":"BALANCE","domain":{"kind":"continuous","max":1,"min":-1,"skew":1,"steps":360,"unit":"balance"},"build":true},
       {"name":"DISTANCE","domain":{"kind":"continuous","max":1,"min":0,"skew":1,"unit":"position"},"build":true},
       {"name":"POSITION","domain":{"kind":"continuous","max":1,"min":0,"skew":1,"unit":"position"},"build":true},
@@ -323,7 +323,7 @@
       {"name":"GRID MODE","domain":{"kind":"switch"},"build":true},
       {"name":"MIC BYPASS","domain":{"kind":"switch","source_edit":"shared"},"alias":["bypass","switch"],"build":true},
       {"name":"IR SELECTOR","domain":{"kind":"mic"}},
-      {"name":"LEVEL","domain":{"kind":"native","reason":"unverified_cab_level_limits","unverified_display":{"max":"MAX_CABSIM_DB","min":"MIN_CABSIM_DB","skew":4.9594844,"unit":"dB"}}},
+      {"name":"LEVEL","domain":{"kind":"native","reason":"unverified_cab_level_limits","unverified_display":{"max":"MAX_CABSIM_DB","min":"MIN_CABSIM_DB","skew":4.9594844,"unit":"dB"}},"replay_shared_level":true},
       {"name":"BALANCE","domain":{"kind":"continuous","max":1,"min":-1,"skew":1,"steps":360,"unit":"balance"},"build":true},
       {"name":"DISTANCE","domain":{"kind":"continuous","max":1,"min":0,"skew":1,"unit":"position"},"build":true},
       {"name":"POSITION","domain":{"kind":"continuous","max":1,"min":0,"skew":1,"unit":"position"},"build":true},

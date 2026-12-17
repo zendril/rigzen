@@ -76,7 +76,7 @@ rigzen qc-build trial/collection.json --preset trial --before first --check seco
 Review `phase`, `destination`, `catalog_evidence`, `changes`, `planned_midi` and `build_id`. Row, column and parameter addresses in the request list start at zero. Only the next nonempty phase is offered. A phase is one of the following.
 
 - **routing** establishes supported ports and split points. A linked path connects the downstream row first.
-- **models** inserts one model at a time into an empty cell. The device provides the defaults. After each insertion Rigzen checks the model identity, native layout, protected settings and every unrelated field. It checks the resulting layout codes before applying settings. Selectors, including microphones, must agree with the observed defaults. The builder cannot change them.
+- **models** inserts one model at a time into an empty cell. The device provides the defaults. After each insertion Rigzen checks the model identity, native layout, protected settings and every unrelated field. It checks the resulting layout codes before applying settings. A protected shared stereo cab level flagged for [exact replay](install.md#look-up-models-and-controls) is compared in native units. Selectors, including microphones, must agree with the observed defaults. The builder cannot change them.
 - **settings** applies only required changes to supported values, primary footswitch assignments, scene and bypass assignments, labels and colors. When writing scene data, Rigzen checks the current scene and visits the remaining scenes, ending on A.
 - **inspect** has no executable requests. Review any outstanding differences, including the name and on-load MIDI. An empty change list cannot certify a complete preset. For a single pending load role, see [the separate on-load command](#configure-one-preset-load-program-change).
 
@@ -94,6 +94,18 @@ The second command replays the recorded observations offline and previews the ne
 Each exclusive session starts with a new check of the hardware, directory, catalog, scene, dirty flag and exact working bytes. After writing the private preflight and each intent, Rigzen rechecks the current selection and grid immediately before sending one update. It checks the complete directory and two fresh grid reads after each update. The original directory must remain unchanged.
 
 **Stop on any error.** The grid may be partially edited or on another scene. Keep the evidence and inspect the actual selection before doing anything else. An intent is not proof of delivery. Rigzen never retries automatically, restores an older buffer, switches presets, sends a preset MIDI table, names the working grid or saves it. An interrupted phase cannot be replayed as a completed one. Switching away may discard unsaved work.
+
+### Check an interrupted model placement
+
+Keep the original review and all observations. If the device returned a full independent grid read after **every attempted insertion** and the phase stopped before starting the next one, a subsequent build can review just the remaining models. A missing readback, a later intent, changes to any earlier placement, a changed directory or any unexplained state stops this path. It cannot recover a routing, settings, MIDI or save attempt.
+
+Obtain a separate authorized [vacant-position read](#experimental-usb-read) of the still-selected position without switching, editing or saving anything. Reuse the original command arguments, including the original `--vacant` folder. List any preceding phases first, then the interrupted placement folder, and add `--placement-check` with the fresh read. For example, for a grid needing no routing phase, preview offline with the following command.
+
+```sh
+rigzen qc-build trial/collection.json --preset trial --before first --check second --position 47 --vacant run/after --previous interrupted-models --placement-check independent
+```
+
+Rigzen regenerates the entire original plan, checks each observation in sequence, matches the independent read and verifies the remaining insertions against the original list. Review `placement_continuation`, the exact remaining changes and the new build ID. No request is sent during this review. Execution still requires a new output folder, a fresh matching preflight, an approved ID and muted monitoring. Retain these evidence arguments and append each subsequent completed phase with another `--previous`. There is no automatic retry or rollback.
 
 ## Configure one preset-load Program Change
 

@@ -139,6 +139,14 @@ impl Update {
     }
 }
 
+// A native cab level can be reproduced without inferring a dB conversion.
+// It stays protected by the source checksum. Only a shared float may cross
+// this boundary, never a selector, mode change or arbitrary raw write.
+pub(super) fn shared_level(op: &Operation) -> bool {
+    matches!(op,Operation::Value { at:Address::Cell{..}, model,index,scene:None,.. }
+        if models::control(*model,*index).is_some_and(|c|c.replay_shared_level))
+}
+
 pub(super) fn one(id: u64, op: &Operation) -> Result<Vec<u8>> {
     // Offline transport rehearsal includes selectors. Live construction
     // requires them to match the actual defaults until selection and asset
@@ -154,7 +162,7 @@ pub(super) fn one(id: u64, op: &Operation) -> Result<Vec<u8>> {
     }
     if let Operation::Parameter { model, index, .. } | Operation::Value { model, index, .. } = op {
         ensure!(
-            models::control(*model, *index).is_some_and(|c| c.build),
+            models::control(*model, *index).is_some_and(|c| c.build) || shared_level(op),
             "QC field requires an observed default"
         );
     }
@@ -175,7 +183,9 @@ pub(super) fn one(id: u64, op: &Operation) -> Result<Vec<u8>> {
             index,
             value,
             ..
-        } if support(*at, *model, *index) => (*at, *index, Action::Set(value.clone())),
+        } if support(*at, *model, *index) || shared_level(op) => {
+            (*at, *index, Action::Set(value.clone()))
+        }
         Operation::AssignBypass {
             at: at @ Address::Cell { .. },
             model,
@@ -358,6 +368,50 @@ mod tests {
         assert!(request(46, 0, 1.1).is_err());
         assert!(request(46, 0, f32::NAN).is_err());
         assert!(request(46, 0, 0.).is_ok());
+    }
+
+    #[test]
+    fn protected_cab_levels_round_trip_exactly_without_any_display_or_assignment_edit() -> Result<()>
+    {
+        let at = Address::Cell { row: 1, column: 6 };
+        let op = |model, index, scene, n| Operation::Value {
+            at,
+            model,
+            index,
+            scene,
+            value: ParamValue::from_float(n),
+        };
+        for index in [2, 10] {
+            for n in [0.0, 0.1875, 0.5, 1.] {
+                let data = one(9, &op(32078, index, None, n))?;
+                let Action::Set(value) = Update::unpack(&data, 9, at, index)? else {
+                    panic!("expected normalized value")
+                };
+                assert_eq!(value.normalized()?.to_bits(), n.to_bits());
+                assert!(Update::unpack(&data, 9, at, index + 1).is_err());
+            }
+            for value in [f32::NAN, -0.1, 1.01] {
+                assert!(one(9, &op(32078, index, None, value)).is_err());
+            }
+            assert!(one(9, &op(32078, index, Some('B'), 0.5)).is_err());
+            assert!(one(9, &op(12079, index, None, 0.5)).is_err());
+            assert!(one(9, &op(32078, index - 1, None, 0.5)).is_err());
+            assert!(
+                one(
+                    9,
+                    &Operation::Parameter {
+                        at,
+                        model: 32078,
+                        index,
+                        scene_assigned: true,
+                        expression: super::super::super::plain_expression()
+                    }
+                )
+                .is_err()
+            );
+        }
+        assert!(one(9, &op(32078, 19, None, 0.5)).is_err());
+        Ok(())
     }
 
     #[test]

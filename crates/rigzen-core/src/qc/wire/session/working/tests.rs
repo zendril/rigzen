@@ -150,6 +150,60 @@ fn ordered_working_evidence_cannot_skip_a_phase_or_authorize_a_save() -> Result<
 }
 
 #[test]
+fn placement_continuation_rechecks_every_insert_and_independent_buffer_and_never_reissues()
+-> Result<()> {
+    fn both() -> Result<Preset> {
+        let mut grid = buffer(2)?;
+        let clone = Block::decode(grid.chains[0].models[0].encode_to_vec().as_slice())?;
+        grid.chains[0].models[2] = clone;
+        grid.bypass[0].columns[2].scene_mode = Some(false);
+        Ok(grid)
+    }
+    let models = || next(plan_with(both()?)?, 0);
+    let original = models()?;
+    let record = original.record()?;
+    assert_eq!(original.review()["request_count"], 2);
+    let prefix = |n: usize| sample(6 + n as u64, 1 + n as u8);
+    let continue_with = |n, check| models()?.continue_placement(&record, n, prefix, check);
+    assert!(continue_with(0, sample(8, 2)?).is_err());
+    assert!(continue_with(2, sample(8, 2)?).is_err());
+    assert!(continue_with(1, sample(7, 2)?).is_err());
+    assert!(continue_with(1, sample(8, 1)?).is_err());
+    assert!(continue_with(1, observation(8, true, both()?, 0)?).is_err());
+    assert!(continue_with(1, observation(8, true, buffer(2)?, 1)?).is_err());
+    assert!(
+        models()?
+            .continue_placement(&record, 1, |n| sample(6 + n as u64, 1), sample(8, 2)?)
+            .is_err()
+    );
+    assert!(
+        models()?
+            .continue_placement(b"{}", 1, prefix, sample(8, 2)?)
+            .is_err()
+    );
+    let next = continue_with(1, sample(8, 2)?)?;
+    assert_ne!(next.review()["build_id"], original.review()["build_id"]);
+    assert_eq!(
+        next.review()["placement_continuation"]["verified_insertions"],
+        1
+    );
+    assert_eq!(
+        next.review()["changes"],
+        json!([original.review()["changes"][1]])
+    );
+    let remaining = next.record()?;
+    let done = next.replay(&remaining, |n| {
+        if n == 0 {
+            sample(9, 2)
+        } else {
+            observation(10, true, both()?, 0)
+        }
+    })?;
+    assert_eq!(done.review()["phase"], "inspect");
+    Ok(())
+}
+
+#[test]
 fn scene_values_need_explicit_selection_then_return_to_a_and_midi_stays_pending() -> Result<()> {
     fn prepared() -> Result<WorkingPlan> {
         let mut goal = buffer(2)?;

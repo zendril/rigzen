@@ -84,6 +84,10 @@ pub(crate) struct Control {
     pub alias: Option<[&'static str; 2]>,
     #[serde(default)]
     pub build: bool,
+    /// Exact normalized mic level in a protected source. No displayed
+    /// range, live edit or scene assignment is inferred from this flag.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replay_shared_level: bool,
 }
 impl Control {
     pub fn range(&self) -> Option<Range> {
@@ -123,6 +127,28 @@ impl Control {
                     )),
             "unsupported build control"
         );
+        if self.replay_shared_level {
+            ensure!(
+                cell && !self.build
+                    && self.name == "LEVEL"
+                    && matches!(
+                        self.domain,
+                        Domain::Native {
+                            reason: "unverified_cab_level_limits",
+                            empty_string: false,
+                            ..
+                        }
+                    )
+                    && self.condition.is_none()
+                    && i.checked_sub(1)
+                        .and_then(|j| fields.get(j))
+                        .is_some_and(|c| matches!(c.domain, Domain::Mic))
+                    && fields
+                        .get(i + 1)
+                        .is_some_and(|c| c.name == "BALANCE" && c.range().is_some()),
+                "only a protected stereo cab mic level may replay its exact shared value"
+            );
+        }
         match &self.domain {
             Domain::Continuous {
                 min,
@@ -386,6 +412,7 @@ mod tests {
             v["layouts"][0]["controls"][0]["domain"] = json!({"kind":"native","reason":"unknown"})
         });
         reject(|v| v["layouts"][0]["controls"][0]["packet"] = json!("override"));
+        reject(|v| v["layouts"][0]["controls"][0]["replay_shared_level"] = json!(true));
     }
 
     #[test]

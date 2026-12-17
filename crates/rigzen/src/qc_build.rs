@@ -20,6 +20,10 @@ struct History {
     /// Recheck every observation of a prior completed phase. Repeat in order.
     #[arg(long)]
     previous: Vec<PathBuf>,
+    /// Independent vacant-position read after a partially completed model phase.
+    /// Use only with a contiguous series of verified insertion readbacks.
+    #[arg(long, requires = "previous")]
+    placement_check: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -44,29 +48,88 @@ impl History {
     fn complete(self) -> Result<WorkingPlan> {
         let initial = archive::checked(&self.vacant)?.vacant()?;
         let mut plan = self.inputs.plan()?.working(initial)?;
+        let mut check = self.placement_check;
         for dir in self.previous {
-            plan = replay(plan, &dir)?;
+            if plan.review()["phase"] == "models"
+                && let Some(path) = check.take()
+            {
+                let seen = placement_count(&dir)?;
+                let record = archive::member(&dir, "build.json")?;
+                let fresh = archive::checked(&path)?.vacant()?;
+                plan = plan.continue_placement(&record, seen, |i| observation(&dir, i), fresh)?;
+            } else {
+                plan = replay(plan, &dir)?;
+            }
         }
+        ensure!(
+            check.is_none(),
+            "no matching prior model phase for the independent check"
+        );
         Ok(plan)
     }
 }
 
 fn replay(plan: WorkingPlan, dir: &Path) -> Result<WorkingPlan> {
     let record = archive::member(dir, "build.json")?;
-    plan.replay(&record, |n| {
-        let path = if n == 0 {
-            dir.join("before")
-        } else {
-            let step = dir.join(format!("step-{n:03}"));
+    plan.replay(&record, |n| observation(dir, n))
+}
+
+fn placement_count(dir: &Path) -> Result<usize> {
+    use std::{collections::BTreeSet, fs};
+    let members = |path: &Path| -> Result<BTreeSet<String>> {
+        ensure!(
+            fs::symlink_metadata(path)?.is_dir(),
+            "expected a placement journal directory"
+        );
+        let mut result = BTreeSet::new();
+        for member in fs::read_dir(path)? {
+            let entry = member?;
+            let ty = entry.file_type()?;
             ensure!(
-                archive::member(&step, "intent.json")?
-                    == br#"{"delivery":"unknown","automatic_retry":false}"#,
-                "invalid QC build intent"
+                ty.is_dir() || ty.is_file(),
+                "unexpected placement journal entry"
             );
-            step.join("after")
-        };
-        archive::checked(&path)?.vacant()
-    })
+            result.insert(
+                entry
+                    .file_name()
+                    .into_string()
+                    .map_err(|_| anyhow::anyhow!("invalid placement journal name"))?,
+            );
+            ensure!(result.len() <= 34, "excess placement entries");
+        }
+        Ok(result)
+    };
+    let mut items = members(dir)?;
+    ensure!(
+        items.remove("build.json") && items.remove("before"),
+        "missing model preflight"
+    );
+    let count = items.len();
+    for i in 1..=count {
+        let name = format!("step-{i:03}");
+        ensure!(
+            items.remove(&name)
+                && members(&dir.join(name))?
+                    == BTreeSet::from(["intent.json".to_string(), "after".to_string()]),
+            "placement has missing readback, unconfirmed intent or unexpected files"
+        );
+    }
+    Ok(count)
+}
+
+fn observation(dir: &Path, n: usize) -> Result<rigzen_core::qc::wire::VacantGrid> {
+    let path = if n == 0 {
+        dir.join("before")
+    } else {
+        let step = dir.join(format!("step-{n:03}"));
+        ensure!(
+            archive::member(&step, "intent.json")?
+                == br#"{"delivery":"unknown","automatic_retry":false}"#,
+            "invalid QC build intent"
+        );
+        step.join("after")
+    };
+    archive::checked(&path)?.vacant()
 }
 
 #[derive(Args)]

@@ -15,6 +15,22 @@ struct Evidence {
     current: VacantGrid,
 }
 
+impl Evidence {
+    fn confirm_same(&self, fresh: &VacantGrid) -> Result<()> {
+        self.baseline.check_vacant(fresh, self.position)?;
+        let last = &self.current;
+        ensure!(
+            fresh.observed_us() > last.observed_us()
+                && fresh.scene() == last.scene()
+                && fresh.dirty() == last.dirty()
+                && fresh.working_grid() == last.working_grid()
+                && fresh.target_data().0 == last.target_data().0,
+            "QC selected grid, scene or directory changed since review"
+        );
+        Ok(())
+    }
+}
+
 pub struct WorkingPlan {
     evidence: Evidence,
     steps: Vec<Action>,
@@ -196,18 +212,70 @@ impl WorkingPlan {
         })
     }
 
+    /// Continue only a fully observed, proper prefix of model insertions.
+    /// No inferred delivery or implicit retry. The renewed plan starts at a
+    /// later independent read and contains only the never-attempted suffix.
+    pub fn continue_placement(
+        self,
+        record: &[u8],
+        count: usize,
+        read: impl FnMut(usize) -> Result<VacantGrid>,
+        fresh: VacantGrid,
+    ) -> Result<Self> {
+        ensure!(
+            count > 0
+                && count < self.steps.len()
+                && self
+                    .steps
+                    .iter()
+                    .all(|s| matches!(s, Action::Insert { .. })),
+            "expected a nonempty interrupted model placement with work remaining"
+        );
+        let suffix = serde_json::to_value(&self.steps[count..])?;
+        let mut run = self.checked_steps(record, count, read)?;
+        let original = run.plan.review["build_id"].clone();
+        let anchor = fingerprint(run.current())?;
+        run.plan.evidence.confirm_same(&fresh)?;
+        run.plan.evidence.current = fresh;
+        let mut next = Self::preview(run.plan.evidence)?;
+        ensure!(
+            next.review["phase"] == "models" && next.review["changes"] == suffix,
+            "remaining QC model placements changed"
+        );
+        next.review["placement_continuation"] = json!({"original_build_id":original,
+            "last_observation_sha256":anchor,"verified_insertions":count,
+            "independent_grid_match":true,"retry_permitted":false});
+        next.review
+            .as_object_mut()
+            .context("invalid QC review")?
+            .remove("build_id");
+        next.review["build_id"] = digest(&serde_json::to_vec(&next.review)?).into();
+        Ok(next)
+    }
+
     /// Verify the recorded observations in order, deriving each change
     /// again. Do not trust a completion flag or deserialize recorded steps.
     pub fn replay(
         self,
         record: &[u8],
-        mut read: impl FnMut(usize) -> Result<VacantGrid>,
+        read: impl FnMut(usize) -> Result<VacantGrid>,
     ) -> Result<Self> {
+        let n = self.steps.len();
+        let run = self.checked_steps(record, n, read)?;
+        run.completed_report()?;
+        Self::preview(run.plan.evidence)
+    }
+
+    fn checked_steps(
+        self,
+        record: &[u8],
+        n: usize,
+        mut read: impl FnMut(usize) -> Result<VacantGrid>,
+    ) -> Result<WorkingPermit> {
         ensure!(
             self.record()? == record,
             "QC working review does not match the recorded phase"
         );
-        let n = self.steps.len();
         let id = self.review["build_id"]
             .as_str()
             .context("missing QC build ID")?
@@ -218,8 +286,7 @@ impl WorkingPlan {
             run.accept(read(i)?)
                 .with_context(|| format!("QC working observation {i}"))?;
         }
-        run.completed_report()?;
-        Self::preview(run.plan.evidence)
+        Ok(run)
     }
 }
 
@@ -239,17 +306,7 @@ impl WorkingPermit {
 
     pub(crate) fn begin(&mut self, fresh: VacantGrid) -> Result<()> {
         ensure!(!self.begun, "QC working phase already started");
-        let e = &self.plan.evidence;
-        e.baseline.check_vacant(&fresh, e.position)?;
-        let last = &e.current;
-        ensure!(
-            fresh.observed_us() > last.observed_us()
-                && fresh.scene() == last.scene()
-                && fresh.dirty() == last.dirty()
-                && fresh.working_grid() == last.working_grid()
-                && fresh.target_data().0 == last.target_data().0,
-            "QC selected grid, scene or directory changed since review"
-        );
+        self.plan.evidence.confirm_same(&fresh)?;
         self.plan.evidence.current = fresh;
         self.begun = true;
         Ok(())
