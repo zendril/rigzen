@@ -80,6 +80,29 @@ The preview shows the diff, changed candidate hashes and any remaining installat
 
 In a read-only MCP source session call `inspect_rig` with `variation_yaml` set to the inline text for the same preview. Include `rig_yaml: true` for the resulting YAML instead. The source stays fixed at startup. No path or device operation is accepted in a variation.
 
+### Extract a single QC scene
+
+Use a QC-only definition or a rig with just an on-load program. To create a separate sound for scene C, save this as `solo.change.yaml` and give it a distinct QC name.
+
+```yaml
+format: rigzen.variation
+version: 1
+qc:
+  name: Single scene study
+  extract_scene: C
+```
+
+```sh
+rigzen source vary preset.yaml solo.change.yaml --preview
+rigzen source vary preset.yaml solo.change.yaml --out solo.yaml
+rigzen source check solo.yaml
+rigzen source capabilities solo.yaml --compact
+```
+
+The new file shares the selected parameter values and block bypass across A through H. All eight labels and colors match the selected scene. The original default scene letter, ports, global settings, stomps and any supported preset-load Program Change stay intact. An omitted switch mode remains unresolved. Protected native controls are copied at their stored values without assigning a display scale.
+
+Use a separate variation for any further change. Extraction rejects a manual H90 pairing, additional edits, unknown model layouts, sidechains, affected expression assignments, unreviewed MIDI, variable scene tempos and changing split or merge bypass. It cannot verify routing, enable a missing control writer or establish audio equivalence. The original eight-scene source stays intact.
+
 ### Vary a Room assignment
 
 The variation editor can revise existing Diffusion expression endpoints and the A Mix mapping in a Room program. It checks the original assignment and writes a new source. Use the exact forms listed under `variation_assignment_forms` for the selected role. For example, this variation requires an existing Diffusion expression assignment and either no Mix mapping or a supported one.

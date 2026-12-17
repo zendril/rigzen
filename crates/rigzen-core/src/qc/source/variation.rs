@@ -1,5 +1,6 @@
 //! Small, typed changes to a validated standalone definition. A scene map
-//! can expand a supported shared value, never flatten existing scene data.
+//! can expand a supported shared value. Extracting one scene is a separate,
+//! explicitly named operation that never edits the original source.
 use super::*;
 use crate::qc::models;
 
@@ -7,6 +8,7 @@ use crate::qc::models;
 #[serde(deny_unknown_fields)]
 pub(crate) struct Changes {
     name: Option<String>,
+    pub(crate) extract_scene: Option<char>,
     #[serde(default)]
     scenes: BTreeMap<char, String>,
     #[serde(default)]
@@ -86,7 +88,95 @@ fn revise_controls(
     Ok(())
 }
 
+fn extract_model_scene(model: &mut Model, letter: char) -> Result<()> {
+    ensure!(
+        model.sidechain_source != Some(true) && model.sidechain_sink != Some(true),
+        "cannot extract a scene with sidechain connections"
+    );
+    for p in &mut model.parameters {
+        if let States::Scenes(values) = &p.values {
+            ensure!(
+                p.expression.is_none(),
+                "cannot flatten an expression-bound scene control"
+            );
+            let selected = values
+                .get(&letter)
+                .context("missing scene control")?
+                .clone();
+            // Copy the typed value without passing it through a displayed
+            // range. The checked encoder must reproduce the native value.
+            p.values = States::Shared(selected);
+        }
+    }
+    Ok(())
+}
+
 impl Definition {
+    /// A distinct, named source with the chosen sound shared across A-H.
+    /// Leave every port, global, dependency and existing assignment intact.
+    fn extract_scene(&mut self, letter: char) -> Result<()> {
+        let scene = self
+            .scenes
+            .get(&letter)
+            .context("unknown QC scene")?
+            .clone();
+        ensure!(
+            // Preserve the global follow field verbatim. Its presence is
+            // independent of the model source and sink flags checked below.
+            self.installation_layout_gaps().is_empty(),
+            "unsupported QC scene layout"
+        );
+        ensure!(
+            self.midi.general.is_empty()
+                && self.midi.general_v2.is_empty()
+                && (self.midi.on_load.is_empty()
+                    || (self.default_scene == 'A' && install::sole_pc(self).is_some())),
+            "cannot extract a scene with unreviewed MIDI"
+        );
+        ensure!(
+            self.scene_tempo.windows(2).all(|v| v[0] == v[1]),
+            "scene tempo changes are unresolved"
+        );
+        extract_model_scene(&mut self.tempo_program, letter)?;
+        for row in &mut self.rows {
+            for table in [&row.split_bypass, &row.mix_bypass] {
+                ensure!(
+                    table.windows(2).all(|v| v[0] == v[1]),
+                    "scene-dependent split or merge"
+                );
+            }
+            for m in [
+                Some(&mut row.input),
+                Some(&mut row.output),
+                row.splitter.as_mut(),
+                row.combined_splitter.as_mut(),
+                row.mixer.as_mut(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                extract_model_scene(m, letter)?;
+            }
+            for cell in row.cells.iter_mut().flatten() {
+                extract_model_scene(&mut cell.model, letter)?;
+                if let States::Scenes(table) = &cell.bypass {
+                    ensure!(
+                        cell.model.expression_bypass_info.is_empty()
+                            && cell.model.bypass_expression.len() <= 1
+                            && cell.model.bypass_expression.iter().all(states::unassigned),
+                        "cannot flatten an expression-bound scene bypass"
+                    );
+                    cell.bypass =
+                        States::Shared(*table.get(&letter).context("missing bypass scene")?);
+                }
+            }
+        }
+        for s in self.scenes.values_mut() {
+            s.clone_from(&scene);
+        }
+        Ok(())
+    }
+
     fn latch(&mut self, r: usize, c: usize, letter: char) -> Result<()> {
         let switch = SCENES
             .iter()
@@ -130,6 +220,18 @@ impl Definition {
             change.name.is_some() || !change.scenes.is_empty() || !change.blocks.is_empty(),
             "empty QC variation"
         );
+        if let Some(letter) = change.extract_scene {
+            ensure!(
+                change
+                    .name
+                    .as_ref()
+                    .is_some_and(|n| n.trim() != self.name.trim())
+                    && change.scenes.is_empty()
+                    && change.blocks.is_empty(),
+                "scene extraction requires a new QC name and no other edits"
+            );
+            self.extract_scene(letter)?;
+        }
         if let Some(name) = change.name {
             ensure!(
                 !name.trim().is_empty() && name.len() <= 32 && !name.chars().any(char::is_control),
@@ -200,6 +302,108 @@ impl Definition {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extract_scene_preserves_every_selected_native_value_and_unrelated_field() -> Result<()> {
+        use prost::Message;
+        let original = example_preset()?;
+        let mut preset = preset::Preset::decode(original.encode()?.as_slice())?;
+        preset.side_chain_follow_exists = Some(true);
+        let lane = &mut preset.chains[2].output_control[0].params[0];
+        lane.scene_mode = true;
+        for (i, value) in lane.param_values.iter_mut().enumerate() {
+            *value = serde_json::from_value(json!({"float_value":i as f32 / 8.0}))?;
+        }
+        let source = Definition::read(&preset.encode_to_vec())?;
+        let before = source.encode()?;
+        for (i, letter) in SCENES.into_iter().enumerate() {
+            let mut expected = preset::Preset::decode(before.as_slice())?;
+            expected.name = "Single sound".into();
+            let label = expected.scene_labels[i].clone();
+            let color = expected.scene_colors[i];
+            expected.scene_labels.fill(label);
+            expected.scene_colors.fill(color);
+            let bypass = &mut expected.bypass[0].columns[1];
+            bypass.scene_mode = Some(false);
+            bypass.scenes = flags(&[bypass.scenes[i].bypass; 8]);
+            for (row, column, index) in [(2, 2, 1), (3, 3, 1), (2, 7, 0), (2, 8, 0)] {
+                let chain = &mut expected.chains[row];
+                let model = if column == 8 {
+                    &mut chain.output_control[0]
+                } else {
+                    &mut chain.models[column]
+                };
+                let p = &mut model.params[index];
+                let value = p.param_values[i].clone();
+                p.scene_mode = false;
+                p.param_values.fill(value);
+            }
+            let mut actual = source.clone();
+            actual.vary(serde_json::from_value(
+                json!({"name":"Single sound", "extract_scene":letter}),
+            )?)?;
+            assert_eq!(actual.encode()?, expected.encode_to_vec(), "scene {letter}");
+        }
+        assert_eq!(source.encode()?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn extract_scene_fails_closed_on_ambiguous_or_unresolved_state() -> Result<()> {
+        let original = example_preset()?;
+        for changes in [
+            json!({"extract_scene":"A"}),
+            json!({"name":original.name, "extract_scene":"A"}),
+            json!({"name":"Copy", "extract_scene":"A", "scenes":{"C":"Conflict"}}),
+            json!({"name":"Copy", "extract_scene":"B", "blocks":{"R1C2":{"id":46,"bypass":{"B":true}}}}),
+            json!({"name":"Copy", "extract_scene":"X"}),
+        ] {
+            assert!(
+                original
+                    .clone()
+                    .vary(serde_json::from_value(changes)?)
+                    .is_err()
+            );
+        }
+        for kind in [
+            "tempo",
+            "mixer",
+            "sidechain",
+            "layout",
+            "midi",
+            "control",
+            "bypass",
+        ] {
+            let mut changed = original.clone();
+            let mut assigned = plain_expression();
+            assigned.expression = Some(1);
+            match kind {
+                "tempo" => changed.scene_tempo[1] += 1,
+                "mixer" => changed.rows[2].mix_bypass[0] = true,
+                "sidechain" => changed.rows[0].input.sidechain_source = Some(true),
+                "layout" => {
+                    changed.rows[2].output.parameters.pop();
+                }
+                "midi" => {
+                    changed.midi.general.insert(0, changed.midi.on_load[&0]);
+                }
+                "control" => {
+                    changed.rows[2].cells[2].as_mut().unwrap().model.parameters[1].expression =
+                        Some(assigned)
+                }
+                "bypass" => {
+                    changed.rows[0].cells[1]
+                        .as_mut()
+                        .unwrap()
+                        .model
+                        .bypass_expression = vec![assigned]
+                }
+                _ => unreachable!(),
+            }
+            assert!(changed.extract_scene('A').is_err(), "{kind}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn explicit_latch_only_fills_an_unassigned_or_matching_unambiguous_primary() -> Result<()> {

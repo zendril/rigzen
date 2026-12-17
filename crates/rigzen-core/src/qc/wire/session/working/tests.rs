@@ -766,8 +766,98 @@ fn model_study_requires_exact_independent_observation_before_export() -> Result<
     Ok(())
 }
 
+// Exercise all sixteen serial locations with the same synthetic model.
+// No claim about the DSP capacity or availability of a physical target.
+fn serial_buffer(writes: usize) -> Result<Preset> {
+    let mut p = buffer(0)?;
+    if writes >= 1 {
+        p.chains[2].in_portid = 7;
+        p.chains[2].out_portid = 19;
+    }
+    if writes >= 2 {
+        p.chains[0].in_portid = 1;
+        p.chains[0].out_portid = 16;
+    }
+    let amp = buffer(2)?.chains[0].models[0].encode_to_vec();
+    for n in 0..writes.saturating_sub(2) {
+        let (row, col) = (2 * (n / 8), n % 8);
+        p.chains[row].models[col] = Block::decode(amp.as_slice())?;
+        p.bypass[row].columns[col].scene_mode = Some(false);
+    }
+    Ok(p)
+}
+
+#[test]
+fn linked_study_observes_every_serial_location_and_stops_at_a_late_failure() -> Result<()> {
+    use qc::wire::StudyLayout::LinkedSerial;
+    let make = || -> Result<_> {
+        let mut grid = serial_buffer(18)?;
+        grid.name = "Original".into();
+        grid.chains[2].in_portid = 1;
+        grid.midi_messages[0] = pc(0);
+        let s = Source::draft(Some(&grid.encode_to_vec()), None, None, None, None)?;
+        Installer::source(&s, &Default::default(), None)?
+            .qc_plan(capture(1)?, capture(2)?, 7, Some("Study"))?
+            .model_study(sample(3, 0)?, LinkedSerial)
+    };
+    let plan = make()?;
+    let id = plan.review()["build_id"].as_str().unwrap().to_owned();
+    let record = serde_json::to_vec_pretty(plan.review())?;
+    assert_eq!(plan.review()["request_count"], 18);
+    let mut mock = Device {
+        linked: true,
+        ..Default::default()
+    };
+    let mut checked = vec![];
+    let result = build_working(&mut mock, make()?.authorize(&id)?, |step| {
+        if let WorkingStep::Readback(n, _) = step {
+            checked.push(n);
+        }
+        Ok(())
+    })?;
+    assert_eq!(mock.writes, 18);
+    assert_eq!(checked, (1..=18).collect::<Vec<_>>());
+    assert_eq!(result["saved"], false);
+    assert_eq!(result["midi_written"], false);
+    let read = |n| observation(4 + n as u64, n != 0, serial_buffer(n)?, 0);
+    let last = || observation(23, true, serial_buffer(18)?, 0);
+    let changed = |n| {
+        let mut p = serial_buffer(n)?;
+        if n == 11 {
+            p.chains[2].in_portid = 1;
+        }
+        observation(4 + n as u64, n != 0, p, 0)
+    };
+    assert!(make()?.verify(&id, &record, changed, last()?).is_err());
+    let mut later = serial_buffer(18)?;
+    later.chains[0].models[7].params[0].param_values = vec![ParamValue::from_float(0.25); 8];
+    assert!(
+        make()?
+            .verify(&id, &record, read, observation(23, true, later, 0)?)
+            .is_err()
+    );
+    let out = plan.verify(&id, &record, read, last()?)?;
+    assert_eq!(out.report["insertion_readbacks"], 16);
+    assert_eq!(out.report["layout"], "linked_serial");
+    assert_eq!(out.report["original_routing_verified"], false);
+    let mut expected = serial_buffer(18)?;
+    expected.name = "Study".into();
+    let draft = Source::from_yaml(out.defaults_yaml.as_bytes())?.build()?;
+    assert_eq!(draft.files["qc-offline.pb"], expected.encode_to_vec());
+    let mut interrupted = Device {
+        linked: true,
+        fail_on: Some(12),
+        ..Default::default()
+    };
+    assert!(build_working(&mut interrupted, make()?.authorize(&id)?, |_| Ok(())).is_err());
+    assert_eq!(interrupted.writes, 12);
+    Ok(())
+}
+
 #[derive(Default)]
 struct Device {
+    linked: bool,
+    fail_on: Option<usize>,
     study: bool,
     input: VecDeque<[u8; 129]>,
     fault: Fault,
@@ -871,7 +961,24 @@ impl Transport for Device {
                 assert!(self.load.is_none());
                 self.writes += 1;
                 assert_eq!(head.action, UPDATE);
-                if self.study && self.writes == 2 {
+                if self.linked {
+                    let body = &raw[reply.len()..];
+                    match self.writes {
+                        1 => assert_eq!(body, &[26, 8, 90, 6, 8, 7, 16, 19, 112, 2]),
+                        2 => assert_eq!(body, &[26, 8, 90, 6, 8, 1, 16, 16, 112, 0]),
+                        3..=18 => {
+                            let i = (self.writes - 3) as u8;
+                            assert_eq!(
+                                body,
+                                &[26, 11, 90, 9, 42, 5, 8, 157, 9, 40, i % 8, 112, 2 * (i / 8)]
+                            );
+                        }
+                        _ => panic!("extra serial write"),
+                    }
+                    if self.fail_on == Some(self.writes) {
+                        anyhow::bail!("delivery unknown");
+                    }
+                } else if self.study && self.writes == 2 {
                     // Explicit first column and row. Model 1181, no parameters.
                     assert_eq!(
                         &raw[reply.len()..],
@@ -940,6 +1047,8 @@ impl Transport for Device {
                                 p.midi_messages[0] = pc(program.into())
                             }
                             p
+                        } else if self.linked {
+                            serial_buffer(self.writes)?
                         } else {
                             buffer(if self.study {
                                 self.writes as u8

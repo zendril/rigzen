@@ -27,6 +27,12 @@ impl Source {
                 "variation requires a different source"
             );
         }
+        if v.qc.as_ref().is_some_and(|q| q.extract_scene.is_some()) {
+            ensure!(
+                self.manual_h90.is_none() && v.h90.is_none() && v.manual_h90.is_none(),
+                "scene extraction cannot reinterpret a manual H90 pairing or edit H90 programs"
+            );
+        }
         let mut q = self.qc.clone();
         let mut primary = self.h90.clone();
         let mut secondary = self.manual_h90.clone();
@@ -101,6 +107,40 @@ manual_h90:
     controls:
       "Mix (%) [mmix]": 22.0
 "#;
+
+    #[test]
+    fn extract_scene_keeps_pc_zero_but_does_not_orphan_a_manual_pairing() -> Result<()> {
+        let both = Source::from_yaml(example_yaml()?.as_bytes())?;
+        let changes =
+            b"format: rigzen.variation\nversion: 1\nqc: {name: Extract, extract_scene: C}\n";
+        assert!(both.vary(changes).is_err());
+        let one = Source::assemble(
+            both.qc.clone(),
+            both.h90.clone(),
+            None,
+            both.pairings.as_ref().map(|p| p.on_preset_load),
+            None,
+        )?;
+        let base = one.build()?;
+        let changed = one.vary(changes)?;
+        let rebuilt = Source::from_yaml(changed.yaml()?.as_bytes())?.build()?;
+        assert_eq!(rebuilt.report["pairings"], base.report["pairings"]);
+        assert_eq!(
+            rebuilt.files["h90-offline.pgm90"],
+            base.files["h90-offline.pgm90"]
+        );
+        assert_eq!(changed.qc.as_ref().unwrap().midi.on_load[&0].param3, 0);
+        let extra = [changes.as_slice(), b"h90: {name: Changed}\n"].concat();
+        assert!(one.vary(&extra).is_err());
+        let preview = one.session(false)?.preview_variation(changes)?;
+        assert_eq!(
+            preview["result_sha256"],
+            rebuilt.report["definition_sha256"]
+        );
+        assert_eq!(preview["diff"]["mapping_match"], true);
+        assert_eq!(preview["diff"]["candidate_contents_match"], false);
+        Ok(())
+    }
 
     #[test]
     fn sparse_variation_carries_every_unmentioned_field_and_all_seven_other_scenes() -> Result<()> {
