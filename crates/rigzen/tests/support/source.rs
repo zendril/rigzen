@@ -185,6 +185,77 @@ fn generated_example_rebuilds_from_four_checked_members_without_any_device_input
 }
 
 #[test]
+fn source_capabilities_distinguish_writers_defaults_and_profile_evidence() {
+    let f = Fixture::empty();
+    f.json(&["source", "example", "--out", "sample"]);
+    f.ok(&["source", "yaml", "--example", "--out", "rig.yaml"]);
+    let index = "sample/collection.json";
+    let report = f.json(&["source", "capabilities", "rig.yaml"]);
+    assert_eq!(
+        report,
+        f.json(&["source", "capabilities", index, "--preset", "split"])
+    );
+    assert_eq!(report["source_rebuilt"], true);
+    assert_eq!(report["device_write_allowed"], false);
+    assert_eq!(report["physical_verification_of_this_source"], false);
+    let q = &report["qc"];
+    assert_eq!(q["midi"]["build"], "single_on_load_pc");
+    assert_eq!(q["midi"]["active_messages"], 1);
+    assert_eq!(report["pairings"]["program_change"], 0);
+    assert_eq!(q["route"]["profile"], "linked_parallel");
+    let pedal = &q["models"]["R1C2"];
+    assert_eq!(pedal["bypass"]["windows_readback"], true);
+    assert_eq!(pedal["controls"][3]["build"], "match_default");
+    assert_eq!(pedal["controls"][3]["source_edit"], false);
+    assert_eq!(pedal["controls"][0]["build"], "sparse");
+    let bright = &q["models"]["R3C3"]["controls"][1];
+    assert_eq!(bright["source_edit"], true);
+    assert_eq!(bright["scope"], "scenes");
+    assert_eq!(bright["windows_assignment_readback"], true);
+    assert_eq!(bright["windows_value_readback"], false);
+    let first = &report["h90"];
+    assert_eq!(first["creation_encoder"], true);
+    assert_eq!(first["windows_creation_readback_for_layout"], true);
+    assert_eq!(
+        first["sides"]["A"]["assignments"][0]["source_edit_fields"],
+        json!(["normalized_end"])
+    );
+    let second = &report["manual_h90"];
+    assert_eq!(second["creation_encoder"], false);
+    assert_eq!(second["source_routing_edit"], true);
+    assert_eq!(second["control_count"], 10);
+    assert_eq!(
+        second["sides"]["A"]["assignments"][2]["source_edit_fields"],
+        json!([])
+    );
+    let brief = f.json(&["source", "capabilities", index, "--collection", "--compact"]);
+    let preset = &brief["presets"]["split"];
+    assert_eq!(preset["counts"], q["counts"]);
+    assert!(preset["models"]["R1C2"].get("controls").is_none());
+    assert_eq!(brief["programs"]["12"]["users"][0]["role"], "manual");
+    assert_eq!(brief["programs"]["1"]["users"][0]["role"], "on_preset_load");
+    assert_eq!(
+        brief["programs"]["1"]["control_count"],
+        first["control_count"]
+    );
+    assert_eq!(brief["programs"]["12"]["creation_encoder"], false);
+    let one = f.json(&["source", "capabilities", "sample/first.json"]);
+    assert!(one.get("qc").is_none());
+    assert_eq!(one["h90"], report["h90"]);
+    f.fail(
+        &[
+            "source",
+            "capabilities",
+            index,
+            "--preset",
+            "split",
+            "--collection",
+        ],
+        "cannot be used",
+    );
+}
+
+#[test]
 fn yaml_collection_round_trip_edits_and_portable_filename_collisions() {
     let f = Fixture::empty();
     f.ok(&["source", "yaml", "--example", "--out", "split.yaml"]);
@@ -382,6 +453,7 @@ fn source_mcp_rehearsal_matches_cli_after_startup_file_is_removed() {
     fs::remove_file(f.0.join("sound.yaml")).unwrap();
     let cli = f.json(&["source", "install", "rehearse", "sound.json"]);
     let readiness = f.json(&["source", "install", "readiness", "sound.json"]);
+    let compact = f.json(&["source", "capabilities", "sound.json", "--compact"]);
     assert_eq!(readiness["summary"]["qc_install_blocked"], 1);
     let mut child = Command::new(env!("CARGO_BIN_EXE_rigzen"))
         .current_dir(&f.0)
@@ -434,6 +506,22 @@ fn source_mcp_rehearsal_matches_cli_after_startup_file_is_removed() {
     );
     let exported = call(6, "inspect_rig", json!({"rig_yaml":true}));
     assert_eq!(exported["structuredContent"]["yaml"], sheet);
+    assert_eq!(
+        call(
+            8,
+            "inspect_rig",
+            json!({"capabilities":true,"compact":true})
+        )["structuredContent"],
+        compact
+    );
+    assert_eq!(
+        call(
+            9,
+            "inspect_rig",
+            json!({"capabilities":true,"rig_yaml":true})
+        )["isError"],
+        true
+    );
     assert_eq!(exported["structuredContent"]["device_write_allowed"], false);
     assert_eq!(
         call(7, "inspect_rig", json!({"rig_yaml":true,"compact":true}))["isError"],

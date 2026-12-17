@@ -65,7 +65,7 @@ struct Unit {
     sidechain_source: Option<bool>,
 }
 
-fn setting_key(id: u32, i: usize) -> String {
+pub(super) fn setting_key(id: u32, i: usize) -> String {
     let Some(c) = crate::qc::models::control(id, i) else {
         return format!("native [{i}]");
     };

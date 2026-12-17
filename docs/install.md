@@ -69,6 +69,30 @@ These queries run offline. The first lists reviewed models, algorithms and H90 s
 
 For read-only MCP, use `inspect_rig` with `{"models":true}`, `{"qc_model":46}` or `{"h90_model":"Spring"}`. Use one query at a time. Target paths are only accepted on the CLI.
 
+### Check the controls in one sound
+
+```sh
+rigzen source capabilities rig.yaml
+rigzen source capabilities collection.json --preset main --compact
+rigzen source capabilities collection.json --collection --compact
+```
+
+Use `--compact` for the per-position counts, declared MIDI, QC path, footswitches and H90 roles. Omit it to see each control. A paired source always includes both H90 programs when declared. Standalone H90 definitions need no slot for this command. The complete collection view lists every preset and the users of each program. A filename change affects the collection checksum, so compare the individual definition hashes for settings.
+
+| Field | How to use it |
+| --- | --- |
+| `source_edit` | Can the existing value be changed in the [complete YAML](source.md#author-a-complete-rig-in-yaml) without changing its scope? Follow the named units, firmware and domain restrictions. |
+| QC `build` | `sparse` is a typed setting. `exact_shared_normalized` can reproduce a protected level. `match_default` needs the observed value to agree already. An existing expression, assignment or matching selector can impose additional restrictions. |
+| QC `live_parameter_editor` | Separate permission for the narrowly supported working-grid parameter editor. An encoder alone never approves a live operation. |
+| QC `working_build_blockers` and `paired_install_blockers` | The first checks the working construction layout. The second includes the on-load role and Program Change required by the paired installer. An empty MIDI table and an active PC 0 are distinct. |
+| H90 `source_edit_fields` | Which fields of this assignment have a verified source conversion. An empty list keeps it protected. The assignment still participates in reconstruction and verification. |
+| H90 `creation_encoder` | Whether the exact effect layout and route have a supported new-program import. Creation also requires eligible target references and a checked destination. |
+| `windows_*` | A readback on a previous test of that operation and firmware profile. False means no such claim is recorded. Inserting a block, assigning a control to scenes and changing its value are separate operations. H90 observations apply to the specified layout and route. |
+
+QC counts include each occupied block, each lane control and the tempo model. A scene-controlled parameter counts once. The source edit and build counts overlap. This command uses the compiler without reading a device. `physical_verification_of_this_source` remains false. No audio, authorization, saved-state or recall conclusion follows from a prior operation.
+
+In read-only MCP, call `inspect_rig` with `{"capabilities":true,"compact":true}` in a source session. Omit `compact` for individual settings. The result is from the startup definition and does not accept a path. Use the catalog commands above for individual numeric ranges.
+
 ## Check creation coverage
 
 ```sh

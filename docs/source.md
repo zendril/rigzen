@@ -283,7 +283,7 @@ rigzen source mcp-config rig.json --manual --format toml
 rigzen source mcp rig.json --manual
 ```
 
-Use the first command to generate client configuration. Omit `--format toml` for JSON. The second runs the local server over stdio. Use `inspect_rig` with `{"rig_yaml":true}` for the complete standalone YAML in a source session. This includes both programs when present. Use `inspect_links` with `{}` to see the declared pairing, `draft_recipe` to get YAML and `plan_changes` to review it. Source plans are identical in the CLI and MCP. The assistant sees the startup definition and, for a collection, the declared sharing context. Restart the server to change sources or program selection. No MCP tool can accept a file path for saving, write files or access hardware.
+Use the first command to generate client configuration. Omit `--format toml` for JSON. The second runs the local server over stdio. For source and installation coverage, call `inspect_rig` with `{"capabilities":true,"compact":true}`. Use `inspect_rig` with `{"rig_yaml":true}` for the complete standalone YAML in a source session. This includes both programs when present. Use `inspect_links` with `{}` to see the declared pairing, `draft_recipe` to get YAML and `plan_changes` to review it. Source plans are identical in the CLI and MCP. The assistant sees the startup definition and, for a collection, the declared sharing context. Restart the server to change sources or program selection. No MCP tool can accept a file path for saving, write files or access hardware.
 
 ## Compare two source revisions
 

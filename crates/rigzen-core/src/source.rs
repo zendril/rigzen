@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 mod author;
+mod capabilities;
 mod collection;
 mod compare;
 pub use compare::RevisionSnapshot;

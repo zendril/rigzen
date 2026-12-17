@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod action;
+mod capabilities;
+pub(crate) use capabilities::capabilities;
 mod compute;
 mod on_load;
 mod working;

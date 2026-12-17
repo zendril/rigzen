@@ -36,8 +36,8 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 - [x] Verify a [primary assignment and automatic latch](qc-usb.md#build-an-unsaved-qc-grid) in one working update and an independent read on the full-size QC. Keep shared groups, secondary roles, custom labels, missing mode and momentary creation blocked.
 - [x] Reproduce both protected shared stereo mic levels in native units on hardware. Verify the selected microphones and both level readbacks without inventing display ranges. Resume only the previously unattempted insertion after checking [an interrupted placement](qc-usb.md#check-an-interrupted-model-placement).
 - [x] [Author a complete rig in YAML](source.md#author-a-complete-rig-in-yaml). Recompile and compare generated files, verify collection conversions in both directions, review changes in CLI and read-only MCP, and keep schema 1 recipes available for small edits.
-- [ ] Report capabilities for each model, control, route, assignment and program through the CLI and read-only MCP. Separate representable settings, editable fields, supported installation operations and physical verification.
-- [ ] Demonstrate expanded device support on safe targets with fresh checks and preservation evidence. Keep each hardware claim specific to the tested operation and firmware.
+- [x] Report [capabilities for each model, control, route, assignment and program](install.md#check-the-controls-in-one-sound) through the CLI and read-only MCP. Separate representable settings, editable fields, supported installation operations and physical verification.
+- [x] Rebuild a single-row QC working grid from YAML on another vacant position with a stereo cab, primary latch, effect loop and preset-load message. Check the complete working settings independently, every QC directory record and the full H90 playlist. This was an unsaved Windows trial without an audio or recall check.
 
 ### Next end-to-end milestones
 

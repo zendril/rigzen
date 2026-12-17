@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod author;
+mod capabilities;
 mod example;
 pub(crate) use example::room as example_room;
 mod performance;

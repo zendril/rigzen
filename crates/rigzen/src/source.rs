@@ -130,8 +130,24 @@ pub struct CompatibilityArgs {
     require_supported: bool,
 }
 
+#[derive(clap::Args)]
+pub struct CapabilityArgs {
+    source: PathBuf,
+    /// Check a single named member and both of its program roles.
+    #[arg(long, conflicts_with = "collection")]
+    preset: Option<String>,
+    /// Include the whole collection and all program users.
+    #[arg(long)]
+    collection: bool,
+    /// Keep each model summary and omit the detailed control arrays.
+    #[arg(long)]
+    compact: bool,
+}
+
 #[derive(Subcommand)]
 pub enum Action {
+    /// Identify editable controls, construction limits and prior device evidence. File-only.
+    Capabilities(Box<CapabilityArgs>),
     /// Offline installation rehearsals and private candidate staging. No device access.
     #[command(subcommand)]
     Install(Box<install::Command>),
@@ -584,6 +600,22 @@ fn emit(path: Option<PathBuf>, bytes: &[u8]) -> Result<()> {
 impl Action {
     pub fn run(self) -> Result<()> {
         let (source, dir, create) = match self {
+            Self::Capabilities(args) => {
+                let report = if args.collection {
+                    let index = IndexFiles::open(&args.source)?;
+                    resolve_collection(&index.bytes, None, |name| index.member(name))?
+                        .capabilities(args.compact)?
+                } else {
+                    Selection {
+                        source: args.source,
+                        preset: args.preset,
+                        manual: false,
+                    }
+                    .open()?
+                    .capabilities(args.compact)?
+                };
+                return emit(None, &serde_json::to_vec_pretty(&report)?);
+            }
             Self::Yaml(args) => {
                 let YamlArgs {
                     source,

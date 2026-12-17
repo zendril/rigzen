@@ -52,6 +52,8 @@ struct NoArgs {}
 struct Inspect {
     /// Return just the standalone editable YAML for the complete startup source, including both H90 roles.
     rig_yaml: Option<bool>,
+    /// Classify settings, editing, construction and prior Windows readbacks for the complete startup source. Optional compact flag.
+    capabilities: Option<bool>,
     /// Return only the reviewed QC and H90 model inventory, optionally focused by qc_model or h90_model.
     models: Option<bool>,
     /// Show one registered QC model's control domains by numeric ID.
@@ -60,7 +62,7 @@ struct Inspect {
     h90_model: Option<String>,
     /// Rebuild the complete startup source using empty in-memory devices. No files or ports.
     rehearse_installation: Option<bool>,
-    /// Show which JSON members are needed to rebuild a selected collection preset.
+    /// Show which source members are needed to rebuild a selected collection preset.
     isolate_source: Option<bool>,
     /// Simulation slot 1 through 99, required only for a standalone H90 source.
     h90_slot: Option<u8>,
@@ -262,12 +264,32 @@ impl Server {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Inspect supplied QC and H90 exports, protocol captures or audio comparisons. Audio pass labels are unverified, trim suggestions are advisory. Use models=true for reviewed models or qc_model and h90_model separately for control and layout details. Start with compact=true for block addresses and scenes. Use captures.scene_check or captures.preset_check to compare supplied endpoints and PC/CC traffic. A MIDI log cannot prove the source or cause. Use only reported conversions. Use rig_yaml=true alone to export a complete startup source as YAML. For a collection preset, isolate_source=true checks the minimal source files in memory. Source sessions support rehearse_installation=true for an offline rebuild of both pairings and source creation blockers. These files may be unrelated and cannot establish live state."
+        description = "Inspect supplied QC and H90 exports, protocol captures or audio comparisons. Audio pass labels are unverified, trim suggestions are advisory. Use models=true for reviewed models or qc_model and h90_model separately for control and layout details. Start with compact=true for block addresses and scenes. Use captures.scene_check or captures.preset_check to compare supplied endpoints and PC/CC traffic. A MIDI log cannot prove the source or cause. Use only reported conversions. Use capabilities=true with optional compact=true to separate source edits, writer support and previous Windows readbacks. Use rig_yaml=true alone to export a complete startup source as YAML. For a collection preset, isolate_source=true checks the minimal source files in memory. Source sessions support rehearse_installation=true for an offline rebuild of both pairings and source creation blockers. These files may be unrelated and cannot establish live state."
     )]
     fn inspect_rig(
         &self,
         Parameters(args): Parameters<Inspect>,
     ) -> Result<CallToolResult, ErrorData> {
+        if args.capabilities.unwrap_or(false) {
+            let Startup::Source(session) = &self.startup else {
+                return Ok(CallToolResult::structured_error(
+                    json!({"error":"capabilities requires a startup source"}),
+                ));
+            };
+            if args.models.unwrap_or(false)
+                || args.qc_model.is_some()
+                || args.h90_model.is_some()
+                || args.rig_yaml.unwrap_or(false)
+                || args.rehearse_installation.unwrap_or(false)
+                || args.isolate_source.unwrap_or(false)
+                || args.h90_slot.is_some()
+            {
+                return Ok(CallToolResult::structured_error(
+                    json!({"error":"use capabilities alone or with compact"}),
+                ));
+            }
+            return Ok(reply(session.capabilities(args.compact.unwrap_or(false))));
+        }
         if args.models.unwrap_or(false) || args.qc_model.is_some() || args.h90_model.is_some() {
             if args.rig_yaml.unwrap_or(false)
                 || args.compact.unwrap_or(false)

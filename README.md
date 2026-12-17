@@ -53,6 +53,8 @@ Repeat `--qc` for other captures or add `--reference-qc earlier.pb` to check an 
 
 ## Look up supported controls
 
+Use `rigzen source capabilities rig.yaml --compact` or `rigzen source capabilities collection.json --collection --compact` to [see exactly which controls can be edited and built](docs/install.md#check-the-controls-in-one-sound). Omit `--compact` for control-level details and previous operation readbacks.
+
 Use [`rigzen models`](docs/install.md#look-up-models-and-controls) to see the model inventory without connecting either device. For example, `rigzen models --qc 46` shows parameter order, units, choices and edit limits. `rigzen models --h90 Spring` shows the supported side combinations and assignments. A QC target archive can also show the device's own declarations, including unreviewed models.
 
 ## Document a QC sound

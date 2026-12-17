@@ -53,6 +53,11 @@ impl Source {
 }
 
 impl Session {
+    /// Source-wide capabilities always describe both roles.
+    pub fn capabilities(&self, compact: bool) -> Result<Value> {
+        self.source.capabilities(&self.report, compact)
+    }
+
     pub fn yaml(&self) -> Result<String> {
         self.source.yaml()
     }

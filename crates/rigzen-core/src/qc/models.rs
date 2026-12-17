@@ -242,6 +242,47 @@ impl Control {
     }
 }
 
+/// Successful operation types on Windows with the registry firmware.
+/// Historical observations only. Never consult these to authorize an edit.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Readback {
+    pub insert: bool,
+    pub shared: Vec<usize>,
+    pub scene: Vec<usize>,
+    pub assign: Vec<usize>,
+    pub shared_bypass: bool,
+    pub scene_bypass: bool,
+    pub primary_latch: bool,
+}
+impl Readback {
+    fn validate(&self, model: &Model, fields: &[Control]) -> Result<()> {
+        ensure!(
+            model.role == Role::Cell
+                || !(self.insert || self.shared_bypass || self.scene_bypass || self.primary_latch),
+            "invalid lane readback claim"
+        );
+        ensure!(
+            !self.scene_bypass || model.bypass_index.is_some(),
+            "unknown scene bypass readback"
+        );
+        for (items, shared) in [
+            (&self.shared, true),
+            (&self.scene, false),
+            (&self.assign, false),
+        ] {
+            ensure!(
+                items.windows(2).all(|w| w[0] < w[1])
+                    && items.iter().all(|&i| fields
+                        .get(i)
+                        .is_some_and(|c| c.build || (shared && c.replay_shared_level))),
+                "unreviewed QC readback position"
+            )
+        }
+        Ok(())
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Model {
@@ -252,6 +293,8 @@ pub(crate) struct Model {
     #[serde(default)]
     pub legacy: bool,
     pub bypass_index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub readback: Option<Readback>,
 }
 
 #[derive(Deserialize)]
@@ -330,6 +373,9 @@ impl Book {
             for (i, c) in fields.iter().enumerate() {
                 c.validate(fields, i, m.role)
                     .with_context(|| format!("QC model {} field {i}", m.id))?;
+            }
+            if let Some(r) = &m.readback {
+                r.validate(&m, fields)?;
             }
             ensure!(models.insert(m.id, m).is_none(), "duplicate QC model");
         }
@@ -412,6 +458,7 @@ mod tests {
             v["layouts"][0]["controls"][0]["domain"] = json!({"kind":"native","reason":"unknown"})
         });
         reject(|v| v["layouts"][0]["controls"][0]["packet"] = json!("override"));
+        reject(|v| v["models"][0]["readback"] = json!({"shared":[999]}));
         reject(|v| v["layouts"][0]["controls"][0]["replay_shared_level"] = json!(true));
     }
 

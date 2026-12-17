@@ -3,7 +3,7 @@
 use super::*;
 use crate::h90::models::BOOK;
 
-fn label(c: &crate::h90::edit::Field) -> String {
+pub(super) fn label(c: &crate::h90::edit::Field) -> String {
     match c.unit {
         "raw" | "" => format!("{} [{}]", c.name, c.key),
         unit => format!("{} ({}) [{}]", c.name, unit, c.key),

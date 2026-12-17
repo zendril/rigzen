@@ -46,6 +46,9 @@ pub(crate) struct Shape {
     pub effects: [&'static str; 2],
     pub source_routing_edit: bool,
     pub create: Vec<&'static str>,
+    /// Historical Windows observations, never used to grant operations.
+    pub working_readback: Vec<&'static str>,
+    pub creation_readback: Vec<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -151,6 +154,17 @@ impl Book {
                         .iter()
                         .all(|s| matches!(*s, "series" | "parallel")),
                 "unknown or duplicate effect layout"
+            );
+            ensure!(
+                layout
+                    .working_readback
+                    .iter()
+                    .all(|s| matches!(*s, "series" | "parallel"))
+                    && layout
+                        .creation_readback
+                        .iter()
+                        .all(|s| layout.create.contains(s) && layout.working_readback.contains(s)),
+                "unrecognized H90 route readback"
             );
             for (side, name) in ['A', 'B'].into_iter().zip(layout.effects) {
                 if let Some(m) = self.named(name) {
