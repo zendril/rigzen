@@ -19,9 +19,7 @@ impl Installer {
     ) -> Result<Value> {
         let pairs: Option<Pairings> = serde_json::from_value(self.pairings[key].clone())?;
         let Some(binding) = pairs else {
-            let unbound = !q.midi.on_load.is_empty()
-                || !q.midi.general.is_empty()
-                || !q.midi.general_v2.is_empty();
+            let unbound = !q.midi.is_empty();
             return Ok(
                 json!({"status":if unbound{"external_midi_target_unresolved"}else{"no_pairing"},"verified_on_device":false}),
             );

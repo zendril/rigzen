@@ -143,12 +143,11 @@ impl WorkingPlan {
         e.baseline.check_vacant(&e.current, e.position)?;
         matches_source(e, e.current.working_grid(), true)?;
         let midi = &e.source.midi;
-        let load =
-            if midi.on_load.is_empty() && midi.general.is_empty() && midi.general_v2.is_empty() {
-                Value::Null
-            } else {
-                self.observed_load()?
-            };
+        let load = if midi.is_empty() {
+            Value::Null
+        } else {
+            self.observed_load()?
+        };
         let alternate = via
             .map(|pos| {
                 via_program(

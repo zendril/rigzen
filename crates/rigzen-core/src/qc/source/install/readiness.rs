@@ -37,6 +37,19 @@ fn same_settings(d: &Definition, observed: &Definition) -> Result<Value> {
     }))
 }
 
+/// These constraints belong to a paired installation. A source that
+/// intentionally sends nothing can finish without the pedal or a detour.
+pub(super) fn pairing_issues(d: &Definition, paired: bool) -> Vec<String> {
+    let mut issues = Vec::new();
+    if !paired {
+        issues.push("qc_install_needs_declared_h90_load_role".into());
+    }
+    if sole_pc(d).is_none() {
+        issues.push("qc_install_needs_one_bank_free_pc_at_index_zero".into());
+    }
+    issues
+}
+
 pub(crate) fn readiness(
     d: &Definition,
     capture: Option<&Qc>,
@@ -45,11 +58,9 @@ pub(crate) fn readiness(
 ) -> Result<Value> {
     let path = paths::audit(d);
     let mut blockers = compute::target_issues(d, &path);
-    if !paired {
-        blockers.push("qc_install_needs_declared_h90_load_role".into());
-    }
-    if sole_pc(d).is_none() {
-        blockers.push("qc_install_needs_one_bank_free_pc_at_index_zero".into());
+    let standalone = !paired && d.midi.is_empty();
+    if !standalone {
+        blockers.extend(pairing_issues(d, paired));
     }
     let mut protected = Vec::new();
     let mut expressions = Vec::new();
@@ -170,7 +181,7 @@ pub(crate) fn readiness(
     } else {
         Value::Null
     };
-    Ok(json!({
+    let mut result = json!({
         "name":d.name,"blockers":blockers,"dependencies":d.dependencies()?,
         "routing":path,"default_scene":d.default_scene,"scene_bypass":scene_bypass,
         "stomp_assignments":d.stomps.assignments.len(),"target_catalog":layout,
@@ -182,7 +193,13 @@ pub(crate) fn readiness(
         },
         "blank_comparison":blank_check,"working_comparison":working,"other_saved_positions_inspected":0,
         "stored_preset_absence_proven":false,"factory_defaults_verified":false
-    }))
+    });
+    // Paired v1 reviews are part of the immutable combined session digest.
+    if standalone {
+        result["qc_only"] = json!({"active_midi_messages":0,"finish_without_h90":true,
+            "combined_installer_applicable":false,"round_trip_via":false,"recall_verified":false});
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

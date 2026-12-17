@@ -56,10 +56,7 @@ impl Source {
             .transpose()?;
         if set_on_load {
             ensure!(
-                (q.midi.on_load.is_empty()
-                    && q.midi.general.is_empty()
-                    && q.midi.general_v2.is_empty())
-                    || qc::source::install::sole_pc(&q).is_some(),
+                q.midi.is_empty() || qc::source::install::sole_pc(&q).is_some(),
                 "set-on-load requires empty MIDI or one bank-free PC at index zero"
             );
             q.midi.on_load.insert(0, load.message()?);

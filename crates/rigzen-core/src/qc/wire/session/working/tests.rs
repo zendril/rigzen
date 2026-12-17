@@ -391,6 +391,54 @@ fn paired_plan_via(
 }
 
 #[test]
+fn qc_only_readiness_matches_a_verified_finish_without_a_pedal_or_detour() -> Result<()> {
+    let source =
+        |preset: &Preset| Source::draft(Some(&preset.encode_to_vec()), None, None, None, None);
+    let mut preset = buffer(3)?;
+    preset.name = "Example".into();
+    let check = |p: &Preset| -> Result<_> {
+        let src = source(p)?;
+        let review =
+            Installer::source(&src, &Default::default(), None)?.readiness(None, None, None)?;
+        Ok((review, src.session(false)?.capabilities(true)?))
+    };
+    let (ready, view) = check(&preset)?;
+    assert_eq!(ready["summary"]["qc_install_blocked"], 0);
+    assert_eq!(
+        ready["presets"]["preset"]["qc_only"]["round_trip_via"],
+        false
+    );
+    assert_eq!(view["qc"]["install_workflow"], "qc_only");
+    assert_eq!(view["qc"]["install_blockers"], json!([]));
+    assert_eq!(
+        view["qc"]["paired_install_blockers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let complete = || next(next(next(plan()?, 0)?, 1)?, 2);
+    assert!(complete()?.save(Some(0)).is_err());
+    assert!(complete()?.on_load(1).is_err());
+    let save = complete()?.save(None)?;
+    assert!(save.review()["on_load"].is_null());
+    assert_eq!(save.review()["selection_count"], 0);
+    assert_eq!(save.review()["reads_h90"], false);
+    preset.midi_messages[0] = pc(0);
+    let (blocked, view) = check(&preset)?;
+    assert_eq!(blocked["summary"]["qc_install_blocked"], 1);
+    assert_eq!(view["qc"]["install_workflow"], "unresolved_midi");
+    assert_eq!(
+        view["qc"]["install_blockers"],
+        json!(["qc_install_needs_declared_h90_load_role"])
+    );
+    preset.midi_messages[0] = Default::default();
+    preset.midi_messages_general_v2[0] = pc(0);
+    assert_eq!(check(&preset)?.0["summary"]["qc_install_blocked"], 1);
+    Ok(())
+}
+
+#[test]
 fn readiness_checks_real_starting_fields_and_rejects_a_dirty_or_stale_blank() -> Result<()> {
     let mut target = buffer(3)?;
     target.name = "Goal".into();

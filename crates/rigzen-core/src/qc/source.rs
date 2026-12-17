@@ -68,6 +68,13 @@ pub(crate) struct Midi {
     pub general_v2: BTreeMap<usize, MidiMessage>,
 }
 
+impl Midi {
+    /// A populated record with program number zero is still a message.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.on_load.is_empty() && self.general.is_empty() && self.general_v2.is_empty()
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Stomps {

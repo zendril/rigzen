@@ -81,6 +81,7 @@ impl Session {
             "result_sha256":report["definition_sha256"], "yaml_sha256":digest(yaml.as_bytes()),
             "diff":before.diff(&after)?,
             "qc_working_build_blockers":qc["working_build_blockers"],
+            "qc_install_workflow":qc["install_workflow"],"qc_install_blockers":qc["install_blockers"],
             "qc_paired_install_blockers":qc["paired_install_blockers"],
             "h90_creation_blockers":limits["h90"]["creation_blockers"],
             "manual_h90_creation_blockers":limits["manual_h90"]["creation_blockers"],

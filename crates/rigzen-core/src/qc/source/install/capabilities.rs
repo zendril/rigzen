@@ -156,18 +156,37 @@ pub(crate) fn capabilities(d: &Definition, paired: bool, compact: bool) -> Resul
             .remove("scenes");
     }
     let active = d.midi.on_load.len() + d.midi.general.len() + d.midi.general_v2.len();
-    let midi = if active == 0 {
+    let midi = if d.midi.is_empty() {
         "none"
     } else if paired && readiness::sole_pc(d).is_some() && d.default_scene == 'A' {
         "single_on_load_pc"
     } else {
         "unsupported"
     };
+    let workflow = if d.midi.is_empty() && !paired {
+        "qc_only"
+    } else if !paired {
+        "unresolved_midi"
+    } else {
+        "paired"
+    };
+    let mut paired_limits = review["blockers"].clone();
+    if workflow == "qc_only" {
+        paired_limits
+            .as_array_mut()
+            .context("invalid QC readiness")?
+            .extend(
+                readiness::pairing_issues(d, false)
+                    .into_iter()
+                    .map(Value::String),
+            );
+    }
     Ok(
         json!({"name":d.name,"models":positions,"counts":summary,"default_scene":d.default_scene,
         "route":path,"stomps":stomps,"midi":{"active_messages":active,"build":midi,"paired":paired},
         "working_build_blockers":compute::target_issues(d,&review["routing"]),
-        "paired_install_blockers":review["blockers"],
+        "install_workflow":workflow,"install_blockers":review["blockers"],
+        "paired_install_blockers":paired_limits,
         "requires_matching_defaults":review["must_match_observed_defaults"]["global_fields"],
         "factory_defaults_verified":false}),
     )
