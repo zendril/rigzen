@@ -9,6 +9,8 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod adapt;
+pub use adapt::Adaptation;
 mod collection;
 mod performance;
 mod states;

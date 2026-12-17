@@ -106,6 +106,8 @@ rigzen qc-study sound.yaml --name "Bench" --layout linked-serial --before first 
 
 The second line assumes that every request completed and 47 is still selected. After interruption, inspect the journal and take a fresh read before deciding what happened. Do not automatically retry. The normal installer cannot consume the study as a completed installation phase.
 
+Use `defaults.yaml` to [review a separate derivative](source.md#adapt-a-qc-source-to-another-placement) offline. The original routing and footswitch questions remain open even when that rehearsal passes.
+
 ### Recover model defaults from an earlier build
 
 A completed model phase in an ordinary `qc-build` run also provides evidence. Use the original arguments and model-phase ID, list any preceding phases with `--previous`, then supply the model journal and an independent read from after insertion and before settings. The verified preflight from the next phase can serve as that independent observation.

@@ -141,6 +141,21 @@ def check_authoring(run, cli, work, index, compiled):
             and coverage["qc"]["presets"]["split"]["blocked_h90_creations"] == {"manual": 12},
             "Lost the unsupported manual creation route")
     base = index.parent
+    scene = b"format: rigzen.variation\nversion: 1\nqc: {name: Solo, extract_scene: C}\n"
+    (work / "scene.yaml").write_bytes(scene)
+    extract = ["source", "vary", base / "qc.json", "scene.yaml"]
+    scene_review = cli(*extract, "--preview")
+    run(*extract, "--out", "solo.yaml")
+    single = cli("source", "compile", "solo.yaml")["qc"]
+    original = compiled["qc"]
+    require(scene_review["result_sha256"] == cli("source", "check", "solo.yaml")["definition_sha256"]
+            and single["rows"][0]["cells"][1]["bypass"] == {"shared": True}
+            and single["rows"][2]["cells"][2]["model"]["parameters"][1]["values"] == {"shared": True}
+            and single["rows"][3]["cells"][3]["model"]["parameters"][1]["values"] == {"shared": False}
+            and all(s == original["scenes"]["C"] for s in single["scenes"].values())
+            and single["midi"] == original["midi"] and single["midi"]["on_load"]
+            and single["stomps"] == original["stomps"],
+            "Scene extraction lost a discrete setting, assignment or PC zero")
     run("source", "compose", "--qc", base / "qc.json", "--h90", base / "first.json",
         "--manual-h90", base / "second.json", "--on-load-slot", "1", "--channel", "6",
         "--first-pc", "0", "--manual-slot", "12", "--manual-scene", "F", "--out", "paired.yaml")

@@ -115,6 +115,39 @@ impl ArrangeArgs {
 }
 
 #[derive(clap::Args)]
+pub struct AdaptQcArgs {
+    /// A standalone source or collection index.
+    source: PathBuf,
+    /// A separate QC-only source with the exact same models and positions.
+    placement: PathBuf,
+    /// Use one preset from the collection.
+    #[arg(long)]
+    preset: Option<String>,
+    /// Distinct name of the derived preset.
+    #[arg(long)]
+    name: String,
+    /// Exclusively create the derived YAML. Omit to see the offline review.
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+impl AdaptQcArgs {
+    fn run(self) -> Result<()> {
+        let session = Selection {
+            source: self.source,
+            preset: self.preset,
+            manual: false,
+        }
+        .open()?;
+        let review = session.adapt_qc(&read(&self.placement)?, &self.name)?;
+        if self.out.is_some() {
+            return emit(self.out, review.yaml.as_bytes());
+        }
+        emit(None, &serde_json::to_vec_pretty(&review.report)?)
+    }
+}
+
+#[derive(clap::Args)]
 pub struct VaryArgs {
     /// A standalone source or collection index.
     source: PathBuf,
@@ -333,6 +366,8 @@ pub enum Action {
     Compose(Box<ComposeArgs>),
     /// Apply a small YAML variation to a validated source, preserving all unrelated settings.
     Vary(Box<VaryArgs>),
+    /// Create a separate QC source on a matching single or linked serial placement.
+    AdaptQc(Box<AdaptQcArgs>),
     /// Reuse complete QC blocks in one collection and check the resulting placement.
     Arrange(Box<ArrangeArgs>),
     /// Add a standalone rig or program to a new collection. Keep existing members unchanged.
@@ -829,6 +864,7 @@ impl Action {
             Self::Arrange(args) => return args.run(),
             Self::Add(args) => return args.run(),
             Self::Vary(args) => return args.run(),
+            Self::AdaptQc(args) => return args.run(),
             Self::Compose(args) => return args.run(),
             Self::Compile(args) => {
                 let CompileArgs {

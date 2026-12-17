@@ -54,6 +54,7 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 - [x] [Recover a standalone YAML of observed defaults](qc-usb.md#recover-model-defaults-from-an-earlier-build) from a completed Windows insertion journal and the next independent preflight. All 21 later control changes matched the differences. Reject later settings as default evidence.
 - [x] [Extract one scene](source.md#extract-a-single-qc-scene) as a separate YAML source with shared settings. Check all eight choices against native values, preserve the selected label, color, bypass and active PC zero, and block ambiguous pairings.
 - [x] Exercise all sixteen positions in a linked serial study with simulated USB. Check each sparse request, a late interrupted write, changed routing, independent readback and the complete defaults export.
+- [x] [Adapt a sound to a matching QC placement](source.md#adapt-a-qc-source-to-another-placement) as a new offline source. Check every address, preserve assignments and H90 roles and list blocked settings. A rehearsal with independently recovered Windows defaults reproduced all 21 recorded changes in order.
 - [ ] Verify a linked serial model study and the resulting defaults on a physical target. Keep this operation distinct from recreating the original routing and assignments.
 
 ### Remaining coverage work

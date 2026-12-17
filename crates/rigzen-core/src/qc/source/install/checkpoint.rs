@@ -17,7 +17,7 @@ pub(crate) struct Checkpoint {
     pub projected: Option<Vec<u8>>,
 }
 
-fn placements(target: &Definition, base: &Definition) -> Vec<Value> {
+pub(super) fn placements(target: &Definition, base: &Definition) -> Vec<Value> {
     let mut changes = vec![];
     for (r, (want, got)) in target.rows.iter().zip(&base.rows).enumerate() {
         if (want.input_port, want.output_port) != (got.input_port, got.output_port) {

@@ -146,7 +146,7 @@ impl WorkingPlan {
             "unexpected layout or settings on the study grid"
         );
         compute::check_target(&observed)?;
-        let controls = compare_defaults(source, &observed)?;
+        let controls = adapt::compare_defaults(source, &observed)?;
         let native = observed.encode()?;
         let defaults = crate::source::Source::draft(Some(&native), None, None, None, None)?;
         let defaults_yaml = defaults.yaml()?;
@@ -201,60 +201,4 @@ pub(super) fn check_step(baseline: &Qc, step: &Action, current: &VacantGrid) -> 
         }
         _ => anyhow::bail!("unexpected operation in model study"),
     }
-}
-
-fn compare_defaults(source: &Definition, observed: &Definition) -> Result<Value> {
-    let details = capabilities(source, false, false)?;
-    let mut models = BTreeMap::new();
-    for (r, (row, actual)) in source.rows.iter().zip(&observed.rows).enumerate() {
-        for (c, (requested, placed)) in row.cells.iter().zip(&actual.cells).enumerate() {
-            let Some(target) = requested else {
-                ensure!(placed.is_none(), "unexpected model on study grid");
-                continue;
-            };
-            let at = format!("R{}C{}", r + 1, c + 1);
-            let cell = placed.as_ref().context("missing inserted model")?;
-            let expected = target.model.encode()?;
-            let found = cell.model.encode()?;
-            ensure!(
-                expected.hash == found.hash && expected.params.len() == found.params.len(),
-                "study model or control count changed"
-            );
-            let view = &details["models"][&at];
-            let mut defaults = Vec::new();
-            let mut writable = Vec::new();
-            let mut blocked = Vec::new();
-            for (i, (a, b)) in expected.params.iter().zip(&found.params).enumerate() {
-                let control = &view["controls"][i];
-                let expression = a.expression != b.expression
-                    || a.expression_min != b.expression_min
-                    || a.expression_max != b.expression_max;
-                if a.encode_to_vec() == b.encode_to_vec() {
-                    defaults.push(i);
-                } else if expression
-                    || control["build"] == "match_default"
-                    || control["build"].is_null()
-                {
-                    blocked.push(
-                        json!({"index":i,"key":control["key"],"expression_changed":expression,
-                        "reason":control["reason"]}),
-                    );
-                } else {
-                    writable.push(i);
-                }
-            }
-            let bypass_meta = expected.bypass_expression == found.bypass_expression
-                && expected.expression_bypass_info == found.expression_bypass_info;
-            models.insert(
-                at,
-                json!({"model":expected.hash,"matching_parameters":defaults,
-                "parameters_with_encoder":writable,"protected_mismatches":blocked,
-                "bypass_metadata_match":bypass_meta,
-                "bypass_matches":json!(target.bypass)==json!(cell.bypass),
-                "bypass_encoder":view["bypass"]["build"],"source_bypass":target.bypass,
-                "observed_bypass":cell.bypass}),
-            );
-        }
-    }
-    Ok(json!(models))
 }

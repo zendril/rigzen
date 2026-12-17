@@ -27,7 +27,7 @@ mod review;
 mod strict;
 mod variation;
 pub use collection::{CollectionReview, convert_collection, resolve_collection};
-pub use review::{Revision, Session};
+pub use review::{Adaptation, Revision, Session};
 #[cfg(test)]
 mod tests;
 

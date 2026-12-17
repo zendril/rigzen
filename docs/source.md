@@ -103,6 +103,25 @@ The new file shares the selected parameter values and block bypass across A thro
 
 Use a separate variation for any further change. Extraction rejects a manual H90 pairing, additional edits, unknown model layouts, sidechains, affected expression assignments, unreviewed MIDI, variable scene tempos and changing split or merge bypass. It cannot verify routing, enable a missing control writer or establish audio equivalence. The original eight-scene source stays intact.
 
+### Adapt a QC source to another placement
+
+Use two independently supplied files. The first is the sound to keep. The second is a QC-only placement with the same model at every address and either a single row or two linked rows in series. A [verified placement study](qc-usb.md#test-model-placement-separately) can produce the second file. A file on its own cannot establish that its values were the device defaults.
+
+```sh
+rigzen source adapt-qc sound.yaml defaults.yaml --name "Serial study"
+rigzen source adapt-qc sound.yaml defaults.yaml --name "Serial study" --out serial.yaml
+rigzen source diff sound.yaml serial.yaml
+rigzen source install readiness serial.yaml
+```
+
+Use `collection.json --preset KEY` in place of `sound.yaml` to start from a collection. Without `--out`, the command shows the complete preview. The new name must differ from both inputs. The result contains the requested settings, assignments, assets and program pairings. Only the ports, layout codes, recompile codes and placement firmware tags come from the second file. Review their old and new values under `placement`. Both inputs stay unchanged.
+
+- The sound must already have current modified and minimum firmware tags. The template must also have been created on the supported version, default to Scene A and contain no MIDI, stomps or scene-assigned controls. Unexpected split points, sidechains, global flags, model substitutions or missing blocks stop the operation.
+- `placement.settings_rehearsal` runs the working-grid settings planner against the supplied template. A match excludes the title and MIDI, which have separate operations. `placement.models` lists protected differences. `checkpoint.remaining` shows any settings left after the supported changes.
+- A blocked rehearsal can still produce a standalone YAML for editing. No missing switch mode, selector, bypass assignment or control is filled with a template value just to pass. To study one static sound you can [extract a scene](#extract-a-single-qc-scene) first.
+
+This offline derivative has different routing or placement provenance when those fields differ. It cannot establish the original signal path, authenticate a firmware migration, authorize changes to the placement study, or verify a save, recall or sound.
+
 ### Vary a Room assignment
 
 The variation editor can revise existing Diffusion expression endpoints and the A Mix mapping in a Room program. It checks the original assignment and writes a new source. Use the exact forms listed under `variation_assignment_forms` for the selected role. For example, this variation requires an existing Diffusion expression assignment and either no Mix mapping or a supported one.

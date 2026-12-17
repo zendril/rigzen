@@ -1192,6 +1192,36 @@ fn paired_qc_targets_pin_raw_directory_keys_and_the_handshake_data() {
     ];
     let build = [&["qc-build"][..], &args[3..], &["--vacant", "later"]].concat();
     f.fail(&build, "expected a QC vacant-position observation");
+    let study = [
+        &["qc-study"][..],
+        &build[1..],
+        &["--layout", "linked-serial"],
+    ]
+    .concat();
+    f.fail(&study, "expected a QC vacant-position observation");
+    f.fail(
+        &[&study[..], &["--execute", "--muted", "--out", "run"]].concat(),
+        "--build-id",
+    );
+    f.fail(
+        &[
+            &study[..],
+            &["--execute", "--build-id", "invalid", "--out", "run"],
+        ]
+        .concat(),
+        "--muted",
+    );
+    f.fail(
+        &[&study[..], &["--verify", "run", "--build-id", "invalid"]].concat(),
+        "--independent",
+    );
+    f.fail(
+        &[&study[..], &["--defaults-out", "unchecked.yaml"]].concat(),
+        "--verify",
+    );
+    f.fail(&[&study[..], &["--save"]].concat(), "--save");
+    assert!(!f.0.join("unchecked.yaml").exists());
+    assert!(!f.0.join("run").exists());
     let load = [&["qc-on-load"][..], &build[1..]].concat();
     f.fail(&load, "--program");
     f.fail(&[&load[..], &["--program", "0"]].concat(), "invalid value");
