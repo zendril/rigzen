@@ -166,6 +166,23 @@ impl Installer {
         Ok(report)
     }
 
+    /// Only a standalone H90 definition can authorize a separate recall.
+    pub fn h90_selection<'a>(
+        &self,
+        playlist: &'a Playlist,
+        slot: u8,
+    ) -> Result<h90::install::Selection<'a>> {
+        ensure!(
+            self.presets.is_empty() && self.programs.len() == 1,
+            "use one standalone H90 source for selection"
+        );
+        let program = self
+            .programs
+            .get(&slot)
+            .context("H90 slot differs from source binding")?;
+        h90::install::Selection::new(playlist, slot, program, &self.fingerprint)
+    }
+
     pub fn h90_plan(&self, playlist: &Playlist, policy: &Policy) -> Result<Plan> {
         playlist
             .plan(&self.fingerprint, &self.programs, policy)?

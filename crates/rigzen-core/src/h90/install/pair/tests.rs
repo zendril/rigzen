@@ -207,6 +207,78 @@ pub(crate) fn paired_receiver(
 }
 
 #[test]
+fn standalone_selection_needs_an_exact_stored_source_and_a_fresh_checked_state() -> Result<()> {
+    let pair = prepared(false)?;
+    let mut dev = Memory::start(&pair);
+    let requested = pair.plan.create[&ORDER[0]].clone();
+    let id = pair.review()["pair_id"].as_str().unwrap().to_owned();
+    let saved = pair.deliver(&id, true, |s, p| dev.child(s, p))?;
+    let baseline = saved.saved;
+    let slot = ORDER[0];
+    let select = |p: &Definition| install::Selection::new(&baseline, slot, p, "reviewed");
+    let mut other = requested.clone();
+    other.name = "Another".into();
+    assert!(select(&other).is_err());
+    assert!(install::Selection::new(&baseline, 1, &requested, "x").is_err());
+    let id = select(&requested)?.preview()["selection_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (review, muted, clean, mapped) in [
+        ("wrong", true, true, true),
+        (&id[..], false, true, true),
+        (&id, true, false, true),
+        (&id, true, true, false),
+    ] {
+        assert!(
+            select(&requested)?
+                .deliver(review, muted, clean, mapped, |_| panic!(
+                    "must not open MIDI"
+                ))
+                .is_err()
+        );
+    }
+    for fault in ["disk", "race", "ignored", "other", "controls", "success"] {
+        dev.current = baseline.clone();
+        let mut sent = vec![];
+        let mut transport = Selector {
+            device: &mut dev,
+            fault,
+            sent: &mut sent,
+            intent: vec![],
+        };
+        let result =
+            select(&requested)?.deliver(&id, true, true, true, |p| p.deliver(&mut transport));
+        let intent = transport.intent;
+        assert_eq!(
+            sent.len(),
+            if matches!(fault, "disk" | "race") {
+                0
+            } else {
+                1
+            }
+        );
+        if fault == "success" {
+            assert_eq!(sent, [[0xc0, slot - 1]]);
+            let mut log = install::RecallObservation {
+                before: baseline.clone(),
+                intent,
+                after: dev.current.clone(),
+            };
+            let verified = select(&requested)?.verify(&log)?;
+            assert_eq!(verified["working_controls_matched"], 10);
+            assert_eq!(verified["saved_positions_compared"], 99);
+            assert_eq!(result?["slot"], slot);
+            log.intent.push(b' ');
+            assert!(select(&requested)?.verify(&log).is_err());
+        } else {
+            assert!(result.is_err())
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn saved_pair_can_be_compiled_without_the_existing_program_catalog() -> Result<()> {
     let pair = prepared(false)?;
     let mut baseline = pair.plan.before.clone();

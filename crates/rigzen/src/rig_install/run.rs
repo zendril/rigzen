@@ -19,6 +19,10 @@ fn read_attempt(claim: &[u8], review: &Value) -> Result<u8> {
     anyhow::bail!("missing or changed combined attempt record")
 }
 
+pub(crate) fn recorded_recall(dir: &Path, slot: u8) -> Result<(RecallObservation, Value)> {
+    recall(dir, slot, VERSION)
+}
+
 fn recall(dir: &Path, slot: u8, version: u8) -> Result<(RecallObservation, Value)> {
     ensure!(
         dir.symlink_metadata()?.is_dir(),
@@ -27,7 +31,7 @@ fn recall(dir: &Path, slot: u8, version: u8) -> Result<(RecallObservation, Value
     let log = RecallObservation {
         before: playlist_capture(&dir.join("before")).context("missing or invalid pre-selection H90 archive")?,
         intent: archive::member(dir, "intent.json").context("missing H90 selection intent")?,
-        after: playlist_capture(&dir.join("after")).with_context(||format!("missing or invalid readback after H90 selection {slot}. Inspect --status without resending"))?,
+        after: playlist_capture(&dir.join("after")).with_context(||format!("missing or invalid readback after H90 selection {slot}. Inspect the journal without resending"))?,
     };
     let events = match dir.join("events.syx").symlink_metadata() {
         Ok(meta) => {

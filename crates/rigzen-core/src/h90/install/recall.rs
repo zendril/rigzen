@@ -1,4 +1,4 @@
-//! Two bounded USB Program Changes for a reviewed pair, after both saves.
+//! Single-use USB Program Changes for a reviewed pair or a source-bound selection.
 //! Only the installation engine can mint these permits. There is no raw MIDI
 //! argument or way to skip the fresh working and saved playlist checks.
 use super::{CaptureStep, PairReceipt, Playlist};
@@ -122,6 +122,88 @@ impl RecallPermit<'_> {
         self.0.before(&session.observe(CaptureStep::Check)?)?;
         session.select(ProgramChange(self.0.slot))?;
         self.0.after(&session.observe(CaptureStep::After)?)
+    }
+}
+
+/// An exact match between a standalone source and an inactive, unique saved
+/// program. Selection never imports a program or accepts arbitrary MIDI.
+pub struct Selection<'a> {
+    transition: Transition<'a>,
+    preview: Value,
+}
+
+impl<'a> Selection<'a> {
+    pub(crate) fn new(
+        prior: &'a Playlist,
+        slot: u8,
+        source: &super::Definition,
+        source_digest: &str,
+    ) -> Result<Self> {
+        prior.require_known_start()?;
+        prior.require_alternate(slot)?;
+        let entry = &prior.entries[&slot];
+        let def = super::Definition::read(&entry.raw)?;
+        ensure!(
+            source == &def,
+            "H90 saved program differs from the supplied source"
+        );
+        let controls =
+            crate::h90::comparison::recall_fields(&crate::h90::parse_native(&entry.raw)?)
+                .context("unsupported H90 recall layout")?
+                .iter()
+                .map(|(_, fields)| fields.len())
+                .sum::<usize>();
+        let mut preview = json!({"format":"rigzen.h90-selection","version":1,
+            "before_sha256":prior.fingerprint()?,"source_sha256":source_digest,
+            "saved_sha256":crate::digest(&entry.raw),"from_slot":prior.working,"slot":slot,
+            "name":entry.name,"dependencies":source.dependencies(),"routing":source.routing,
+            "channel":1,"program_change":slot-1,"max_messages":1,"working_controls_expected":controls,
+            "saved_programs_to_preserve":prior.entries.len(),"saved_settings_match":true,
+            "persistent_write":false,"automatic_retry":false,"automatic_return":false});
+        let id = crate::digest(&serde_json::to_vec(&preview)?);
+        let mut transition = Transition::new(prior, slot, &id, 1)?;
+        preview["selection_id"] = id.into();
+        // A standalone selection can never fill a missing paired role.
+        transition.intent = preview.clone();
+        Ok(Self {
+            transition,
+            preview,
+        })
+    }
+
+    pub fn preview(&self) -> &Value {
+        &self.preview
+    }
+
+    pub fn deliver(
+        self,
+        id: &str,
+        muted: bool,
+        clean: bool,
+        isolated_map: bool,
+        send: impl FnOnce(RecallPermit<'_>) -> Result<Value>,
+    ) -> Result<Value> {
+        ensure!(
+            muted && clean && isolated_map,
+            "confirm muted monitoring, no unsaved edits and isolated linear channel 1 mapping"
+        );
+        ensure!(
+            self.preview["selection_id"] == id,
+            "stale H90 selection review"
+        );
+        send(RecallPermit(&self.transition))
+    }
+
+    pub fn verify(&self, log: &RecallObservation) -> Result<Value> {
+        let mut result = self.transition.verify(log)?;
+        ensure!(
+            result["working_controls_matched"] == self.preview["working_controls_expected"],
+            "incomplete working control comparison"
+        );
+        result["selection_id"] = self.preview["selection_id"].clone();
+        result["source_sha256"] = self.preview["source_sha256"].clone();
+        result["persistent_write"] = false.into();
+        Ok(result)
     }
 }
 

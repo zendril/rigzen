@@ -31,7 +31,7 @@ pub(crate) use pair::tests::paired_receiver;
 pub use pair::{Pair, PairInput, PairObservation, PairReceipt};
 mod readiness;
 mod recall;
-pub use recall::{ProgramChange, RecallObservation, RecallPermit, RecallTransport};
+pub use recall::{ProgramChange, RecallObservation, RecallPermit, RecallTransport, Selection};
 #[cfg(test)]
 mod tests;
 mod transaction;

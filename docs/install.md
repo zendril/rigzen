@@ -317,6 +317,8 @@ Run `rig-observe` with the same source and evidence options for a file-only prev
 
 Each phase reads the QC, the H90 target and the QC again. Rigzen checks the host read intervals, QC timestamps, unchanged directory and grid, clean scene, all 99 saved programs and the working pedal settings. The second phase is bound to the first. Repeat `rig-audit` with `--manual observation` to check the records offline. Operator confirmations and adjacent readbacks establish the reported sequence. They cannot independently prove the MIDI path or selection cause. A Windows trial verified both observations, first with the load program still active on the alternate scene and then with the manually chosen program on the same scene.
 
+To recall a program that already matches a standalone source, use [h90-select](h90.md#recall-a-matching-saved-program). A selection leaves the saved playlist alone.
+
 ## Stage one H90 program
 
 Start from the detached standalone program. Each permission applies only to the indicated slot. Replace `INIT_SHA`, `PLAN_ID` and `STAGE_ID` with complete values from your own preceding review. A changed stage or a changed archive requires a new review.

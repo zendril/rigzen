@@ -1,6 +1,7 @@
 mod archive;
 mod h90_create;
 mod h90_pair;
+mod h90_select;
 #[cfg(any(windows, target_os = "macos"))]
 mod live;
 mod profile;
@@ -176,6 +177,8 @@ enum Command {
     H90Create(Box<h90_create::Create>),
     /// Review both H90 creations in role order. File-only unless explicitly executed.
     H90Install(Box<h90_pair::Install>),
+    /// Preview or verify the recall of one exact saved H90 source. Windows execution is explicit.
+    H90Select(Box<h90_select::Select>),
     /// Compare two complete H90 working and saved observations offline.
     H90WorkingCheck {
         before: PathBuf,
@@ -798,6 +801,7 @@ fn dispatch(command: Command) -> Result<()> {
         Command::RigObserve(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::RigAudit(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::H90Install(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
+        Command::H90Select(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::H90WorkingCheck {
             before,
             after,

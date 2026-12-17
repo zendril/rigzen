@@ -12,6 +12,7 @@ This table describes the development branch. The public prerelease above has a s
 | Versioned sources and collections | Verified offline | Rebuild standalone JSON definitions, revise supported controls and assignments, trace shared programs and check dependencies. |
 | Discovery, capture and inventory | Windows verified | QC working grid and local directory, H90 working program and 99 saved files. Direct QC saved-file extraction remains open. |
 | QC copy, editing and undo | Windows verified for supported controls | Native copy to a vacant position, guarded amp, pedal, EQ and Gain edits, and reverse-order working undo. |
+| [H90 program selection](h90.md#recall-a-matching-saved-program) | Windows verified for three layouts | One guarded Program Change per selection. Check the source, supported working settings, notifications and every saved program. |
 | H90 installation | Windows verified for the tested layout | Create a Room v3 and Thru series program at a time. Check saved files, other positions, supported assignments and active recall. |
 | QC construction, save and reload | Windows verified for the tested rig | Both amp paths, eight scenes, levels, switches, bypass, one preset-load PC, a named save and actual H90 selection after returning. |
 | [One reviewed QC installation](qc-usb.md#install-and-verify-a-paired-qc-preset) | Windows verified for the tested rig | One run selected a vacant position, built and saved the preset, switched away and verified the returning grid and automatic H90 recall. |
@@ -27,7 +28,8 @@ This table describes the development branch. The public prerelease above has a s
 A new sound that uses known capabilities should need only a definition. Reuse the same compilation, capability checks and verification for every collection. Require evidence for each new device operation. Keep read-only MCP and legacy recipes compatible.
 
 - [x] Use the [versioned H90 model registry](h90.md#reviewed-effect-layouts) to resolve identities, control domains, working switch names, knob assignments and supported creation layouts. Test both sides against simulated imports and independently decoded files.
-- [ ] Check Spring and Rotary creation, saved settings and active recall on the pedal. Preserve other programs and verify the supported controls and assignments for both layouts.
+- [x] Recall existing Spring, Rotary with Spring and Room programs on the pedal. Check the source, active controls, supported performance settings and all saved programs after every selection.
+- [ ] Create Spring and Rotary with Spring on the pedal. Verify the new saves and their active settings after recall. Preserve the other programs.
 - [ ] Derive QC model and control support from versioned descriptors and checked device catalogs. Report unknown scales, selectors and defaults explicitly. Never infer a native range.
 - [ ] Create QC stomp assignments with exact addressing and independent readback. Preserve labels, footswitch mode, bypass, scene state, unrelated groups and MIDI. Keep unverified operations disabled.
 - [ ] Author a complete rig in readable YAML. Compile it to standalone definitions, verify the build and support reversible source editing without original exports. Keep schema 1 recipes available for small edits.
