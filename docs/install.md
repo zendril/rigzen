@@ -88,6 +88,7 @@ Use `--compact` for the per-position counts, declared MIDI, QC path, footswitche
 | QC `build` | `sparse` is a typed setting. `exact_shared_normalized` can reproduce a protected level. `match_default` needs the observed value to agree already. An existing expression, assignment or matching selector can impose additional restrictions. |
 | QC `live_parameter_editor` | Separate permission for the narrowly supported working-grid parameter editor. An encoder alone never approves a live operation. |
 | QC `working_build_blockers` and `paired_install_blockers` | The first checks the working construction layout. The second includes the on-load role and Program Change required by the paired installer. An empty MIDI table and an active PC 0 are distinct. |
+| H90 `variation_assignment_forms` | Each address lists the complete field combinations accepted in a [variation](source.md#vary-a-room-assignment). Omitted addresses have no variation editor. |
 | H90 `source_edit_fields` | Which fields of this assignment have a verified source conversion. An empty list keeps it protected. The assignment still participates in reconstruction and verification. |
 | H90 `creation_encoder` | Whether the exact effect layout and route have a supported new-program import. Creation also requires eligible target references and a checked destination. |
 | `windows_*` | A readback on a previous test of that operation and firmware profile. False means no such claim is recorded. Inserting a block, assigning a control to scenes and changing its value are separate operations. H90 observations apply to the specified layout and route. |
@@ -107,7 +108,7 @@ Start with `qc.with_source_blockers` and `qc.without_source_blockers`. The first
 - `qc.grid_models` groups the affected preset keys and cell addresses by model ID. Use `unverified_scene_bypass` to find the addresses that require a new bypass mapping. A prior Windows insertion check only covers insertion of that model.
 - `qc.grid_controls` and `qc.lane_and_tempo_controls` count each parameter once per position. Compare editable counts with fields that need a matching default. These requirements remain open until the actual block or lane can be checked.
 - Each preset lists `routing_issues` and `stomp_blockers`. Switches use zero-based indices. An omitted mode is unresolved. Request an explicit latch in a [new variation](source.md#make-a-variation) only if that is the intended behavior.
-- `h90.slots_by_layout` groups programs by both sides and route. Each program counts once even if several presets share it. An assignment can be preserved without exposing any editable fields.
+- `h90.slots_by_layout` groups programs by both sides and route. Each program counts once even if several presets share it. Compare `assignments_with_editable_fields` for performance proposals and `assignments_with_variations` for variations. Both count existing mappings only. An assignment can be preserved without exposing any editable fields.
 
 No source blocker means the reported source checks passed. A verified starting grid, target inventory, licenses, compatible assets, physical verification and a safe destination are still separate checks. For more detail use `--compact` or the complete view in place of `--summary`. Only the CLI can summarize an entire collection. A read-only MCP session stays on its selected rig.
 

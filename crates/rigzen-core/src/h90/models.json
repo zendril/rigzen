@@ -31,8 +31,8 @@
       ],
       "mappings": [
         {"knob":9,"key":"dcay","kind":"hot_switch","sides":["A"]},
-        {"knob":2,"key":"diff","kind":"expression","sides":["A"]},
-        {"knob":10,"key":"mmix","kind":"midi_cc","sides":["A"],"editable_cc":[20,21]}
+        {"knob":2,"key":"diff","kind":"expression","sides":["A"],"variation":"expression_range"},
+        {"knob":10,"key":"mmix","kind":"midi_cc","sides":["A"],"editable_cc":[20,21],"variation":"mix_range"}
       ]
     },
     {

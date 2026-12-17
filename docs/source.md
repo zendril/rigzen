@@ -75,10 +75,27 @@ The preview shows the diff, changed candidate hashes and any remaining installat
 
 - Use the exact grid address, numeric `id` and control key from the base YAML. `qc.scenes` changes labels. A scene map changes only its listed letters. When the original value is shared, Rigzen copies it to all eight scenes first and requires a supported assignment encoder. A scalar can only change an existing shared value. A boolean bypass of `true` turns the block off.
 - A block can request `latch: H` to add a primary latching footswitch. The same request can explicitly choose latching for an existing single primary assignment whose mode was omitted. This creates a new choice and establishes nothing about the old behavior. A conflict, label, assigned expression, general MIDI, existing mode or grouped switch blocks the change.
-- The two H90 roles have separate `h90` and `manual_h90` sections. Each effect bank requires the registered `algorithm` name and the exact control keys from YAML. Use performance addresses and `assignment_edit_domains` from `source capabilities`. Endpoint values are normalized. Supported A Mix CC changes use 20 or 21. A supported mapping can have protected fields.
+- The two H90 roles have separate `h90` and `manual_h90` sections. Each effect bank requires the registered `algorithm` name and the exact control keys from YAML. Use performance addresses and `variation_assignment_forms` from `source capabilities`. Each listed form requires the entire object. Endpoint values are normalized. Supported A Mix CC changes use 20 or 21. A supported mapping can have protected fields.
 - Unknown fields, wrong models, duplicate keys, file references, aliases, unsupported changes and variations that generate identical device files fail without writing an output. Use a single UTF-8 document of at most 128 KiB. The variation editor also protects expression-assigned controls and unsupported scene changes.
 
 In a read-only MCP source session call `inspect_rig` with `variation_yaml` set to the inline text for the same preview. Include `rig_yaml: true` for the resulting YAML instead. The source stays fixed at startup. No path or device operation is accepted in a variation.
+
+### Vary a Room assignment
+
+The variation editor can revise existing Diffusion expression endpoints and the A Mix mapping in a Room program. It checks the original assignment and writes a new source. Use the exact forms listed under `variation_assignment_forms` for the selected role. For example, this variation requires an existing Diffusion expression assignment and either no Mix mapping or a supported one.
+
+```yaml
+format: rigzen.variation
+version: 1
+h90:
+  performance:
+    A.diff.expression: {start: 0.75, end: 0.125}
+    A.mmix.midi_cc: {cc: 21, start: 0.25, end: 0.5}
+```
+
+The endpoints are normalized, and their order matters. The Diffusion edit changes both the algorithm and the assignment record. It preserves the expression source. A full Mix object adds or updates the mapping. For an existing editable mapping, `{cc: 20}` changes only the number. Where the report lists `remove_cc`, use the current number, for example `{remove_cc: 21}`. Removal requires a position that can be restored by adding the mapping back in the same order. A different CC, including an active CC 0, stays protected. Never replace an unknown number with an inferred default.
+
+These extra forms are specific to `source vary` and its MCP preview. The [performance proposal](#review-h90-routing-and-assignments) and the direct editing rules for a full YAML file keep their earlier limits. A successful reconstruction checks the file settings. It cannot verify a physical controller response.
 
 ### Reuse blocks from a collection
 
@@ -387,7 +404,7 @@ rigzen source check next.json
 | Existing Room A Mix CC 20 or 21 | `{"cc":20}` or `{"cc":21}` | Updates both CC fields and preserves the endpoints. |
 | Spring or Rotary A Mix | `{"cc":20,"start":0.1,"end":0.5}` | Requires all three fields. Use CC 20 or 21. A null base indicates an absent mapping that can be added. |
 
-HS2 and expression values are normalized from 0 to 1. Do not enter seconds, MIDI input numbers or knob display values as endpoints. Compare the requested `value` with `reconstructed` in the plan for float32 rounding. Rigzen rebuilds the selected saved program and checks the binary records against any corresponding algorithm fields. It preserves unchanged endpoints at their original precision. It cannot remove assignments, change a physical expression source, add an absent Room Mix CC or edit Room Diffusion endpoints. CC 0 remains distinct from no CC.
+HS2 and expression values are normalized from 0 to 1. Do not enter seconds, MIDI input numbers or knob display values as endpoints. Compare the requested `value` with `reconstructed` in the plan for float32 rounding. Rigzen rebuilds the selected saved program and checks the binary records against any corresponding algorithm fields. It preserves unchanged endpoints at their original precision. This proposal keeps the physical expression source, Room Diffusion endpoints and mapping presence protected on Room. Use a [Room variation](#vary-a-room-assignment) for the additional forms. CC 0 remains distinct from no CC.
 
 In `source check`, see `coverage.performance_proposals` under each H90 program. This list is separate from schema 1 editability and the [observation report](h90.md#saved-routing-and-assignments). For a source MCP session, use `draft_recipe` with `{"h90_performance":true}`, then `plan_changes`. The same list appears in `draft_h90_patch` under `coverage`. The optional `--block A` or `--block B` filter restricts a draft to one effect and omits program routing. QC scene filters cannot be combined with H90 performance.
 

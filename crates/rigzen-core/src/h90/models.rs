@@ -15,6 +15,15 @@ pub(super) enum Kind {
     Midi,
 }
 
+/// Additional forms accepted by the typed variation editor. Existing
+/// recipe permissions and protected YAML fingerprints stay independent.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Variation {
+    ExpressionRange,
+    MixRange,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Target {
@@ -24,6 +33,7 @@ pub(super) struct Target {
     pub sides: Vec<char>,
     #[serde(default)]
     pub editable_cc: Vec<u8>,
+    pub variation: Option<Variation>,
 }
 
 #[derive(Deserialize)]
@@ -140,6 +150,13 @@ impl Book {
                         && ((t.kind == Kind::Midi) != t.editable_cc.is_empty())
                         && t.editable_cc.iter().all(|v| *v <= 127)
                         && t.editable_cc.windows(2).all(|w| w[0] < w[1])
+                        && match t.variation {
+                            Some(Variation::ExpressionRange) =>
+                                t.kind == Kind::Expression && !m.edit_endpoints,
+                            Some(Variation::MixRange) =>
+                                t.kind == Kind::Midi && !m.edit_endpoints && t.sides == ['A'],
+                            None => true,
+                        }
                         && !t.sides.is_empty()
                         && t.sides.iter().all(|s| matches!(s, 'A' | 'B'))
                         && t.sides.iter().copied().collect::<BTreeSet<_>>().len() == t.sides.len(),
@@ -277,6 +294,15 @@ mod tests {
         let mut b = read();
         b.algorithms[0].mappings[0].editable_cc = vec![20];
         assert!(b.validate().is_err());
+        for (i, form) in [
+            (0, Variation::ExpressionRange),
+            (1, Variation::MixRange),
+            (2, Variation::ExpressionRange),
+        ] {
+            let mut b = read();
+            b.algorithms[0].mappings[i].variation = Some(form);
+            assert!(b.validate().is_err());
+        }
         for invalid in [vec![], vec![20, 20], vec![128]] {
             let mut book = read();
             book.algorithms[0].mappings[2].editable_cc = invalid;

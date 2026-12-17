@@ -15,6 +15,7 @@ impl Definition {
         let mut sides = BTreeMap::new();
         let mut assignments = 0;
         let mut domains = BTreeMap::new();
+        let mut variations = BTreeMap::<String, Vec<Value>>::new();
         let mut controls = 0;
         for (letter, unit) in [('A', &self.a), ('B', &self.b)] {
             let Some(effect) = &unit.algorithm else {
@@ -28,6 +29,9 @@ impl Definition {
             let model = BOOK
                 .code(effect.code)
                 .context("unrecognized H90 algorithm")?;
+            for (key, more) in effect.extensions(letter) {
+                variations.insert(key, more.forms());
+            }
             if let Some(rule) = effect.mix(letter) {
                 let key = format!("{letter}.{}.midi_cc", rule.key);
                 if permissions.contains_key(&key) {
@@ -83,6 +87,12 @@ impl Definition {
             }
             sides.insert(letter, side);
         }
+        for (key, domain) in &domains {
+            variations
+                .entry(key.clone())
+                .or_default()
+                .insert(0, domain.clone());
+        }
         let route = self.routing.as_str();
         let optional = permissions
             .iter()
@@ -91,7 +101,7 @@ impl Definition {
         Ok(
             json!({"name":self.name,"sides":sides,"control_count":controls,
             "assignment_count":assignments,"optional_assignment_proposals":optional,
-            "assignment_edit_domains":domains,
+            "assignment_edit_domains":domains,"variation_assignment_forms":variations,
             "program_properties":self.program.len(),"controller_targets":self.targets.iter().map(BTreeMap::len).sum::<usize>(),
             "routing":route,"source_routing_edit":permissions.contains_key("routing"),
             "supported_creation_routes":layout.create,"creation_encoder":can_create,

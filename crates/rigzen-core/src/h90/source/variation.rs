@@ -59,7 +59,7 @@ impl Definition {
         }
         self.set_controls(&edits.iter().map(|(k, v)| (k.as_str(), *v)).collect())?;
         for (key, value) in changes.performance {
-            self.revise_performance(&key, &value)?;
+            self.vary_performance(&key, &value)?;
         }
         Ok(())
     }

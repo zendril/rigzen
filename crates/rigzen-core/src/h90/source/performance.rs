@@ -1,7 +1,7 @@
 //! The writable subset of validated H90 sources. Keep normalized endpoint
 //! edits separate from native effect values and from the hardware transport.
 use super::{Algorithm, Definition, Mapping, Scalar};
-use crate::h90::models::{BOOK, Kind, Target};
+use crate::h90::models::{BOOK, Kind, Target, Variation};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -39,7 +39,97 @@ fn update(value: &mut Scalar, new: f64) -> Result<()> {
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Remove {
+    remove_cc: u8,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Extended {
+    Expression,
+    Mix {
+        choices: &'static [u8],
+        remove: Option<u8>,
+    },
+}
+
+impl Extended {
+    pub(super) fn forms(self) -> Vec<Value> {
+        let mut range = json!({"start":{"min":0,"max":1},"end":{"min":0,"max":1}});
+        match self {
+            Self::Expression => vec![range],
+            Self::Mix { choices, remove } => {
+                range["cc"] = json!({"choices":choices});
+                let mut forms = vec![range];
+                if let Some(old) = remove {
+                    forms.push(json!({"remove_cc":{"choices":[old]}}));
+                }
+                forms
+            }
+        }
+    }
+}
+
 impl Algorithm {
+    /// Only an existing reviewed expression or an unambiguous Mix position.
+    /// A protected CC (including CC 0) is never treated as a missing mapping.
+    pub(super) fn extensions(&self, side: char) -> BTreeMap<String, Extended> {
+        let mut forms = BTreeMap::new();
+        let Some(model) = BOOK.code(self.code) else {
+            return forms;
+        };
+        for target in model.mappings.iter().filter(|t| t.sides.contains(&side)) {
+            let found = self
+                .assignments
+                .iter()
+                .enumerate()
+                .find(|(_, m)| m.knob == target.knob);
+            let item = found.filter(|(_, m)| m.control == target.key);
+            match target.variation {
+                Some(Variation::ExpressionRange)
+                    if item.is_some_and(|(_, m)| m.kind == "expression") =>
+                {
+                    forms.insert(
+                        format!("{side}.{}.expression", target.key),
+                        Extended::Expression,
+                    );
+                }
+                Some(Variation::MixRange) => {
+                    let remove = match item {
+                        None if found.is_none()
+                            && !self.assignments.iter().any(|m| m.kind == "midi_cc") =>
+                        {
+                            None
+                        }
+                        Some((i, m))
+                            if m.kind == "midi_cc"
+                                && m.cc.is_some_and(|c| target.editable_cc.contains(&c)) =>
+                        {
+                            // Additions use the first entry. Only offer removal where
+                            // the inverse can restore the original order.
+                            if i == 0 && self.assignments.len() > 1 {
+                                m.cc
+                            } else {
+                                None
+                            }
+                        }
+                        _ => continue,
+                    };
+                    forms.insert(
+                        format!("{side}.{}.midi_cc", target.key),
+                        Extended::Mix {
+                            choices: &target.editable_cc,
+                            remove,
+                        },
+                    );
+                }
+                _ => {}
+            }
+        }
+        forms
+    }
+
     pub(super) fn mix(&self, side: char) -> Option<&'static Target> {
         BOOK.code(self.code)?
             .mappings
@@ -74,7 +164,13 @@ impl Algorithm {
         out.insert(format!("{side}.{key}.midi_cc"), value);
     }
 
-    fn revise(&mut self, side: char, address: &str, value: &Value) -> Result<()> {
+    fn revise(
+        &mut self,
+        side: char,
+        address: &str,
+        value: &Value,
+        extra: Option<Extended>,
+    ) -> Result<()> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct HotSwitch {
@@ -86,7 +182,17 @@ impl Algorithm {
             cc: u8,
         }
         ensure!(value.is_object(), "expected complete H90 mapping fields");
-        let edit_endpoints = BOOK.code(self.code).is_some_and(|m| m.edit_endpoints);
+        if value.get("remove_cc").is_some() {
+            let request: Remove = serde_json::from_value(value.clone())?;
+            ensure!(
+                matches!(extra,Some(Extended::Mix{remove:Some(cc),..}) if cc==request.remove_cc),
+                "expected the current removable Mix CC"
+            );
+            self.assignments.remove(0);
+            return Ok(());
+        }
+        let edit_endpoints =
+            extra.is_some() || BOOK.code(self.code).is_some_and(|m| m.edit_endpoints);
         let midi = self.mix(side);
         let cc = |value: u8| -> Result<u8> {
             let allowed = &midi.context("unsupported Mix mapping")?.editable_cc;
@@ -191,6 +297,22 @@ impl Definition {
         algorithm
             .as_mut()
             .context("missing effect")?
-            .revise(side, field, value)
+            .revise(side, field, value, None)
+    }
+
+    pub(super) fn vary_performance(&mut self, key: &str, value: &Value) -> Result<()> {
+        let (side, bank) = match key.split_once('.').map(|p| p.0) {
+            Some("A") => ('A', &mut self.a),
+            Some("B") => ('B', &mut self.b),
+            _ => return self.revise_performance(key, value),
+        };
+        if let Some(effect) = bank.algorithm.as_mut()
+            && let Some(rule) = effect.extensions(side).get(key).copied()
+            && !(value.get("cc").is_some() && value.as_object().is_some_and(|o| o.len() == 1))
+        {
+            let (_, field) = key.split_once('.').context("missing mapping address")?;
+            return effect.revise(side, field, value, Some(rule));
+        }
+        self.revise_performance(key, value)
     }
 }

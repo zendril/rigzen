@@ -216,6 +216,88 @@ manual_h90:
     }
 
     #[test]
+    fn variant_maps_both_room_endpoint_copies_and_round_trips_mix_presence() -> Result<()> {
+        let source = |cc| {
+            Source::assemble(
+                None,
+                Some(h90::source::example_room(false, cc)),
+                None,
+                None,
+                None,
+            )
+        };
+        let apply = |s: &Source, settings: Value| -> Result<Source> {
+            let doc =
+                json!({"format":"rigzen.variation","version":1,"h90":{"performance":settings}});
+            s.vary(serde_saphyr::to_string(&doc)?.as_bytes())
+        };
+        let base = source(None)?;
+        let existing = base.build()?;
+        let control = "A.mmix.midi_cc";
+        let range = "A.diff.expression";
+        let h = base.h90.as_ref().unwrap().capabilities(true)?;
+        assert!(h["assignment_edit_domains"].get(range).is_none());
+        let options = &h["variation_assignment_forms"];
+        assert_eq!(options[range][0]["start"], json!({"min":0,"max":1}));
+        assert_eq!(options[control][0]["cc"]["choices"], json!([20, 21]));
+        assert_eq!(options[control].as_array().unwrap().len(), 1);
+        let with = apply(&base, json!({(control):{"cc":21,"start":0.375,"end":0.25}}))?;
+        let h = with.h90.as_ref().unwrap().capabilities(true)?;
+        assert_eq!(
+            h["variation_assignment_forms"][control][2],
+            json!({"remove_cc":{"choices":[21]}})
+        );
+        let rebuilt = with.build()?;
+        let assignments = &rebuilt.report["h90"]["assignments"];
+        assert_eq!(assignments[control]["cc"], 21);
+        assert_eq!(assignments[control]["raw_endpoints"], json!([0.375, 0.25]));
+        assert_eq!(
+            assignments[range],
+            existing.report["h90"]["assignments"][range]
+        );
+        let revised = apply(
+            &with,
+            json!({(range):{"start":0.75,"end":0.125},(control):{"cc":20,"start":0.25,"end":0.5}}),
+        )?;
+        let again = Source::from_yaml(revised.yaml()?.as_bytes())?.build()?;
+        let program = crate::h90::parse(&again.files["h90-offline.pgm90"])?;
+        assert_eq!(program.algorithm_data[&'A']["diff_start_exp"], 0.75);
+        assert_eq!(program.algorithm_data[&'A']["diff_end_exp"], 0.125);
+        let assignments = &again.report["h90"]["assignments"];
+        assert_eq!(assignments[range]["raw_endpoints"], json!([0.75, 0.125]));
+        assert_eq!(
+            assignments[range]["source_code"],
+            existing.report["h90"]["assignments"][range]["source_code"]
+        );
+        assert_eq!(assignments[control]["raw_endpoints"], json!([0.25, 0.5]));
+        assert_eq!(assignments[control]["cc"], 20);
+        let original = apply(&with, json!({(control):{"remove_cc":21}}))?;
+        assert_eq!(original.json()?, base.json()?);
+        assert_eq!(original.build()?.files, existing.files);
+        assert!(apply(&original, json!({(control):{"remove_cc":21}})).is_err());
+        for attempted in [
+            json!({(control):{"remove_cc":20}}),
+            json!({(control):{"remove_cc":21,"cc":21}}),
+            json!({(control):{"cc":21,"end":1}}),
+            json!({(control):{"cc":22,"start":0,"end":1}}),
+            json!({(range):{"start":0.2,"end":1.1}}),
+            json!({(range):{"start":0.2,"end":0.3,"source_code":1}}),
+            json!({(range):{"remove_cc":21}}),
+            json!({"B.diff.expression":{"start":0,"end":1}}),
+        ] {
+            assert!(apply(&with, attempted).is_err());
+        }
+        for number in [0, 31] {
+            let protected = source(Some(number))?;
+            let info = protected.h90.as_ref().unwrap().capabilities(true)?;
+            assert!(info["variation_assignment_forms"].get(control).is_none());
+            assert!(apply(&protected, json!({(control):{"remove_cc":number}})).is_err());
+            assert!(apply(&protected, json!({(control):{"cc":20,"start":0,"end":1}})).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn validates_both_native_sides_before_quantizing() -> Result<()> {
         let program = h90::source::Definition::read(&h90::source::tests::effects(true))?;
         let base = Source::assemble(None, Some(program), None, None, None)?;

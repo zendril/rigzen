@@ -106,6 +106,7 @@ impl CollectionReview {
         let mut controls = 0;
         let mut assignments = 0;
         let mut editable_assignments = 0;
+        let mut variable_assignments = 0usize;
         let mut with_readback = 0usize;
         for (k, p) in rows(&report["programs"])? {
             let slot = k.parse::<u64>()?;
@@ -126,19 +127,24 @@ impl CollectionReview {
             let layout = format!("{a} / {b} ({route})");
             layouts.entry(layout.clone()).or_default().push(slot);
             let mut editable = 0usize;
+            let mut variable = 0usize;
             for side in rows(&p["sides"])?.values() {
                 for item in list(&side["assignments"])? {
                     editable += usize::from(!list(&item["source_edit_fields"])?.is_empty());
+                    let address = item["address"].as_str().context("invalid H90 assignment")?;
+                    variable +=
+                        usize::from(rows(&p["variation_assignment_forms"])?.contains_key(address));
                 }
             }
             controls += count(&p["control_count"])?;
             assignments += count(&p["assignment_count"])?;
             editable_assignments += editable;
+            variable_assignments += variable;
             with_readback += usize::from(p["windows_creation_readback_for_layout"] == true);
             programs.insert(
                 slot,
                 json!({"layout":layout,"users":p["users"],"controls":p["control_count"],
-                "assignments":p["assignment_count"],"assignments_with_editable_fields":editable,
+                "assignments":p["assignment_count"],"assignments_with_editable_fields":editable,"assignments_with_variations":variable,
                 "firmware_blockers":profile,"creation_blockers":p["creation_blockers"],
                 "windows_creation_readback_for_layout":p["windows_creation_readback_for_layout"],
                 "windows_working_readback_for_layout":p["windows_working_readback_for_layout"]}),
@@ -148,7 +154,7 @@ impl CollectionReview {
             slots.sort_unstable();
         }
         summary["h90"] = json!({"programs":programs,"count":programs.len(),"slots_by_layout":layouts,
-            "controls":controls,"assignments":assignments,"assignments_with_editable_fields":editable_assignments,
+            "controls":controls,"assignments":assignments,"assignments_with_editable_fields":editable_assignments,"assignments_with_variations":variable_assignments,
             "blocked_creations":blocked,"without_creation_blockers":programs.len()-blocked.len(),
             "programs_with_windows_creation_readback_for_layout":with_readback});
 
