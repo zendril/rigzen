@@ -253,6 +253,68 @@ impl WorkingPlan {
         Ok(next)
     }
 
+    /// Reconcile a settings journal which planned a separate final latch
+    /// update. A full observed primary assignment satisfies both fields.
+    /// This cannot produce a permit or bypass any prior readback.
+    pub fn verify_automatic_latch(
+        self,
+        record: &[u8],
+        count: usize,
+        read: impl FnMut(usize) -> Result<VacantGrid>,
+        fresh: VacantGrid,
+    ) -> Result<Self> {
+        let Some(Action::Setting {
+            change: Operation::Stomp { mapping },
+        }) = self.steps.last()
+        else {
+            anyhow::bail!("expected a final primary assignment")
+        };
+        ensure!(
+            self.review["phase"] == "settings"
+                && count == self.steps.len()
+                && self.evidence.source.stomps.assignments.len() == 1
+                && self
+                    .evidence
+                    .source
+                    .stomps
+                    .momentary
+                    .get(&mapping.stomp_index)
+                    == Some(&false),
+            "expected all settings observed and a single unattempted latch"
+        );
+        // Recreate the earlier two-request review from trusted source data.
+        // The old ID must match exactly. The pending command is never sent.
+        let mut split = self.review.clone();
+        split["changes"]
+            .as_array_mut()
+            .context("missing changes")?
+            .push(json!(Action::Setting {
+                change: Operation::Momentary {
+                    index: mapping.stomp_index,
+                    enabled: false
+                }
+            }));
+        split["request_count"] = (count + 1).into();
+        split
+            .as_object_mut()
+            .context("invalid QC review")?
+            .remove("build_id");
+        split["build_id"] = digest(&serde_json::to_vec(&split)?).into();
+        ensure!(
+            serde_json::to_vec_pretty(&split)? == record,
+            "unexpected interrupted QC latch review"
+        );
+        let current = self.record()?;
+        let mut done = self.replay(&current, read)?;
+        ensure!(
+            done.steps.is_empty() && done.review["phase"] == "inspect",
+            "incomplete QC settings"
+        );
+        done.evidence.confirm_same(&fresh)?;
+        done.evidence.current = fresh;
+        Self::preview(done.evidence)
+    }
+
     /// Verify the recorded observations in order, deriving each change
     /// again. Do not trust a completion flag or deserialize recorded steps.
     pub fn replay(

@@ -460,7 +460,7 @@ pub(super) fn one(id: u64, scene: char, step: &super::action::Action) -> Result<
             r.lane("insert", id, *row, None, Some(part))?;
         }
         Action::Setting {
-            change: op @ (Operation::Stomp { .. } | Operation::Momentary { .. }),
+            change: op @ Operation::Stomp { .. },
         } => {
             ensure!(scene == 'A', "stomp creation requires scene A");
             r.apply(id, &mut op.clone())?;

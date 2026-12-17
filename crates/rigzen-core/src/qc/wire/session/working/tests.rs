@@ -204,6 +204,51 @@ fn placement_continuation_rechecks_every_insert_and_independent_buffer_and_never
 }
 
 #[test]
+fn earlier_two_step_latch_journal_needs_exact_assignment_and_an_independent_match() -> Result<()> {
+    fn assigned() -> Result<Preset> {
+        let mut grid = buffer(2)?;
+        grid.stomp_mode_assignments.push(qc::preset::Stomp {
+            row: 0,
+            column: 0,
+            stomp_index: 2,
+            kind: Some(0),
+        });
+        grid.stomp_is_momentary.insert(2, false);
+        Ok(grid)
+    }
+    let settings = || next(next(plan_with(assigned()?)?, 0)?, 1);
+    let phase = settings()?;
+    assert_eq!(phase.review()["request_count"], 1);
+    let mut old = phase.review().clone();
+    old["changes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"operation":"setting","change":{"op":"momentary","index":2,"enabled":false}}));
+    old["request_count"] = 2.into();
+    old.as_object_mut().unwrap().remove("build_id");
+    old["build_id"] = digest(&serde_json::to_vec(&old)?).into();
+    let record = serde_json::to_vec_pretty(&old)?;
+    let observed = |i: usize| {
+        if i == 0 {
+            sample(8, 2)
+        } else {
+            observation(9, true, assigned()?, 0)
+        }
+    };
+    assert!(settings()?.replay(&record, observed).is_err());
+    let verify =
+        |bytes: &[u8], n, check| settings()?.verify_automatic_latch(bytes, n, observed, check);
+    assert!(verify(&record, 2, observation(10, true, assigned()?, 0)?).is_err());
+    assert!(verify(&record, 1, observation(9, true, assigned()?, 0)?).is_err());
+    assert!(verify(&record, 1, sample(10, 2)?).is_err());
+    assert!(verify(&phase.record()?, 1, observation(10, true, assigned()?, 0)?).is_err());
+    let accepted = verify(&record, 1, observation(10, true, assigned()?, 0)?)?;
+    assert_eq!(accepted.review()["phase"], "inspect");
+    assert_eq!(accepted.review()["request_count"], 0);
+    Ok(())
+}
+
+#[test]
 fn scene_values_need_explicit_selection_then_return_to_a_and_midi_stays_pending() -> Result<()> {
     fn prepared() -> Result<WorkingPlan> {
         let mut goal = buffer(2)?;

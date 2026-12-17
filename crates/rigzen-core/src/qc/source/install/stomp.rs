@@ -1,6 +1,7 @@
-//! Positional, add-only primary assignments. Latch metadata is a separate
-//! update. Never turn an omitted flag into an explicit false or replace an
-//! existing group. Only the independent grid read can confirm the outcome.
+//! On a full-size 4.1.0 QC an add-only primary assignment creates the
+//! explicit false momentary entry in the same update. Require both on the
+//! next read. Never send a second mode write, infer an omitted flag or
+//! replace a pre-existing group.
 use super::{Definition, Operation, Stomp, preset::Preset};
 use anyhow::{Result, ensure};
 use std::collections::BTreeSet;
@@ -24,6 +25,7 @@ pub(super) fn supported(d: &Definition) -> bool {
                     .and_then(|r| r.cells.get(a.column as usize))
                     .is_some_and(Option::is_some)
         })
+        && s.momentary.len() == switches.len()
         && s.momentary.iter().all(|(k, v)| switches.contains(k) && !v)
 }
 
@@ -51,26 +53,21 @@ pub(super) fn project(p: &mut Preset, op: &Operation) -> Result<bool> {
                 "QC stomp destination already in use"
             );
             p.stomp_mode_assignments.push(mapping.clone());
+            p.stomp_is_momentary.insert(mapping.stomp_index, false);
             Ok(true)
         }
         Operation::Momentary {
             index,
             enabled: false,
         } if *index < 8 => {
-            if let Some(existing) = p.stomp_is_momentary.get(index) {
-                ensure!(!existing, "cannot replace QC momentary mode");
-                return Ok(false);
-            }
-            let mut current = p
-                .stomp_mode_assignments
-                .iter()
-                .filter(|a| a.stomp_index == *index);
             ensure!(
-                current.next().is_some_and(primary) && current.next().is_none(),
-                "missing or shared QC latch target"
+                p.stomp_is_momentary.get(index) == Some(&false)
+                    && p.stomp_mode_assignments
+                        .iter()
+                        .any(|a| a.stomp_index == *index && primary(a)),
+                "missing explicit QC latch from primary assignment"
             );
-            p.stomp_is_momentary.insert(*index, false);
-            Ok(true)
+            Ok(false)
         }
         _ => Ok(false),
     }
@@ -98,50 +95,62 @@ mod tests {
         Ok((d, empty))
     }
     #[test]
-    fn attach_then_latch_preserves_every_other_field_and_requires_explicit_zeroes() -> Result<()> {
+    fn assignment_requires_both_primary_and_latch_in_a_single_readback() -> Result<()> {
         let (d, empty) = example()?;
         let changes = compute::settings(&d, &empty, true)?;
-        let [attach, latch] = changes.as_slice() else {
-            anyhow::bail!("expected only two changes")
+        let [attach] = changes.as_slice() else {
+            anyhow::bail!("expected one primary assignment")
         };
         assert_eq!(
             attach.request(1, 'A')?,
             (wire::GRID, vec![8, 1, 16, 1, 26, 5, 218, 1, 2, 32, 0])
         );
-        assert_eq!(
-            latch.request(2, 'A')?,
-            (wire::GRID, vec![8, 1, 16, 2, 26, 7, 154, 2, 4, 8, 0, 16, 0])
-        );
+        let latch = Action::Setting {
+            change: Operation::Momentary {
+                index: 0,
+                enabled: false,
+            },
+        };
+        assert!(latch.request(2, 'A').is_err());
         assert!(attach.request(1, 'D').is_err());
         let before = empty.encode()?;
         let mut linked = d.clone();
         linked.stomps.momentary.clear();
         let mid = linked.encode()?;
         let after = d.encode()?;
-        attach.compare(&before, &mid, &d)?;
-        latch.compare(&mid, &after, &d)?;
-        assert!(latch.compare(&before, &after, &d).is_err());
-        assert!(attach.compare(&before, &after, &d).is_err());
-        assert!(latch.compare(&mid, &mid, &d).is_err());
+        attach.compare(&before, &after, &d)?;
+        assert!(attach.compare(&before, &mid, &d).is_err());
+        assert!(attach.compare(&before, &before, &d).is_err());
         assert!(compute::settings(&d, &d, true)?.is_empty());
-        assert_eq!(compute::settings(&linked, &empty, true)?.len(), 1);
+        assert!(compute::settings(&linked, &empty, true).is_err());
+        assert!(compute::settings(&d, &linked, true).is_err());
         assert!(compute::settings(&linked, &d, true).is_err());
         let mut other = linked.clone();
         other.stomps.assignments[0].stomp_index = 5;
         assert!(attach.compare(&before, &other.encode()?, &d).is_err());
         assert!(compute::settings(&d, &other, true).is_err());
-        for field in 0..5 {
+        for field in 0..7 {
             let mut changed = Preset::decode(after.as_slice())?;
             match field {
                 0 => changed.stomp_mode_assignments[0].kind = Some(1),
                 1 => changed.scene_labels[3].push('x'),
                 2 => changed.bypass[0].columns[0].scenes[4].bypass ^= true,
                 3 => changed.midi_messages[0].channel += 1,
+                4 => {
+                    changed.stomp_is_momentary.insert(0, true);
+                }
+                5 => {
+                    changed.stomp_is_momentary.insert(7, false);
+                }
                 _ => {
                     changed.stomp_labels.insert(0, "Unexpected".into());
                 }
             }
-            assert!(latch.compare(&mid, &changed.encode_to_vec(), &d).is_err());
+            assert!(
+                attach
+                    .compare(&before, &changed.encode_to_vec(), &d)
+                    .is_err()
+            );
         }
         Ok(())
     }

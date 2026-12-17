@@ -80,7 +80,7 @@ Review `phase`, `destination`, `catalog_evidence`, `changes`, `planned_midi` and
 - **settings** applies only required changes to supported values, primary footswitch assignments, scene and bypass assignments, labels and colors. When writing scene data, Rigzen checks the current scene and visits the remaining scenes, ending on A.
 - **inspect** has no executable requests. Review any outstanding differences, including the name and on-load MIDI. An empty change list cannot certify a complete preset. For a single pending load role, see [the separate on-load command](#configure-one-preset-load-program-change).
 
-Footswitch creation is add-only. Each switch may have one primary target and each target may use one switch. The builder waits until every block is in place, then checks the row, column, zero-based switch and explicit primary role in Scene A. An explicit latching flag requires its own update and readback. An omitted flag stays absent. The builder rejects existing assignments during placement, conflicting assignments, custom labels, shared groups, secondary roles and momentary activation. Any unexpected change to another group, the mode, MIDI, bypass or scene data stops construction. Source-only group relocation does not grant permission to move a switch on a device.
+Footswitch creation is add-only. Each switch may have one primary target and each target may use one switch. The builder waits until every block is in place, then checks the row, column, zero-based switch and explicit primary role in Scene A. On the tested full-size QC with CorOS 4.1.0, one primary assignment also created an explicit false momentary flag. The builder requires that exact pair in the same readback. It never sends a separate latch message. A source with an omitted mode stays representable offline and is blocked for creation. The builder rejects existing assignments during placement, conflicting assignments, custom labels, shared groups, secondary roles and momentary activation. Any unexpected change to another group, the mode, MIDI, bypass or scene data stops construction. Source-only group relocation does not grant permission to move a switch on a device.
 
 After reviewing the specific phase, confirm that external monitoring is muted and supply a new private run folder. Only `--execute` with the full matching ID, `--muted` and `--out` can open the device. The flag confirms that you muted the audio externally. Rigzen cannot mute it for you.
 
@@ -106,6 +106,10 @@ rigzen qc-build trial/collection.json --preset trial --before first --check seco
 ```
 
 Rigzen regenerates the entire original plan, checks each observation in sequence, matches the independent read and verifies the remaining insertions against the original list. Review `placement_continuation`, the exact remaining changes and the new build ID. No request is sent during this review. Execution still requires a new output folder, a fresh matching preflight, an approved ID and muted monitoring. Retain these evidence arguments and append each subsequent completed phase with another `--previous`. There is no automatic retry or rollback.
+
+### Check an interrupted footswitch assignment
+
+For an older preview ending with a single primary assignment and a separate latch command, stop if the first readback already contains both. Do not send the latch again. When all prior updates have matching readbacks, the latch was never attempted, and an independent vacant-position read confirms the exact grid, include the original settings folder in `--previous` and supply that fresh read as `--latch-check`. Retain the placement evidence if used. Rigzen must reconstruct the entire earlier review, match all changes and prove that no settings remain. This check can only return an inspection, with MIDI and save reviewed separately. Other incomplete settings journals remain blocked.
 
 ## Configure one preset-load Program Change
 

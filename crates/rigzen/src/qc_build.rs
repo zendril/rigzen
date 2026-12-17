@@ -24,6 +24,10 @@ struct History {
     /// Use only with a contiguous series of verified insertion readbacks.
     #[arg(long, requires = "previous")]
     placement_check: Option<PathBuf>,
+    /// Independent read when the final primary assignment also created
+    /// the latch originally planned as a separate, unattempted update.
+    #[arg(long, requires = "previous")]
+    latch_check: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -49,14 +53,23 @@ impl History {
         let initial = archive::checked(&self.vacant)?.vacant()?;
         let mut plan = self.inputs.plan()?.working(initial)?;
         let mut check = self.placement_check;
+        let mut latch = self.latch_check;
         for dir in self.previous {
             if plan.review()["phase"] == "models"
                 && let Some(path) = check.take()
             {
-                let seen = placement_count(&dir)?;
+                let seen = observed_count(&dir)?;
                 let record = archive::member(&dir, "build.json")?;
                 let fresh = archive::checked(&path)?.vacant()?;
                 plan = plan.continue_placement(&record, seen, |i| observation(&dir, i), fresh)?;
+            } else if plan.review()["phase"] == "settings"
+                && let Some(path) = latch.take()
+            {
+                let seen = observed_count(&dir)?;
+                let record = archive::member(&dir, "build.json")?;
+                let fresh = archive::checked(&path)?.vacant()?;
+                plan =
+                    plan.verify_automatic_latch(&record, seen, |i| observation(&dir, i), fresh)?;
             } else {
                 plan = replay(plan, &dir)?;
             }
@@ -64,6 +77,10 @@ impl History {
         ensure!(
             check.is_none(),
             "no matching prior model phase for the independent check"
+        );
+        ensure!(
+            latch.is_none(),
+            "no matching settings phase for the independent latch check"
         );
         Ok(plan)
     }
@@ -74,7 +91,7 @@ fn replay(plan: WorkingPlan, dir: &Path) -> Result<WorkingPlan> {
     plan.replay(&record, |n| observation(dir, n))
 }
 
-fn placement_count(dir: &Path) -> Result<usize> {
+fn observed_count(dir: &Path) -> Result<usize> {
     use std::{collections::BTreeSet, fs};
     let members = |path: &Path| -> Result<BTreeSet<String>> {
         ensure!(
@@ -95,14 +112,14 @@ fn placement_count(dir: &Path) -> Result<usize> {
                     .into_string()
                     .map_err(|_| anyhow::anyhow!("invalid placement journal name"))?,
             );
-            ensure!(result.len() <= 34, "excess placement entries");
+            ensure!(result.len() <= 1001, "excess journal entries");
         }
         Ok(result)
     };
     let mut items = members(dir)?;
     ensure!(
         items.remove("build.json") && items.remove("before"),
-        "missing model preflight"
+        "missing QC build preflight"
     );
     let count = items.len();
     for i in 1..=count {
@@ -111,7 +128,7 @@ fn placement_count(dir: &Path) -> Result<usize> {
             items.remove(&name)
                 && members(&dir.join(name))?
                     == BTreeSet::from(["intent.json".to_string(), "after".to_string()]),
-            "placement has missing readback, unconfirmed intent or unexpected files"
+            "journal has missing readback, unconfirmed intent or unexpected files"
         );
     }
     Ok(count)
