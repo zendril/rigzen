@@ -325,6 +325,41 @@ impl QcPlan {
         reference.check_selection(fingerprint, observation, None)
     }
 
+    /// One explicit switch to a vacant position, then working changes
+    /// only. There is no save permit or return selection in this review.
+    pub fn trial_sequence(
+        &self,
+        selection: &crate::capture::SelectionPlan,
+        program: Option<u8>,
+        stored_ports: bool,
+    ) -> Result<Value> {
+        self.check_start(selection)?;
+        ensure!(
+            program.is_some() == self.saved.is_some(),
+            "provide a matching program for the installed H90 evidence"
+        );
+        let placement = install::WorkingPlan::trial_requirements(
+            &self.target,
+            &self.review,
+            program,
+            stored_ports,
+        )?;
+        let mut report = json!({"format":"rigzen.qc-trial-plan","version":1,
+            "installation_plan_id":self.review["plan_id"],"source_sha256":self.review["source_sha256"],
+            "firmware":self.review["firmware"]["target"],"settings_sha256":self.review["grid_sha256"],
+            "models":self.review["preflight"]["target_evidence"]["source_models"],
+            "dependencies":self.review["dependencies"],"selection":selection,"destination":self.position,
+            "reference_name":self.target.name,"scenes":self.target.scenes,"default_scene":self.target.default_scene,
+            "placement":placement,"h90_reference":self.review["installed_h90"]["final_target_sha256"],
+            "reads_h90":program.is_some(),"writes_h90":false,"direct_program_change":false,
+            "includes_midi_settings":program.is_some(),"max_preset_switches":1,
+            "uses_live_defaults":true,"includes_save":false,"overwrite":false,
+            "requires_muted_monitoring":true,"automatic_retry":false,"automatic_rollback":false,
+            "can_stop_with_unsaved_changes":true,"last_grid_left_unsaved":true});
+        report["trial_id"] = digest(&serde_json::to_vec(&report)?).into();
+        Ok(report)
+    }
+
     /// An explicit model study consumes a checked plan but cannot advance
     /// to ordinary construction, settings, MIDI, save or recall.
     pub fn model_study(

@@ -67,6 +67,8 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 - [x] Explain protected grid controls by reason and build method. Count each use and list each affected parameter index per model without counting lane or tempo fields as grid settings.
 - [x] [Rehearse entire placements](install.md#rehearse-a-whole-placement) for single-row, linked serial, linked parallel and stored port trials. Require one consistent layout even when the model pool is complete. The ordered requests matched the archived Windows settings for two independent parallel builds.
 - [x] Compare the [actual settings requests](install.md#rehearse-a-whole-placement) with historical Windows readbacks. Distinguish scene assignment from value writes, count unchanged required defaults separately and show routing, version, layout and flag differences even for a blocked source.
+- [x] [Run one guarded unsaved trial](qc-usb.md#run-an-unsaved-trial) through the same selection, placement, settings and MIDI checks. Audit two separate Windows builds offline with independent QC endpoints, complete saved pedal inventories and regenerated insertion defaults. Reject altered receipts, role mismatches and repeated observations.
+- [ ] Exercise the combined `qc-trial --execute` sequence in a single muted session on an approved vacant position. Leave the last grid unsaved for inspection.
 - [ ] Confirm the meaning of differing model notify flags, older recompile codes and switch modes absent from legacy sources. Keep deliberate placement choices separate from the original definition.
 
 ### Remaining coverage work

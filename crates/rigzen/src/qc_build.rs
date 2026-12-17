@@ -4,6 +4,7 @@ mod finish;
 mod install;
 mod ports;
 mod study;
+mod trial;
 use crate::{archive, live, source::install::QcInputs};
 use anyhow::{Context, Result, ensure};
 use clap::Args;
@@ -13,6 +14,7 @@ pub use ports::Ports;
 use rigzen_core::qc::wire::WorkingPlan;
 use std::path::{Path, PathBuf};
 pub use study::Study;
+pub use trial::Trial;
 
 #[derive(Args)]
 struct History {
@@ -147,36 +149,48 @@ fn replay(plan: WorkingPlan, dir: &Path) -> Result<WorkingPlan> {
     plan.replay(&record, |n| observation(dir, n))
 }
 
-fn observed_count(dir: &Path, final_intent: bool) -> Result<usize> {
+fn members(path: &Path) -> Result<std::collections::BTreeSet<String>> {
     use std::{collections::BTreeSet, fs};
-    let members = |path: &Path| -> Result<BTreeSet<String>> {
+    ensure!(
+        fs::symlink_metadata(path)?.is_dir(),
+        "expected a placement journal directory"
+    );
+    let mut result = BTreeSet::new();
+    for member in fs::read_dir(path)? {
+        let entry = member?;
+        let ty = entry.file_type()?;
         ensure!(
-            fs::symlink_metadata(path)?.is_dir(),
-            "expected a placement journal directory"
+            ty.is_dir() || ty.is_file(),
+            "unexpected placement journal entry"
         );
-        let mut result = BTreeSet::new();
-        for member in fs::read_dir(path)? {
-            let entry = member?;
-            let ty = entry.file_type()?;
-            ensure!(
-                ty.is_dir() || ty.is_file(),
-                "unexpected placement journal entry"
-            );
-            result.insert(
-                entry
-                    .file_name()
-                    .into_string()
-                    .map_err(|_| anyhow::anyhow!("invalid placement journal name"))?,
-            );
-            ensure!(result.len() <= 1001, "excess journal entries");
-        }
-        Ok(result)
-    };
+        result.insert(
+            entry
+                .file_name()
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("invalid placement journal name"))?,
+        );
+        ensure!(result.len() <= 1001, "excess journal entries");
+    }
+    Ok(result)
+}
+
+fn observed_count(dir: &Path, final_intent: bool) -> Result<usize> {
+    inspect_steps(dir, final_intent, false)
+}
+
+fn inspect_steps(dir: &Path, final_intent: bool, completed: bool) -> Result<usize> {
+    use std::collections::BTreeSet;
     let mut items = members(dir)?;
     ensure!(
         items.remove("build.json") && items.remove("before"),
         "missing QC build preflight"
     );
+    if completed {
+        ensure!(
+            items.remove("result.json"),
+            "missing completed QC phase receipt"
+        );
+    }
     let count = items.len();
     for i in 1..=count {
         let name = format!("step-{i:03}");
@@ -218,6 +232,11 @@ fn interrupted_journal_accepts_only_the_expected_last_intent() -> Result<()> {
     fs::create_dir(step(1).join("after"))?;
     assert_eq!(observed_count(&dir, false)?, 1);
     assert!(observed_count(&dir, true).is_err());
+    assert!(inspect_steps(&dir, false, true).is_err());
+    fs::write(dir.join("result.json"), b"{}")?;
+    assert_eq!(inspect_steps(&dir, false, true)?, 1);
+    assert!(observed_count(&dir, false).is_err());
+    fs::remove_file(dir.join("result.json"))?;
     append(2)?;
     assert_eq!(observed_count(&dir, true)?, 2);
     assert!(observed_count(&dir, false).is_err());

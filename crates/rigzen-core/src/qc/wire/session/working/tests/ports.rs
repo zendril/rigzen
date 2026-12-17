@@ -195,7 +195,21 @@ fn standalone_stored_ports_rebuild_uses_no_reference_and_cannot_save() -> Result
         let record = step.record()?;
         step.replay(&record, |n| observed(n + 12, 21 + n as u64))
     };
+    let source = standalone(installed(15)?)?;
+    let select = capture(1)?.plan_selection(capture(2)?, 7, None)?;
+    let preview = source.trial_sequence(&select, None, true)?;
+    assert_eq!(
+        preview["placement"]["stored_port_trial"]["save_supported"],
+        false
+    );
+    assert!(source.trial_sequence(&select, None, false).is_err());
     let plan = finish()?;
+    let check = plan.check_trial(&observed(15, 27)?, &observed(15, 29)?)?;
+    assert_eq!(check["stored_ports_checked"], true);
+    assert!(
+        plan.check_trial(&observed(12, 27)?, &observed(15, 29)?)
+            .is_err()
+    );
     assert_eq!(plan.review()["phase"], "inspect");
     assert_eq!(plan.review()["settings_match_except_name_and_midi"], true);
     assert_eq!(plan.review()["midi_matches"], true);

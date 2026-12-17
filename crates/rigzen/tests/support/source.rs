@@ -1210,6 +1210,63 @@ fn paired_qc_targets_pin_raw_directory_keys_and_the_handshake_data() {
         "--name",
         "Trial",
     ];
+    let trial = [&["qc-trial"][..], &args[3..]].concat();
+    f.fail(
+        &[&trial[..], &["--program", "1"]].concat(),
+        "--installed-playlist",
+    );
+    f.fail(&[&trial[..], &["--verify", "run"]].concat(), "--trial-id");
+    f.fail(
+        &[
+            &trial[..],
+            &["--execute", "--trial-id", "old", "--out", "run"],
+        ]
+        .concat(),
+        "--muted",
+    );
+    f.fail(
+        &[
+            &trial[..],
+            &[
+                "--audit",
+                "run",
+                "--execute",
+                "--muted",
+                "--trial-id",
+                "old",
+                "--out",
+                "new",
+            ],
+        ]
+        .concat(),
+        "cannot be used with",
+    );
+    f.fail(
+        &[
+            &trial[..],
+            &["--audit", "run", "--verify", "run", "--trial-id", "old"],
+        ]
+        .concat(),
+        "cannot be used with",
+    );
+    f.fail(
+        &[
+            &trial[..],
+            &[
+                "--execute",
+                "--muted",
+                "--trial-id",
+                "old",
+                "--out",
+                "run",
+                "--verify",
+                "old",
+            ],
+        ]
+        .concat(),
+        "cannot be used with",
+    );
+    assert!(!f.0.join("run").exists() && !f.0.join("new").exists());
     let build = [&["qc-build"][..], &args[3..], &["--vacant", "later"]].concat();
     f.fail(&build, "expected a QC vacant-position observation");
     let paired = [

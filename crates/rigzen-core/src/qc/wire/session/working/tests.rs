@@ -610,6 +610,88 @@ fn readiness_checks_real_starting_fields_and_rejects_a_dirty_or_stale_blank() ->
 }
 
 #[test]
+fn unsaved_trial_requires_the_exact_source_blank_and_midi_role() -> Result<()> {
+    let selection = capture(1)?.plan_selection(capture(2)?, 7, None)?;
+    let wrong = capture(1)?.plan_selection(capture(2)?, 8, None)?;
+    let source = paired_plan(1, 0, true)?;
+    let plan = source.trial_sequence(&selection, Some(1), false)?;
+    assert_eq!(plan["placement"]["on_load"]["program_change"], 0);
+    assert_eq!(plan["includes_save"], false);
+    assert_eq!(plan["writes_h90"], false);
+    assert_eq!(plan["max_preset_switches"], 1);
+    assert!(source.trial_sequence(&wrong, Some(1), false).is_err());
+    assert!(source.trial_sequence(&selection, Some(2), false).is_err());
+    assert!(source.trial_sequence(&selection, None, false).is_err());
+    assert!(source.trial_sequence(&selection, Some(1), true).is_err());
+    assert!(
+        paired_plan(1, 0, false)?
+            .trial_sequence(&selection, None, false)
+            .is_err()
+    );
+    let mut desired = buffer(3)?;
+    desired.name = "Trial".into();
+    let plain = Source::draft(Some(&desired.encode_to_vec()), None, None, None, None)?;
+    let qc = Installer::source(&plain, &Default::default(), None)?.qc_plan(
+        capture(1)?,
+        capture(2)?,
+        7,
+        None,
+    )?;
+    let no_midi = qc.trial_sequence(&selection, None, false)?;
+    assert_ne!(plan["trial_id"], no_midi["trial_id"]);
+    assert_eq!(no_midi["reads_h90"], false);
+    assert_eq!(no_midi["includes_midi_settings"], false);
+    assert!(qc.trial_sequence(&selection, Some(1), false).is_err());
+    assert!(qc.trial_sequence(&selection, None, true).is_err());
+    Ok(())
+}
+
+#[test]
+fn trial_rejects_a_false_receipt_repeat_reads_and_any_working_drift() -> Result<()> {
+    let first = plan()?;
+    let record = first.record()?;
+    assert!(
+        first
+            .replay_completed(&record, b"{}", |i| sample(4 + i as u64, i as u8))
+            .is_err()
+    );
+    let pending = next(next(plan()?, 0)?, 1)?;
+    assert!(
+        pending
+            .check_trial(&sample(14, 3)?, &sample(15, 3)?)
+            .is_err()
+    );
+    let ready = next(pending, 2)?;
+    let report = ready.check_trial(&sample(14, 3)?, &sample(15, 3)?)?;
+    assert_eq!(report["directory_records_unchanged"], 256);
+    assert_eq!(report["on_load"], serde_json::Value::Null);
+    assert!(ready.check_trial(&sample(14, 3)?, &sample(14, 3)?).is_err());
+    assert!(ready.check_trial(&sample(9, 3)?, &sample(15, 3)?).is_err());
+    assert!(ready.check_trial(&sample(14, 3)?, &sample(15, 2)?).is_err());
+    assert!(
+        ready
+            .check_trial(&sample(14, 3)?, &observation(15, true, buffer(3)?, 2)?)
+            .is_err()
+    );
+    let loaded = |t| {
+        let mut p = buffer(3)?;
+        p.midi_messages[0] = pc(0);
+        observation(t, true, p, 0)
+    };
+    let open = for_role(1, 0, true)?;
+    assert!(open.check_trial(&sample(14, 3)?, &sample(15, 3)?).is_err());
+    let phase = open.on_load(1)?;
+    let review = phase.record()?;
+    let done = phase.replay(&review, |i| if i == 0 { sample(12, 3) } else { loaded(13) })?;
+    assert_eq!(
+        done.check_trial(&loaded(14)?, &loaded(15)?)?["on_load"]["program_change"],
+        0
+    );
+    assert!(done.check_trial(&loaded(14)?, &sample(15, 3)?).is_err());
+    Ok(())
+}
+
+#[test]
 fn complete_installation_review_pins_both_switches_and_installed_program() -> Result<()> {
     let qc = paired_plan(1, 0, true)?;
     let select = capture(1)?.plan_selection(capture(2)?, 7, None)?;

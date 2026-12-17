@@ -282,6 +282,8 @@ enum Command {
     QcDiscard(Box<qc_select::Discard>),
     /// Preview or apply one verified unsaved QC construction phase. Never saves.
     QcBuild(Box<qc_build::Build>),
+    /// Select a verified blank, build an unsaved QC trial and check two fresh reads.
+    QcTrial(Box<qc_build::Trial>),
     /// Isolate model placement on a reviewed test layout. No settings or save.
     QcStudy(Box<qc_build::Study>),
     /// Study stored ports on a completed serial trial. No save or MIDI.
@@ -947,6 +949,7 @@ fn dispatch(command: Command) -> Result<()> {
         Command::QcSelect(args) => args.run()?,
         Command::QcDiscard(args) => args.run()?,
         Command::QcBuild(args) => args.run()?,
+        Command::QcTrial(args) => args.run()?,
         Command::QcStudy(args) => args.run()?,
         Command::QcPorts(args) => args.run()?,
         Command::QcOnLoad(args) => args.run()?,

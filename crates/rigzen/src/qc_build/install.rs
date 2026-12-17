@@ -57,6 +57,38 @@ fn prepare(plan: WorkingPlan, step: &str, program: u8) -> Result<WorkingPlan> {
     }
 }
 
+pub(super) fn select_blank(
+    inputs: &QcInputs,
+    execute: bool,
+    selection: SelectionPlan,
+    dir: &Path,
+    review: &Value,
+) -> Result<(VacantGrid, Value)> {
+    let folder = dir.join("switch");
+    let id = review["selection"]["selection_id"]
+        .as_str()
+        .context("missing selection ID")?;
+    let permit = selection.authorize(id)?;
+    let record = permit.record()?;
+    if execute {
+        live::select(permit, &folder)?;
+    }
+    ensure!(
+        archive::member(&folder, "selection.json")? == record,
+        "vacant selection review changed"
+    );
+    finish::intent(&folder)?;
+    let source = archive::checked(&folder.join("before"))?.qc()?;
+    let vacant = archive::checked(&folder.join("after"))?.vacant()?;
+    let verify = inputs.selection()?.authorize(id)?;
+    let check = verify.verify_vacant(&source, &vacant)?;
+    ensure!(
+        check["observed"]["structural_checks_passed"] == true,
+        "selected QC buffer is not a verified blank"
+    );
+    Ok((vacant, check))
+}
+
 impl Install {
     pub fn run(self) -> Result<()> {
         let result = self.assess(self.inputs.plan()?, None)?;
@@ -184,32 +216,6 @@ impl Install {
         Ok(result)
     }
 
-    fn select(&self, selection: SelectionPlan, dir: &Path, review: &Value) -> Result<VacantGrid> {
-        let folder = dir.join("switch");
-        let id = review["selection"]["selection_id"]
-            .as_str()
-            .context("missing selection ID")?;
-        let permit = selection.authorize(id)?;
-        let record = permit.record()?;
-        if self.execute {
-            live::select(permit, &folder)?;
-        }
-        ensure!(
-            archive::member(&folder, "selection.json")? == record,
-            "vacant selection review changed"
-        );
-        finish::intent(&folder)?;
-        let source = archive::checked(&folder.join("before"))?.qc()?;
-        let vacant = archive::checked(&folder.join("after"))?.vacant()?;
-        let verify = self.inputs.selection()?.authorize(id)?;
-        let check = verify.verify_vacant(&source, &vacant)?;
-        ensure!(
-            check["observed"]["structural_checks_passed"] == true,
-            "selected QC buffer is not a verified blank"
-        );
-        Ok(vacant)
-    }
-
     /// Re-derive after live writes from the original reviewed inputs
     /// and verified journal. A previously estimated model default cannot
     /// determine a later operation.
@@ -251,7 +257,7 @@ impl Install {
                 "H90 changed between role readback and QC selection"
             );
         }
-        let blank = self.select(selection, dir, review)?;
+        let (blank, _) = select_blank(&self.inputs, self.execute, selection, dir, review)?;
         let mut working = qc.working(blank)?;
         let mut completed = vec![];
         let mut phases = vec![];

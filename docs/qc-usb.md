@@ -118,6 +118,41 @@ rigzen qc-build sound.yaml --name "Bench" --before first --check second --positi
 
 Both verification commands run offline and check every request against its readback. The report separates matching parameters, differences with encoders and mismatched protected values at each block. It also records source and observed layout codes, recompile flags, firmware provenance and bypass differences. For an interrupted and later completed placement, `insertion_readbacks` counts both the verified prefix and the remaining insertions. Check `prior_insertion_readbacks` and `final_phase_insertion_readbacks` for the separate counts. The optional new YAML contains the **observed initial settings** and test layout. It excludes later changes and source MIDI. Treat it as a new, independent starting point for authoring. Use [compare-defaults](install.md#compare-qc-blocks-with-observed-defaults) to check multiple observations across a collection. Only normal installation checks can authorize any subsequent build.
 
+## Run an unsaved trial
+
+Use `qc-trial` for one reviewed trial on a **disposable blank**. It selects one position, builds from the source, checks two more independent QC readings and leaves the working grid unnamed and unsaved on Scene A. There is no CREATE, reload, automatic discard, retry or rollback. For a single construction phase, see [Build an unsaved QC grid](#build-an-unsaved-qc-grid).
+
+Start with two [target captures](install.md#target-reads) of the same clean, named QC preset. Use its directory to choose the zero-based destination. Choose a unique name with `--name` if the source name already exists. This name identifies the intended preset in the review. It does not name the working grid.
+
+These previews are offline. The first uses a QC-only source with empty MIDI. The second declares one on-load H90 program and a manual pairing.
+
+```sh
+rigzen qc-trial sound.yaml --name "Study" --before first --check second --position 47
+rigzen qc-trial trial/collection.json --preset trial --name "Paired study" --before first --check second --position 47 --installed-playlist final --load-working first-program --manual-working second-program --program 5
+```
+
+- For a paired source, provide the [saved and active role evidence](install.md#stage-one-qc-preset). Omit `--manual-working` when there is no manual role. Use `--existing-h90` for supported pre-existing references. `--program` confirms the **one-based** H90 position. It cannot override the declared channel or program. PC 0 remains an active message.
+- With empty MIDI and no pairings, omit all H90 options. An explicit `--stored-ports` is available only for the [separate stored port layout](#rebuild-stored-ports-from-one-yaml). Its signal path remains unresolved.
+- Review `destination`, `selection`, `placement`, scenes, dependencies and `trial_id`. A preset switch can affect audio and external gear. Close other editors. Keep the devices idle, the MIDI path isolated and monitoring muted throughout. New blocks may briefly pass factory levels.
+
+Only after approving the entire trial, append `--execute --muted --trial-id REVIEWED_ID --out NEW_PRIVATE_FOLDER` to the same preview. Windows execution rechecks the starting state before switching, verifies the blank and derives the actual settings from the live insertions. Each request requires its own matching readback. For a paired source, Rigzen checks the H90 before selection and again between the two final QC reads. The pedal must be unchanged, with known working settings and no edit marker. Rigzen writes only the source's preset-load setting on the QC. It sends no direct MIDI event or pedal write. Testing actual preset recall requires a separate saved trial.
+
+**If it stops, leave the devices alone and preserve the entire folder.** A partial build can be audible or left on another scene. Check the working state and last confirmed operation before deciding what to do. An intent alone cannot establish delivery. Avoid repeating the sequence. After a successful trial, switching away can discard it.
+
+To verify a completed run offline, append `--verify NEW_PRIVATE_FOLDER --trial-id REVIEWED_ID` to the preview. The check regenerates the phase plans and receipts, verifies every intent and observation, and compares the independent final grids to the requested settings including MIDI. The first preflight after model insertion supplies a separate confirmation of `defaults.yaml` for [future rehearsals](install.md#rehearse-a-whole-placement).
+
+For earlier separate operations, use `--audit FOLDER` instead. Put copies of the complete journals in that private folder under the following names. Omit phases without requests. Unexpected entries, missing receipts, interrupted phases and inconsistent targets fail the audit.
+
+| Folder | Evidence |
+| --- | --- |
+| `switch` | Verified selection of the blank |
+| `build-routing`, `build-models`, `build-settings` | Working phases in order |
+| `on-load` or `build-ports` | Applicable final phase, if any |
+| `qc-after`, `qc-check` | Two distinct later vacant-position observations on Scene A |
+| `h90-before`, `h90-after` | Complete target playlists for paired trials only |
+
+Separate audits have verified two Windows builds using this format. Recorded evidence cannot prove physical freshness, a single uninterrupted live session, save, recall or sound. The combined execution path still needs its own Windows pass.
+
 ## Build an unsaved QC grid
 
 `qc-build` is an experimental standalone command for a full-size Quad Cortex on CorOS 4.1.0. It constructs one **unsaved** working grid from the source definition. Use a disposable blank position, leave monitoring muted throughout and close other editors. Loading a block can put its factory settings in the audio path. The example below uses a synthetic collection and a zero-based position. Choose your own position using the directory evidence.
