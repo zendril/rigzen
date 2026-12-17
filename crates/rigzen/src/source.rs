@@ -262,6 +262,9 @@ pub struct CapabilityArgs {
     /// Keep each model summary and omit the detailed control arrays.
     #[arg(long)]
     compact: bool,
+    /// Group source blockers, dependencies and prior operation coverage across a collection.
+    #[arg(long, requires = "collection", conflicts_with = "compact")]
+    summary: bool,
 }
 
 #[derive(Subcommand)]
@@ -729,8 +732,12 @@ impl Action {
             Self::Capabilities(args) => {
                 let report = if args.collection {
                     let index = IndexFiles::open(&args.source)?;
-                    resolve_collection(&index.bytes, None, |name| index.member(name))?
-                        .capabilities(args.compact)?
+                    let group = resolve_collection(&index.bytes, None, |name| index.member(name))?;
+                    if args.summary {
+                        group.coverage_summary()?
+                    } else {
+                        group.capabilities(args.compact)?
+                    }
                 } else {
                     Selection {
                         source: args.source,

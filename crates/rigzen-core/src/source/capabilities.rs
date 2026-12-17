@@ -1,6 +1,7 @@
 //! Capabilities of the exact compiled definition. These file-only reports
 //! must stay useful when a firmware or construction check blocks installation.
 use super::*;
+mod summary;
 use crate::firmware::Target;
 use qc::source::install::capabilities as qc_view;
 

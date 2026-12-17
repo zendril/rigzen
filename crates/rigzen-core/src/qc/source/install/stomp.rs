@@ -10,23 +10,51 @@ pub(super) fn primary(a: &Stomp) -> bool {
     a.row < 4 && a.column < 8 && a.stomp_index < 8 && a.kind == Some(0)
 }
 
-pub(super) fn supported(d: &Definition) -> bool {
+/// Report each independent restriction with zero-based switch indexes.
+/// Missing modes must be distinguishable from explicit latches.
+pub(super) fn blockers(d: &Definition) -> BTreeSet<String> {
     let s = &d.stomps;
+    let mut issues = BTreeSet::new();
     let mut switches = BTreeSet::new();
     let mut cells = BTreeSet::new();
-    s.labels.is_empty()
-        && s.single_labels.is_empty()
-        && s.assignments.iter().all(|a| {
-            primary(a)
-                && switches.insert(a.stomp_index)
-                && cells.insert((a.row, a.column))
-                && d.rows
-                    .get(a.row as usize)
-                    .and_then(|r| r.cells.get(a.column as usize))
-                    .is_some_and(Option::is_some)
-        })
-        && s.momentary.len() == switches.len()
-        && s.momentary.iter().all(|(k, v)| switches.contains(k) && !v)
+    for k in s.labels.keys().chain(s.single_labels.keys()) {
+        issues.insert(format!("switch[{k}].custom_label"));
+    }
+    for a in &s.assignments {
+        let k = a.stomp_index;
+        if !primary(a) {
+            issues.insert(format!("switch[{k}].unsupported_assignment"));
+        }
+        if !switches.insert(k) {
+            issues.insert(format!("switch[{k}].shared_group"));
+        }
+        if !cells.insert((a.row, a.column)) {
+            issues.insert(format!("switch[{k}].repeated_cell"));
+        }
+        if d.rows
+            .get(a.row as usize)
+            .and_then(|r| r.cells.get(a.column as usize))
+            .is_none_or(Option::is_none)
+        {
+            issues.insert(format!("switch[{k}].missing_cell"));
+        }
+        if !s.momentary.contains_key(&k) {
+            issues.insert(format!("switch[{k}].missing_mode"));
+        }
+    }
+    for (&k, &mode) in &s.momentary {
+        if !switches.contains(&k) {
+            issues.insert(format!("switch[{k}].orphan_mode"));
+        }
+        if mode {
+            issues.insert(format!("switch[{k}].momentary"));
+        }
+    }
+    issues
+}
+
+pub(super) fn supported(d: &Definition) -> bool {
+    blockers(d).is_empty()
 }
 
 pub(super) fn project(p: &mut Preset, op: &Operation) -> Result<bool> {
@@ -175,6 +203,11 @@ mod tests {
         map.stomp_index = 1;
         assert!(project(&mut grid, &place(map.clone())).is_err());
         d.stomps.assignments.push(map.clone());
+        assert!(blockers(&d).contains("switch[1].repeated_cell"));
+        assert!(blockers(&d).contains("switch[1].missing_mode"));
+        d.stomps.assignments[1].column = 3;
+        d.stomps.assignments[1].stomp_index = 0;
+        assert!(blockers(&d).contains("switch[0].shared_group"));
         assert!(!supported(&d));
         d.stomps.assignments.pop();
         map.row = 3;
@@ -194,6 +227,12 @@ mod tests {
             assert!(Action::Setting { change }.request(3, 'A').is_err());
         }
         d.stomps.momentary.insert(0, true);
+        assert_eq!(
+            blockers(&d),
+            BTreeSet::from(["switch[0].momentary".to_string()])
+        );
+        d.stomps.momentary.insert(7, false);
+        assert!(blockers(&d).contains("switch[7].orphan_mode"));
         assert!(!supported(&d));
         assert!(compute::settings(&d, &blank, true).is_err());
         Ok(())

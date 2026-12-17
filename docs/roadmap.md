@@ -43,7 +43,15 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 - [x] Preview and [compile small YAML variations](source.md#make-a-variation) through the CLI or read-only MCP. Use registered domains for scene changes, new primary latches, effect controls and performance settings. Preserve all unrelated settings.
 - [x] Support [QC-only readiness](install.md#check-creation-coverage) when MIDI is empty. Block an unpaired active PC 0. Rehearse the inspection and save review without H90 access or a detour. This route has no automatic recall proof.
 - [x] Report [capabilities for each model, control, route, assignment and program](install.md#check-the-controls-in-one-sound) through the CLI and read-only MCP. Separate representable settings, editable fields, supported installation operations and physical verification.
+- [x] [Summarize a collection](install.md#find-missing-support-across-a-collection) by grid model and H90 layout. Identify affected presets, unresolved footswitch modes, missing scene bypass operations and blocked program roles. Keep source coverage separate from target and physical checks.
 - [x] Rebuild a single-row QC working grid from YAML on another vacant position with a stereo cab, primary latch, effect loop and preset-load message. Check the complete working settings independently, every QC directory record and the full H90 playlist. This was an unsaved Windows trial without an audio or recall check.
+
+### Remaining coverage work
+
+- [ ] Establish verified routing and placement rules beyond the single row and linked parallel layouts. Keep unexpected ports, sidechains and unobserved DSP layouts blocked.
+- [ ] Verify scene bypass addresses, selector changes, mic scales and expression behavior per model. Preserve unresolved third-party assets and symbolic ranges without inferring settings.
+- [ ] Characterize omitted switch modes, momentary assignments, groups and labels with independent observations before enabling creation.
+- [ ] Add H90 algorithms and side combinations from checked saved and working examples. Verify each new route, assignment layout, import and recall independently. A catalog name alone supplies no control definitions.
 
 ### Next end-to-end milestones
 

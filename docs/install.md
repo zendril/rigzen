@@ -96,6 +96,21 @@ QC counts include each occupied block, each lane control and the tempo model. A 
 
 In read-only MCP, call `inspect_rig` with `{"capabilities":true,"compact":true}` in a source session. Omit `compact` for individual settings. The result is from the startup definition and does not accept a path. Use the catalog commands above for individual numeric ranges.
 
+### Find missing support across a collection
+
+```sh
+rigzen source capabilities collection.json --collection --summary
+```
+
+Start with `qc.with_source_blockers` and `qc.without_source_blockers`. The first includes presets whose own firmware or installation checks failed and those needing an H90 creation that Rigzen cannot perform. Look up the preset under `qc.presets` to see the reasons. The report preserves each pairing, including PC 0, and links any missing creation to its role. An unsupported manual program affects only users of that program. A program with no users still appears in the H90 inventory.
+
+- `qc.grid_models` groups the affected preset keys and cell addresses by model ID. Use `unverified_scene_bypass` to find the addresses that require a new bypass mapping. A prior Windows insertion check only covers insertion of that model.
+- `qc.grid_controls` and `qc.lane_and_tempo_controls` count each parameter once per position. Compare editable counts with fields that need a matching default. These requirements remain open until the actual block or lane can be checked.
+- Each preset lists `routing_issues` and `stomp_blockers`. Switches use zero-based indices. An omitted mode is unresolved. Request an explicit latch in a [new variation](source.md#make-a-variation) only if that is the intended behavior.
+- `h90.slots_by_layout` groups programs by both sides and route. Each program counts once even if several presets share it. An assignment can be preserved without exposing any editable fields.
+
+No source blocker means the reported source checks passed. A verified starting grid, target inventory, licenses, compatible assets, physical verification and a safe destination are still separate checks. For more detail use `--compact` or the complete view in place of `--summary`. Only the CLI can summarize an entire collection. A read-only MCP session stays on its selected rig.
+
 ## Check creation coverage
 
 ```sh

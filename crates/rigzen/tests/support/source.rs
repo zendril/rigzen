@@ -256,6 +256,91 @@ fn source_capabilities_distinguish_writers_defaults_and_profile_evidence() {
 }
 
 #[test]
+fn coverage_groups_shared_roles_and_keeps_prior_evidence_separate() {
+    let f = Fixture::empty();
+    f.json(&["source", "example", "--out", "sample"]);
+    let index = "sample/collection.json";
+    let path = f.0.join(index);
+    let mut lib = get(&path);
+    fs::copy(f.0.join("sample/qc.json"), f.0.join("sample/other.json")).unwrap();
+    lib["presets"]["split.alt"] = json!({"file":"other.json","on_load_slot":1});
+    save(&path, lib.clone());
+    let args = ["source", "capabilities", index, "--collection", "--summary"];
+    let result = f.json(&args);
+    assert_eq!(result["format"], "rigzen.collection-coverage");
+    for field in [
+        "device_write_allowed",
+        "factory_defaults_verified",
+        "hardware_ready",
+        "physical_verification_of_this_source",
+    ] {
+        assert_eq!(result[field], false);
+    }
+    let q = &result["qc"];
+    let h = &result["h90"];
+    assert_eq!(q["count"], 2);
+    assert_eq!(h["count"], 2);
+    assert_eq!(h["controls"], 20);
+    assert_eq!(h["blocked_creations"], json!([12]));
+    assert_eq!(h["programs"]["1"]["users"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        q["presets"]["split"]["blocked_h90_creations"],
+        json!({"manual":12})
+    );
+    assert_eq!(
+        q["presets"]["split.alt"]["blocked_h90_creations"],
+        json!({})
+    );
+    assert_eq!(q["presets"]["split.alt"]["pairings"]["program_change"], 0);
+    assert_eq!(
+        q["grid_models"]["46"]["positions"]["split.alt"],
+        json!(["R1C2"])
+    );
+    assert!(
+        q["presets"]["split"]["stomp_blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s.as_str().unwrap().ends_with(".custom_label"))
+    );
+    let grid = q["grid_controls"]["controls"].as_u64().unwrap();
+    let lanes = q["lane_and_tempo_controls"]["controls"].as_u64().unwrap();
+    assert!(grid > 0 && lanes > 0);
+    assert_eq!(
+        grid + lanes,
+        2 * q["presets"]["split"]["all_controls"]["controls"]
+            .as_u64()
+            .unwrap()
+    );
+    assert_eq!(
+        grid,
+        2 * q["presets"]["split"]["grid"]["controls"].as_u64().unwrap()
+    );
+    lib["presets"] = json!({});
+    save(&path, lib);
+    let only = f.json(&args);
+    assert_eq!(only["qc"]["count"], 0);
+    assert_eq!(only["qc"]["with_source_blockers"], json!([]));
+    assert_eq!(only["h90"]["programs"]["1"]["users"], json!([]));
+    assert_eq!(only["h90"]["blocked_creations"], h["blocked_creations"]);
+    f.fail(
+        &["source", "capabilities", index, "--summary"],
+        "--collection",
+    );
+    f.fail(
+        &[
+            "source",
+            "capabilities",
+            index,
+            "--summary",
+            "--compact",
+            "--collection",
+        ],
+        "cannot be used",
+    );
+}
+
+#[test]
 fn arrangement_preserves_both_roles_and_refuses_a_novel_or_stale_grid() {
     let f = Fixture::empty();
     f.json(&["source", "example", "--out", "lib"]);

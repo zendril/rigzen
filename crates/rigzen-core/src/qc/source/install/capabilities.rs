@@ -139,6 +139,7 @@ pub(crate) fn capabilities(d: &Definition, paired: bool, compact: bool) -> Resul
         if !compact {position["controls"]=Value::Array(fields);}
         positions.insert(pos,position);
     });
+    let stomp_blockers = stomp::blockers(d);
     let stomps=d.stomps.assignments.iter().map(|a|{
         let id=d.rows.get(a.row as usize).and_then(|r|r.cells.get(a.column as usize))
             .and_then(Option::as_ref).map(|b|b.model.id);
@@ -146,8 +147,8 @@ pub(crate) fn capabilities(d: &Definition, paired: bool, compact: bool) -> Resul
         let moves=(0..8).filter(|&to|u8::try_from(a.stomp_index).is_ok_and(|from|d.stomp_group(from,to).is_ok())).collect::<Vec<_>>();
         json!({"switch":a.stomp_index,"address":format!("R{}C{}",u64::from(a.row)+1,u64::from(a.column)+1),
             "primary":stomp::primary(a),"momentary":d.stomps.momentary.get(&a.stomp_index),
-            "move_group_to":moves,"build":stomp::supported(d),
-            "windows_primary_latch_readback":read.is_some_and(|r|r.primary_latch)})
+            "move_group_to":moves,"build":stomp_blockers.is_empty(),
+            "windows_primary_latch_readback":stomp_blockers.is_empty() && read.is_some_and(|r|r.primary_latch)})
     }).collect::<Vec<_>>();
     let mut path = review["routing"].clone();
     if compact {
@@ -183,7 +184,7 @@ pub(crate) fn capabilities(d: &Definition, paired: bool, compact: bool) -> Resul
     }
     Ok(
         json!({"name":d.name,"models":positions,"counts":summary,"default_scene":d.default_scene,
-        "route":path,"stomps":stomps,"midi":{"active_messages":active,"build":midi,"paired":paired},
+        "route":path,"stomps":stomps,"stomp_blockers":stomp_blockers,"midi":{"active_messages":active,"build":midi,"paired":paired},
         "working_build_blockers":compute::target_issues(d,&review["routing"]),
         "install_workflow":workflow,"install_blockers":review["blockers"],
         "paired_install_blockers":paired_limits,
