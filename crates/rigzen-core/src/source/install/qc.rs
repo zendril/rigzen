@@ -325,6 +325,28 @@ impl QcPlan {
         reference.check_selection(fingerprint, observation, None)
     }
 
+    /// An explicit model study consumes a checked plan but cannot advance
+    /// to ordinary construction, settings, MIDI, save or recall.
+    pub fn model_study(
+        self,
+        initial: crate::qc::wire::VacantGrid,
+        layout: install::StudyLayout,
+    ) -> Result<install::StudyPlan> {
+        let reviewed = self.with_vacant(&initial)?;
+        ensure!(
+            reviewed.saved.is_none() && reviewed.review.get("installed_h90").is_none(),
+            "a model study does not use an installed H90"
+        );
+        install::StudyPlan::new(
+            reviewed.target,
+            reviewed.later,
+            reviewed.position,
+            reviewed.review,
+            initial,
+            layout,
+        )
+    }
+
     /// A separate restricted plan for an unnamed working buffer. The
     /// install review alone never authorizes a live request.
     pub fn working(self, initial: crate::qc::wire::VacantGrid) -> Result<install::WorkingPlan> {

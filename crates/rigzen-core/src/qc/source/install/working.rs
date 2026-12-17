@@ -4,7 +4,9 @@ use super::{action::Action, *};
 use crate::{capture::Qc, digest, qc::wire::VacantGrid};
 
 mod save;
+mod study;
 pub use save::{LeavePermit, SavePermit, SavePlan};
+pub use study::{StudyPlan, StudyResult};
 
 struct Evidence {
     source: Definition,
@@ -32,6 +34,7 @@ impl Evidence {
 }
 
 pub struct WorkingPlan {
+    study: Option<StudyLayout>,
     evidence: Evidence,
     steps: Vec<Action>,
     review: Value,
@@ -68,6 +71,11 @@ impl WorkingPlan {
     }
 
     fn check_models(source: &Definition, install: &Value) -> Result<()> {
+        Self::check_catalog(install)?;
+        compute::check_target(source)
+    }
+
+    fn check_catalog(install: &Value) -> Result<()> {
         let layouts = &install["preflight"]["target_evidence"]["source_models"];
         ensure!(
             layouts["listed_layouts_match"] == true
@@ -75,7 +83,7 @@ impl WorkingPlan {
                     == layouts["mic_selectors_matching_catalog_default"],
             "QC build requires a parsed matching catalog and known microphone defaults"
         );
-        compute::check_target(source)
+        Ok(())
     }
 
     fn preview(evidence: Evidence) -> Result<Self> {
@@ -124,6 +132,7 @@ impl WorkingPlan {
         });
         review["build_id"] = digest(&serde_json::to_vec(&review)?).into();
         Ok(Self {
+            study: None,
             evidence,
             steps,
             review,
@@ -407,7 +416,9 @@ impl WorkingPermit {
         );
         let source = &self.plan.evidence.source;
         step.compare(old.working_grid(), observation.working_grid(), source)?;
-        if matches!(
+        if self.plan.study.is_some() {
+            study::check_step(&self.plan.evidence.baseline, step, &observation)?;
+        } else if matches!(
             step,
             Action::Insert { .. } | Action::Ports { .. } | Action::Split { .. }
         ) {

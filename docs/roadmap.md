@@ -50,6 +50,9 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 - [x] [Summarize a collection](install.md#find-missing-support-across-a-collection) by grid model and H90 layout. Identify affected presets, unresolved footswitch modes, missing scene bypass operations and blocked program roles. Keep source coverage separate from target and physical checks.
 - [x] Rebuild a single-row QC working grid from YAML on another vacant position with a stereo cab, primary latch, effect loop and preset-load message. Check the complete working settings independently, every QC directory record and the full H90 playlist. This was an unsaved Windows trial without an audio or recall check.
 - [x] Rebuild a second single-row working grid with a different amp, mono cab, graphic EQ and VCA compressor. On Windows all seven insertions, 21 shared settings and one preset-load Program Change passed. Two fresh reads confirmed the entire working source except the pending title. The directory and pedal files stayed unchanged. Save, recall and listening were outside this trial.
+- [x] [Separate model placement from preset installation](qc-usb.md#test-model-placement-separately). Test only supported empty-grid routes and cells, record defaults independently, and keep unresolved source routing and assignments blocked. Check a single row with simulated USB and trace two linked rows without a split offline.
+- [x] [Recover a standalone YAML of observed defaults](qc-usb.md#recover-model-defaults-from-an-earlier-build) from a completed Windows insertion journal and the next independent preflight. All 21 later control changes matched the differences. Reject later settings as default evidence.
+- [ ] Verify a linked serial model study and the resulting defaults on a physical target. Keep this operation distinct from recreating the original routing and assignments.
 
 ### Remaining coverage work
 

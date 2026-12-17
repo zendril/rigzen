@@ -282,6 +282,8 @@ enum Command {
     QcDiscard(Box<qc_select::Discard>),
     /// Preview or apply one verified unsaved QC construction phase. Never saves.
     QcBuild(Box<qc_build::Build>),
+    /// Isolate model placement on a reviewed test layout. No settings or save.
+    QcStudy(Box<qc_build::Study>),
     /// Configure the verified H90 load role on a finished, still-unsaved QC build.
     QcOnLoad(Box<qc_build::OnLoad>),
     /// Save a completed QC build once, optionally verify a paired round trip.
@@ -943,6 +945,7 @@ fn dispatch(command: Command) -> Result<()> {
         Command::QcSelect(args) => args.run()?,
         Command::QcDiscard(args) => args.run()?,
         Command::QcBuild(args) => args.run()?,
+        Command::QcStudy(args) => args.run()?,
         Command::QcOnLoad(args) => args.run()?,
         Command::QcFinish(args) => args.run()?,
         Command::QcInstall(args) => args.run()?,

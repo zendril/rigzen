@@ -79,6 +79,43 @@ rigzen qc-discard --trial trial --check recheck --position 12 --expect-name "Exa
 
 Execution takes a fresh observation, checks it against the review, backs it up and rechecks the pointer, identity, dirty flag, scene, full directory and exact grid before one position update. It never saves, deletes a file or sends a grid edit. The new preset can send MIDI. Verification compares the before and after archives, including the clean named selection and all 256 directory records. A stopped run may have switched. Inspect the device and keep the run folder. Do not retry automatically.
 
+## Test model placement separately
+
+If a preset requires unverified routing, switch modes or bypass operations, `qc-study` can test a narrower question. It places the exact models at their row and column addresses on a **separate test layout** and checks the returned defaults. It never applies the source settings, sends scene or MIDI changes, accesses an H90, selects a preset or saves a file. A successful study leaves an unsaved trial with factory settings. It cannot establish that the intended preset sounds or routes correctly.
+
+Use `source capabilities` to review the stored ports, active cells in each scene and proposed port differences in `route.row_inventory`. Choose the shape explicitly. Both shapes require the original columns, supported model tables, no sidechains, default selectors, two matching clean target archives and a later, independently checked [blank working grid](#guarded-preset-selection).
+
+| Layout | Occupied rows | Test routing |
+| --- | --- | --- |
+| `single-row` | 1 only | Input and output on row 1 |
+| `linked-serial` | 1 and 3 only | Row 1 feeds row 3, with no parallel branch or split |
+
+A separate output stored on a row with no input is still a routing difference. A populated row with its own input cannot simply be declared equivalent to a linked one. The test layout is chosen independently. Any other occupied row blocks the study.
+
+```sh
+rigzen qc-study sound.yaml --name "Bench" --layout linked-serial --before first --check second --position 47 --vacant run/after
+```
+
+Review the source and test ports, model IDs, positions, excluded source behavior, every requested change and the full `build_id`. **Mute all monitoring, including headphones** before executing an approved trial. The names used here are local file and study labels. Nothing is written to the directory.
+
+```sh
+rigzen qc-study sound.yaml --name "Bench" --layout linked-serial --before first --check second --position 47 --vacant run/after --execute --muted --build-id ID --out placement
+rigzen read qc --target --vacant-position 47 --out independent
+rigzen qc-study sound.yaml --name "Bench" --layout linked-serial --before first --check second --position 47 --vacant run/after --verify placement --build-id ID --independent independent --defaults-out defaults.yaml
+```
+
+The second line assumes that every request completed and 47 is still selected. After interruption, inspect the journal and take a fresh read before deciding what happened. Do not automatically retry. The normal installer cannot consume the study as a completed installation phase.
+
+### Recover model defaults from an earlier build
+
+A completed model phase in an ordinary `qc-build` run also provides evidence. Use the original arguments and model-phase ID, list any preceding phases with `--previous`, then supply the model journal and an independent read from after insertion and before settings. The verified preflight from the next phase can serve as that independent observation.
+
+```sh
+rigzen qc-build sound.yaml --name "Bench" --before first --check second --position 47 --vacant run/after --inspect-models models --build-id ID --independent settings/before --defaults-out defaults.yaml
+```
+
+Both verification commands run offline and check every request against its readback. The report separates matching parameters, differences with encoders and mismatched protected values at each block. It also records source and observed layout codes, recompile flags, firmware provenance and bypass differences. The optional new YAML contains the **observed initial settings** and test layout. It excludes later changes and source MIDI. Treat it as a new, independent starting point for authoring. Only normal installation checks can authorize any subsequent build.
+
 ## Build an unsaved QC grid
 
 `qc-build` is an experimental standalone command for a full-size Quad Cortex on CorOS 4.1.0. It constructs one **unsaved** working grid from the source definition. Use a disposable blank position, leave monitoring muted throughout and close other editors. Loading a block can put its factory settings in the audio path. The example below uses a synthetic collection and a zero-based position. Choose your own position using the directory evidence.

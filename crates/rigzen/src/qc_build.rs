@@ -2,6 +2,7 @@
 //! previous-run verification do not open either device.
 mod finish;
 mod install;
+mod study;
 use crate::{archive, live, source::install::QcInputs};
 use anyhow::{Context, Result, ensure};
 use clap::Args;
@@ -9,6 +10,7 @@ pub use finish::Finish;
 pub use install::Install;
 use rigzen_core::qc::wire::WorkingPlan;
 use std::path::{Path, PathBuf};
+pub use study::Study;
 
 #[derive(Args)]
 struct History {
@@ -38,8 +40,17 @@ pub struct Build {
     #[arg(long,requires_all=["build_id","muted","out"])]
     execute: bool,
     /// Exact build ID printed by this phase's offline preview.
-    #[arg(long, requires = "execute")]
+    #[arg(long)]
     build_id: Option<String>,
+    /// Recover model defaults from a completed insertion journal offline.
+    #[arg(long,requires_all=["build_id","independent"],conflicts_with="execute")]
+    inspect_models: Option<PathBuf>,
+    /// Separate matching observation after insertion, before any settings.
+    #[arg(long, requires = "inspect_models")]
+    independent: Option<PathBuf>,
+    /// Write the independently verified defaults to a new YAML file.
+    #[arg(long, requires = "inspect_models")]
+    defaults_out: Option<PathBuf>,
     /// Confirm external audio monitoring is muted for construction.
     #[arg(long, requires = "execute")]
     muted: bool,
@@ -140,8 +151,7 @@ fn observation(dir: &Path, n: usize) -> Result<rigzen_core::qc::wire::VacantGrid
     } else {
         let step = dir.join(format!("step-{n:03}"));
         ensure!(
-            archive::member(&step, "intent.json")?
-                == br#"{"delivery":"unknown","automatic_retry":false}"#,
+            archive::member(&step, "intent.json")? == crate::DELIVERY_INTENT,
             "invalid QC build intent"
         );
         step.join("after")
@@ -218,7 +228,18 @@ impl OnLoad {
 impl Build {
     pub fn run(self) -> Result<()> {
         let plan = self.history.complete()?;
-        let result = if self.execute {
+        let result = if let Some(dir) = self.inspect_models {
+            let independent =
+                archive::checked(&self.independent.context("missing independent read")?)?
+                    .vacant()?;
+            let checked = plan.inspect_models(
+                self.build_id.as_deref().context("missing model ID")?,
+                &archive::member(&dir, "build.json")?,
+                |i| observation(&dir, i),
+                independent,
+            )?;
+            study::finish(&dir, checked, self.defaults_out)?
+        } else if self.execute {
             ensure!(self.muted, "mute monitoring before applying this phase");
             let permit =
                 plan.authorize(self.build_id.as_deref().context("missing QC build ID")?)?;
@@ -229,6 +250,10 @@ impl Build {
                     .context("missing QC build run directory")?,
             )?
         } else {
+            ensure!(
+                self.build_id.is_none(),
+                "use --build-id with --execute or --inspect-models"
+            );
             plan.review().clone()
         };
         println!("{}", serde_json::to_string_pretty(&result)?);

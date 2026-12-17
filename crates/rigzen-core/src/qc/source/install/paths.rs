@@ -1,10 +1,122 @@
-//! A deliberately narrow structural trace for two common full-size QC
+//! A deliberately narrow structural trace for common full-size QC
 //! layouts. Unsupported routes can still be reconstructed, but a successful
 //! byte comparison is not evidence that their signal paths were understood.
 use super::super::{Definition, Model, Row, States};
 use crate::qc::SCENES;
+use anyhow::{Result, ensure};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+
+// Only these port tuples have known, sparse port operations. A serial
+// study can exercise the same port pair without adding a split or mixer.
+type Ports = [(u32, u32); 4];
+const SINGLE: Ports = [(1, 19), (0, 0), (0, 0), (0, 0)];
+const LINKED: Ports = [(1, 16), (0, 0), (7, 19), (0, 0)];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StudyLayout {
+    SingleRow,
+    LinkedSerial,
+}
+
+impl StudyLayout {
+    fn ports(self) -> Ports {
+        match self {
+            Self::SingleRow => SINGLE,
+            Self::LinkedSerial => LINKED,
+        }
+    }
+
+    /// Derive only a disposable test layout. Never edit the original rows
+    /// or copy its split points, inputs, outputs, stomps, scene data or MIDI.
+    pub(super) fn fixture(self, source: &Definition, blank: &Definition) -> Result<Definition> {
+        ensure!(
+            split(&blank.rows[0]) == Some((-1, -1))
+                && split(&blank.rows[2]) == Some((-1, -1))
+                && blank.rows[1].split_points.is_empty()
+                && blank.rows[3].split_points.is_empty(),
+            "expected a neutral QC layout"
+        );
+        let mut result = blank.clone();
+        for (i, (input, output)) in self.ports().into_iter().enumerate() {
+            let row = &mut result.rows[i];
+            row.input_port = input;
+            row.output_port = output;
+            row.cells.clone_from(&source.rows[i].cells);
+            ensure!(
+                input != 0 || !populated(row),
+                "study layout cannot include row {}",
+                i + 1
+            );
+            ensure!(
+                input == 0 || populated(row),
+                "study layout needs a model on row {}",
+                i + 1
+            );
+        }
+        let trace = audit(&result);
+        ensure!(
+            trace["status"] == "traced" && trace["profile"] == json!(self),
+            "study layout cannot isolate this grid"
+        );
+        Ok(result)
+    }
+}
+
+/// Show row-local facts without inferring signal flow from a partial
+/// match. In particular a row carrying an output but no input still has
+/// stored routing. It must not silently become a disabled lane.
+pub(super) fn row_inventory(d: &Definition) -> Value {
+    let mut rows = Vec::new();
+    for (i, row) in d.rows.iter().enumerate() {
+        let mut cells = Vec::new();
+        let mut active = BTreeMap::new();
+        for scene in SCENES {
+            let mut enabled = vec![];
+            for (c, slot) in row.cells.iter().enumerate() {
+                let Some(cell) = slot else { continue };
+                let at = location(i, c);
+                if scene == 'A' {
+                    cells.push(at.clone());
+                }
+                if !state(&cell.bypass, scene) {
+                    enabled.push(at);
+                }
+            }
+            active.insert(scene, enabled);
+        }
+        rows.push(
+            json!({"row":i+1,"input_port":row.input_port,"output_port":row.output_port,
+            "split_points":row.split_points,"cells":cells,"enabled_by_scene":active,
+            "output_without_input":row.input_port==0 && row.output_port!=0}),
+        );
+    }
+    let alternatives = [StudyLayout::SingleRow, StudyLayout::LinkedSerial]
+        .into_iter()
+        .filter(|shape| {
+            d.rows
+                .iter()
+                .zip(shape.ports())
+                .all(|(row, (input, _))| populated(row) == (input != 0))
+        })
+        .map(|shape| {
+            let differences = d
+                .rows
+                .iter()
+                .zip(shape.ports())
+                .enumerate()
+                .filter(|(_, (r, to))| ports(r) != *to)
+                .map(|(i, (r, to))| json!({"row":i+1,"source":ports(r),"study":to}))
+                .collect::<Vec<_>>();
+            json!({"layout":shape,"port_differences":differences,"copies_source_settings":false,
+                "routing_equivalence_verified":false,"requires_reviewed_blank":true})
+        })
+        .collect::<Vec<_>>();
+    json!({"rows":rows,"study_shapes_by_occupied_row":alternatives,
+        "scope":"stored_rows_and_bypass_only","signal_flow_inferred":false})
+}
 
 fn state<T>(table: &States<T>, scene: char) -> &T {
     match table {
@@ -62,9 +174,15 @@ fn location(r: usize, c: usize) -> String {
 pub(super) fn audit(d: &Definition) -> Value {
     let [first, second, upper, lower] = &d.rows;
     let mut issues = Vec::<String>::new();
-    let parallel = ports(first) == (1, 16) && ports(upper) == (7, 19);
-    let straight = ports(first) == (1, 19) && ports(upper) == (0, 0) && !populated(upper);
-    if !parallel && !straight {
+    let linked = ports(first) == LINKED[0] && ports(upper) == LINKED[2];
+    let serial = linked
+        && split(upper) == Some((-1, -1))
+        && populated(first)
+        && populated(upper)
+        && !populated(lower);
+    let parallel = linked && !serial;
+    let straight = ports(first) == SINGLE[0] && ports(upper) == SINGLE[2] && !populated(upper);
+    if !linked && !straight {
         issues.push("unrecognized_input_or_output_path".into());
     }
     if ports(second) != (0, 0) || populated(second) {
@@ -79,12 +197,19 @@ pub(super) fn audit(d: &Definition) -> Value {
     {
         issues.push("unexpected_additional_split".into());
     }
+    if serial
+        && d.rows
+            .iter()
+            .any(|r| r.split_bypass.iter().chain(&r.mix_bypass).any(|v| *v))
+    {
+        issues.push("unexpected_serial_mix_bypass".into());
+    }
     let points = split(upper);
     let bounds = match points {
         Some((s, m)) if parallel && (0..8).contains(&s) && (s + 1..8).contains(&m) => {
             Some((s as usize, m as usize))
         }
-        Some((-1, -1)) if straight && !populated(lower) => None,
+        Some((-1, -1)) if (straight || serial) && !populated(lower) => None,
         _ => {
             issues.push("unresolved_split_or_merge".into());
             None
@@ -107,6 +232,7 @@ pub(super) fn audit(d: &Definition) -> Value {
             }
             match (r, bounds) {
                 (0, _) => before.push(at),
+                (2, None) if serial => before.push(at),
                 (2, Some((start, _))) if c < start => before.push(at),
                 (2, Some((_, end))) if c > end => after.push(at),
                 (2, Some(_)) => branch_a.push(at),
@@ -178,7 +304,7 @@ pub(super) fn audit(d: &Definition) -> Value {
         );
     }
     json!({"status":if issues.is_empty(){"traced"}else{"unresolved"},
-        "profile":if parallel{"linked_parallel"}else if straight{"single_row"}else{"other"},
+        "profile":if parallel{"linked_parallel"}else if straight{"single_row"}else if serial{"linked_serial"}else{"other"},
         "ports_by_row":ports_by_row,"split_and_merge_zero_based":bounds,
         "common_input":before,"branch_a":branch_a,"branch_b":branch_b,"common_output":after,
         "scenes":scenes,"issues":issues,"scope":"offline_structure_only","audio_verified":false})
@@ -236,6 +362,49 @@ mod tests {
         p.chains[2].split_bypass = vec![Flag { bypass: false }; 8];
         p.chains[2].mix_bypass = vec![Flag { bypass: false }; 8];
         Definition::read(&p.encode_to_vec())
+    }
+
+    #[test]
+    fn serial_study_keeps_two_rows_and_never_infers_a_link_from_outputs_alone() -> Result<()> {
+        let mut serial = example()?;
+        serial.rows[3].cells.fill(None);
+        serial.rows[2].split_points[0] = Split { split: -1, mix: -1 };
+        let traced = audit(&serial);
+        assert_eq!(traced["profile"], "linked_serial");
+        assert_eq!(traced["status"], "traced");
+        assert_eq!(
+            traced["common_input"],
+            json!(["R1C1", "R1C4", "R3C3", "R3C8"])
+        );
+        assert_eq!(traced["branch_a"], json!([]));
+        let mut ambiguous = serial.clone();
+        ambiguous.rows[2].input_port = 1;
+        ambiguous.rows[1].output_port = 19;
+        let unresolved = audit(&ambiguous);
+        assert_eq!(unresolved["status"], "unresolved");
+        assert!(super::super::compute::check_target(&ambiguous).is_err());
+        let facts = row_inventory(&ambiguous);
+        assert_eq!(facts["rows"][1]["output_without_input"], true);
+        assert_eq!(facts["rows"][0]["enabled_by_scene"]["A"], json!(["R1C4"]));
+        assert_eq!(
+            facts["rows"][0]["enabled_by_scene"]["B"],
+            json!(["R1C1", "R1C4"])
+        );
+        assert_eq!(
+            facts["study_shapes_by_occupied_row"][0]["port_differences"],
+            json!([{"row":2,"source":[0,19],"study":[0,0]},
+                    {"row":3,"source":[1,19],"study":[7,19]}])
+        );
+        let mut split = serial.clone();
+        split.rows[2].split_bypass[1] = true;
+        assert_eq!(audit(&split)["status"], "unresolved");
+        serial.rows[2].cells[2]
+            .as_mut()
+            .unwrap()
+            .model
+            .sidechain_sink = Some(true);
+        assert_eq!(audit(&serial)["status"], "unresolved");
+        Ok(())
     }
 
     #[test]

@@ -18,11 +18,14 @@ pub(crate) use capabilities::capabilities;
 mod compute;
 mod on_load;
 mod working;
-pub use working::{LeavePermit, SavePermit, SavePlan, WorkingPermit, WorkingPlan};
+pub use working::{
+    LeavePermit, SavePermit, SavePlan, StudyPlan, StudyResult, WorkingPermit, WorkingPlan,
+};
 mod checkpoint;
 pub(crate) use checkpoint::checkpoint;
 mod grid_requests;
 mod paths;
+pub use paths::StudyLayout;
 pub(super) fn trace(source: &Definition) -> Value {
     paths::audit(source)
 }

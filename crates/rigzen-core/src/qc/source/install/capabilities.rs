@@ -151,6 +151,9 @@ pub(crate) fn capabilities(d: &Definition, paired: bool, compact: bool) -> Resul
             "windows_primary_latch_readback":stomp_blockers.is_empty() && read.is_some_and(|r|r.primary_latch)})
     }).collect::<Vec<_>>();
     let mut path = review["routing"].clone();
+    if !compact {
+        path["row_inventory"] = paths::row_inventory(d);
+    }
     if compact {
         path.as_object_mut()
             .context("missing routing")?

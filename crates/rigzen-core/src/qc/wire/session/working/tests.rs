@@ -588,8 +588,187 @@ enum Fault {
     Midi,
 }
 
+fn study_plan(linked: bool) -> Result<crate::source::QcPlan> {
+    let mut source = buffer(3)?;
+    source.name = "Reference".into();
+    // Deliberately request several things that a model study cannot do.
+    source.midi_messages[0] = pc(0);
+    source.bypass[0].columns[0].scene_mode = Some(true);
+    source.chains[0].models[0].params[0].param_values = vec![ParamValue::from_float(0.25); 8];
+    if linked {
+        source.chains[2].models[3] =
+            Block::decode(source.chains[0].models[0].encode_to_vec().as_slice())?;
+        source.bypass[2].columns[3].scene_mode = Some(false);
+        source.chains[2].in_portid = 1;
+        source.chains[2].out_portid = 19;
+        source.chains[1].out_portid = 19;
+    }
+    let source = Source::draft(Some(&source.encode_to_vec()), None, None, None, None)?;
+    Installer::source(&source, &Default::default(), None)?.qc_plan(
+        capture(1)?,
+        capture(2)?,
+        7,
+        Some("Experiment"),
+    )
+}
+
+#[test]
+fn insertion_journal_provides_defaults_only_before_settings() -> Result<()> {
+    let first = plan()?;
+    let id = first.review()["build_id"].as_str().unwrap().to_owned();
+    let record = first.record()?;
+    assert!(
+        first
+            .inspect_models(&id, &record, |_| unreachable!(), sample(8, 1)?)
+            .is_err()
+    );
+    let models = next(plan()?, 0)?;
+    let id = models.review()["build_id"].as_str().unwrap().to_owned();
+    let record = models.record()?;
+    let after = |n| sample(6 + n as u64, 1 + n as u8);
+    assert!(
+        next(plan()?, 0)?
+            .inspect_models(&id, &record, after, sample(8, 3)?)
+            .is_err()
+    );
+    let result = models.inspect_models(&id, &record, after, sample(8, 2)?)?;
+    assert_eq!(result.report["journal_phase"], "models");
+    assert_eq!(result.report["insertion_readbacks"], 1);
+    assert_eq!(result.report["models"]["R1C1"]["model"], 1181);
+    assert!(!result.defaults_yaml.contains("First"));
+    Ok(())
+}
+
+#[test]
+fn model_study_only_sends_ports_and_insertions_and_never_retries() -> Result<()> {
+    use qc::wire::StudyLayout::*;
+    let make = || study_plan(false)?.model_study(sample(3, 0)?, SingleRow);
+    assert!(study_plan(false)?.working(sample(3, 0)?).is_err());
+    assert!(
+        study_plan(false)?
+            .model_study(sample(3, 2)?, SingleRow)
+            .is_err()
+    );
+    assert!(
+        study_plan(false)?
+            .model_study(sample(1, 0)?, SingleRow)
+            .is_err()
+    );
+    assert!(
+        study_plan(false)?
+            .model_study(sample(3, 0)?, LinkedSerial)
+            .is_err()
+    );
+    assert!(
+        study_plan(true)?
+            .model_study(sample(3, 0)?, SingleRow)
+            .is_err()
+    );
+    let single = make()?;
+    let id = single.review()["build_id"].as_str().unwrap().to_owned();
+    let linked = study_plan(true)?.model_study(sample(3, 0)?, LinkedSerial)?;
+    assert_eq!(linked.review()["model_requests"], 2);
+    assert_eq!(linked.review()["port_requests"], 2);
+    assert_eq!(
+        linked.review()["changes"][0],
+        json!({"operation":"ports","row":2,"input":7,"output":19})
+    );
+    assert_eq!(
+        linked.review()["changes"][1],
+        json!({"operation":"ports","row":0,"input":1,"output":16})
+    );
+    assert!(linked.authorize(&id).is_err());
+    assert!(make()?.authorize("different").is_err());
+    let mut mock = Device {
+        study: true,
+        ..Default::default()
+    };
+    let mut events = vec![];
+    let report = build_working(&mut mock, single.authorize(&id)?, |step| {
+        match step {
+            WorkingStep::Before(_) => events.push(0),
+            WorkingStep::Intent(n) => events.push(n * 2 - 1),
+            WorkingStep::Readback(n, _) => events.push(n * 2),
+        }
+        Ok(())
+    })?;
+    assert_eq!(mock.writes, 2);
+    assert_eq!(events, [0, 1, 2, 3, 4]);
+    assert_eq!(report["phase"], "model_study");
+    assert_eq!(report["midi_written"], false);
+    assert_eq!(report["saved"], false);
+    for (fault, count) in [
+        (Fault::Before, 0),
+        (Fault::ChangedDuringBackup, 0),
+        (Fault::UnknownDelivery, 1),
+        (Fault::Collateral, 1),
+    ] {
+        let mut mock = Device {
+            study: true,
+            fault,
+            ..Default::default()
+        };
+        assert!(build_working(&mut mock, make()?.authorize(&id)?, |_| Ok(())).is_err());
+        assert_eq!(mock.writes, count);
+    }
+    Ok(())
+}
+
+#[test]
+fn model_study_requires_exact_independent_observation_before_export() -> Result<()> {
+    use qc::wire::StudyLayout::SingleRow;
+    let make = || study_plan(false)?.model_study(sample(3, 0)?, SingleRow);
+    let plan = make()?;
+    let id = plan.review()["build_id"].as_str().unwrap().to_owned();
+    let record = serde_json::to_vec_pretty(plan.review())?;
+    let read = |i| sample(i as u64 + 4, i as u8);
+    for bad in [sample(6, 2)?, sample(7, 3)?, sample(7, 1)?] {
+        assert!(make()?.verify(&id, &record, read, bad).is_err());
+    }
+    assert!(make()?.verify(&id, b"{}", read, sample(7, 2)?).is_err());
+    assert!(
+        make()?
+            .verify(
+                &id,
+                &record,
+                |i| if i == 1 { sample(5, 2) } else { read(i) },
+                sample(7, 2)?
+            )
+            .is_err()
+    );
+    let mut bad = buffer(2)?;
+    bad.chains[0].models[0].params[0].expression = Some(1);
+    assert!(
+        make()?
+            .verify(
+                &id,
+                &record,
+                |i| if i == 2 {
+                    observation(6, true, Preset::decode(bad.encode_to_vec().as_slice())?, 0)
+                } else {
+                    read(i)
+                },
+                observation(7, true, Preset::decode(bad.encode_to_vec().as_slice())?, 0)?
+            )
+            .is_err()
+    );
+    let result = plan.verify(&id, &record, read, sample(7, 2)?)?;
+    assert_eq!(
+        result.report["models"]["R1C1"]["parameters_with_encoder"],
+        json!([0])
+    );
+    assert_eq!(result.report["models"]["R1C1"]["bypass_encoder"], false);
+    assert_eq!(result.report["source_reconstruction_verified"], false);
+    let mut expected = buffer(2)?;
+    expected.name = "Experiment".into();
+    let draft = Source::from_yaml(result.defaults_yaml.as_bytes())?.build()?;
+    assert_eq!(draft.files["qc-offline.pb"], expected.encode_to_vec());
+    Ok(())
+}
+
 #[derive(Default)]
 struct Device {
+    study: bool,
     input: VecDeque<[u8; 129]>,
     fault: Fault,
     writes: usize,
@@ -691,9 +870,17 @@ impl Transport for Device {
             crate::qc::wire::GRID => {
                 assert!(self.load.is_none());
                 self.writes += 1;
-                assert_eq!(self.writes, 1);
                 assert_eq!(head.action, UPDATE);
-                assert_eq!(&raw[reply.len()..], &[26, 8, 90, 6, 8, 1, 16, 19, 112, 0]);
+                if self.study && self.writes == 2 {
+                    // Explicit first column and row. Model 1181, no parameters.
+                    assert_eq!(
+                        &raw[reply.len()..],
+                        &[26, 11, 90, 9, 42, 5, 8, 157, 9, 40, 0, 112, 0]
+                    );
+                } else {
+                    assert_eq!(self.writes, 1);
+                    assert_eq!(&raw[reply.len()..], &[26, 8, 90, 6, 8, 1, 16, 19, 112, 0]);
+                }
                 if self.fault == Fault::UnknownDelivery {
                     anyhow::bail!("delivery unknown")
                 }
@@ -754,7 +941,11 @@ impl Transport for Device {
                             }
                             p
                         } else {
-                            buffer(u8::from(written))?
+                            buffer(if self.study {
+                                self.writes as u8
+                            } else {
+                                u8::from(written)
+                            })?
                         };
                         if self.fault == Fault::Before
                             || (self.fault == Fault::ChangedDuringBackup && self.observations >= 3)

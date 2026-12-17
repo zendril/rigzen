@@ -26,7 +26,7 @@ pub(crate) fn decode_working(bytes: &[u8]) -> Result<Definition> {
     Definition::read(&named)
 }
 
-fn simple(m: &Model) -> bool {
+pub(super) fn simple(m: &Model) -> bool {
     !m.sidechain_source.unwrap_or(false)
         && !m.sidechain_sink.unwrap_or(false)
         && m.parameters

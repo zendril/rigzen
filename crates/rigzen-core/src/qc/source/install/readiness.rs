@@ -183,7 +183,7 @@ pub(crate) fn readiness(
     };
     let mut result = json!({
         "name":d.name,"blockers":blockers,"dependencies":d.dependencies()?,
-        "routing":path,"default_scene":d.default_scene,"scene_bypass":scene_bypass,
+        "routing":path,"row_inventory":paths::row_inventory(d),"default_scene":d.default_scene,"scene_bypass":scene_bypass,
         "stomp_assignments":d.stomps.assignments.len(),"target_catalog":layout,
         "sparse_value_requests_encodable":writable,
         "must_match_observed_defaults":{
