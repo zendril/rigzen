@@ -33,6 +33,37 @@ pub struct YamlArgs {
 }
 
 #[derive(clap::Args)]
+pub struct ArrangeArgs {
+    /// The explicitly selected collection. All references must be declared here.
+    index: PathBuf,
+    /// A block-style rigzen.arrangement YAML file.
+    arrangement: PathBuf,
+    /// Show dependency and layout checks, plus a source diff when resolvable.
+    #[arg(long, conflicts_with = "out")]
+    preview: bool,
+    /// Write a new standalone YAML rig exclusively. Defaults to stdout.
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+impl ArrangeArgs {
+    fn run(self) -> Result<()> {
+        let index = IndexFiles::open(&self.index)?;
+        let review =
+            rigzen_core::source::arrange(&index.bytes, &read(&self.arrangement)?, |file| {
+                index.member(file)
+            })?;
+        if self.preview {
+            return emit(None, &serde_json::to_vec_pretty(&review.report)?);
+        }
+        let yaml = review
+            .yaml
+            .context("QC placement unresolved. Inspect --preview before exporting")?;
+        emit(self.out, yaml.as_bytes())
+    }
+}
+
+#[derive(clap::Args)]
 pub struct VaryArgs {
     /// A standalone source or collection index.
     source: PathBuf,
@@ -248,6 +279,8 @@ pub enum Action {
     Compose(Box<ComposeArgs>),
     /// Apply a small YAML variation to a validated source, preserving all unrelated settings.
     Vary(Box<VaryArgs>),
+    /// Reuse complete QC blocks in one collection and check the resulting placement.
+    Arrange(Box<ArrangeArgs>),
     /// Convert an offline native export to a private, standalone JSON source.
     Draft(Box<DraftArgs>),
     /// Check a collection, or assemble one preset with its declared programs.
@@ -733,6 +766,7 @@ impl Action {
                 };
                 return emit(out, text.as_bytes());
             }
+            Self::Arrange(args) => return args.run(),
             Self::Vary(args) => return args.run(),
             Self::Compose(args) => return args.run(),
             Self::Compile(args) => {

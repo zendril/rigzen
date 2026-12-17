@@ -80,6 +80,34 @@ The preview shows the diff, changed candidate hashes and any remaining installat
 
 In a read-only MCP source session call `inspect_rig` with `variation_yaml` set to the inline text for the same preview. Include `rig_yaml: true` for the resulting YAML instead. The source stays fixed at startup. No path or device operation is accepted in a variation.
 
+### Reuse blocks from a collection
+
+`source arrange` creates a new YAML rig from the QC definitions already in one collection. Use `source capabilities collection.json --collection --compact` to find a preset key, an address and the model ID at each end. The arrangement names keys in that index. It cannot name a file.
+
+For example, in a collection with two compatible amp settings at the same position, save the following as `blocks.yaml`.
+
+```yaml
+format: rigzen.arrangement
+version: 1
+base: main
+name: Evening
+blocks:
+  R3C3:
+    replace: 1181
+    copy: {preset: soft, cell: R3C3, id: 1181}
+```
+
+```sh
+rigzen source arrange collection.json blocks.yaml --preview
+rigzen source arrange collection.json blocks.yaml --out evening.yaml
+rigzen source install readiness evening.yaml
+```
+
+- All copies read the original checked definitions. Each copy brings the complete block including bypass, all scene values and protected model settings. Scene letters stay in the same positions. The base keeps its scene labels, other cells, routing, MIDI and H90 programs. The command recalculates model and asset dependencies. The new file works without the index or contributing sources.
+- Use `copy` alone to fill a vacant position. For an occupied position, specify `replace` with the model ID already there. Use `remove: 46` alone to remove that exact model. Footswitch links, expressions and sidechains on affected cells block the request. Use [a variation](#make-a-variation) for further control or primary latch changes.
+- Review `placement.matching_layout_presets` and `placement.layout_blockers`. The builder needs expected DSP layout codes. Only collection members with matching model positions, routing structure, firmware and compilation fields can supply that expectation. An unrecognized grid, an untraced route or disagreement on the codes blocks export. The QC must independently produce the expected codes during actual placement. A source match cannot verify available DSP, protected defaults or audio.
+- Set the optional top-level `collection_sha256` to the preview's value to reject a stale collection. Check the resulting capabilities and diff. A successfully compiled arrangement can still contain installation blockers. The arrangement command is CLI-only so read-only MCP access to one preset cannot retrieve settings from other presets.
+
 ### Combine standalone members
 
 `source compose` joins one QC member with one or two H90 members. Each input can be YAML or JSON. The following example combines files generated locally without a device.
@@ -315,7 +343,7 @@ rigzen source apply rig.json stomp.json --plan-id REVIEWED_ID --out revised.json
 
 The `rigzen.move-stomp` version 1 proposal shows each target, model, primary or secondary role and bypass table. It carries both label fields and the momentary setting. Null means absent. An explicit false stays false. Review the group as a whole. To change the destination, draft another move. A conflicting destination, missing group or general MIDI entry blocks the move.
 
-Rigzen reconstructs the QC grid from the new source and checks the moved group after decoding. It then reverses the move in memory and requires the original reconstructed bytes, including every scene and MIDI entry. A collection revision changes just the selected QC member. Use `draft_recipe` with `{"move_stomp":[2,5]}` in a source MCP session and preview with `plan_changes`. This proposal cannot add assignments or change any bypass values, labels, momentary settings or H90 programs. Live stomp creation remains unsupported.
+Rigzen reconstructs the QC grid from the new source and checks the moved group after decoding. It then reverses the move in memory and requires the original reconstructed bytes, including every scene and MIDI entry. A collection revision changes just the selected QC member. Use `draft_recipe` with `{"move_stomp":[2,5]}` in a source MCP session and preview with `plan_changes`. This proposal cannot add assignments or change any bypass values, labels, momentary settings or H90 programs. For a new grid the [working builder](qc-usb.md#build-an-unsaved-qc-grid) supports an ungrouped primary with an explicit latch. It cannot relocate a group on hardware.
 
 ### Review H90 routing and assignments
 

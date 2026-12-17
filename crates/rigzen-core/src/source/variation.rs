@@ -13,26 +13,9 @@ struct Variation {
     manual_h90: Option<h90::source::variation::Changes>,
 }
 
-fn non_null(v: &Value) -> bool {
-    match v {
-        Value::Object(values) => values.values().all(non_null),
-        Value::Array(values) => values.iter().all(non_null),
-        Value::Null => false,
-        _ => true,
-    }
-}
-
 impl Source {
     pub(super) fn vary(&self, bytes: &[u8]) -> Result<Self> {
-        ensure!(bytes.len() <= 128 * 1024, "oversized variation");
-        let strict::Unique(data) =
-            serde_saphyr::from_str_with_options(std::str::from_utf8(bytes)?, author::options())
-                .context("invalid variation YAML")?;
-        ensure!(
-            non_null(&data),
-            "omit unused variation fields instead of null"
-        );
-        let v: Variation = serde_json::from_value(data).context("invalid variation")?;
+        let v: Variation = author::change_document(bytes)?;
         ensure!(
             v.format == "rigzen.variation" && v.version == 1,
             "expected rigzen.variation version 1"

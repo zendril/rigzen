@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod arrange;
 pub(crate) mod author;
 mod example;
 pub(crate) use example::example_preset;
@@ -23,6 +24,13 @@ mod stomps;
 #[cfg(test)]
 pub(crate) mod tests;
 pub(crate) mod variation;
+
+fn grid_address(owner: &str) -> Result<(usize, usize)> {
+    let [b'R', r @ b'1'..=b'4', b'C', c @ b'1'..=b'8'] = *owner.as_bytes() else {
+        bail!("expected a QC grid address such as R1C2");
+    };
+    Ok((usize::from(r - b'1'), usize::from(c - b'1')))
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

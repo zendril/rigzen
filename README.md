@@ -55,7 +55,7 @@ Repeat `--qc` for other captures or add `--reference-qc earlier.pb` to check an 
 
 Use `rigzen source capabilities rig.yaml --compact` or `rigzen source capabilities collection.json --collection --compact` to [see exactly which controls can be edited and built](docs/install.md#check-the-controls-in-one-sound). Omit `--compact` for control-level details and previous operation readbacks.
 
-To create a new sound from one or more existing definitions, [combine QC and H90 sources](docs/source.md#combine-standalone-members) and [apply a short variation](docs/source.md#make-a-variation). Review the diff before creating the new standalone YAML. This also works offline through read-only MCP for an already assembled source.
+To create a new sound from one or more existing definitions, [combine QC and H90 sources](docs/source.md#combine-standalone-members), [reuse QC blocks](docs/source.md#reuse-blocks-from-a-collection) or [apply a short variation](docs/source.md#make-a-variation). Review the diff before creating the new standalone YAML. Read-only MCP can preview variations on an already assembled source.
 
 Use [`rigzen models`](docs/install.md#look-up-models-and-controls) to see the model inventory without connecting either device. For example, `rigzen models --qc 46` shows parameter order, units, choices and edit limits. `rigzen models --h90 Spring` shows the supported side combinations and assignments. A QC target archive can also show the device's own declarations, including unreviewed models.
 

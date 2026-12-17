@@ -34,7 +34,7 @@ struct Document {
     preserved_sha256: String,
 }
 
-pub(super) fn options() -> Options {
+fn options() -> Options {
     let mut b = Budget::default();
     b.max_documents = 1;
     b.max_depth = 32;
@@ -54,6 +54,24 @@ pub(super) fn options() -> Options {
     o.strict_booleans = true;
     o.with_snippet = false;
     o
+}
+
+fn non_null(v: &Value) -> bool {
+    match v {
+        Value::Object(values) => values.values().all(non_null),
+        Value::Array(values) => values.iter().all(non_null),
+        Value::Null => false,
+        _ => true,
+    }
+}
+
+pub(super) fn change_document<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    ensure!(bytes.len() <= 128 * 1024, "oversized change document");
+    let strict::Unique(data) =
+        serde_saphyr::from_str_with_options(std::str::from_utf8(bytes)?, options())
+            .context("invalid change YAML")?;
+    ensure!(non_null(&data), "omit unused change fields instead of null");
+    serde_json::from_value(data).context("invalid change document")
 }
 
 impl Document {

@@ -23,6 +23,9 @@ mod checkpoint;
 pub(crate) use checkpoint::checkpoint;
 mod grid_requests;
 mod paths;
+pub(super) fn trace(source: &Definition) -> Value {
+    paths::audit(source)
+}
 mod readiness;
 pub(crate) use readiness::{readiness, sole_pc};
 mod receiver;

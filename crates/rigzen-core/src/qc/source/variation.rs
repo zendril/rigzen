@@ -157,10 +157,7 @@ impl Definition {
                 !block.controls.is_empty() || block.bypass.is_some() || block.latch.is_some(),
                 "empty QC block variation"
             );
-            let [b'R', r @ b'1'..=b'4', b'C', c @ b'1'..=b'8'] = *owner.as_bytes() else {
-                anyhow::bail!("expected a QC grid address such as R1C2");
-            };
-            let (r, c) = (usize::from(r - b'1'), usize::from(c - b'1'));
+            let (r, c) = grid_address(&owner)?;
             let cell = self.rows[r].cells[c]
                 .as_mut()
                 .with_context(|| format!("empty QC cell {owner}"))?;

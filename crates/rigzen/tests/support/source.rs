@@ -256,6 +256,72 @@ fn source_capabilities_distinguish_writers_defaults_and_profile_evidence() {
 }
 
 #[test]
+fn arrangement_preserves_both_roles_and_refuses_a_novel_or_stale_grid() {
+    let f = Fixture::empty();
+    f.json(&["source", "example", "--out", "lib"]);
+    let index = "lib/collection.json";
+    let mut catalog = get(&f.0.join(index));
+    catalog["presets"]["other"] = json!({"file":"other.yaml","on_load_slot":1});
+    save(&f.0.join(index), catalog);
+    let first = f.0.join("lib/qc.json");
+    let untouched = fs::read(&first).unwrap();
+    fs::write(f.0.join("donor.yaml"), "format: rigzen.variation\nversion: 1\nqc:\n  name: Donor\n  blocks:\n    R3C3:\n      id: 1181\n      controls: {\"OUTPUT (dB)\": -8.5}\n").unwrap();
+    f.ok(&[
+        "source",
+        "vary",
+        "lib/qc.json",
+        "donor.yaml",
+        "--out",
+        "lib/other.yaml",
+    ]);
+    let original = f.json(&["source", "collection", index, "--preset", "split"]);
+    let donor = f.json(&["source", "compile", "lib/other.yaml"]);
+    let y = r#"format: rigzen.arrangement
+version: 1
+name: New edition
+base: split
+blocks:
+  R3C3:
+    replace: 1181
+    copy: {preset: other, cell: R3C3, id: 1181}
+"#;
+    let req = f.0.join("layout.yaml");
+    fs::write(&req, y).unwrap();
+    let action = ["source", "arrange", index, "layout.yaml"];
+    let preview = [&action[..], &["--preview"]].concat();
+    let result = f.json(&preview);
+    assert_eq!(result["placement"]["can_compile"], true);
+    assert_eq!(result["h90_programs_preserved"], true);
+    assert_eq!(result["diff"]["mapping_match"], true);
+    let write = [&action[..], &["--out", "built.yaml"]].concat();
+    f.ok(&write);
+    f.fail(&write, "without overwriting");
+    assert_eq!(fs::read(first).unwrap(), untouched);
+    let next = f.json(&["source", "compile", "built.yaml"]);
+    let mut expected = original;
+    expected["qc"]["name"] = json!("New edition");
+    expected["qc"]["rows"][2]["cells"][2] = donor["qc"]["rows"][2]["cells"][2].clone();
+    expected["protected_sha256"] = next["protected_sha256"].clone();
+    assert_eq!(next, expected);
+    fs::write(
+        &req,
+        y.replace("base: split", "base: split\ncollection_sha256: wrong"),
+    )
+    .unwrap();
+    f.fail(&preview, "different collection");
+    fs::write(&req, y.replace("R3C3:\n    replace: 1181", "R1C5:")).unwrap();
+    let blocked = f.json(&preview);
+    assert_eq!(blocked["placement"]["can_compile"], false);
+    f.fail(
+        &[&action[..], &["--out", "unbound.yaml"]].concat(),
+        "--preview",
+    );
+    assert!(!f.0.join("unbound.yaml").exists());
+    fs::write(req, y.replace("cell: R3C3", "file: other.yaml")).unwrap();
+    f.fail(&preview, "invalid change document");
+}
+
+#[test]
 fn compose_separate_members_matches_a_collection_and_keeps_the_manual_role_off_midi() {
     let f = Fixture::empty();
     f.json(&["source", "example", "--out", "original"]);

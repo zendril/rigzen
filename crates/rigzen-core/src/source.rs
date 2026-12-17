@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod arrange;
+pub use arrange::{Arrangement, arrange};
 mod author;
 mod capabilities;
 mod collection;
