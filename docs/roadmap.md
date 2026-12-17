@@ -168,6 +168,7 @@ Start with all three sounds absent from the devices. Use the collection's source
 
 - [x] Provide a [release workflow](build.md) with platform-specific archives, third-party notices, SHA-256 verification and draft preparation.
 - [x] Publish v0.1.0 and verify the five public downloads against the build outputs and SHA-256 manifest.
+- [x] Add a [standalone package check](build.md#test-the-standalone-executable) covering the CLI, example installation, both pairing roles and read-only MCP. Exercise the matching local Windows build and prevent unverified archives from reaching the draft stage.
 - [ ] Choose a project license.
 - [ ] Arrange signing and macOS notarization for stable releases.
 

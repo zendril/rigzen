@@ -42,7 +42,7 @@ test -n "$actual" && grep -Fqx "$actual" SHA256SUMS &&
   ./rigzen-build/rigzen summary --demo
 ```
 
-Once the demo works, put the executable in its permanent location. Use `rigzen mcp-config --demo` to generate AI client settings. See the [README](../README.md) for TOML configuration and real inputs.
+Once the demo works, put the executable in its permanent location. Use `rigzen mcp-config --demo` to generate AI client settings. Development builds also include a [standalone collection walkthrough](install.md#try-the-synthetic-collection) and a read-only server configured with `rigzen source mcp-config sample/collection.json --preset split`. See the [README](../README.md) for TOML configuration and real inputs.
 
 ## Build from source
 
@@ -55,13 +55,25 @@ cargo build --release --locked --bin rigzen
 
 Run `target/release/rigzen` or `target\release\rigzen.exe` with `compare A B --demo`.
 
+## Test the standalone executable
+
+The offline workflow performs the following checks on Windows, macOS and Linux. Run them from a checkout with Python 3.11 or newer.
+
+```sh
+cargo build --locked --bin rigzen
+python -B -m unittest discover -s tools -p "test_*.py"
+python -B tools/release.py smoke
+```
+
+The last command copies only the debug executable to a temporary folder with spaces in its name. It checks the version, demo, example source files, both simulated H90 selections and QC scene paths, then regenerates the installation and checks every output. It opens a local MCP session with the generated configuration, checks the read-only tool list and compares the selected preset's reconstruction and isolated source files against the CLI. It never needs device access.
+
 ## Maintainer workflow
 
 [Build packages](https://github.com/zendril/rigzen/actions/workflows/build.yml) runs on demand or when a tag beginning with `v` is pushed. The workspace version determines the filenames and the tag. A mismatched tag stops the run. Packaging uses Python 3.11 or newer. The standalone app only needs the executable.
 
 1. Update the workspace version and lockfile together. Review the source, dependency notices and release notes. Wait for the offline checks for the chosen commit.
 2. Run **Build packages** on main. Leave **Stage a GitHub prerelease draft** unchecked to test the process without creating a release. Use the `verified` artifact for all archives and checksums. Actions artifacts expire after 14 days.
-3. To prepare a release, run the workflow on main with the draft option checked or push the matching version tag. Each platform builds with the lockfile, runs release tests, checks the executable version and tries the demo. Missing builds, checksum failures or unexpected files block the draft. A tag push for an already published release skips packaging and drafting. This also covers tags GitHub creates when you publish a draft. Manual builds remain available. An existing release is never overwritten.
+3. To prepare a release, run the workflow on main with the draft option checked or push the matching version tag. Each platform builds with the lockfile and runs release tests. Before staging a package, the runner compares every archive member against the local build and runs the [standalone checks](#test-the-standalone-executable) on the archived executable in an empty directory. Missing builds, failed checks, checksum failures or unexpected files block the draft. A tag push for an already published release skips packaging and drafting. This also covers tags GitHub creates when you publish a draft. Manual builds remain available. An existing release is never overwritten.
 4. Review the draft in [Releases](https://github.com/zendril/rigzen/releases). Confirm the commit, all five archives, notices and checksums. Review the generated source archives and scan the unpacked builds for secrets and private data. Keep the prerelease box checked for preview builds. Publish the draft when ready.
 
 Only the draft job has repository write access. It downloads verified artifacts and never runs the packaged executables. If a runner is unavailable, rerun the failed jobs for that commit. If the source changes, start a new build.

@@ -9,6 +9,7 @@ import shutil
 import stat
 import subprocess
 import tarfile
+import tempfile
 import tomllib
 import zipfile
 
@@ -75,22 +76,130 @@ def checksum(path):
     return f"{digest}  {path.name}\n"
 
 
+def check_rehearsal(report):
+    require(report["offline_only"] is True and report["device_access"] is False
+            and report["hardware_ready"] is False, "Expected an offline rehearsal")
+    sim = report["simulation"]
+    require(sim["complete"] is True and sim["initial_qc_presets"] == 0
+            and sim["initial_h90_programs"] == 0 and sim["qc_creates"] == 1
+            and sim["h90_imports"] == 2 and sim["hardware_acceptance_passed"] is False,
+            "Incomplete example installation")
+    preset = report["qc"]["split"]
+    path = preset["signal_path"]
+    require(preset["verified_after_all_creates"] is True and path["status"] == "traced"
+            and set(path["scenes"]) == set("ABCDEFGH")
+            and path["branch_a"] and path["branch_b"], "Incomplete QC trace")
+    roles = preset["pairings"]
+    load, manual = roles["on_preset_load"], roles["manual"]
+    require(roles["verified_on_device"] is False
+            and load["program_change"] == 0 and load["slot"] == 1 and load["scene"] == "A"
+            and manual["scene"] == "F" and manual["slot_before_manual_selection"] == 1
+            and manual["selection"] == "manual" and manual["slot"] == 12
+            and load["recalled_program_matches"] is True and manual["recalled_program_matches"] is True,
+            "Incorrect Program Change or manual pairing")
+
+
+def check_mcp(run, config, binary, index, expected, files):
+    args = config["args"]
+    require(Path(config["command"]).samefile(binary) and len(args) == 4
+            and args[:2] == ["source", "mcp"] and Path(args[2]).samefile(index)
+            and args[3] == "--preset=split", "Generated MCP configuration mismatch")
+    requests = [
+        {"id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "release-check", "version": "1"}}},
+        {"method": "notifications/initialized"},
+        {"id": 2, "method": "tools/list"},
+        {"id": 3, "method": "tools/call", "params": {"name": "inspect_rig", "arguments": {
+            "compact": True, "rehearse_installation": True, "isolate_source": True}}},
+    ]
+    data = "".join(json.dumps({"jsonrpc": "2.0", **msg}) + "\n" for msg in requests)
+    replies = [json.loads(line) for line in run(*args, data=data.encode()).splitlines()]
+    by_id = {msg["id"]: msg["result"] for msg in replies}
+    require(len(replies) == 3 and set(by_id) == {1, 2, 3}
+            and by_id[1]["serverInfo"]["version"] == version(), "Invalid MCP session")
+    tools = by_id[2]["tools"]
+    require({"inspect_rig", "draft_recipe", "plan_changes"} <= {t["name"] for t in tools}
+            and all(t["annotations"]["readOnlyHint"] is True
+                    and t["annotations"]["destructiveHint"] is False
+                    and t["annotations"]["openWorldHint"] is False for t in tools),
+            "Unexpected MCP tools or permissions")
+    require(by_id[3]["isError"] is False, "MCP inspection failed")
+    source = by_id[3]["structuredContent"]["source"]
+    require(source["installation"] == expected and source["isolation"]["files"] == files,
+            "CLI and MCP reconstruction disagree")
+
+
+def smoke(binary):
+    """Use a local build only. Both commands and working directories are private to this test."""
+    binary = binary.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="rigzen standalone ") as temp:
+        work = Path(temp)
+        # Exercise the executable alone, including paths with spaces.
+        exe = work / binary.name
+        shutil.copyfile(binary, exe)
+        exe.chmod(0o755)
+
+        def run(*args, data=b""):
+            return subprocess.check_output([exe, *args], input=data, cwd=work, timeout=60)
+
+        def cli(*args):
+            return json.loads(run(*args))
+
+        require(run("--version").decode().strip() == f"rigzen {version()}", "Binary version mismatch")
+        require(len(cli("compare", "A", "B", "--demo")["changes"]) == 1, "Demo check failed")
+        index = work / "sample" / "collection.json"
+        example = cli("source", "example", "--out", "sample")
+        require(example == cli("source", "example", "--verify", "sample")
+                and example["file_readback_verified"] is True and len(example["files"]) == 4,
+                "Example source readback failed")
+        rehearse = ["source", "install", "rehearse", index]
+        report = cli(*rehearse, "--collection", "--out", "result")
+        require(report == cli(*rehearse, "--collection", "--verify", "result"),
+                "Rehearsal readback failed")
+        check_rehearsal(report)
+        selected = cli(*rehearse, "--preset", "split")
+        config = cli("source", "mcp-config", index, "--preset", "split")["mcpServers"]["rigzen"]
+        check_mcp(run, config, exe, index, selected, example["files"])
+        require(example == cli("source", "example", "--verify", "sample"),
+                "Example changed after inspection")
+        print("Verified standalone CLI, example, rehearsal and read-only MCP")
+
+
 def pack(platform):
     target = PLATFORMS[platform][1]
     exe = executable(platform)
     binary = Path("target", target, "release", exe)
-    require(subprocess.check_output([binary, "--version"], text=True).strip()
-            == f"rigzen {version()}", "Binary version mismatch")
-    demo = json.loads(subprocess.check_output([binary, "compare", "A", "B", "--demo"]))
-    require(len(demo["changes"]) == 1, "Demo check failed")
     files = {exe: binary, NOTICES: Path("target", NOTICES)}
     files.update({name: Path(name) for name in DOCS})
     for name, path in files.items():
-        require(path.is_file() and not path.is_symlink() and path.stat().st_size > 0,
+        require(path.is_file() and not path.is_symlink() and 0 < path.stat().st_size < 64 << 20,
                 f"Missing or invalid input {name}")
     out = Path("dist")
     out.mkdir(exist_ok=True)
     archive = out / filename(platform)
+    sidecar = out / (archive.name + ".sha256")
+    require(not any(p.exists() or p.is_symlink() for p in (archive, sidecar)),
+            "Existing package or checksum")
+    with tempfile.TemporaryDirectory() as temp:
+        candidate = Path(temp) / archive.name
+        write_archive(candidate, files, exe)
+        members = contents(candidate, platform)
+        for name, path in files.items():
+            require(members[name] == path.read_bytes(), f"Archive differs from build for {name}")
+        # Only pack runs bytes checked against this job's local build. Never
+        # execute downloaded artifacts in collect or in the draft job.
+        local = Path(temp) / exe
+        local.write_bytes(members[exe])
+        smoke(local)
+        with candidate.open("rb") as source, archive.open("xb") as dest:
+            shutil.copyfileobj(source, dest)
+        require(checksum(candidate) == checksum(archive), "Package changed after verification")
+        with sidecar.open("x", encoding="ascii", newline="\n") as output:
+            output.write(checksum(archive))
+
+
+def write_archive(archive, files, exe):
     if archive.suffix == ".zip":
         with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED) as z:
             for name, path in files.items():
@@ -106,7 +215,6 @@ def pack(platform):
         with tarfile.open(archive, "x:gz", format=tarfile.USTAR_FORMAT) as tar:
             for name, path in files.items():
                 tar.add(path, name, recursive=False, filter=clean)
-    Path(str(archive) + ".sha256").write_text(checksum(archive), encoding="ascii", newline="\n")
 
 
 def contents(path, platform):
@@ -162,6 +270,7 @@ if __name__ == "__main__":
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("plan")
     commands.add_parser("remap")
+    commands.add_parser("smoke")
     commands.add_parser("pack").add_argument("platform", choices=PLATFORMS)
     commands.add_parser("collect")
     args = parser.parse_args()
@@ -169,6 +278,8 @@ if __name__ == "__main__":
         plan(os.getenv("GITHUB_REF", ""))
     elif args.command == "remap":
         remap()
+    elif args.command == "smoke":
+        smoke(Path("target", "debug", "rigzen.exe" if os.name == "nt" else "rigzen"))
     elif args.command == "pack":
         pack(args.platform)
     else:

@@ -84,7 +84,7 @@ jobs:
       - run: python -B tools/release.py remap
       - run: cargo +stable test --workspace --locked --release --target "$TARGET"
       - run: cargo +stable build --locked --release --target "$TARGET" --bin rigzen
-      - name: Add dependency notices and smoke test the executable
+      - name: Package and test the archived CLI and read-only MCP
         run: |
           python -B tools/notices.py --target "$TARGET" --output target/THIRD-PARTY-NOTICES.txt
           python -B tools/release.py pack "$PLATFORM"
@@ -152,11 +152,13 @@ jobs:
             exit 1
           fi
           cat > "$RUNNER_TEMP/notes.md" <<EOF
-          Rigzen is a standalone CLI and local MCP server for Quad Cortex and H90 exports. Experimental hardware access on Windows and macOS includes discovery and reads. Explicit CLI execution can create a native QC copy or change one supported amp, pedal, EQ or Gain setting at a time on that copy. Hardware testing so far covers Windows only. Linux supports offline workflows.
+          Rigzen is a standalone CLI and read-only MCP server for Quad Cortex and H90 sounds. Generate a synthetic collection with **rigzen source example --out sample** and follow the offline rehearsal guide before using real material. No device is required.
+
+          Experimental Windows CLI commands can change the active sound and save to a device. Review your targets and make private backups first. Hardware verification covers a full-size Quad Cortex on CorOS 4.1.0 and H90 1.13.3.91. One combined trial stopped at direct H90 recall and required separate steps to finish. An uninterrupted combined installation and macOS hardware verification remain open. Linux supports offline use.
 
           Choose **windows-x64** for Windows, **macos-arm64** for Apple Silicon, **macos-x64** for Intel Macs, or **linux-x64** / **linux-arm64** for Linux. Verify your archive against SHA256SUMS before extracting. These builds are unsigned.
 
-          [Setup and checksums](https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/build.md) · [Recipe guide](https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/recipes.md)
+          [Setup and checksums](https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/build.md) · [Offline rehearsal](https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/install.md#try-the-synthetic-collection) · [Capabilities and limits](https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/roadmap.md#what-works-today)
           EOF
           gh release create "$TAG" --draft --prerelease "${args[@]}" \
             --title "Rigzen $TAG" --notes-file "$RUNNER_TEMP/notes.md" \
