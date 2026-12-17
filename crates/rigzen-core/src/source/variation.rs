@@ -177,6 +177,96 @@ manual_h90:
     }
 
     #[test]
+    fn lane_variations_edit_only_selected_native_controls_and_scenes() -> Result<()> {
+        let source = Source::from_yaml(example_yaml()?.as_bytes())?;
+        let before = source.build()?;
+        let change = br#"format: rigzen.variation
+version: 1
+qc:
+  lanes:
+    R1.input:
+      id: 28000
+      controls: {"INPUT GAIN (dB)": {C: 2.0}}
+    R3.mixer:
+      id: 11000
+      controls: {"LEVEL A (dB)": -3.0, "LEVEL B (dB)": -6.0}
+    R3.output:
+      id: 23000
+      controls: {"VOLUME (dB)": -5.0}
+"#;
+        let derived = source.vary(change)?;
+        let compiled = Source::from_yaml(derived.yaml()?.as_bytes())?;
+        let mut expected = serde_json::to_value(&source)?;
+        let actual = serde_json::to_value(&compiled)?;
+        let rows = &mut expected["qc"]["rows"];
+        let first = &mut rows[0]["input"]["parameters"][3]["values"];
+        let mut all: BTreeMap<_, _> = ('A'..='H').map(|s| (s, first["shared"].clone())).collect();
+        all.insert('C', json!(2.0));
+        *first = json!({"scenes":all});
+        rows[2]["mixer"]["parameters"][0]["values"]["shared"] = json!(-3.);
+        rows[2]["mixer"]["parameters"][2]["values"]["shared"] = json!(-6.);
+        rows[2]["output"]["parameters"][0]["values"]["shared"] = json!(-5.);
+        expected["protected_sha256"] = actual["protected_sha256"].clone();
+        assert_eq!(actual, expected);
+        let after = compiled.build()?;
+        for name in ["h90-offline.pgm90", "manual-h90-offline.pgm90"] {
+            assert_eq!(before.files[name], after.files[name]);
+        }
+        let view = compiled.session(false)?.capabilities(false)?;
+        let models = &view["qc"]["models"];
+        assert_eq!(
+            models["R1.input"]["lane_variations"]["INPUT GAIN (dB)"],
+            json!(["scenes"])
+        );
+        assert_eq!(
+            models["R3.output"]["lane_variations"]["VOLUME (dB)"],
+            json!(["shared", "scenes"])
+        );
+        assert!(models["R3.output"]["lane_variations"].get("MUTE").is_none());
+        assert!(models["R3.mixer"]["lane_variations"].get("PHASE").is_none());
+        assert_eq!(
+            source.session(false)?.preview_variation(change)?["result_sha256"],
+            after.report["definition_sha256"]
+        );
+        let bad = br#"format: rigzen.variation
+version: 1
+qc:
+  lanes:
+    R1.input: {id: 28000, controls: {"INPUT GAIN (dB)": 3}}
+"#;
+        assert!(derived.vary(bad).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn lane_variations_reject_incompatible_or_unwritable_settings_atomically() -> Result<()> {
+        let source = Source::from_yaml(example_yaml()?.as_bytes())?;
+        let before = source.build()?;
+        for bad in [
+            "R01.output: {id: 23000, controls: {PAN: 0.5}}",
+            "R5.output: {id: 23000, controls: {PAN: 0.5}}",
+            "R1.mixer: {id: 11000, controls: {PAN A: 0.5}}",
+            "R3.splitter: {id: 10002, controls: {BALANCE: 0.5}}",
+            "R1.output: {id: 28000, controls: {PAN: 0.5}}",
+            "R1.output: {id: 23000, controls: {SOLO: true}}",
+            "R1.output: {id: 23000, controls: {PAN: 1.25}}",
+            "R3.mixer: {id: 11000, controls: {PHASE: false}}",
+            "R3.mixer: {id: 11000, controls: {PAN A: {Z: 2}}}",
+            "R3.mixer: {id: 11000, controls: {PAN A: 2}, latch: C}",
+            "R1.input: {id: 28000, controls: {GAIN REDUCTION: 1}}",
+            "R1.input: {id: 28000, controls: {}}",
+            "R1C2: {id: 46, controls: {GAIN: 2}}",
+        ] {
+            let changes = format!(
+                "format: rigzen.variation\nversion: 1\nqc:\n  name: Rejected\n  lanes:\n    {bad}\n"
+            );
+            assert!(source.vary(changes.as_bytes()).is_err(), "{bad}");
+        }
+        assert_eq!(source.build()?.files, before.files);
+        Ok(())
+    }
+
+    #[test]
     fn stale_incompatible_unknown_or_ambiguous_variations_fail_as_a_whole() -> Result<()> {
         let base = Source::from_yaml(example_yaml()?.as_bytes())?;
         for (a, b) in [

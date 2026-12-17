@@ -96,6 +96,7 @@ Use `--compact` for the per-position counts, declared MIDI, QC path, footswitche
 | --- | --- |
 | `source_edit` | Can the existing value be changed in the [complete YAML](source.md#author-a-complete-rig-in-yaml) without changing its scope? Follow the named units, firmware and domain restrictions. |
 | QC `build` | `sparse` is a typed setting. `exact_shared_normalized` can reproduce a protected level or pitch value. `match_default` needs the observed value to agree already. An existing expression, assignment or matching selector can impose additional restrictions. |
+| QC `lane_variations` | The full report lists eligible [row controls](source.md#change-qc-row-levels) and their accepted forms, `shared` or `scenes`. An omitted key has no lane variation editor. |
 | QC `live_parameter_editor` | Separate permission for the narrowly supported working-grid parameter editor. An encoder alone never approves a live operation. |
 | QC `working_build_blockers` and `paired_install_blockers` | The first checks the working construction layout. The second includes the on-load role and Program Change required by the paired installer. An empty MIDI table and an active PC 0 are distinct. |
 | QC `stored_port_trial` | A non-null entry identifies a [working-only trial](qc-usb.md#rebuild-stored-ports-from-one-yaml) from a standalone QC source. Check both the temporary and final port pairs. Normal routing and installation checks remain in force. |

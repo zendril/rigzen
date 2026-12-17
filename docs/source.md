@@ -80,6 +80,30 @@ The preview shows the diff, changed candidate hashes and any remaining installat
 
 In a read-only MCP source session call `inspect_rig` with `variation_yaml` set to the inline text for the same preview. Include `rig_yaml: true` for the resulting YAML instead. The source stays fixed at startup. No path or device operation is accepted in a variation.
 
+### Change QC row levels
+
+Use `qc.lanes` to adjust a row input, output or existing mixer. Look under `qc.models` in the full `source capabilities` report. Copy the address, model number and exact control key from a position with `lane_variations`. The example below uses the synthetic rig. It changes the first input in Scene C, both mixer levels and the third output.
+
+```yaml
+format: rigzen.variation
+version: 1
+qc:
+  lanes:
+    R1.input:
+      id: 28000
+      controls: {"INPUT GAIN (dB)": {C: 2.0}}
+    R3.mixer:
+      id: 11000
+      controls: {"LEVEL A (dB)": -3.0, "LEVEL B (dB)": -6.0}
+    R3.output:
+      id: 23000
+      controls: {"VOLUME (dB)": -5.0}
+```
+
+A scalar requires `shared` in the allowed forms. A scene map requires `scenes`. When assigning a shared value to scenes, the other letters retain their previous value. An existing scene assignment requires a map. An occupied grid cell still uses `qc.blocks`.
+
+The editor leaves ports, links and firmware declarations alone. It rejects unknown layouts, missing mixers, sidechain lanes, expression-bound controls, flags and selectors. Review the [placement rehearsal](install.md#rehearse-a-whole-placement) separately. A change in dB describes the setting. Its effect on the audible level depends on the signal path.
+
 ### Extract a single QC scene
 
 Use a QC-only definition or a rig with just an on-load program. To create a separate sound for scene C, save this as `solo.change.yaml` and give it a distinct QC name.

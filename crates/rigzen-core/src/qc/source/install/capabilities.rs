@@ -145,7 +145,13 @@ pub(crate) fn capabilities(d: &Definition, paired: bool, compact: bool) -> Resul
             "windows_insertion_readback":role.is_none().then(||observed.is_some_and(|r|r.insert))});
         if role.is_none(){position["protected_by_reason"]=json!(restrictions);}
         if let Some(v)=bypass.remove(&pos){position["bypass"]=v;}
-        if !compact {position["controls"]=Value::Array(fields);}
+        if !compact {
+            position["controls"]=Value::Array(fields);
+            if role.is_some(){
+                let lanes=super::super::variation::lane_controls(&pos,m);
+                if !lanes.is_empty(){position["lane_variations"]=json!(lanes);}
+            }
+        }
         positions.insert(pos,position);
     });
     let stomp_blockers = stomp::blockers(d);

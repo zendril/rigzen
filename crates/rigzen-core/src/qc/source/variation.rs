@@ -13,6 +13,8 @@ pub(crate) struct Changes {
     scenes: BTreeMap<char, String>,
     #[serde(default)]
     blocks: BTreeMap<String, Block>,
+    #[serde(default)]
+    lanes: BTreeMap<String, Lane>,
 }
 
 #[derive(Deserialize)]
@@ -23,6 +25,58 @@ struct Block {
     controls: BTreeMap<String, Value>,
     bypass: Option<Value>,
     latch: Option<char>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lane {
+    id: u32,
+    controls: BTreeMap<String, Value>,
+}
+
+fn lane_address(owner: &str) -> Option<(usize, models::Role)> {
+    let (key, part) = owner.split_once('.')?;
+    let [b'R', row @ b'1'..=b'4'] = *key.as_bytes() else {
+        return None;
+    };
+    let role = match part {
+        "input" => models::Role::Input,
+        "output" => models::Role::Output,
+        "mixer" => models::Role::Mixer,
+        _ => return None,
+    };
+    Some((usize::from(row - b'1'), role))
+}
+
+/// Keep the variation editor and the capability report on the same list.
+/// A continuous display domain is insufficient without a writable role,
+/// an exact native layout and an unassigned expression record.
+pub(super) fn lane_controls(owner: &str, model: &Model) -> BTreeMap<String, Vec<&'static str>> {
+    let mut result = BTreeMap::new();
+    let Some((_, role)) = lane_address(owner) else {
+        return result;
+    };
+    if model.id != models::lane(role)
+        || model.sidechain_sink == Some(true)
+        || model.sidechain_source == Some(true)
+        || models::fields(model.id).is_none_or(|fields| fields.len() + 1 != model.parameters.len())
+    {
+        return result;
+    }
+    for (i, p) in model.parameters.iter().enumerate() {
+        if p.index == i
+            && p.expression.is_none()
+            && models::control(model.id, i)
+                .is_some_and(|c| c.build && c.condition.is_none() && c.range().is_some())
+        {
+            let forms = match p.values {
+                States::Shared(_) => vec!["shared", "scenes"],
+                States::Scenes(_) => vec!["scenes"],
+            };
+            result.insert(author::setting_key(model.id, i), forms);
+        }
+    }
+    result
 }
 
 // A partial table on a shared control starts with eight copies of the original
@@ -217,7 +271,10 @@ impl Definition {
 
     pub(crate) fn vary(&mut self, change: Changes) -> Result<()> {
         ensure!(
-            change.name.is_some() || !change.scenes.is_empty() || !change.blocks.is_empty(),
+            change.name.is_some()
+                || !change.scenes.is_empty()
+                || !change.blocks.is_empty()
+                || !change.lanes.is_empty(),
             "empty QC variation"
         );
         if let Some(letter) = change.extract_scene {
@@ -227,7 +284,8 @@ impl Definition {
                     .as_ref()
                     .is_some_and(|n| n.trim() != self.name.trim())
                     && change.scenes.is_empty()
-                    && change.blocks.is_empty(),
+                    && change.blocks.is_empty()
+                    && change.lanes.is_empty(),
                 "scene extraction requires a new QC name and no other edits"
             );
             self.extract_scene(letter)?;
@@ -254,6 +312,29 @@ impl Definition {
             editable.insert(k.to_owned());
             Ok(())
         })?;
+        for (owner, lane) in change.lanes {
+            let (r, role) =
+                lane_address(&owner).with_context(|| format!("invalid QC lane address {owner}"))?;
+            let row = &mut self.rows[r];
+            let model = match role {
+                models::Role::Input => &mut row.input,
+                models::Role::Output => &mut row.output,
+                models::Role::Mixer => row.mixer.as_mut().context("missing QC lane mixer")?,
+                _ => anyhow::bail!("unsupported QC lane role"),
+            };
+            ensure!(
+                lane.id == model.id && !lane.controls.is_empty(),
+                "expected matching model and controls at {owner}"
+            );
+            let keys = lane_controls(&owner, model);
+            for key in lane.controls.keys() {
+                ensure!(
+                    keys.contains_key(key),
+                    "unknown or protected QC lane control {owner}.{key}"
+                );
+            }
+            revise_controls(&owner, model, lane.controls, &BTreeSet::new())?;
+        }
         for (owner, block) in change.blocks {
             ensure!(
                 !block.controls.is_empty() || block.bypass.is_some() || block.latch.is_some(),
@@ -349,6 +430,48 @@ mod tests {
     }
 
     #[test]
+    fn lane_protections_are_shared_by_authoring_and_discovery() -> Result<()> {
+        let original = example_preset()?;
+        let name = "VOLUME (dB)";
+        let owner = "R3.output";
+        let volume = |m: &Model| lane_controls(owner, m).contains_key(name);
+        assert!(volume(&original.rows[2].output));
+        for kind in [
+            "expression",
+            "sidechain_source",
+            "sidechain_sink",
+            "role",
+            "layout",
+            "index",
+        ] {
+            let mut changed = original.clone();
+            let lane = &mut changed.rows[2].output;
+            match kind {
+                "expression" => {
+                    let mut assigned = plain_expression();
+                    assigned.expression = Some(1);
+                    lane.parameters[0].expression = Some(assigned);
+                }
+                "sidechain_source" => lane.sidechain_source = Some(true),
+                "sidechain_sink" => lane.sidechain_sink = Some(true),
+                "role" => lane.id = models::lane(models::Role::Input),
+                "layout" => {
+                    lane.parameters.pop();
+                }
+                "index" => lane.parameters[0].index = 1,
+                _ => unreachable!(),
+            }
+            assert!(!volume(lane), "{kind}");
+            let request = json!({"lanes":{(owner):{"id":lane.id,"controls":{(name):-5.0}}}});
+            assert!(
+                changed.vary(serde_json::from_value(request)?).is_err(),
+                "{kind}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn extract_scene_fails_closed_on_ambiguous_or_unresolved_state() -> Result<()> {
         let original = example_preset()?;
         for changes in [
@@ -356,6 +479,7 @@ mod tests {
             json!({"name":original.name, "extract_scene":"A"}),
             json!({"name":"Copy", "extract_scene":"A", "scenes":{"C":"Conflict"}}),
             json!({"name":"Copy", "extract_scene":"B", "blocks":{"R1C2":{"id":46,"bypass":{"B":true}}}}),
+            json!({"name":"Copy", "extract_scene":"B", "lanes":{"R3.output":{"id":23000,"controls":{"VOLUME (dB)":-5.0}}}}),
             json!({"name":"Copy", "extract_scene":"X"}),
         ] {
             assert!(
