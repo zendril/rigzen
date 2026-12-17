@@ -252,6 +252,14 @@ mod tests {
             report["scenes"]["C"]["assigned_controls"]["R3C3.param[1]"]["value"],
             false
         );
+        let mut zero = d.clone();
+        zero.rows[2].split_points[0].split = 0;
+        assert_eq!(audit(&zero)["status"], "traced");
+        assert!(
+            super::super::compute::target_issues(&zero, &audit(&zero))
+                .iter()
+                .any(|v| v == "unverified_zero_column_split")
+        );
         for problem in [
             "input",
             "output",

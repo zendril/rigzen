@@ -10,6 +10,29 @@ pub(crate) struct Installed {
 }
 
 impl Playlist {
+    /// Known prerequisites for verifying the detour after a QC save.
+    /// Validate the actual saved entry even when it is not active yet.
+    pub(crate) fn require_alternate(&self, slot: u8) -> Result<()> {
+        let entry = self
+            .entries
+            .get(&slot)
+            .context("missing detour H90 program")?;
+        ensure!(
+            self.manifest.is_some()
+                && self.profile.is_some()
+                && !entry.blank
+                && self.aliases(slot) == [slot],
+            "detour requires a unique non-INIT H90 program on the reviewed target"
+        );
+        let saved = crate::h90::parse_native(&entry.raw)?;
+        ensure!(
+            crate::h90::comparison::recall_fields(&saved).is_some(),
+            "unsupported detour H90 recall layout"
+        );
+        Definition::read(&entry.raw).context("unresolved detour H90 program settings")?;
+        Ok(())
+    }
+
     pub(crate) fn check_selection(
         &self,
         expected: &str,
@@ -117,6 +140,22 @@ impl Plan {
 mod tests {
     use super::super::tests::programs;
     use super::*;
+
+    #[test]
+    fn detour_must_have_one_resolvable_saved_program_before_a_create() -> Result<()> {
+        let mut playlist = super::super::guarded_target()?;
+        playlist.require_alternate(99)?;
+        for slot in [0, 1, 100] {
+            assert!(playlist.require_alternate(slot).is_err());
+        }
+        let alias = playlist.entries[&99].clone();
+        let previous = playlist.entries.insert(2, alias).unwrap();
+        assert!(playlist.require_alternate(99).is_err());
+        playlist.entries.insert(2, previous);
+        playlist.entries.get_mut(&99).unwrap().raw = std::sync::Arc::from(&b"broken"[..]);
+        assert!(playlist.require_alternate(99).is_err());
+        Ok(())
+    }
 
     #[test]
     fn require_the_final_playlist_for_both_installed_roles_and_strict_working_evidence()

@@ -14,6 +14,11 @@ pub(super) fn target_issues(d: &Definition, path: &Value) -> Vec<String> {
     if path["status"] != "traced" {
         issues.push("unsupported_routing".into());
     }
+    // A split at column zero can be traced, but the insertion operation
+    // only supports an interior split. Catch this before selecting a slot.
+    if d.rows[2].split_points.iter().any(|p| p.split == 0) {
+        issues.push("unverified_zero_column_split".into());
+    }
     if d.default_scene != 'A' {
         issues.push("default_scene_not_a".into());
     }

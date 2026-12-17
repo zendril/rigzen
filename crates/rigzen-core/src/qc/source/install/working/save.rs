@@ -32,7 +32,7 @@ fn matches_source(e: &Evidence, raw: &[u8], unnamed: bool) -> Result<()> {
     Ok(())
 }
 
-fn via_program(baseline: &Qc, expected: u8, load: &Value) -> Result<Value> {
+fn via_program(baseline: &Qc, expected: u8, load: &Value, saved: &Playlist) -> Result<Value> {
     let (position, title, scene) = baseline.clean_local_position()?;
     let other = Definition::read(baseline.working_grid()?)?;
     ensure!(
@@ -59,6 +59,7 @@ fn via_program(baseline: &Qc, expected: u8, load: &Value) -> Result<Value> {
         (1..=99).contains(&slot) && load["channel"] == pc.channel && load["h90_program"] != slot,
         "alternate preset must select a different H90 program on the same channel"
     );
+    saved.require_alternate(u8::try_from(slot)?)?;
     Ok(
         json!({"position":position,"name":title,"scene":scene,"working_sha256":digest(baseline.working_grid()?),
         "channel":pc.channel,"program_change":pc.param3,"h90_program":slot}),
@@ -70,6 +71,7 @@ impl WorkingPlan {
         source: &Definition,
         baseline: &Qc,
         install: &Value,
+        saved: &Playlist,
         program: u8,
         via: u8,
     ) -> Result<Value> {
@@ -78,7 +80,7 @@ impl WorkingPlan {
         let pc = on_load::resolve(source, installed, program)?;
         let load = json!({"channel":pc.channel,"program_change":pc.param3,"h90_program":program,
             "first_pc":installed["pairings"]["on_preset_load"]["first_pc"]});
-        let alternate = via_program(baseline, via, &load)?;
+        let alternate = via_program(baseline, via, &load, saved)?;
         Ok(json!({"on_load":load,"via":alternate,"manual":installed["pairings"]["manual"]}))
     }
 
@@ -105,7 +107,16 @@ impl WorkingPlan {
                 self.observed_load()?
             };
         let alternate = via
-            .map(|pos| via_program(&e.baseline, pos, &load))
+            .map(|pos| {
+                via_program(
+                    &e.baseline,
+                    pos,
+                    &load,
+                    e.saved
+                        .as_deref()
+                        .context("missing installed H90 evidence")?,
+                )
+            })
             .transpose()?;
         let mut review = json!({
             "format":"rigzen.qc-finish-plan","version":1,"firmware":e.install["firmware"],

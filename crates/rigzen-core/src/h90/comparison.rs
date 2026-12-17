@@ -110,6 +110,22 @@ pub(crate) fn from_inputs(
     Some(compare(program?, report?.working.as_ref()?))
 }
 
+// The preflight and the eventual working comparison must support the
+// same layout. An empty or unfamiliar effect cannot prove a recall.
+type SideFields = (char, &'static [edit::Field]);
+
+pub(super) fn recall_fields(program: &Program) -> Option<&'static [SideFields]> {
+    if edit::is_room(program) {
+        Some(&[('A', edit::ROOM)])
+    } else if effects::fields(program).is_err() {
+        None
+    } else if program.algorithm_data.contains_key(&'B') {
+        Some(&[('A', effects::ROTARY), ('B', effects::SPRING)])
+    } else {
+        Some(&[('A', effects::SPRING)])
+    }
+}
+
 fn compare(program: &Program, work: &Working) -> Comparison {
     let Some(id) = program.id.as_ref() else {
         return Comparison::Unavailable {
@@ -121,16 +137,10 @@ fn compare(program: &Program, work: &Working) -> Comparison {
             reason: "different_program",
         };
     }
-    let sides: &[(char, &[edit::Field])] = if edit::is_room(program) {
-        &[('A', edit::ROOM)]
-    } else if effects::fields(program).is_err() {
+    let Some(sides) = recall_fields(program) else {
         return Comparison::Unavailable {
             reason: "unsupported_layout",
         };
-    } else if program.algorithm_data.contains_key(&'B') {
-        &[('A', effects::ROTARY), ('B', effects::SPRING)]
-    } else {
-        &[('A', effects::SPRING)]
     };
 
     let mut matched = 0;

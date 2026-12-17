@@ -36,7 +36,7 @@ fn device() -> String {
 fn prior() -> Result<Preset> {
     let mut p = buffer(3)?;
     p.name = "Prior".into();
-    p.midi_messages[0] = pc(5);
+    p.midi_messages[0] = pc(98);
     Ok(p)
 }
 fn capture(t: u64) -> Result<Qc> {
@@ -241,6 +241,21 @@ fn pc(value: u32) -> qc::preset::MidiMessage {
 }
 
 fn paired_plan(slot: u8, index: usize, verified: bool) -> Result<crate::source::QcPlan> {
+    paired_plan_via(slot, index, verified, 98)
+}
+
+fn via_capture(t: u64, value: u32) -> Result<Qc> {
+    let mut grid = prior()?;
+    grid.midi_messages[0] = pc(value);
+    make_capture(t, listing(), 0, "Prior", grid.encode_to_vec())
+}
+
+fn paired_plan_via(
+    slot: u8,
+    index: usize,
+    verified: bool,
+    value: u32,
+) -> Result<crate::source::QcPlan> {
     use crate::{
         h90,
         source::{InstalledPrograms, Load},
@@ -267,7 +282,13 @@ fn paired_plan(slot: u8, index: usize, verified: bool) -> Result<crate::source::
         on_load: &on_load,
         manual: None,
     });
-    installer.qc_plan_with_programs(capture(1)?, capture(2)?, 7, None, role)
+    installer.qc_plan_with_programs(
+        via_capture(1, value)?,
+        via_capture(2, value)?,
+        7,
+        None,
+        role,
+    )
 }
 
 #[test]
@@ -305,7 +326,7 @@ fn complete_installation_review_pins_both_switches_and_installed_program() -> Re
     let select = capture(1)?.plan_selection(capture(2)?, 7, None)?;
     let review = qc.installation_sequence(&select, 1, 0)?;
     assert_eq!(review["route"]["on_load"]["program_change"], 0);
-    assert_eq!(review["route"]["via"]["h90_program"], 6);
+    assert_eq!(review["route"]["via"]["h90_program"], 99);
     assert_eq!(review["max_creates"], 1);
     assert_eq!(review["writes_h90"], false);
     assert!(qc.installation_sequence(&select, 1, 1).is_err());
@@ -314,9 +335,16 @@ fn complete_installation_review_pins_both_switches_and_installed_program() -> Re
     assert!(qc.installation_sequence(&different, 1, 0).is_err());
     let replaced = capture(1)?.plan_selection(capture(3)?, 7, None)?;
     assert!(qc.installation_sequence(&replaced, 1, 0).is_err());
+    // A different MIDI value alone is insufficient. It may lead to an
+    // ambiguous INIT entry. Selecting the load role again is also invalid.
+    let alternate = via_capture(1, 5)?.plan_selection(via_capture(2, 5)?, 7, None)?;
+    let init = paired_plan_via(1, 0, true, 5)?
+        .installation_sequence(&alternate, 1, 0)
+        .unwrap_err();
+    assert!(init.to_string().contains("unique non-INIT"));
     assert!(
-        paired_plan(6, 0, true)?
-            .installation_sequence(&select, 6, 0)
+        paired_plan_via(6, 0, true, 5)?
+            .installation_sequence(&alternate, 6, 0)
             .is_err()
     );
     assert!(
@@ -866,7 +894,7 @@ fn qc_save_binds_the_full_journey_and_cannot_skip_pending_work() -> Result<()> {
     assert!(standalone.authorize(id).is_err());
     assert!(round_trip.authorize("invalid").is_err());
     assert_eq!(round_trip.review()["on_load"]["program_change"], 0);
-    assert_eq!(round_trip.expected_program(false)?, 6);
+    assert_eq!(round_trip.expected_program(false)?, 99);
     assert_eq!(round_trip.expected_program(true)?, 1);
     let permit = round_trip.authorize(id)?;
     assert!(

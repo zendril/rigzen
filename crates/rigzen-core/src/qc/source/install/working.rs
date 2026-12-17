@@ -11,6 +11,7 @@ struct Evidence {
     baseline: Qc,
     position: u8,
     install: Value,
+    saved: Option<Box<crate::h90::install::Playlist>>,
     current: VacantGrid,
 }
 
@@ -36,6 +37,7 @@ impl WorkingPlan {
         baseline: Qc,
         position: u8,
         install: Value,
+        saved: Option<Box<crate::h90::install::Playlist>>,
         current: VacantGrid,
     ) -> Result<Self> {
         Self::check_models(&source, &install)?;
@@ -44,6 +46,7 @@ impl WorkingPlan {
             baseline,
             position,
             install,
+            saved,
             current,
         })
     }

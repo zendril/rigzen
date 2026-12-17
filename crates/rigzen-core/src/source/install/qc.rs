@@ -27,6 +27,7 @@ pub struct QcPlan {
     target: Definition,
     later: Qc,
     start: Option<(u64, String)>,
+    saved: Option<Box<super::Playlist>>,
     position: u8,
     files: BTreeMap<String, Vec<u8>>,
 }
@@ -153,6 +154,7 @@ impl Installer {
             "grid_sha256":digest(&product.bytes),"reconstruction":product.review,
             "hardware_blockers":install::hardware_gaps()
         });
+        let saved = programs.as_ref().map(|p| Box::new(p.saved.clone()));
         if let Some(observed) = programs {
             // Read MIDI back from the output of the reconstruction.
             let compiled = Definition::read(&product.bytes)?;
@@ -170,6 +172,7 @@ impl Installer {
             later,
             position,
             start: None,
+            saved,
             files: BTreeMap::from([
                 ("qc-operations.json".into(), product.operations),
                 ("qc-working-projection.pb".into(), product.bytes),
@@ -224,6 +227,9 @@ impl QcPlan {
             &self.target,
             &self.later,
             &self.review,
+            self.saved
+                .as_deref()
+                .context("missing installed H90 evidence")?,
             program,
             via,
         )?;
@@ -266,6 +272,7 @@ impl QcPlan {
             reviewed.later,
             reviewed.position,
             reviewed.review,
+            reviewed.saved,
             initial,
         )
     }

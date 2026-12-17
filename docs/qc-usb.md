@@ -20,6 +20,8 @@ The reader rejects missing boundaries, invalid flags, unfinished messages, inval
 
 Before connecting, review the [standalone source and firmware](install.md#firmware-and-migration). Prepare the [installed H90 evidence](install.md#stage-one-qc-preset) for every declared role. Obtain two [QC target captures](install.md#target-reads) of the same clean, named preset on its default scene. This will be the intermediate preset for the reload test. It needs one bank-free Program Change to a **different** program on the same channel. The source to install must use default scene A, one supported load event, approved models, supported routing and verified microphone defaults. The original preset supplies no tone settings to the builder.
 
+Before selection or a reviewed round trip, the saved playlist must contain a unique, non-INIT H90 program for the original QC preset. The comparison must support its actual effect layout and resolve its settings. The QC split must also be writable from an empty grid. A traceable path alone cannot establish this. Fresh checks of the active program still run after each selection.
+
 The synthetic example uses zero-based QC destination 47, original position 11 and human-readable H90 program 5. Use values and files from your own review. Omit `--manual-working` for a definition without a second role.
 
 ```sh
