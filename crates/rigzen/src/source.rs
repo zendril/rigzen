@@ -282,6 +282,15 @@ pub struct Selection {
 }
 
 impl Selection {
+    pub(crate) fn original(index: PathBuf, key: String) -> Result<Session> {
+        Self {
+            source: index,
+            preset: Some(key),
+            manual: false,
+        }
+        .open()
+    }
+
     fn open(&self) -> Result<Session> {
         if let Some(key) = &self.preset {
             let name = self

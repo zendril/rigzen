@@ -13,6 +13,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod origin;
 mod paired;
 mod qc;
 mod readiness;

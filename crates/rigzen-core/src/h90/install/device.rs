@@ -151,6 +151,34 @@ impl DeviceProfile {
         })
     }
 
+    /// Rebuild using only the separate device catalog and the scope of an
+    /// empty destination. No playlist map or previously saved sound here.
+    pub(super) fn reconstruction_ids(
+        &self,
+        scope: &str,
+        codes: [u32; 2],
+        slot: u8,
+    ) -> Result<super::Ids> {
+        ensure!(
+            self.scopes.contains(scope),
+            "H90 scope is absent from the independent device identity"
+        );
+        let reference = |code: u32| {
+            self.references.get(&code).cloned().ok_or_else(|| {
+                anyhow::anyhow!("missing H90 effect in the independent device catalog")
+            })
+        };
+        let id = |part: &str| catalog::synthetic(&format!("independent/{slot}/{part}"));
+        let result = super::Ids {
+            program: id("program"),
+            sides: [id("a"), id("b")],
+            scope: scope.to_owned(),
+            references: [reference(codes[0])?, reference(codes[1])?],
+        };
+        result.ensure_fresh(&self.reserved)?;
+        Ok(result)
+    }
+
     /// Only non-identifying structure can leave a standalone inspection.
     pub fn overview(&self) -> Value {
         json!({"format":"rigzen.h90-target","version":1,"firmware":firmware::H90,

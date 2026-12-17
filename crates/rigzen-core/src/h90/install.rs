@@ -19,6 +19,7 @@ mod device;
 #[cfg(test)]
 pub(crate) use device::tests::guarded_target;
 pub use device::{DeviceProfile, TargetRead, read_target};
+mod independent;
 mod installed;
 mod inventory;
 use inventory::Entry;

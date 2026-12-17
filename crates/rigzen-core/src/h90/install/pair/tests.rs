@@ -207,6 +207,53 @@ pub(crate) fn paired_receiver(
 }
 
 #[test]
+fn saved_pair_can_be_compiled_without_the_existing_program_catalog() -> Result<()> {
+    let pair = prepared(false)?;
+    let mut baseline = pair.plan.before.clone();
+    let requests = pair.plan.create.clone();
+    let mut dev = Memory::start(&pair);
+    let id = pair.review()["pair_id"].as_str().unwrap().to_owned();
+    let saved = pair.deliver(&id, true, |slot, p| dev.child(slot, p))?;
+    // Disable the ordinary catalog assembled from playlist entries. Only
+    // independently read effect metadata can supply effect references.
+    baseline.catalog = crate::h90::install::Catalog::default();
+    let check = baseline.verify_source_pair(&saved.saved, ORDER, &requests)?;
+    assert_eq!(check["distinct_new_program_and_side_ids"], 6);
+    assert_eq!(check["roles"][1]["slot"], ORDER[1]);
+    let mut altered = requests.clone();
+    altered.get_mut(&ORDER[0]).unwrap().name = "Changed".into();
+    assert!(
+        baseline
+            .verify_source_pair(&saved.saved, ORDER, &altered)
+            .is_err()
+    );
+    let mut alias = saved.saved.clone();
+    alias.entries.get_mut(&ORDER[1]).unwrap().ids.program =
+        baseline.entries[&99].ids.program.clone();
+    assert!(
+        baseline
+            .verify_source_pair(&alias, ORDER, &requests)
+            .is_err()
+    );
+    let mut collision = saved.saved.clone();
+    collision
+        .entries
+        .insert(5, saved.saved.entries[&ORDER[0]].clone());
+    assert!(
+        baseline
+            .verify_source_pair(&collision, ORDER, &requests)
+            .is_err()
+    );
+    baseline.profile = None;
+    assert!(
+        baseline
+            .verify_source_pair(&saved.saved, ORDER, &requests)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn inspecting_either_missing_recall_never_fills_the_delivery_gap() -> Result<()> {
     let pair = prepared(false)?;
     // Re-open the same staged identities. A new stage would have different

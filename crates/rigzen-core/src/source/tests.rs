@@ -493,6 +493,63 @@ fn isolated_sources_load_from_the_minimal_members_without_a_fallback() -> Result
 }
 
 #[test]
+fn trial_origin_verifies_the_full_pairing_without_unrelated_member_files() -> Result<()> {
+    let mut sources = members();
+    for file in ["main.json", "other.json"] {
+        let raw = crate::qc::source::tests::install_grid(file);
+        sources.insert(
+            file,
+            Source::draft(Some(&raw), None, None, None, None)?.json()?,
+        );
+    }
+    let original = Session::from_collection(
+        "list.json",
+        &serde_json::to_vec(&index())?,
+        "main",
+        false,
+        |k| Ok(sources[k].clone()),
+    )?;
+    let trial = original.trial("Music", (27, "Load"), Some((30, "Manual")))?;
+    let reopen = |files: &BTreeMap<String, Vec<u8>>| -> Result<Installer> {
+        Session::from_collection(
+            "collection.json",
+            &files["collection.json"],
+            "trial",
+            false,
+            |k| Ok(files[k].clone()),
+        )?
+        .installer(&Default::default(), None)
+    };
+    let selected = reopen(&trial.files)?;
+    let proof = selected.trial_origin(&original)?;
+    assert_eq!(proof["original_pairings"]["program_change"], 0);
+    assert_eq!(proof["trial_pairings"]["program_change"], 26);
+    assert_eq!(proof["isolated_member_files"].as_object().unwrap().len(), 4);
+    assert!(proof["isolated_member_files"].get("other.json").is_none());
+    assert_eq!(proof["compiled_without_unrelated_members"], true);
+    let mut changed = trial.files.clone();
+    let mut edited: Value = serde_json::from_slice(&changed["collection.json"])?;
+    edited["presets"]["trial"]["manual"]["scene"] = json!("E");
+    changed.insert("collection.json".into(), serde_json::to_vec(&edited)?);
+    assert!(reopen(&changed)?.trial_origin(&original).is_err());
+    let different = Session::from_collection(
+        "list.json",
+        &serde_json::to_vec(&index())?,
+        "main",
+        false,
+        |k| {
+            if k == "second.json" {
+                Source::draft(None, Some(&program(false, None)), None, None, None)?.json()
+            } else {
+                Ok(sources[k].clone())
+            }
+        },
+    )?;
+    assert!(selected.trial_origin(&different).is_err());
+    Ok(())
+}
+
+#[test]
 fn paired_trial_is_detached_preserves_shared_users_and_checks_every_declared_role() -> Result<()> {
     let mut inputs = members();
     for name in ["main.json", "other.json"] {

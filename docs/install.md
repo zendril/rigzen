@@ -255,6 +255,21 @@ The command rebuilds the settings in memory before it opens the target archives.
 
 Use `--saved-qc separate-file.pb` to compare a separately supplied native file. A match verifies its contents. The file alone cannot authenticate independent retrieval from QC storage. Likewise, regenerated files and a passing audit cannot prove an initially empty device or the provenance of the source checkout.
 
+### Check a trial against its original source
+
+Pass both origin options to test whether a detached trial can be regenerated from a particular collection member. You can include the two [manual observations](#observe-the-manual-pairing) in the same check.
+
+```sh
+rigzen rig-audit trial/collection.json --preset trial --evidence evidence/index.json \
+  --origin original/collection.json --origin-preset lead --manual observation
+```
+
+Rigzen validates reservations in the full original collection, then rebuilds the same trial from only the selected JSON files. It takes the new names and destinations from the trial. The derived preset-load PC follows the new load slot. The complete definition must match, including the manual scene and both programs. The `origin` section lists the source and generated file hashes. Its `comparison_id` covers the source comparison. The final `audit_id` also covers the program checks and any manual observations.
+
+For each H90 role Rigzen compiles a new file using the target effect catalog and the original INIT destination scope. No prior program settings or effect references supply the sound. After compilation, it checks the six saved program and side identities for reuse, binds those identities and compares both files byte for byte. The other 97 positions must still match. A missing independent catalog or a non-INIT starting position blocks this check.
+
+A match establishes that the declared sources suffice for the observed result. It cannot establish the checkout's history, prove which files were used during the original run, authenticate a MIDI send or show that similar sounds were absent. Omitting the origin options preserves the earlier report format.
+
 ## Observe the manual pairing
 
 Run `rig-observe` with the same source and evidence options for a file-only preview. Review the expected preset, starting program, alternate scene, manual program and `check_id`. The review requires distinct roles and a separate scene.

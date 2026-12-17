@@ -33,6 +33,12 @@ pub(crate) struct Audit {
     /// Compare a separate native QC file. Does not authenticate its origin.
     #[arg(long)]
     saved_qc: Option<PathBuf>,
+    /// Original collection index from which this detached trial was derived.
+    #[arg(long, requires = "origin_preset", value_name = "INDEX")]
+    origin: Option<PathBuf>,
+    /// Preset key in the original collection. Used only for the separate source check.
+    #[arg(long, requires = "origin", value_name = "KEY")]
+    origin_preset: Option<String>,
     /// Optional later manual observation run.
     #[arg(long)]
     manual: Option<PathBuf>,
@@ -209,7 +215,20 @@ impl Inputs {
     }
 
     pub(crate) fn verify(self, candidate: Option<&Path>) -> Result<Verified> {
+        self.verify_against(candidate, None)
+    }
+
+    fn verify_against(
+        self,
+        candidate: Option<&Path>,
+        origin: Option<rigzen_core::source::Session>,
+    ) -> Result<Verified> {
         let source = self.input.open()?;
+        let lineage = origin
+            .as_ref()
+            .map(|original| source.trial_origin(original))
+            .transpose()?;
+        drop(origin);
         let slots = source.h90_pair_order()?;
         let (root, Index { h90, qc, .. }) = Root::open(&self.evidence)?;
         // Rebuild in empty simulated stores before consulting either
@@ -271,7 +290,7 @@ impl Inputs {
                 && result["review"]["installation_plan_id"] == anchor.review()["qc_plan_id"],
             "QC and H90 observations changed while checking the journals"
         );
-        let report = assemble(
+        let mut report = assemble(
             &built,
             &review,
             programs.checked.report(),
@@ -279,6 +298,16 @@ impl Inputs {
             anchor.review(),
             file,
         )?;
+        if let Some(mut proof) = lineage {
+            ensure!(
+                proof["trial_definition_sha256"] == report["source_sha256"],
+                "trial source changed"
+            );
+            proof["programs"] = source.verify_program_sources(&programs.initial, &saved)?;
+            report["origin"] = proof;
+            report["verified"]["derived_from_declared_original"] = true.into();
+            report["verified"]["h90_files_rebuilt_without_prior_sounds"] = true.into();
+        }
         Ok(Verified { anchor, report })
     }
 }
@@ -351,7 +380,14 @@ fn assemble(
 
 impl Audit {
     pub(crate) fn run(self) -> Result<Value> {
-        let Verified { anchor, mut report } = self.files.verify(self.saved_qc.as_deref())?;
+        let original = self
+            .origin
+            .zip(self.origin_preset)
+            .map(|(path, key)| crate::source::Selection::original(path, key))
+            .transpose()?;
+        let Verified { anchor, mut report } = self
+            .files
+            .verify_against(self.saved_qc.as_deref(), original)?;
         if let Some(dir) = self.manual {
             report["manual_observations"] = observe::check_manual(anchor, &dir, false)?;
             report["verified"]["manual_endpoints_checked"] = true.into();
@@ -381,6 +417,20 @@ mod tests {
             "run.json",
         ];
         assert!(crate::Cli::try_parse_from(base).is_ok());
+        for option in ["--origin", "--origin-preset"] {
+            assert!(
+                crate::Cli::try_parse_from(base.into_iter().chain([option, "original"])).is_err()
+            );
+        }
+        assert!(
+            crate::Cli::try_parse_from(base.into_iter().chain([
+                "--origin",
+                "original.json",
+                "--origin-preset",
+                "example"
+            ]))
+            .is_ok()
+        );
         for arg in ["--execute", "--muted", "--install-id", "--out", "--command"] {
             assert!(crate::Cli::try_parse_from(base.into_iter().chain([arg])).is_err());
         }
