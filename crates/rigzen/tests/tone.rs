@@ -77,6 +77,14 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
         effects,
         cli(&work, &["models", "--h90", "--algorithm", "Room"])
     );
+    assert_eq!(
+        effects["program_settings"]["fields"]["tempo_bpm"]["domain"]["max"],
+        500.
+    );
+    assert_eq!(
+        effects["effect_settings"]["fields"]["tails"]["working_write"],
+        false
+    );
     let compact = effects["program_yaml"].as_str().unwrap();
     let built = call("h90_check", json!({"definition":compact}));
     assert_eq!(built["native_roundtrip_verified"], true, "{built}");

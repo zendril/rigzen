@@ -8,6 +8,8 @@ use crate::h90::{
     models::{BOOK, Kind, Model},
 };
 
+type Overrides = BTreeMap<String, Value>;
+
 pub(crate) const FORMAT: &str = "rigzen.h90";
 pub const EXAMPLE: &str = r#"format: rigzen.h90
 version: 1
@@ -47,6 +49,8 @@ pub struct Tone {
     name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     routing: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    program: Overrides,
     a: Bank,
     #[serde(skip_serializing_if = "Option::is_none")]
     b: Option<Bank>,
@@ -56,6 +60,8 @@ pub struct Tone {
 #[serde(deny_unknown_fields)]
 struct Bank {
     algorithm: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    settings: Overrides,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     controls: BTreeMap<String, f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -173,8 +179,8 @@ impl Bank {
         self.controls = controls;
         match mode {
             Mode::Working => ensure!(
-                self.assignments.is_none(),
-                "working changes cannot set assignments"
+                self.assignments.is_none() && self.settings.is_empty(),
+                "working changes cannot set assignments or effect properties"
             ),
             Mode::Program => {
                 let assignments = self
@@ -214,7 +220,7 @@ impl Bank {
         }
         Ok(Side {
             label: m.name.to_owned(),
-            properties: properties(false),
+            properties: properties(false, &self.settings)?,
             algorithm: Some(Algorithm {
                 code: m.code,
                 name: m.name.into(),
@@ -229,16 +235,15 @@ impl Bank {
     }
 }
 
-// Version 1 has a fixed neutral program profile. This is new material,
-// never a substitute for a captured program's extra settings.
-fn properties(program: bool) -> Properties {
-    (0..=28)
+// System and insert properties retain the versioned baseline. Only the
+// named, scoped settings in the model registry accept user values.
+fn properties(program: bool, values: &Overrides) -> Result<Properties> {
+    let mut table: Properties = (0..=28)
         .filter_map(|id| {
             let (name, kind) = property_name(program, id)?;
             let scalar = match kind {
                 1 => PropertyValue::Float(match (program, id) {
-                    (true, 0 | 15 | 16) => 100.,
-                    (true, 23) => 120.,
+                    (true, 15 | 16) => 100.,
                     (true, 17) | (false, 5) => 1.,
                     _ => 0.,
                 }),
@@ -253,7 +258,23 @@ fn properties(program: bool) -> Properties {
                 },
             ))
         })
-        .collect()
+        .collect();
+    for key in values.keys() {
+        ensure!(
+            BOOK.settings
+                .iter()
+                .any(|f| f.key == key && f.index(program).is_some()),
+            "unknown H90 {} property {key}",
+            if program { "program" } else { "effect" }
+        );
+    }
+    for f in &BOOK.settings {
+        if let Some(id) = f.index(program) {
+            table.get_mut(&id).context("unknown H90 property")?.scalar =
+                f.encode(values.get(f.key).unwrap_or(&f.default))?;
+        }
+    }
+    Ok(table)
 }
 
 fn targets() -> [Targets; 2] {
@@ -331,8 +352,8 @@ impl Tone {
             }
             Mode::Working => {
                 ensure!(
-                    tone.routing.is_none(),
-                    "working requests cannot change routing"
+                    tone.routing.is_none() && tone.program.is_empty(),
+                    "working requests cannot change routing or program settings"
                 );
                 ensure!(
                     !tone.a.controls.is_empty()
@@ -354,14 +375,14 @@ impl Tone {
             Some(bank) => bank.side('B', name)?,
             None => Side {
                 label: BOOK.thru.label.into(),
-                properties: properties(false),
+                properties: properties(false, &Overrides::new())?,
                 algorithm: None,
             },
         };
         Ok(Definition {
             name: name.to_owned(),
             routing: self.routing.clone().context("missing routing")?,
-            program: properties(true),
+            program: properties(true, &self.program)?,
             targets: targets(),
             a: self.a.side('A', name)?,
             b,
@@ -464,16 +485,44 @@ impl Tone {
         if self.mode == Mode::Program {
             let d = self.definition()?;
             report["native_roundtrip_verified"] = json!(Definition::read(&d.encode()?)? == d);
-            report["program_profile"] = profile();
+            let mut settings = profile();
+            settings["program"] = resolved(true, &self.program);
+            settings["a"] = resolved(false, &self.a.settings);
+            if let Some(b) = &self.b {
+                settings["b"] = resolved(false, &b.settings);
+            }
+            report["program_profile"] = settings;
+            report["working"]["program_profile_must_match"] = true.into();
         }
         Ok(report)
     }
 }
 
+fn resolved(program: bool, values: &Overrides) -> Value {
+    let mut data = json!({});
+    for f in &BOOK.settings {
+        if f.index(program).is_some() {
+            data[f.key] = values.get(f.key).unwrap_or(&f.default).clone();
+        }
+    }
+    data
+}
+
 fn profile() -> Value {
-    json!({"routing":"series","program_mix_percent":100,"gain_db":0,"tempo_bpm":120,
-        "tempo_sync":false,"bypass":false,"extra_algorithm_fields":"omitted",
-        "required_assignments_per_active_side":1,"assignment_endpoints":[0,1]})
+    json!({"routing":"series","tempo_sync":false,"bypass_code":0,
+        "extra_algorithm_fields":"omitted","required_assignments_per_active_side":1,
+        "assignment_endpoints":[0,1]})
+}
+
+fn settings_catalog(program: bool) -> Value {
+    let mut data = json!({});
+    for f in &BOOK.settings {
+        if f.index(program).is_some() {
+            data[f.key] = json!({"domain":f.domain,"default":f.default,
+                "program_creation":true,"working_write":false});
+        }
+    }
+    data
 }
 
 /// A data contract shared by CLI and assistant. An observation can never
@@ -518,6 +567,8 @@ pub fn discover(algorithm: Option<&str>) -> Value {
         .collect::<Vec<_>>();
     json!({"format":"rigzen.h90.models","version":1,"firmware":crate::firmware::H90,
         "algorithms":models,"layouts":combinations,"program_profile":profile(),
+        "program_settings":{"at":"program","fields":settings_catalog(true)},
+        "effect_settings":{"at":["a.settings","b.settings"],"fields":settings_catalog(false)},
         "default_scope":"new programs only","working_entry_required_for_changes":true,
         "program_yaml":EXAMPLE,"working_yaml":WORKING,"device_access":false})
 }
@@ -595,6 +646,7 @@ a:
     Mix: {midi_cc: 21, range: [0.1, 0.9]}
 b:
   algorithm: Spring
+  settings: {input_gain_db: -2.5, tails: true}
   controls: {Springs: 2, Spring Type: 1}
   assignments:
     Tremolo Speed: {expression: [1, 0]}
@@ -602,6 +654,9 @@ b:
 "#;
         let t = Tone::parse(input.as_bytes())?;
         let d = t.definition()?;
+        assert!(d.b.properties[&0].scalar == PropertyValue::Float(-2.5));
+        assert!(d.a.properties[&0].scalar == PropertyValue::Float(0.));
+        assert!(d.b.properties[&3].scalar == PropertyValue::Integer(1));
         let b = d.b.algorithm.unwrap();
         assert_eq!(b.assignments[1].source_code, Some(1));
         assert_eq!(b.assignments[1].start.normalized()?, 1.);
@@ -618,6 +673,85 @@ b:
         ] {
             assert!(Tone::parse(input.replace(a, b).as_bytes()).is_err(), "{a}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn general_settings_have_separate_program_and_effect_addresses() -> Result<()> {
+        let spec = discover(Some("Room"));
+        assert_eq!(
+            spec["program_settings"]["fields"]["mix_percent"]["domain"]["step"],
+            1.
+        );
+        assert_eq!(
+            spec["effect_settings"]["fields"]["output_gain_db"]["working_write"],
+            false
+        );
+        let mut doc = serde_json::to_value(Tone::parse(EXAMPLE.as_bytes())?)?;
+        doc["program"] = json!({"mix_percent":62,"input_gain_db":-2.1,"output_gain_db":-0.7,
+            "tempo_bpm":124.75,"tails":true,"kill_dry":"off"});
+        doc["a"]["settings"] = json!({"input_gain_db":-5.5,"output_gain_db":1.1,
+            "tails":false,"kill_dry":"on"});
+        let t = Tone::parse(&serde_json::to_vec(&doc)?)?;
+        let yaml = t.yaml()?;
+        let data = Source::parse(yaml.as_bytes())?.build()?.files;
+        let d = Definition::read(data.values().next().unwrap())?;
+        let float = |p: &Properties, id, n: f32| assert!(p[&id].scalar == PropertyValue::Float(n));
+        let flag = |p: &Properties, id, n| assert!(p[&id].scalar == PropertyValue::Integer(n));
+        float(&d.program, 0, 62.);
+        float(&d.program, 1, -2.1);
+        float(&d.program, 2, -0.7);
+        float(&d.program, 23, 124.75);
+        flag(&d.program, 27, 1);
+        flag(&d.program, 28, 1);
+        float(&d.a.properties, 0, -5.5);
+        float(&d.a.properties, 1, 1.1);
+        flag(&d.a.properties, 6, 2);
+        flag(&d.a.properties, 3, 0);
+        float(&d.b.properties, 0, 0.);
+        assert_eq!(json!(d.a.algorithm.as_ref().unwrap().controls["mmix"]), 24.);
+        assert_eq!(t.check()?["program_profile"]["program"]["mix_percent"], 62);
+        assert!(t.requests(&d).is_ok());
+        // General settings cannot sneak into a working parameter update.
+        assert!(Tone::parse(EXAMPLE.as_bytes())?.requests(&d).is_err());
+        assert!(
+            Tone::parse(
+                WORKING
+                    .replace("a:", "program: {mix_percent: 62}\na:")
+                    .as_bytes()
+            )
+            .is_err()
+        );
+        assert!(
+            Tone::parse(
+                WORKING
+                    .replace(
+                        "algorithm: Room",
+                        "algorithm: Room\n  settings: {tails: true}"
+                    )
+                    .as_bytes()
+            )
+            .is_err()
+        );
+        for bad in [
+            json!({"tempo_bpm":19}),
+            json!({"tempo_bpm":120.001}),
+            json!({"tempo_bpm":501}),
+            json!({"mix_percent":25.5}),
+            json!({"output_gain_db":12.1}),
+            json!({"input_gain_db":-60.1}),
+            json!({"output_gain_db":"-1"}),
+            json!({"tails":1}),
+            json!({"kill_dry":2}),
+            json!({"bypass":true}),
+            json!({"mix_percent":null}),
+        ] {
+            doc["program"] = bad;
+            assert!(Tone::parse(&serde_json::to_vec(&doc)?).is_err(), "{doc}");
+        }
+        doc["program"] = json!({});
+        doc["a"]["settings"] = json!({"mix_percent":50});
+        assert!(Tone::parse(&serde_json::to_vec(&doc)?).is_err());
         Ok(())
     }
 

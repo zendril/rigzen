@@ -36,6 +36,75 @@ pub(super) struct Target {
     pub variation: Option<Variation>,
 }
 
+/// Standalone generation only. A saved property is not permission to send
+/// the corresponding working parameter.
+#[derive(Deserialize, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum SettingDomain {
+    Number {
+        unit: &'static str,
+        min: f64,
+        max: f64,
+        step: f64,
+    },
+    Boolean,
+    Choice {
+        choices: Vec<&'static str>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Setting {
+    pub key: &'static str,
+    name: &'static str,
+    program: Option<u32>,
+    side: Option<u32>,
+    pub domain: SettingDomain,
+    pub default: serde_json::Value,
+}
+
+impl Setting {
+    pub fn index(&self, program: bool) -> Option<u32> {
+        if program { self.program } else { self.side }
+    }
+
+    pub fn encode(&self, value: &serde_json::Value) -> Result<super::source::PropertyValue> {
+        use super::source::PropertyValue;
+        Ok(match &self.domain {
+            SettingDomain::Number {
+                min,
+                max,
+                step,
+                unit,
+            } => {
+                let n = value
+                    .as_f64()
+                    .with_context(|| format!("{} needs a number in {unit}", self.key))?;
+                let ticks = n / step;
+                ensure!(
+                    (*min..=*max).contains(&n) && (ticks - ticks.round()).abs() < 1e-7,
+                    "{} must be {min} to {max} {unit} in steps of {step}",
+                    self.key
+                );
+                PropertyValue::Float(n as f32)
+            }
+            SettingDomain::Boolean => PropertyValue::Integer(u32::from(
+                value
+                    .as_bool()
+                    .with_context(|| format!("{} must be true or false", self.key))?,
+            )),
+            SettingDomain::Choice { choices } => PropertyValue::Integer(
+                choices
+                    .iter()
+                    .position(|s| value.as_str() == Some(*s))
+                    .with_context(|| format!("{} needs one of {choices:?}", self.key))?
+                    as u32,
+            ),
+        })
+    }
+}
+
 /// The working transport is narrower than the saved control domain.
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -94,6 +163,7 @@ pub(crate) struct Book {
     version: u8,
     firmware: &'static str,
     pub thru: Thru,
+    pub(super) settings: Vec<Setting>,
     pub algorithms: Vec<Model>,
     pub layouts: Vec<Shape>,
 }
@@ -118,6 +188,57 @@ impl Book {
             self.version == 1 && self.firmware == firmware::H90 && self.thru.code == 0,
             "unsupported H90 registry version"
         );
+        let mut keys = BTreeSet::new();
+        let mut properties = BTreeSet::new();
+        for spec in &self.settings {
+            ensure!(
+                !spec.key.is_empty()
+                    && keys.insert(spec.key)
+                    && (spec.program.is_some() || spec.side.is_some()),
+                "invalid H90 setting"
+            );
+            let kind = match &spec.domain {
+                SettingDomain::Number {
+                    unit,
+                    min,
+                    max,
+                    step,
+                } => {
+                    ensure!(
+                        !unit.is_empty()
+                            && min.is_finite()
+                            && max.is_finite()
+                            && min < max
+                            && step.is_finite()
+                            && *step > 0.,
+                        "invalid H90 setting scale"
+                    );
+                    1
+                }
+                SettingDomain::Boolean => 3,
+                SettingDomain::Choice { choices } => {
+                    ensure!(
+                        !choices.is_empty()
+                            && choices.iter().all(|v| !v.is_empty())
+                            && choices.iter().collect::<BTreeSet<_>>().len() == choices.len(),
+                        "invalid H90 setting choices"
+                    );
+                    3
+                }
+            };
+            spec.encode(&spec.default)?;
+            for program in [true, false] {
+                if let Some(index) = spec.index(program) {
+                    ensure!(
+                        properties.insert((program, index))
+                            && super::general::property_name(program, index)
+                                == Some((spec.name, kind)),
+                        "ambiguous H90 property or incompatible type for {}",
+                        spec.key
+                    );
+                }
+            }
+        }
         let mut names = BTreeSet::from([self.thru.name]);
         let mut codes = BTreeSet::from([self.thru.code]);
         let mut products = BTreeSet::new();
@@ -339,6 +460,12 @@ mod tests {
     fn conflicted_model_identifiers_domains_assignments_and_shapes_are_rejected() {
         let mut b = read();
         b.validate().unwrap();
+        b.settings[0].program = Some(1);
+        assert!(b.validate().is_err());
+        let mut b = read();
+        b.settings[1].default = serde_json::json!(500);
+        assert!(b.validate().is_err());
+        let mut b = read();
         b.algorithms[1].code = b.algorithms[0].code;
         assert!(b.validate().is_err());
         let mut b = read();

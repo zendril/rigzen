@@ -7,6 +7,14 @@
     "code": 0,
     "label": "Default"
   },
+  "settings": [
+    {"key":"mix_percent","name":"Mix","program":0,"domain":{"kind":"number","unit":"%","min":0,"max":100,"step":1},"default":100},
+    {"key":"input_gain_db","name":"Input gain","program":1,"side":0,"domain":{"kind":"number","unit":"dB","min":-60,"max":12,"step":0.1},"default":0},
+    {"key":"output_gain_db","name":"Output gain","program":2,"side":1,"domain":{"kind":"number","unit":"dB","min":-60,"max":12,"step":0.1},"default":0},
+    {"key":"tempo_bpm","name":"Tempo","program":23,"domain":{"kind":"number","unit":"BPM","min":20,"max":500,"step":0.01},"default":120},
+    {"key":"tails","name":"Tails","program":28,"side":3,"domain":{"kind":"boolean"},"default":false},
+    {"key":"kill_dry","name":"Kill Dry","program":27,"side":6,"domain":{"kind":"choice","choices":["global","off","on"]},"default":"global"}
+  ],
   "algorithms": [
     {
       "name": "Room",

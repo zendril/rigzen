@@ -137,7 +137,7 @@ impl Session {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "Discover H90 algorithms, exact control names, units, ranges, creation defaults, assignments and supported working edits. Device observations do not expand permissions.",
+        description = "Discover H90 algorithms, program and effect settings, exact control names, units, ranges, defaults, assignments and supported working edits. Device observations do not expand permissions.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
