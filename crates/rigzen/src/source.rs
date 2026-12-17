@@ -33,6 +33,59 @@ pub struct YamlArgs {
 }
 
 #[derive(clap::Args)]
+pub struct ComposeArgs {
+    /// Single-device QC source, YAML or JSON.
+    #[arg(long)]
+    qc: PathBuf,
+    /// Primary single-device H90 source, YAML or JSON.
+    #[arg(long)]
+    h90: PathBuf,
+    #[arg(long)]
+    on_load_slot: u8,
+    #[arg(long)]
+    channel: u8,
+    #[arg(long)]
+    first_pc: u8,
+    /// Explicitly add or replace the one bank-free on-load PC at index zero in the new file.
+    #[arg(long)]
+    set_on_load: bool,
+    /// Optional second H90 source selected by hand.
+    #[arg(long, requires_all=["manual_slot","manual_scene"])]
+    manual_h90: Option<PathBuf>,
+    #[arg(long, requires = "manual_h90")]
+    manual_scene: Option<char>,
+    #[arg(long, requires = "manual_h90")]
+    manual_slot: Option<u8>,
+    /// Create a new YAML file exclusively or print it to stdout.
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+impl ComposeArgs {
+    fn run(self) -> Result<()> {
+        let primary = read(&self.h90)?;
+        let second = self.manual_h90.as_deref().map(read).transpose()?;
+        let manual = second
+            .as_deref()
+            .zip(self.manual_slot.zip(self.manual_scene))
+            .map(|(program, (slot, scene))| (program, Manual { scene, slot }));
+        let on_load = Load {
+            channel: self.channel,
+            first_pc: self.first_pc,
+            slot: self.on_load_slot,
+        };
+        let source = Source::compose(
+            &read(&self.qc)?,
+            &primary,
+            on_load,
+            manual,
+            self.set_on_load,
+        )?;
+        emit(self.out, source.yaml()?.as_bytes())
+    }
+}
+
+#[derive(clap::Args)]
 pub struct CompileArgs {
     source: PathBuf,
     /// Convert every member to JSON in a new folder with a JSON index.
@@ -155,6 +208,8 @@ pub enum Action {
     Yaml(Box<YamlArgs>),
     /// Compile a complete YAML rig to validated standalone JSON. No hardware access.
     Compile(Box<CompileArgs>),
+    /// Combine standalone QC and H90 definitions into a new self-contained YAML rig.
+    Compose(Box<ComposeArgs>),
     /// Convert an offline native export to a private, standalone JSON source.
     Draft(Box<DraftArgs>),
     /// Check a collection, or assemble one preset with its declared programs.
@@ -640,6 +695,7 @@ impl Action {
                 };
                 return emit(out, text.as_bytes());
             }
+            Self::Compose(args) => return args.run(),
             Self::Compile(args) => {
                 let CompileArgs {
                     source,

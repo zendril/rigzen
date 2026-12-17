@@ -256,6 +256,73 @@ fn source_capabilities_distinguish_writers_defaults_and_profile_evidence() {
 }
 
 #[test]
+fn compose_separate_members_matches_a_collection_and_keeps_the_manual_role_off_midi() {
+    let f = Fixture::empty();
+    f.json(&["source", "example", "--out", "original"]);
+    let i = "original/collection.json";
+    let assembled = f.json(&["source", "collection", i, "--preset", "split"]);
+    f.ok(&[
+        "source",
+        "yaml",
+        "original/first.json",
+        "--out",
+        "primary.yaml",
+    ]);
+    let args = [
+        "source",
+        "compose",
+        "--qc",
+        "original/qc.json",
+        "--h90",
+        "primary.yaml",
+        "--channel",
+        "6",
+        "--first-pc",
+        "0",
+        "--on-load-slot",
+        "1",
+    ];
+    let pair = [
+        "--manual-h90",
+        "original/second.json",
+        "--manual-slot",
+        "12",
+        "--manual-scene",
+        "F",
+    ];
+    let out = ["--out", "pair.yaml"];
+    let compose = [&args[..], &pair, &out].concat();
+    f.ok(&compose);
+    f.fail(&compose, "without overwriting");
+    assert_eq!(f.json(&["source", "compile", "pair.yaml"]), assembled);
+    let mut other = args;
+    *other.last_mut().unwrap() = "9";
+    f.fail(&other, "preset-load PC");
+    f.ok(&[&other[..], &["--set-on-load", "--out", "one.yaml"]].concat());
+    let one = f.json(&["source", "compile", "one.yaml"]);
+    assert!(one["manual_h90"].is_null() && one["pairings"]["manual"].is_null());
+    assert_eq!(one["h90"], assembled["h90"]);
+    let mut expected = assembled["qc"].clone();
+    expected["midi"]["on_load"]["0"]["param3"] = json!(8);
+    assert_eq!(one["qc"], expected);
+    f.fail(
+        &[&args[..], &["--manual-h90", "original/second.json"]].concat(),
+        "--manual-scene",
+    );
+    let mut mixed = args;
+    mixed[3] = "pair.yaml";
+    f.fail(&mixed, "standalone QC");
+    mixed[3] = "original/qc.json";
+    mixed[5] = "pair.yaml";
+    f.fail(&mixed, "standalone H90");
+    fs::remove_file(f.0.join("primary.yaml")).unwrap();
+    for file in ["collection.json", "first.json", "second.json", "qc.json"] {
+        fs::remove_file(f.0.join("original").join(file)).unwrap();
+    }
+    assert_eq!(f.json(&["source", "compile", "pair.yaml"]), assembled);
+}
+
+#[test]
 fn yaml_collection_round_trip_edits_and_portable_filename_collisions() {
     let f = Fixture::empty();
     f.ok(&["source", "yaml", "--example", "--out", "split.yaml"]);

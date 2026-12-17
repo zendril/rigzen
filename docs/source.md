@@ -27,6 +27,22 @@ You can keep the YAML alone. Compilation derives the dependency manifest and val
 
 Use a single UTF-8 document up to 2 MiB. Duplicate keys, aliases, anchors, merge keys, additional documents and unknown fields are rejected. Use plain `true` and `false` for switches. Quote names that look like numbers or booleans. Regenerating a changed member rewrites formatting and drops comments. Store notes separately. Keep private settings and typed asset references in your own repository.
 
+### Combine standalone members
+
+`source compose` joins one QC member with one or two H90 members. Each input can be YAML or JSON. The following example combines files generated locally without a device.
+
+```sh
+rigzen source example --out parts
+rigzen source yaml parts/first.json --out first.yaml
+rigzen source compose --qc parts/qc.json --h90 first.yaml --channel 6 --first-pc 0 --on-load-slot 1 --manual-h90 parts/second.json --manual-slot 12 --manual-scene F --out paired.yaml
+rigzen source check paired.yaml
+rigzen source capabilities paired.yaml --compact
+```
+
+The command checks and rebuilds each input before assembly. It rejects a combined rig in place of a single-device member. It recomputes dependencies, checks the output by recompiling it and leaves the inputs unchanged. The new YAML contains all the settings, so it can travel alone. Omit all three manual flags for a single pairing.
+
+The default requires the existing QC message to agree with the channel and program. For a new pairing, `--set-on-load` adds a message to empty MIDI or replaces one bank-free PC at index zero in the output. Multiple messages, bank selection and general MIDI block this option. Slot 1 with first PC 0 produces an active zero message. The manual pairing adds no message. The command never contacts a device. A source can still contain settings or layouts outside the installation engine's support.
+
 ### Convert a whole collection
 
 ```sh

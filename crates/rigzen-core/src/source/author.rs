@@ -106,32 +106,19 @@ impl Document {
         let mut qc = self.qc.map(Preset::expand).transpose()?;
         let mut load = None;
         if let Some(r) = self.on_load {
-            ensure!(
-                (1..=99).contains(&r.slot) && (1..=16).contains(&r.channel) && r.midi_index < 12,
-                "invalid H90 load mapping"
-            );
-            let pc = u32::from(r.first_pc) + u32::from(r.slot) - 1;
-            ensure!(pc < 128, "H90 program exceeds MIDI range");
+            ensure!(r.midi_index < 12, "invalid H90 load mapping");
             let q = qc.as_mut().context("on_load needs a QC preset")?;
             ensure!(
                 q.midi.on_load.is_empty(),
                 "on_load already defines the QC MIDI message"
             );
-            q.midi.on_load.insert(
-                r.midi_index,
-                qc::MidiMessage {
-                    kind: 3,
-                    channel: r.channel.into(),
-                    param1: u32::MAX,
-                    param2: u32::MAX,
-                    param3: pc,
-                },
-            );
-            load = Some(Load {
+            let address = Load {
                 slot: r.slot,
                 channel: r.channel,
                 first_pc: r.first_pc,
-            });
+            };
+            q.midi.on_load.insert(r.midi_index, address.message()?);
+            load = Some(address);
         }
         let s = Source::assemble(
             qc,

@@ -4,7 +4,7 @@
 use super::*;
 use crate::capture::Qc;
 
-pub(super) fn sole_pc(d: &Definition) -> Option<MidiMessage> {
+pub(crate) fn sole_pc(d: &Definition) -> Option<MidiMessage> {
     let table = &d.midi;
     if table.on_load.len() != 1 || !table.general.is_empty() || !table.general_v2.is_empty() {
         return None;

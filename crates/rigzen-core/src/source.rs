@@ -10,6 +10,7 @@ mod author;
 mod capabilities;
 mod collection;
 mod compare;
+mod compose;
 pub use compare::RevisionSnapshot;
 mod example;
 pub use example::{example, example_yaml};
@@ -73,12 +74,7 @@ struct Pairings {
 
 impl Pairings {
     fn from_preset(q: &qc::source::Definition, load: Load, manual: Option<Manual>) -> Result<Self> {
-        ensure!(
-            (1..=16).contains(&load.channel)
-                && load.first_pc < 128
-                && (1..=99).contains(&load.slot),
-            "invalid MIDI channel, first PC or playlist slot"
-        );
+        let expected = load.message()?;
         ensure!(
             q.midi.on_load.len() == 1 && q.midi.general.is_empty() && q.midi.general_v2.is_empty(),
             "paired source requires one unambiguous preset-load message"
@@ -89,11 +85,7 @@ impl Pairings {
             .first_key_value()
             .context("missing preset-load message")?;
         ensure!(
-            m.kind == 3
-                && m.channel == u32::from(load.channel)
-                && (m.param1, m.param2) == (u32::MAX, u32::MAX)
-                && m.param3 <= 127
-                && m.param3 == u32::from(load.first_pc) + u32::from(load.slot) - 1,
+            *m == expected,
             "preset-load PC, banks, channel or program slot disagree"
         );
         if let Some(other) = manual {

@@ -24,7 +24,7 @@ pub(crate) use checkpoint::checkpoint;
 mod grid_requests;
 mod paths;
 mod readiness;
-pub(crate) use readiness::readiness;
+pub(crate) use readiness::{readiness, sole_pc};
 mod receiver;
 mod setlist;
 mod sparse;
