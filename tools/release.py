@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shutil
 import stat
@@ -239,6 +240,18 @@ def smoke(binary):
         print("Verified standalone CLI, example, authoring, rehearsal and read-only MCP")
 
 
+def check_doc_links(members):
+    """Resolve inline file links against the archive, even on Windows."""
+    for name in DOCS:
+        body = members[name].decode("utf-8")
+        for link in re.findall(r"\]\(([^\s()]+)\)", body):
+            target = link.partition("#")[0]
+            if not target or target.startswith(("https://", "http://", "mailto:")):
+                continue
+            resolved = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
+            require(resolved in members, f"Unpackaged link in {name}: {target}")
+
+
 def pack(platform):
     target = PLATFORMS[platform][1]
     exe = executable(platform)
@@ -260,6 +273,7 @@ def pack(platform):
         members = contents(candidate, platform)
         for name, path in files.items():
             require(members[name] == path.read_bytes(), f"Archive differs from build for {name}")
+        check_doc_links(members)
         # Only pack runs bytes checked against this job's local build. Never
         # execute downloaded artifacts in collect or in the draft job.
         local = Path(temp) / exe
@@ -324,6 +338,7 @@ def collect(source=Path("artifacts"), out=Path("release")):
         for name in DOCS:
             require(files[name].replace(b"\r\n", b"\n") ==
                     Path(name).read_bytes().replace(b"\r\n", b"\n"), f"Unexpected {name}")
+        check_doc_links(files)
         # Check paths even inside binaries, where normal text-based scans may skip them.
         for data in files.values():
             for marker in ("\\Users\\", "/Users/", "/home/runner/", "\\actions-runner\\"):

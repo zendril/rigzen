@@ -107,6 +107,17 @@ class ReleaseChecks(unittest.TestCase):
             self.assertFalse(archive.exists())
             self.assertTrue(sidecar.exists())
 
+    def test_checkout_only_doc_link_blocks_pack_before_smoke(self):
+        with self.local_build("windows-x64") as (_, archive):
+            Path("local.md").write_text("only in the checkout", encoding="utf-8")
+            with Path("docs/qc.md").open("a", encoding="utf-8") as guide:
+                guide.write("\n[Checked-in file](../local.md#section)\n")
+            with patch("release.smoke") as smoke:
+                with self.assertRaisesRegex(ValueError, "Unpackaged link in docs/qc.md"):
+                    release.pack("windows-x64")
+                smoke.assert_not_called()
+            self.assertFalse(archive.exists())
+
     def test_rehearsal_failure_cannot_publish_a_package(self):
         with self.local_build("linux-arm64") as (_, archive):
             with patch("release.smoke", side_effect=ValueError("rehearsal failed")):

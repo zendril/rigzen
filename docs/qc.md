@@ -31,7 +31,7 @@ The inspection adds `performance` and `bypass_modes` for file comparisons. Use [
 
 ## Catalog coverage
 
-The [catalog](../crates/rigzen-core/src/qc/catalog.rs) covers selected model IDs and continuous controls. Rigzen applies only the conversions defined there.
+The [model registry](install.md#look-up-models-and-controls) covers selected model IDs and controls. Run `rigzen models --qc 46` to see one model’s units, conversions and edit permissions. Unresolved ranges stay protected.
 
 | Family | Model IDs with names | Examples of supported conversions |
 | --- | --- | --- |
