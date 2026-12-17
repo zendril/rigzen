@@ -24,28 +24,40 @@ pub enum SelectionStep<'a> {
 }
 
 impl LiveSnapshot {
-    fn target_capture(&self) -> Result<Qc> {
+    pub(super) fn target_capture(&self) -> Result<Qc> {
         let (listing, repo) = self.target_data()?;
         self.capture()?.with_target(listing, repo)
     }
 }
 
 impl<T: Transport> Session<'_, T> {
-    fn await_position(&mut self, before: &LiveSnapshot, requested: u32) -> Result<()> {
+    fn change_position(
+        &mut self,
+        folder: &str,
+        from: u32,
+        active: usize,
+        requested: u32,
+    ) -> Result<()> {
+        self.id += 1;
+        let request = Select {
+            action: UPDATE,
+            id: self.id,
+            folder: folder.to_owned(),
+            position: requested,
+            factory: false,
+        };
+        self.send(POSITION, &request.encode_to_vec())?;
         let until = Instant::now() + Duration::from_secs(4);
         loop {
             // Read only. A stale source may still be visible briefly. Never
             // follow the device to a third position or send another update.
             let (p, scene, dirty) = self.selection()?;
-            ensure!(
-                p.folder == before.folder,
-                "setlist changed during QC selection"
-            );
+            ensure!(p.folder == folder, "setlist changed during QC selection");
             if p.index == Some(requested) {
                 return Ok(());
             }
             ensure!(
-                p.index == Some(before.position) && scene as usize == before.active_scene && !dirty,
+                p.index == Some(from) && scene as usize == active && !dirty,
                 "unexpected selection or unsaved changes after QC position request"
             );
             ensure!(
@@ -79,16 +91,7 @@ pub fn select_position<T: Transport>(
         let catalog = before.target_data()?.1.to_vec();
         journal(SelectionStep::Before(&before))?;
         session.revalidate(serial, &before)?;
-        session.id += 1;
-        let request = Select {
-            action: UPDATE,
-            id: session.id,
-            folder: before.folder.clone(),
-            position: index,
-            factory: false,
-        };
-        session.send(POSITION, &request.encode_to_vec())?;
-        session.await_position(&before, index)?;
+        session.change_position(&before.folder, before.position, before.active_scene, index)?;
         if permit.vacant() {
             let after = session.vacant(serial, now_us()?, pos, catalog)?;
             journal(SelectionStep::Vacant(&after))?;
@@ -99,6 +102,44 @@ pub fn select_position<T: Transport>(
             journal(SelectionStep::Named(&after))?;
             permit.verify_named(&source, &after.target_capture()?)
         }
+    })
+}
+
+pub enum LeaveStep<'a> {
+    Before(&'a super::super::CreatedGrid),
+    After(&'a LiveSnapshot),
+}
+
+/// Switch from the clean CREATE result only. In this narrowly scoped
+/// operation the directory can have the new name before the buffer does.
+pub fn leave_created<T: Transport>(
+    transport: &mut T,
+    permit: &crate::qc::wire::LeavePermit<'_>,
+    mut journal: impl FnMut(LeaveStep<'_>) -> Result<()>,
+) -> Result<serde_json::Value> {
+    connected(transport, |session, serial, start| {
+        let catalog = session.catalog(serial)?;
+        let before = session.created(serial, start, permit.from(), catalog.clone())?;
+        permit.require_source(&before)?;
+        journal(LeaveStep::Before(&before))?;
+        let pointer = session.guard_buffer(
+            serial,
+            permit.from(),
+            'A',
+            false,
+            before.target_data().0,
+            before.working_grid(),
+        )?;
+        session.change_position(
+            &pointer.folder,
+            permit.from().into(),
+            0,
+            permit.via().into(),
+        )?;
+        let mut after = session.observe(serial, now_us()?)?;
+        after.model_repo = Some(catalog);
+        journal(LeaveStep::After(&after))?;
+        permit.verify(&before, &after.target_capture()?)
     })
 }
 

@@ -30,7 +30,7 @@ struct Group {
     entries: Vec<MidiMessage>,
 }
 
-fn check(message: MidiMessage) -> Result<()> {
+pub(super) fn check(message: MidiMessage) -> Result<()> {
     ensure!(
         message.kind == 3
             && (1..=16).contains(&message.channel)

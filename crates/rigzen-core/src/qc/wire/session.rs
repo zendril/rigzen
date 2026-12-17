@@ -554,10 +554,51 @@ pub fn read_vacant(transport: &mut impl Transport, position: u8) -> Result<super
     })
 }
 
+impl<T: Transport> Session<'_, T> {
+    fn created(
+        &mut self,
+        serial: &str,
+        start: u64,
+        position: u8,
+        catalog: Vec<u8>,
+    ) -> Result<super::CreatedGrid> {
+        let sample = self.stable(serial, |selected, listing, _| {
+            ensure!(
+                selected == u32::from(position),
+                "QC is not on the requested creation position"
+            );
+            directory::title(listing, position)
+        })?;
+        let state = super::vacant::Observation {
+            device: crate::digest(&serde_json::to_vec(&("qc-device-v1", serial))?),
+            observed_us: start,
+            position,
+            active_scene: sample.scene as u8,
+            dirty: sample.dirty,
+        };
+        Ok(super::CreatedGrid {
+            state,
+            preset: sample.preset,
+            listing: sample.listing,
+            catalog,
+        })
+    }
+}
+
+/// Stable read only, including when the working and directory titles differ.
+pub fn read_created(transport: &mut impl Transport, position: u8) -> Result<super::CreatedGrid> {
+    connected(transport, |session, serial, start| {
+        let catalog = session.catalog(serial)?;
+        session.created(serial, start, position, catalog)
+    })
+}
+
+mod save;
+pub use save::{SaveStep, save_working};
 mod working;
 pub use working::{WorkingStep, build_working};
 mod select;
-pub use select::{SelectionStep, select_position};
+pub use select::{LeaveStep, SelectionStep, leave_created, select_position};
 
 fn now_us() -> Result<u64> {
     Ok(SystemTime::now()

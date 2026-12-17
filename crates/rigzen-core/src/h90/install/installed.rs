@@ -10,6 +10,30 @@ pub(crate) struct Installed {
 }
 
 impl Playlist {
+    pub(crate) fn check_selection(
+        &self,
+        expected: &str,
+        observed: &Playlist,
+        slot: Option<u8>,
+    ) -> Result<Value> {
+        ensure!(
+            self.manifest.is_some()
+                && self.profile.is_some()
+                && observed.manifest.is_some()
+                && self.fingerprint()? == expected,
+            "H90 reference differs from the reviewed target"
+        );
+        let active = observed.working.context("missing H90 active position")?;
+        let mut result = self.recalled(observed, slot.unwrap_or(active))?;
+        ensure!(
+            self.aliases(active) == [active],
+            "ambiguous H90 working program identity"
+        );
+        result["observation_sha256"] = observed.fingerprint()?.into();
+        result["saved_positions_compared"] = self.entries.len().into();
+        Ok(result)
+    }
+
     pub(super) fn recalled(&self, observed: &Playlist, slot: u8) -> Result<Value> {
         ensure!(
             self.profile == observed.profile

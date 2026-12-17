@@ -193,39 +193,30 @@ impl Qc {
             .context("missing native QC observation")
     }
 
-    pub(crate) fn check_install_observations(
-        &self,
-        after: &Qc,
-        away: &Qc,
-        recalled: &Qc,
-        destination: u8,
-        name: &str,
-        scene: char,
-    ) -> Result<Value> {
-        let a = self
-            .state
-            .binding
-            .as_ref()
-            .context("missing QC baseline binding")?;
-        let b = after
-            .state
-            .binding
-            .as_ref()
-            .context("missing QC post-save binding")?;
-        let dir = self
+    pub(crate) fn clean_local_position(&self) -> Result<(u8, &str, char)> {
+        let selected = endpoint(&self.state)?;
+        let pos = u8::try_from(selected.position)?;
+        let slot = &self
             .state
             .directory
             .as_ref()
-            .context("missing QC baseline directory")?;
-        let next = after
-            .state
-            .directory
-            .as_ref()
-            .context("missing QC after directory")?;
-        let pos = usize::from(destination);
-        let initial = endpoint(&self.state)?;
+            .context("missing QC directory")?
+            .slots[usize::from(pos)];
+        ensure!(
+            !selected.dirty
+                && slot.has_key
+                && !slot.is_readonly
+                && !slot.has_cloud_id
+                && !slot.name.is_empty()
+                && slot.name == self.state.name,
+            "expected a clean local named QC position"
+        );
+        Ok((pos, &slot.name, selected.active_scene))
+    }
+
+    fn compare_catalogs(&self, observed: &[&Qc]) -> Result<Vec<Value>> {
         let mut comparisons = Vec::new();
-        for observed in [after, away, recalled] {
+        for observed in observed {
             match (&self.target, &observed.target) {
                 (None, None) => {}
                 (Some(a), Some(b)) => {
@@ -239,6 +230,99 @@ impl Qc {
                 _ => anyhow::bail!("QC target evidence missing or model repository changed"),
             }
         }
+        Ok(comparisons)
+    }
+
+    pub(crate) fn check_created(
+        &self,
+        after: &Qc,
+        destination: u8,
+        name: &str,
+        scene: char,
+    ) -> Result<Vec<Value>> {
+        let comparisons = self.compare_catalogs(&[after])?;
+        let b = after
+            .state
+            .binding
+            .as_ref()
+            .context("missing QC post-save binding")?;
+        let next = after
+            .state
+            .directory
+            .as_ref()
+            .context("missing QC after directory")?;
+        let observed = endpoint(&after.state)?;
+        ensure!(
+            observed.position == u32::from(destination)
+                && after.snapshot.name == name
+                && !observed.dirty
+                && observed.active_scene == scene,
+            "unexpected QC result at destination"
+        );
+        self.check_created_directory(b, next, destination, name)?;
+        Ok(comparisons)
+    }
+
+    // The directory is the authority for a newly created title. Its
+    // working buffer can retain an empty name until it is recalled.
+    pub(crate) fn check_created_grid(
+        &self,
+        sample: &crate::qc::wire::CreatedGrid,
+        position: u8,
+        name: &str,
+    ) -> Result<()> {
+        let (directory, binding) = sample.checked_directory(position, name)?;
+        let target = self.target.as_ref().context("missing QC creation target")?;
+        let repo = Repository::read(sample.target_data().1);
+        ensure!(
+            target.catalog.compare(&repo).compatible,
+            "QC catalog changed during creation"
+        );
+        self.check_created_directory(&binding, &directory, position, name)
+    }
+
+    pub(crate) fn follows_creation(&self, sample: &crate::qc::wire::CreatedGrid) -> Result<()> {
+        let target = self
+            .target
+            .as_ref()
+            .context("missing QC target after creation")?;
+        let binding = self
+            .state
+            .binding
+            .as_ref()
+            .context("missing QC observation binding")?;
+        ensure!(
+            binding.device == sample.device()
+                && sample.observed_us() < binding.observed_us
+                && target.listing == sample.target_data().0
+                && target
+                    .catalog
+                    .compare(&Repository::read(sample.target_data().1))
+                    .compatible,
+            "QC identity, directory, order or catalog changed after creation"
+        );
+        Ok(())
+    }
+
+    fn check_created_directory(
+        &self,
+        b: &crate::qc::wire::Binding,
+        next: &crate::qc::wire::Directory,
+        destination: u8,
+        name: &str,
+    ) -> Result<()> {
+        let a = self
+            .state
+            .binding
+            .as_ref()
+            .context("missing QC baseline binding")?;
+        let dir = self
+            .state
+            .directory
+            .as_ref()
+            .context("missing QC baseline directory")?;
+        let pos = usize::from(destination);
+        let initial = endpoint(&self.state)?;
         if let Some(target) = &self.target {
             crate::qc::wire::check_keys(&target.listing, name)?;
         }
@@ -246,7 +330,6 @@ impl Qc {
             !initial.dirty && initial.position != u32::from(destination),
             "expected a clean starting preset at a different QC position"
         );
-        let observed = endpoint(&after.state)?;
         ensure!(
             a.device == b.device
                 && a.setlist == b.setlist
@@ -271,11 +354,7 @@ impl Qc {
                         && target.has_key
                         && !target.has_cloud_id
                         && !target.is_readonly
-                        && target.name == name
-                        && observed.position == u32::from(destination)
-                        && after.snapshot.name == name
-                        && !observed.dirty
-                        && observed.active_scene == scene,
+                        && target.name == name,
                     "unexpected QC result at destination"
                 );
             } else {
@@ -285,6 +364,25 @@ impl Qc {
                 );
             }
         }
+        Ok(())
+    }
+
+    pub(crate) fn check_install_observations(
+        &self,
+        after: &Qc,
+        away: &Qc,
+        recalled: &Qc,
+        destination: u8,
+        name: &str,
+        scene: char,
+    ) -> Result<Value> {
+        let mut comparisons = self.check_created(after, destination, name, scene)?;
+        comparisons.extend(self.compare_catalogs(&[away, recalled])?);
+        let b = after
+            .state
+            .binding
+            .as_ref()
+            .context("missing QC post-save binding")?;
         let check = after.reload_check(away, recalled)?;
         ensure!(
             check.ordered_identity_matches

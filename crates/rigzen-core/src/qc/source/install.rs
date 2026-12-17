@@ -16,7 +16,7 @@ mod action;
 mod compute;
 mod on_load;
 mod working;
-pub use working::{WorkingPermit, WorkingPlan};
+pub use working::{LeavePermit, SavePermit, SavePlan, WorkingPermit, WorkingPlan};
 mod checkpoint;
 pub(crate) use checkpoint::checkpoint;
 mod grid_requests;

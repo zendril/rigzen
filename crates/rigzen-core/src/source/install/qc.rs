@@ -202,6 +202,54 @@ impl QcPlan {
         Ok(self)
     }
 
+    /// Review every persistent effect up front. Device defaults still have
+    /// to be read before deriving each exact volatile change.
+    pub fn installation_sequence(
+        &self,
+        selection: &crate::capture::SelectionPlan,
+        program: u8,
+        via: u8,
+    ) -> Result<Value> {
+        ensure!(
+            self.start.is_none()
+                && self.review["can_stage"] == true
+                && self.review["preflight"]["target_evidence"]["raw_directories_checked"] == true,
+            "QC installation needs two clean matching target archives and a vacant destination"
+        );
+        selection.require_start(&self.later, self.position)?;
+        let route = install::WorkingPlan::installation_route(
+            &self.target,
+            &self.later,
+            &self.review,
+            program,
+            via,
+        )?;
+        let mut review = json!({"format":"rigzen.qc-install-sequence","version":1,
+            "source_sha256":self.review["source_sha256"],"installation_plan_id":self.review["plan_id"],
+            "selection":selection,"destination":self.position,"name":self.target.name,
+            "firmware":self.review["firmware"]["target"],"models":self.review["preflight"]["target_evidence"]["source_models"],
+            "dependencies":self.review["dependencies"],"settings_sha256":self.review["grid_sha256"],
+            "operations_sha256":self.review["operations_sha256"],"scenes":self.target.scenes,"default_scene":self.target.default_scene,
+            "route":route,"h90_reference":self.review["installed_h90"]["final_target_sha256"],
+            "actions":["check_playlist","select_blank","routing","models","settings","on_load","create","recall_via","return"],
+            "max_creates":1,"max_preset_switches":3,"overwrite":false,"writes_h90":false,"direct_program_change":false,
+            "requires_muted_monitoring":true,"can_stop_with_unsaved_changes":true,"automatic_retry":false,
+            "automatic_rollback":false,"factory_defaults_checked_live":true});
+        review["install_id"] = digest(&serde_json::to_vec(&review)?).into();
+        Ok(review)
+    }
+
+    pub fn check_install_playlist(
+        &self,
+        reference: &super::Playlist,
+        observation: &super::Playlist,
+    ) -> Result<Value> {
+        let fingerprint = self.review["installed_h90"]["final_target_sha256"]
+            .as_str()
+            .context("missing H90 playlist evidence")?;
+        reference.check_selection(fingerprint, observation, None)
+    }
+
     /// A separate restricted plan for an unnamed working buffer. The
     /// install review alone never authorizes a live request.
     pub fn working(self, initial: crate::qc::wire::VacantGrid) -> Result<install::WorkingPlan> {

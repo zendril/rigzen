@@ -110,6 +110,15 @@ fn destination(q: &Qc, position: u8, expected_name: Option<&str>) -> Result<()> 
 }
 
 impl Qc {
+    pub(crate) fn require_named_transition(&self, next: &Qc, position: u8) -> Result<()> {
+        pair(self, next, false)?;
+        ensure!(
+            next.clean_local_position()?.0 == position,
+            "unexpected intermediate QC position"
+        );
+        Ok(())
+    }
+
     /// None requires a demonstrably blank record. A saved target needs
     /// the exact reviewed title. Neither mode can clear a dirty source.
     pub fn plan_selection(
@@ -153,6 +162,20 @@ impl Qc {
 }
 
 impl SelectionPlan {
+    pub(crate) fn require_start(&self, from: &Qc, position: u8) -> Result<()> {
+        ensure!(
+            self.review.vacant
+                && self.review.position == position
+                && self.check.fingerprint == from.fingerprint,
+            "selection differs from the reviewed starting position or destination"
+        );
+        Ok(())
+    }
+    /// For a destination already bound to an authorized composite operation.
+    pub(crate) fn into_reviewed(self) -> SelectionPermit {
+        SelectionPermit(self)
+    }
+
     pub fn authorize(self, id: &str) -> Result<SelectionPermit> {
         ensure!(
             self.selection_id == id,

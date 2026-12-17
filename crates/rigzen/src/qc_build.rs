@@ -1,8 +1,12 @@
 //! Explicit, standalone working-grid construction. Startup, preview and
 //! previous-run verification do not open either device.
+mod finish;
+mod install;
 use crate::{archive, live, source::install::QcInputs};
 use anyhow::{Context, Result, ensure};
 use clap::Args;
+pub use finish::Finish;
+pub use install::Install;
 use rigzen_core::qc::wire::WorkingPlan;
 use std::path::{Path, PathBuf};
 

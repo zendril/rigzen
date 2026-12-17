@@ -3,6 +3,9 @@
 use super::{action::Action, *};
 use crate::{capture::Qc, digest, qc::wire::VacantGrid};
 
+mod save;
+pub use save::{LeavePermit, SavePermit, SavePlan};
+
 struct Evidence {
     source: Definition,
     baseline: Qc,
@@ -35,14 +38,7 @@ impl WorkingPlan {
         install: Value,
         current: VacantGrid,
     ) -> Result<Self> {
-        let layouts = &install["preflight"]["target_evidence"]["source_models"];
-        ensure!(
-            layouts["listed_layouts_match"] == true
-                && layouts["mic_selector_positions"]
-                    == layouts["mic_selectors_matching_catalog_default"],
-            "QC build requires a parsed matching catalog and known microphone defaults"
-        );
-        compute::check_target(&source)?;
+        Self::check_models(&source, &install)?;
         Self::preview(Evidence {
             source,
             baseline,
@@ -50,6 +46,17 @@ impl WorkingPlan {
             install,
             current,
         })
+    }
+
+    fn check_models(source: &Definition, install: &Value) -> Result<()> {
+        let layouts = &install["preflight"]["target_evidence"]["source_models"];
+        ensure!(
+            layouts["listed_layouts_match"] == true
+                && layouts["mic_selector_positions"]
+                    == layouts["mic_selectors_matching_catalog_default"],
+            "QC build requires a parsed matching catalog and known microphone defaults"
+        );
+        compute::check_target(source)
     }
 
     fn preview(evidence: Evidence) -> Result<Self> {

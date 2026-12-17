@@ -2,14 +2,18 @@
 //! report IDs. The two directions can interleave but neither can overlap itself.
 //! Only metadata is emitted, never opaque payloads or device identifiers.
 
+mod created;
 mod directory;
 mod session;
+pub use created::CreatedGrid;
+pub use session::read_created;
 mod vacant;
-pub use super::source::install::{WorkingPermit, WorkingPlan};
+pub use super::source::install::{LeavePermit, SavePermit, SavePlan, WorkingPermit, WorkingPlan};
 pub(crate) use directory::check_keys;
 pub use directory::{Binding, Directory, Slot};
 pub use session::{CopyStep, LiveSnapshot, Transport, copy_to_empty, edit_control, read_snapshot};
-pub use session::{SelectionStep, read_vacant, select_position};
+pub use session::{LeaveStep, SelectionStep, leave_created, read_vacant, select_position};
+pub use session::{SaveStep, save_working};
 pub use session::{WorkingStep, build_working};
 pub(super) use session::{match_scalar, read_save, rehearse_scalar, save_request};
 pub use vacant::VacantGrid;

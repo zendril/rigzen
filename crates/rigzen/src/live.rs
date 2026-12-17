@@ -36,6 +36,32 @@ fn save_qc(session: &LiveSnapshot, folder: &Path, target: bool) -> Result<()> {
     Ok(())
 }
 
+fn save_created(sample: &rigzen_core::qc::wire::CreatedGrid, dir: &Path) -> Result<()> {
+    let report = serde_json::to_vec_pretty(&sample.report(true)?)?;
+    let (listing, catalog) = sample.target_data();
+    let files = BTreeMap::from([
+        ("report.json".into(), report.as_slice()),
+        ("working.pb".into(), sample.working_grid()),
+        ("setlist.pb".into(), listing),
+        ("model-repo.bin".into(), catalog),
+    ]);
+    archive::save(dir, Kind::QcCreated, &files)?.created()?;
+    Ok(())
+}
+
+pub fn read_created(position: u8, dir: &Path) -> Result<Value> {
+    ensure!(
+        !dir.try_exists()?
+            && dir
+                .parent()
+                .is_some_and(|p| p.as_os_str().is_empty() || p.is_dir()),
+        "use a new private output folder with an existing parent"
+    );
+    let sample = quad::created(position)?;
+    save_created(&sample, dir)?;
+    sample.report(false)
+}
+
 fn save_vacant(sample: &rigzen_core::qc::wire::VacantGrid, dir: &Path) -> Result<()> {
     let report = serde_json::to_vec_pretty(&sample.report(true)?)?;
     let (listing, catalog) = sample.target_data();
@@ -61,6 +87,18 @@ fn record_intent(folder: &Path) -> Result<()> {
     Ok(())
 }
 
+pub fn save(permit: &rigzen_core::qc::wire::SavePermit<'_>, folder: &Path) -> Result<Value> {
+    use rigzen_core::qc::wire::SaveStep;
+    crate::stage::create(folder)?;
+    let result = quad::save(permit, |step| match step {
+        SaveStep::Before(v) => save_vacant(v, &folder.join("before")),
+        SaveStep::Intent => record_intent(folder),
+        SaveStep::After(s) => save_created(s, &folder.join("after")),
+    })
+    .context("QC CREATE not verified. Do not send again")?;
+    finish(folder, result).context("QC CREATE observed but receipt failed. Do not repeat")
+}
+
 pub fn build_working(permit: rigzen_core::qc::wire::WorkingPermit, folder: &Path) -> Result<Value> {
     use rigzen_core::qc::wire::WorkingStep;
     prepare(folder, "build.json", &permit.record()?)?;
@@ -78,6 +116,20 @@ pub fn build_working(permit: rigzen_core::qc::wire::WorkingPermit, folder: &Path
     finish(folder, result).context(
         "QC working phase verified but receipt failed. Recheck observations offline, do not resend",
     )
+}
+
+pub fn leave(permit: &rigzen_core::qc::wire::LeavePermit<'_>, folder: &Path) -> Result<Value> {
+    use rigzen_core::qc::wire::LeaveStep;
+    prepare(folder, "selection.json", &permit.record()?)?;
+    let result = quad::leave(permit, |step| match step {
+        LeaveStep::Before(v) => {
+            save_created(v, &folder.join("before"))?;
+            record_intent(folder)
+        }
+        LeaveStep::After(s) => save_qc(s, &folder.join("after"), true),
+    })
+    .context("QC switch away incomplete. Inspect the recorded observations, do not repeat")?;
+    finish(folder, result)
 }
 
 pub fn select(permit: rigzen_core::capture::SelectionPermit, folder: &Path) -> Result<Value> {

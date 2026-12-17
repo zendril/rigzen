@@ -12,13 +12,35 @@ pub enum WorkingStep<'a> {
 }
 
 impl<T: Transport> Session<'_, T> {
-    fn working_guard(&mut self, serial: &str, permit: &WorkingPermit) -> Result<Position> {
-        let current = permit.current();
+    pub(super) fn working_guard(
+        &mut self,
+        serial: &str,
+        position: u8,
+        current: &VacantGrid,
+    ) -> Result<Position> {
+        self.guard_buffer(
+            serial,
+            position,
+            current.scene(),
+            current.dirty(),
+            current.target_data().0,
+            current.working_grid(),
+        )
+    }
+    pub(super) fn guard_buffer(
+        &mut self,
+        serial: &str,
+        position: u8,
+        scene: char,
+        dirty: bool,
+        directory: &[u8],
+        bytes: &[u8],
+    ) -> Result<Position> {
         let pointer = self.selection()?;
         ensure!(
-            pointer.0.index == Some(permit.position().into())
-                && crate::qc::SCENES[pointer.1 as usize] == current.scene()
-                && pointer.2 == current.dirty(),
+            pointer.0.index == Some(position.into())
+                && crate::qc::SCENES[pointer.1 as usize] == scene
+                && pointer.2 == dirty,
             "QC working pointer or state changed before send"
         );
         ensure!(
@@ -26,14 +48,11 @@ impl<T: Transport> Session<'_, T> {
             "QC identity changed before send"
         );
         ensure!(
-            self.directory(&pointer.0.folder)? == current.target_data().0,
+            self.directory(&pointer.0.folder)? == directory,
             "QC directory changed before send"
         );
         let grid: Grid = self.request(PRESET)?;
-        ensure!(
-            grid.preset == current.working_grid(),
-            "QC working grid changed before send"
-        );
+        ensure!(grid.preset == bytes, "QC working grid changed before send");
         self.confirm_selection(&pointer)?;
         Ok(pointer.0)
     }
@@ -74,7 +93,7 @@ pub fn build_working<T: Transport>(
         for number in 1..=permit.count() {
             let mut step = || -> Result<()> {
                 journal(WorkingStep::Intent(number))?;
-                let pointer = session.working_guard(serial, &permit)?;
+                let pointer = session.working_guard(serial, permit.position(), permit.current())?;
                 let old = permit.current();
                 let next = permit.next_scene()?;
                 session.id += 1;

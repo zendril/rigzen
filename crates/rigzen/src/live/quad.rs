@@ -44,12 +44,30 @@ fn unique<T>(mut matches: impl Iterator<Item = T>) -> Result<T> {
     Ok(first)
 }
 
+pub(super) fn created(position: u8) -> Result<wire::CreatedGrid> {
+    exclusive_session(move |queue| wire::read_created(queue, position))
+}
+
 pub(super) fn vacant(position: u8) -> Result<wire::VacantGrid> {
     exclusive_session(move |queue| wire::read_vacant(queue, position))
 }
 
 pub(super) fn read() -> Result<LiveSnapshot> {
     exclusive_session(wire::read_snapshot)
+}
+
+pub(super) fn leave(
+    permit: &wire::LeavePermit<'_>,
+    journal: impl FnMut(wire::LeaveStep<'_>) -> Result<()> + Send,
+) -> Result<serde_json::Value> {
+    exclusive_session(move |queue| wire::leave_created(queue, permit, journal))
+}
+
+pub(super) fn save(
+    permit: &wire::SavePermit<'_>,
+    journal: impl FnMut(wire::SaveStep<'_>) -> Result<()> + Send,
+) -> Result<serde_json::Value> {
+    exclusive_session(move |queue| wire::save_working(queue, permit, journal))
 }
 
 pub(super) fn build_working(

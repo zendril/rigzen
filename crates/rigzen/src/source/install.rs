@@ -423,6 +423,21 @@ pub(crate) struct QcInputs {
 }
 
 impl QcInputs {
+    pub(crate) fn selection(&self) -> Result<rigzen_core::capture::SelectionPlan> {
+        archive::checked(&self.before)?.qc()?.plan_selection(
+            archive::checked(&self.check)?.qc()?,
+            self.position,
+            None,
+        )
+    }
+    pub(crate) fn installed(&self) -> Result<Playlist> {
+        playlist_capture(
+            self.installed_playlist
+                .as_deref()
+                .context("missing installed H90 playlist")?,
+        )
+    }
+
     pub(crate) fn plan(&self) -> Result<rigzen_core::source::QcPlan> {
         let parse = |p: &Path| archive::checked(p)?.qc();
         let saved = self

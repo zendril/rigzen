@@ -9,6 +9,18 @@ mod stage;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod live {
     use super::*;
+    pub fn save(_: &rigzen_core::qc::wire::SavePermit<'_>, _: &Path) -> Result<serde_json::Value> {
+        anyhow::bail!("live QC creation requires Windows or macOS")
+    }
+    pub fn leave(
+        _: &rigzen_core::qc::wire::LeavePermit<'_>,
+        _: &Path,
+    ) -> Result<serde_json::Value> {
+        anyhow::bail!("QC selection requires Windows or macOS")
+    }
+    pub fn read_created(_: u8, _: &Path) -> Result<serde_json::Value> {
+        anyhow::bail!("QC observations require Windows or macOS")
+    }
     pub fn build_working(
         _: rigzen_core::qc::wire::WorkingPermit,
         _: &Path,
@@ -188,6 +200,9 @@ enum Command {
         /// QC only. Require the already selected zero-based position to have a blank directory entry.
         #[arg(long,requires_all=["target","out"],conflicts_with="playlist")]
         vacant_position: Option<u8>,
+        /// Diagnose a QC creation without assuming the working title has refreshed.
+        #[arg(long,requires_all=["target","out"],conflicts_with_all=["playlist","vacant_position"])]
+        post_create_position: Option<u8>,
     },
     /// Verify capture checksums, report consistency and saved program identities.
     Verify { folder: PathBuf },
@@ -212,6 +227,10 @@ enum Command {
     QcBuild(qc_build::Build),
     /// Configure the verified H90 load role on a finished, still-unsaved QC build.
     QcOnLoad(qc_build::OnLoad),
+    /// Save a completed QC build once, optionally verify a paired round trip.
+    QcFinish(qc_build::Finish),
+    /// Review a complete paired QC installation, from a vacant position through recall.
+    QcInstall(qc_build::Install),
     /// Preview one unsaved QC control. Static settings affect all scenes.
     QcEdit(QcEdit),
     /// Compare the full QC working readback against a reviewed edit offline.
@@ -748,16 +767,19 @@ fn dispatch(command: Command) -> Result<()> {
             playlist,
             target,
             vacant_position,
-        } => println!(
-            "{}",
-            serde_json::to_string_pretty(&live::read(
-                device,
-                out.as_deref(),
-                playlist,
-                target,
-                vacant_position
-            )?)?
-        ),
+            post_create_position,
+        } => {
+            let report = if let Some(position) = post_create_position {
+                ensure!(
+                    matches!(device, Device::Qc),
+                    "post-create diagnostics require read qc"
+                );
+                live::read_created(position, out.as_deref().context("missing output folder")?)?
+            } else {
+                live::read(device, out.as_deref(), playlist, target, vacant_position)?
+            };
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
         Command::Profile(options) => {
             println!("{}", serde_json::to_string_pretty(&options.save()?)?)
         }
@@ -781,6 +803,8 @@ fn dispatch(command: Command) -> Result<()> {
         Command::QcSelect(args) => args.run()?,
         Command::QcBuild(args) => args.run()?,
         Command::QcOnLoad(args) => args.run()?,
+        Command::QcFinish(args) => args.run()?,
+        Command::QcInstall(args) => args.run()?,
         Command::QcEdit(args) => args.run()?,
         Command::QcEditCheck {
             folder,

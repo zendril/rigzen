@@ -12,6 +12,28 @@ The reader assembles the two directions independently. It reports completed mess
 
 The reader rejects missing boundaries, invalid flags, unfinished messages, invalid gzip data, concatenated gzip members and excessive expansion. A recording may contain at most 4 MiB on input, 4 MiB of decoded payloads in total and 4,096 messages.
 
+## Install and verify a paired QC preset
+
+`qc-install` is the shortest path when the H90 programs are already installed. It uses one review to select a vacant QC position, build from the standalone source, configure one on-load event, save once, switch away and return. It reads the H90 without sending it a Program Change. Use the lower-level commands below for an unsaved audition or for investigating a stopped run.
+
+**Scope.** Use a supported full-size QC running CorOS 4.1.0 with a local setlist, a compatible H90 playlist and the declared assets. Windows hardware checks covered the component operations. The complete command has passed offline replay of those separate operations. A fresh, uninterrupted hardware run remains open. Use a disposable destination. Mute external monitoring and close both editors. This can create a permanent preset, activate factory levels, and trigger MIDI on connected equipment.
+
+Before connecting, review the [standalone source and firmware](install.md#firmware-and-migration). Prepare the [installed H90 evidence](install.md#stage-one-qc-preset) for every declared role. Obtain two [QC target captures](install.md#target-reads) of the same clean, named preset on its default scene. This will be the intermediate preset for the reload test. It needs one bank-free Program Change to a **different** program on the same channel. The source to install must use default scene A, one supported load event, approved models, supported routing and verified microphone defaults. The original preset supplies no tone settings to the builder.
+
+The synthetic example uses zero-based QC destination 47, original position 11 and human-readable H90 program 5. Use values and files from your own review. Omit `--manual-working` for a definition without a second role.
+
+```sh
+rigzen qc-install trial/collection.json --preset trial --before first --check second --position 47 --via 11 --program 5 --installed-playlist final --load-working first-program --manual-working second-program
+```
+
+Inspect the requested name, model dependencies, destination, both expected on-load events, scenes and `install_id`. A preview has no hardware access. To run the approved workflow, repeat that command with `--execute --muted --install-id REVIEWED_ID --out installation`. The directory must be new. Rigzen checks a fresh H90 playlist before the first switch, verifies the new QC working grid is blank, and derives the actual settings from each block's live defaults. It checks stable working reads after every operation. It returns to A and permits one native CREATE only after the complete grid matches the source. The actual named return must match the source again. The H90 must present the two distinct expected programs, with matching supported controls, performance data and an unchanged saved playlist.
+
+Keep the entire private directory. To check a completed run offline, append `--verify installation --install-id REVIEWED_ID` to the preview command. This recomputes the checks from the observations and intent records. It never executes a journal. `--audit earlier` checks separately executed operations with folders `switch`, applicable `build-routing`, `build-models`, `build-settings`, `on-load` and `finish`. Use `--finish-root other` when the finish folder and any subsequent `post-create` and `paired` evidence live under a different parent. An audit reports separate operations and cannot establish a single uninterrupted run or a pre-build H90 check.
+
+A successful round trip establishes persistence through recall. A separate dump of the QC stored file, a MIDI cable trace, a listening comparison and a manual second pairing are outside this check. The checker compares the other 255 QC directory records and all 99 H90 saved programs. It does not open every other QC preset.
+
+**If anything stops**, keep the journals and inspect the actual devices before continuing. The buffer may be dirty, the save may already have happened, or a switch may have changed the sound. There is no automatic retry, overwrite, rollback or resume. Never run the installer a second time to discover what happened.
+
 ## Guarded preset selection
 
 `qc-select` previews a single position change within the same local setlist. Start with two [target captures](install.md#target-reads) of the same **clean, named** source preset. Specify a zero-based position (0 through 255) and either `--vacant` for a blank directory record or `--expect-name "Example"` for a named local preset. A named destination can send its own on-load MIDI and change other equipment. A new position can change the audio path. Keep monitoring muted and leave other controllers and editors idle during a switch.
@@ -83,7 +105,29 @@ Review the destination, current working hash, `on_preset_load`, `manual_pairing`
 
 To verify the run offline, append `--verify load-run --build-id REVIEWED_LOAD_ID` to the **preview** command. Review `observed_on_load`, `working_settings_match` and `midi_matches`. Use `load-run/step-001/after` with [`--inspect-working`](install.md#stage-one-qc-preset) for an independent full working comparison. If a run stops short of verified readback, inspect the actual device state before any further action. Do not resend an uncertain update.
 
-A Windows test on a full-size QC running CorOS 4.1.0 passed. The resulting grid matched the expected bytes exactly and the directory remained unchanged. Automatic recall still needs a separately authorized save, a real preset reload and a fresh observation of the H90. Switching away from an unsaved grid can discard it.
+A Windows test on a full-size QC running CorOS 4.1.0 passed. The resulting grid matched the expected bytes exactly and the directory remained unchanged. Switching away from an unsaved grid can discard it. Use the finish workflow below to save and verify recall.
+
+## Save a finished build and verify recall
+
+Use `qc-finish` only after a separately built, unsaved preset. Skip this command if `qc-install` already completed. Keep the original inputs and list each completed build phase in order. The title comes from the reviewed source or the installation name used throughout the build.
+
+```sh
+rigzen qc-finish trial/collection.json --preset trial --before first --check second --position 47 --vacant run/after --installed-playlist final --load-working first-program --manual-working second-program --previous routing --previous models --previous settings --program 5 --load-run load-run --via 11
+```
+
+`--program` and `--load-run` verify the paired MIDI change. Omit both for a source with no MIDI. `--via` requests both switches and read-only H90 checks. It requires a paired build and the original position as described [above](#install-and-verify-a-paired-qc-preset). Omitting `--via` saves without switching and cannot establish persistence through recall.
+
+Review `create_count`, `selection_count`, name, destination, working fingerprint and both programs. With monitoring muted, append `--execute --save-id REVIEWED_ID --out finish` to the preview to run it once. Use `--verify finish --save-id REVIEWED_ID` on the preview for offline verification. The CLI verifies the complete history and a fresh buffer before creating the preset. The device must clear the dirty flag and supply the exact new directory title. The initial post-create working title may be empty until the first recall. Any other unexpected title or settings change stops the run. On return, **both** titles must match.
+
+### Inspect an interrupted creation
+
+A CREATE intent alone cannot prove delivery. If no switch was attempted, a fresh read can record the selected directory title and working title independently.
+
+```sh
+rigzen read qc --target --post-create-position 47 --out post-create
+```
+
+A diagnostic capture cannot authorize ordinary edits or selection. If the original review included the round trip, append `--recall-only finish --created post-create` to the original `qc-finish` preview to review only the remaining switches. This requires the original save journal, protected directory, a matching clean grid on A and no prior selection attempt. Check for a **new** ID, zero creates and two selections. For this separate operation append `--execute --save-id NEW_ID --out paired`. A one-use record in the original journal prevents a second attempt. Use the same recall-only preview with `--verify paired --save-id NEW_ID` for an offline check. This path cannot send a save, grid edit or direct H90 program change.
 
 ## Check a manual preset reload
 

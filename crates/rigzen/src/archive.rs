@@ -14,6 +14,7 @@ pub enum Kind {
     Qc,
     QcTarget,
     QcVacant,
+    QcCreated,
     H90,
     H90Playlist,
     H90Target,
@@ -64,10 +65,12 @@ impl Kind {
     fn files(self) -> Vec<String> {
         let mut names = vec!["report.json".into()];
         match self {
-            Kind::Qc | Kind::QcTarget | Kind::QcVacant => names.push("working.pb".into()),
+            Kind::Qc | Kind::QcTarget | Kind::QcVacant | Kind::QcCreated => {
+                names.push("working.pb".into())
+            }
             Kind::H90 | Kind::H90Playlist | Kind::H90Target => names.push("snapshot.syx".into()),
         }
-        if matches!(self, Kind::QcTarget | Kind::QcVacant) {
+        if matches!(self, Kind::QcTarget | Kind::QcVacant | Kind::QcCreated) {
             names.extend(["setlist.pb".into(), "model-repo.bin".into()]);
         }
         if self == Kind::H90Target {
@@ -143,6 +146,19 @@ impl Checked {
             self.qc()?;
         }
         Ok(&self.files["working.pb"])
+    }
+
+    pub fn created(&self) -> Result<rigzen_core::qc::wire::CreatedGrid> {
+        ensure!(
+            self.manifest.kind == Kind::QcCreated,
+            "expected a QC post-create observation"
+        );
+        rigzen_core::qc::wire::CreatedGrid::decode(
+            &self.files["report.json"],
+            &self.files["working.pb"],
+            &self.files["setlist.pb"],
+            &self.files["model-repo.bin"],
+        )
     }
 
     pub fn vacant(&self) -> Result<rigzen_core::qc::wire::VacantGrid> {
@@ -246,6 +262,9 @@ pub fn checked(folder: &Path) -> Result<Checked> {
         fingerprint: digest(&bytes),
         files,
     };
+    if checked.manifest.kind == Kind::QcCreated {
+        checked.created()?;
+    }
     if checked.manifest.kind == Kind::QcVacant {
         checked.vacant()?;
     }
@@ -262,6 +281,9 @@ pub fn verify(folder: &Path) -> Result<Manifest> {
     let capture = checked(folder)?;
     let kind = capture.manifest.kind;
     match kind {
+        Kind::QcCreated => {
+            capture.created()?;
+        }
         Kind::QcVacant => {
             capture.vacant()?;
         }

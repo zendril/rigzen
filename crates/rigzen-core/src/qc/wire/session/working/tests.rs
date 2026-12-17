@@ -33,15 +33,22 @@ fn device() -> String {
     digest(br#"["qc-device-v1","serial"]"#)
 }
 
+fn prior() -> Result<Preset> {
+    let mut p = buffer(3)?;
+    p.name = "Prior".into();
+    p.midi_messages[0] = pc(5);
+    Ok(p)
+}
 fn capture(t: u64) -> Result<Qc> {
-    let dir = listing();
-    let (listing, binding) = Directory::read_listing(&dir, 0, "Prior", device(), t)?;
-    let grid = qc::source::tests::install_grid("Prior");
+    make_capture(t, listing(), 0, "Prior", prior()?.encode_to_vec())
+}
+fn make_capture(t: u64, dir: Vec<u8>, position: u32, name: &str, grid: Vec<u8>) -> Result<Qc> {
+    let (listing, binding) = Directory::read_listing(&dir, position, name, device(), t)?;
     let mut qc = qc::parse_binary(&grid)?;
     qc.firmware = Some(firmware::COROS.into());
     qc.active_scene = Some('A');
     let meta = serde_json::to_vec(&json!({"source":"live_working_grid","qc":qc,
-        "session":{"device":"Quad Cortex","firmware":firmware::COROS,"position":0,"active_scene":0,
+        "session":{"device":"Quad Cortex","firmware":firmware::COROS,"position":position,"active_scene":0,
         "dirty":false,"directory":listing,"binding":binding}}))?;
     Qc::decode(digest(&meta), &meta, &grid)?.with_target(&dir, &example("abc", false))
 }
@@ -222,7 +229,7 @@ fn pc(value: u32) -> qc::preset::MidiMessage {
     }
 }
 
-fn for_role(slot: u8, index: usize, verified: bool) -> Result<WorkingPlan> {
+fn paired_plan(slot: u8, index: usize, verified: bool) -> Result<crate::source::QcPlan> {
     use crate::{
         h90,
         source::{InstalledPrograms, Load},
@@ -249,9 +256,46 @@ fn for_role(slot: u8, index: usize, verified: bool) -> Result<WorkingPlan> {
         on_load: &on_load,
         manual: None,
     });
-    let plan = installer
-        .qc_plan_with_programs(capture(1)?, capture(2)?, 7, None, role)?
-        .working(sample(3, 0)?)?;
+    installer.qc_plan_with_programs(capture(1)?, capture(2)?, 7, None, role)
+}
+
+#[test]
+fn complete_installation_review_pins_both_switches_and_installed_program() -> Result<()> {
+    let qc = paired_plan(1, 0, true)?;
+    let select = capture(1)?.plan_selection(capture(2)?, 7, None)?;
+    let review = qc.installation_sequence(&select, 1, 0)?;
+    assert_eq!(review["route"]["on_load"]["program_change"], 0);
+    assert_eq!(review["route"]["via"]["h90_program"], 6);
+    assert_eq!(review["max_creates"], 1);
+    assert_eq!(review["writes_h90"], false);
+    assert!(qc.installation_sequence(&select, 1, 1).is_err());
+    assert!(qc.installation_sequence(&select, 2, 0).is_err());
+    let different = capture(1)?.plan_selection(capture(2)?, 8, None)?;
+    assert!(qc.installation_sequence(&different, 1, 0).is_err());
+    let replaced = capture(1)?.plan_selection(capture(3)?, 7, None)?;
+    assert!(qc.installation_sequence(&replaced, 1, 0).is_err());
+    assert!(
+        paired_plan(6, 0, true)?
+            .installation_sequence(&select, 6, 0)
+            .is_err()
+    );
+    assert!(
+        paired_plan(1, 0, false)?
+            .installation_sequence(&select, 1, 0)
+            .is_err()
+    );
+    assert!(
+        paired_plan(1, 1, true)?
+            .installation_sequence(&select, 1, 0)
+            .is_err()
+    );
+    let changed = paired_plan(2, 0, true)?.installation_sequence(&select, 2, 0)?;
+    assert_ne!(review["install_id"], changed["install_id"]);
+    Ok(())
+}
+
+fn for_role(slot: u8, index: usize, verified: bool) -> Result<WorkingPlan> {
+    let plan = paired_plan(slot, index, verified)?.working(sample(3, 0)?)?;
     assert!(plan.review()["includes_midi_writes"] == false);
     let second = next(plan, 0)?;
     let third = next(second, 1)?;
@@ -324,6 +368,9 @@ enum Fault {
     WrongPointer,
     Collateral,
     ReadbackLog,
+    Occupied,
+    Directory,
+    Midi,
 }
 
 #[derive(Default)]
@@ -333,6 +380,8 @@ struct Device {
     writes: usize,
     observations: usize,
     load: Option<u8>,
+    save: bool,
+    leave: bool,
 }
 impl Device {
     fn reply(&mut self, command: u16, mut data: Vec<u8>) {
@@ -376,6 +425,29 @@ impl Transport for Device {
             }
             VERSION => reply.extend([112, 1]),
             MODEL_REPO => reply.extend(bytes(26, &example("abc", false))),
+            POSITION if self.leave && head.action == UPDATE => {
+                self.writes += 1;
+                assert_eq!(self.writes, 1);
+                assert_eq!(&raw[reply.len()..], b"\x1a\x05local\x20\x00\x28\x00");
+                if self.fault == Fault::UnknownDelivery {
+                    anyhow::bail!("uncertain selection")
+                }
+                return Ok(());
+            }
+            FILE if self.save && head.action == 0 => {
+                self.writes += 1;
+                assert_eq!(self.writes, 1);
+                assert_eq!(&raw[..3], &[8, 0, 16]);
+                assert!(head.id > 0);
+                assert_eq!(
+                    &raw[reply.len()..],
+                    b"\x18\x00\x22\x14\x0a\x05local\x20\x00\x3a\x09\x10\x07\x1a\x05Stage"
+                );
+                if self.fault == Fault::UnknownDelivery {
+                    anyhow::bail!("delivery unknown")
+                }
+                return Ok(());
+            }
             crate::qc::wire::MIDI_SETTINGS => {
                 let program = self.load.expect("unexpected MIDI settings request");
                 self.writes += 1;
@@ -421,20 +493,46 @@ impl Transport for Device {
                             32,
                             if written && self.fault == Fault::WrongPointer {
                                 1
+                            } else if self.leave && written {
+                                0
                             } else {
                                 7
                             },
                         ]);
                     }
                     SCENE => reply.extend([24, 0]),
-                    DIRTY => reply.extend([24, u8::from(written || self.load.is_some())]),
+                    DIRTY => reply.extend([
+                        24,
+                        u8::from(if self.leave {
+                            false
+                        } else if self.save {
+                            !written
+                        } else {
+                            written || self.load.is_some()
+                        }),
+                    ]),
                     FILE => {
                         reply.extend([24, 0]);
-                        reply.extend(bytes(34, &listing()));
+                        let contents = if self.leave
+                            || self.save && (written || self.fault == Fault::Occupied)
+                        {
+                            saved_listing(self.fault)
+                        } else {
+                            listing()
+                        };
+                        reply.extend(bytes(34, &contents));
                     }
                     PRESET => {
                         self.observations += 1;
-                        let mut data = if let Some(program) = self.load {
+                        let mut data = if self.leave {
+                            if written { prior()? } else { save_grid(false)? }
+                        } else if self.save {
+                            let mut p = save_grid(written)?;
+                            if written && self.fault == Fault::Midi {
+                                p.midi_messages[0] = pc(5);
+                            }
+                            p
+                        } else if let Some(program) = self.load {
                             let mut p = buffer(3)?;
                             if written {
                                 p.midi_messages[0] = pc(program.into())
@@ -544,6 +642,254 @@ fn single_volatile_update_only_after_backup_and_recheck_never_retry_or_rollback(
         if matches!(fault, None | Collateral | ReadbackLog) {
             assert_eq!(events, [Backup, Intent, ReadbackLog]);
         }
+    }
+    Ok(())
+}
+
+fn saved_listing(fault: Fault) -> Vec<u8> {
+    let mut dir = bytes(10, b"local");
+    dir.extend(bytes(
+        58,
+        if fault == Fault::Directory {
+            b"\x0a\x03alt\x1a\x05Prior"
+        } else {
+            b"\x0a\x03old\x1a\x05Prior"
+        },
+    ));
+    for i in 1..256 {
+        if i == 7 {
+            dir.extend(bytes(58, b"\x0a\x03new\x1a\x05Stage"));
+        } else {
+            dir.extend([58, 0]);
+        }
+    }
+    dir
+}
+
+fn save_grid(named: bool) -> Result<Preset> {
+    let mut preset = buffer(3)?;
+    if named {
+        preset.name = "Stage".into();
+    }
+    preset.midi_messages[0] = pc(0);
+    Ok(preset)
+}
+
+fn ready_plan() -> Result<WorkingPlan> {
+    let edit = for_role(1, 0, true)?.on_load(1)?;
+    let record = edit.record()?;
+    edit.replay(&record, |i| {
+        let p = if i == 0 {
+            buffer(3)?
+        } else {
+            save_grid(false)?
+        };
+        observation(12 + i as u64, true, p, 0)
+    })
+}
+
+#[test]
+fn qc_save_binds_the_full_journey_and_cannot_skip_pending_work() -> Result<()> {
+    assert!(plan()?.save(None).is_err());
+    assert!(for_role(1, 0, true)?.save(None).is_err());
+    assert!(ready_plan()?.save(Some(2)).is_err());
+    let standalone = ready_plan()?.save(None)?;
+    let round_trip = ready_plan()?.save(Some(0))?;
+    let id = round_trip.review()["save_id"].as_str().unwrap();
+    assert!(standalone.authorize(id).is_err());
+    assert!(round_trip.authorize("invalid").is_err());
+    assert_eq!(round_trip.review()["on_load"]["program_change"], 0);
+    assert_eq!(round_trip.expected_program(false)?, 6);
+    assert_eq!(round_trip.expected_program(true)?, 1);
+    let permit = round_trip.authorize(id)?;
+    assert!(
+        permit
+            .require_source(&observation(13, true, save_grid(false)?, 0)?)
+            .is_err()
+    );
+    assert!(
+        permit
+            .require_source(&observation(30, true, save_grid(false)?, 2)?)
+            .is_err()
+    );
+    assert!(
+        permit
+            .require_source(&observation(30, false, save_grid(false)?, 0)?)
+            .is_err()
+    );
+    let named = |t: u64, p: Preset, pos: u32| {
+        make_capture(
+            t,
+            saved_listing(Fault::None),
+            pos,
+            &p.name,
+            p.encode_to_vec(),
+        )
+    };
+    let created = |t: u64, grid: Preset| crate::qc::wire::CreatedGrid {
+        state: Observation {
+            device: device(),
+            observed_us: t,
+            position: 7,
+            active_scene: 0,
+            dirty: false,
+        },
+        preset: grid.encode_to_vec(),
+        listing: saved_listing(Fault::None),
+        catalog: example("abc", false),
+    };
+    let after = created(20, save_grid(false)?);
+    let mut bad = save_grid(false)?;
+    bad.name = "Somewhere".into();
+    assert!(permit.leave(&created(20, bad)).is_err());
+    let mut bad = created(20, save_grid(false)?);
+    bad.state.dirty = true;
+    assert!(permit.leave(&bad).is_err());
+    let mut bad = created(20, save_grid(false)?);
+    bad.state.position = 1;
+    assert!(permit.leave(&bad).is_err());
+    let away = named(23, prior()?, 0)?;
+    let recalled = named(28, save_grid(true)?, 7)?;
+    assert!(
+        standalone
+            .authorize(standalone.review()["save_id"].as_str().unwrap())?
+            .leave(&after)
+            .is_err()
+    );
+    let out = permit.leave(&after)?;
+    assert!(out.require_source(&after).is_err());
+    assert!(out.require_source(&created(22, save_grid(true)?)).is_err());
+    out.verify(&created(22, save_grid(false)?), &away)?;
+    let back = permit.return_selection(&after, &away, named(24, prior()?, 0)?)?;
+    back.verify_named(&named(25, prior()?, 0)?, &recalled)?;
+    let report = round_trip.verify_recall(&after, &away, &recalled)?;
+    assert_eq!(report["persisted_across_recall"], true);
+    assert_eq!(report["independent_saved_bytes_verified"], false);
+    let mut wrong = prior()?;
+    wrong.midi_messages[0] = pc(0);
+    assert!(
+        permit
+            .return_selection(&after, &named(23, wrong, 0)?, named(24, prior()?, 0)?)
+            .is_err()
+    );
+    let mut changed = save_grid(true)?;
+    changed.midi_messages[0] = pc(5);
+    assert!(
+        round_trip
+            .verify_recall(&after, &away, &named(28, changed, 7)?)
+            .is_err()
+    );
+    assert!(
+        round_trip
+            .verify_recall(&after, &away, &named(21, save_grid(true)?, 7)?)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn save_sends_one_native_create_and_stops_on_any_uncertainty() -> Result<()> {
+    use Fault::*;
+    let plan = ready_plan()?.save(Some(0))?;
+    for fault in [
+        None,
+        Before,
+        Occupied,
+        Backup,
+        Intent,
+        ChangedDuringBackup,
+        UnknownDelivery,
+        WrongPointer,
+        Collateral,
+        Midi,
+        Directory,
+        ReadbackLog,
+    ] {
+        let permit = plan.authorize(plan.review()["save_id"].as_str().unwrap())?;
+        let mut d = Device {
+            fault,
+            save: true,
+            ..Default::default()
+        };
+        let mut events = vec![];
+        let result = save_working(&mut d, &permit, |step| {
+            let event = match step {
+                SaveStep::Before(_) => Backup,
+                SaveStep::Intent => Intent,
+                SaveStep::After(_) => ReadbackLog,
+            };
+            events.push(event);
+            ensure!(fault != event, "journal failure");
+            Ok(())
+        });
+        assert_eq!(result.is_ok(), fault == None, "{fault:?}: {result:?}");
+        let sent = !matches!(
+            fault,
+            Before | Occupied | Backup | Intent | ChangedDuringBackup
+        );
+        assert_eq!(d.writes, usize::from(sent), "{fault:?}");
+        if sent {
+            assert!(events.starts_with(&[Backup, Intent]));
+        }
+        if let Ok(receipt) = result {
+            assert_eq!(receipt["unrelated_records_unchanged"], 255);
+            assert_eq!(receipt["working_settings_match"], true);
+            assert_eq!(receipt["recall_checked"], false);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn clean_creation_with_unrefreshed_title_can_only_leave_for_the_reviewed_position() -> Result<()> {
+    use Fault::*;
+    let plan = ready_plan()?.save(Some(0))?;
+    let permit = plan.authorize(plan.review()["save_id"].as_str().unwrap())?;
+    let after = crate::qc::wire::CreatedGrid {
+        state: Observation {
+            device: device(),
+            observed_us: 20,
+            position: 7,
+            active_scene: 0,
+            dirty: false,
+        },
+        preset: save_grid(false)?.encode_to_vec(),
+        listing: saved_listing(None),
+        catalog: example("abc", false),
+    };
+    let review = permit.leave(&after)?;
+    for fault in [
+        None,
+        Before,
+        Backup,
+        Directory,
+        ChangedDuringBackup,
+        UnknownDelivery,
+        WrongPointer,
+        ReadbackLog,
+        Collateral,
+    ] {
+        let mut device = Device {
+            leave: true,
+            fault,
+            ..Default::default()
+        };
+        let result = leave_created(&mut device, &review, |step| {
+            let event = match step {
+                LeaveStep::Before(_) => Backup,
+                LeaveStep::After(_) => ReadbackLog,
+            };
+            ensure!(fault != event, "journal error");
+            Ok(())
+        });
+        assert_eq!(result.is_ok(), fault == None, "{fault:?} {result:?}");
+        assert_eq!(
+            device.writes,
+            usize::from(!matches!(
+                fault,
+                Before | Backup | Directory | ChangedDuringBackup
+            ))
+        );
     }
     Ok(())
 }

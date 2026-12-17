@@ -202,6 +202,10 @@ fn records(folder: &Folder) -> Result<Vec<Record>> {
     Ok(records)
 }
 
+pub(super) fn title(raw: &[u8], position: u8) -> Result<String> {
+    Ok(records(&local(raw)?)?[usize::from(position)].name.clone())
+}
+
 pub(super) fn vacant(raw: &[u8], position: u8) -> Result<String> {
     let folder = local(raw)?;
     let i = usize::from(position);

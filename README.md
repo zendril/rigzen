@@ -2,7 +2,11 @@
 
 Use one executable to inspect a Quad Cortex preset, trace its possible Eventide H90 program changes, and preview tone edits from a terminal or an AI assistant.
 
-**Development preview.** Offline analysis and local file editing work on Windows, macOS and Linux. The experimental readers passed initial Windows hardware checks on a full-size Quad Cortex running CorOS 4.1.0 and an H90. macOS hardware verification is pending. An explicit `qc-copy --execute` can save an unedited QC working grid to an empty position. The standalone CLI can also [edit supported amp, pedal, EQ and Gain controls](docs/qc-usb.md#guarded-qc-edits) on a verified copy. Use [guarded QC selection](docs/qc-usb.md#guarded-preset-selection) to switch positions within a local setlist. [Build an unsaved QC grid](docs/qc-usb.md#build-an-unsaved-qc-grid) from a supported source on an empty position. Once the working build matches, [configure its preset-load Program Change](docs/qc-usb.md#configure-one-preset-load-program-change) in a separate step. These commands leave the preset unsaved. The experimental Windows [H90 creation preview and one-program import](docs/install.md#windows-h90-creation-preview-and-recovery) passed two saved-program checks on firmware 1.13.3.91. After separate MIDI recalls, Rigzen verified the active settings of both programs against the final saved playlist. This independent project is unaffiliated with Neural DSP and Eventide.
+**Development preview.** Offline analysis and local editing work on Windows, macOS and Linux. The [feature and validation overview](docs/roadmap.md#what-works-today) distinguishes the development branch from the public prerelease.
+
+On Windows, Rigzen has built, saved and recalled a supported dual-amp preset on a full-size Quad Cortex running CorOS 4.1.0 and verified the resulting H90 selection. It has also [created and verified two H90 programs](docs/install.md#windows-h90-creation-preview-and-recovery) on firmware 1.13.3.91. The [combined QC installation command](docs/qc-usb.md#install-and-verify-a-paired-qc-preset) brings the tested operations together under one review. Its complete sequence has been checked offline against the separate hardware runs. macOS hardware verification remains open.
+
+For smaller tasks, [switch presets](docs/qc-usb.md#guarded-preset-selection), [copy to a blank position](docs/qc-usb.md#native-copy-to-an-empty-position), [edit or undo controls](docs/qc-usb.md#guarded-qc-edits) or [build an unsaved preset](docs/qc-usb.md#build-an-unsaved-qc-grid). Rigzen is an independent project unaffiliated with Neural DSP and Eventide.
 
 ## Try it without a device
 
@@ -122,7 +126,7 @@ Try asking “Compare A and B. Draft a change to the final Gain on B only, targe
 
 ## Experimental live inspection
 
-**Hardware access requires `devices`, `read`, `monitor`, `qc-select --execute`, `qc-build --execute`, `qc-on-load --execute`, `qc-copy --execute`, `qc-edit --execute` or `h90-create --execute`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
+**Hardware access requires `devices`, `read`, `monitor`, `qc-select --execute`, `qc-build --execute`, `qc-on-load --execute`, `qc-finish --execute`, `qc-install --execute`, `qc-copy --execute`, `qc-edit --execute` or `h90-create --execute`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
 
 ```sh
 rigzen devices

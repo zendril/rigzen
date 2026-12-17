@@ -2,6 +2,29 @@
 
 The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) supports offline tone planning and experimental device reads. It cannot write to a device.
 
+## What works today
+
+This table describes the development branch. The public prerelease above has a smaller command set. Hardware results are for Windows, a full-size QC on CorOS 4.1.0 and an H90 on 1.13.3.91.
+
+| Workflow | Status | Scope |
+| --- | --- | --- |
+| Inspect, compare and draft tones | Available offline | CLI and read-only MCP use the same captured data, control ranges and coverage reports. |
+| Versioned sources and collections | Verified offline | Rebuild standalone JSON definitions, revise supported controls and assignments, trace shared programs and check dependencies. |
+| Discovery, capture and inventory | Windows verified | QC working grid and local directory, H90 working program and 99 saved files. Direct QC saved-file extraction remains open. |
+| QC copy, editing and undo | Windows verified for supported controls | Native copy to a vacant position, guarded amp, pedal, EQ and Gain edits, and reverse-order working undo. |
+| H90 installation | Windows verified for the tested layout | Create a Room v3 and Thru series program at a time. Check saved files, other positions, supported assignments and active recall. |
+| QC construction, save and reload | Windows verified for the tested rig | Both amp paths, eight scenes, levels, switches, bypass, one preset-load PC, a named save and actual H90 selection after returning. |
+| [One reviewed QC installation](qc-usb.md#install-and-verify-a-paired-qc-preset) | Implemented and audited offline | Combines the previously exercised operations. Requires installed H90 roles. A single uninterrupted hardware run remains open. |
+| [Complete clean-target acceptance](#acceptance-test-for-rebuilding-a-complete-rig) | Open | Demonstrate with the sounds absent, verify the separate manual pairing, and retain preservation evidence. |
+| Recovery and audio | Partial | Verified backups of observations, local revisions and supported undo. No general device restore, automatic rollback or listening verdict. |
+| Other firmware, models and platforms | Partial | Cross-platform offline builds. Other device firmware and macOS hardware need separate validation. |
+
+### Next end-to-end milestones
+
+1. Run the paired workflow from one review on a new disposable target. Use the same session to check the separate manual pairing, with no automatic scene link inferred.
+2. Complete the clean-target acceptance test, documenting any missing licenses, external assets, independent QC saved evidence and recovery limits.
+3. Expand supported device profiles and native editing only with verified settings and preservation checks. Validate macOS hardware and prepare the next distributable release.
+
 ## Private profiles and verified captures (0.2 development)
 
 - [x] Open QC and H90 capture folders in the CLI and MCP. Check each saved H90 program against its playlist ID and title, including same-name programs and aliases.
@@ -29,7 +52,7 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 
 - [x] Exercise [guarded QC position changes](qc-usb.md#guarded-preset-selection) with synthetic USB replies. Check the clean source, requested destination kind, fresh working buffer and unchanged directory. Stop without retry on changed state or ambiguous delivery.
 - [x] Switch once from a clean named preset to a vacant local position on Windows. Check the new selection, active scene, dirty flag, grid and all 256 unchanged directory records. No edit or save was sent.
-- [ ] Verify named preset recall on hardware, including the selected position, working settings and any on-load MIDI behavior.
+- [x] Verify named preset recall on Windows. The intermediate preset matched the original bytes and selected a different H90 program. The return loaded the new name, clean default scene, all settings and the intended H90 program without a direct program change from Rigzen.
 - [x] [Review a native QC copy](qc-usb.md#native-copy-to-an-empty-position), check a fresh working grid and destination under an exclusive session and require a verified source backup before one CREATE. Test changed selections, dropped delivery and altered records with synthetic exchanges.
 - [x] Compare a copy attempt offline against the pinned source and a later capture. Require exact preservation of unrelated records and MIDI. Never retry or recall automatically.
 
@@ -86,8 +109,10 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] Create two H90 programs from standalone sources on Windows in separate, approved single-slot operations. Verify the first saved result before planning the second. Check each notification, saved bytes, every other slot and the active working reply.
 - [x] Verify both new H90 programs after independent MIDI recalls on Windows. Supported active controls, properties, routing and mappings matched. All 99 saved files and playlist entries matched the final archive after both imports.
 - [x] Build and verify supported controls, scene assignments, labels, colors, bypass and a full scene cycle on the unsaved Windows QC grid. End in A and compare every working observation against the reviewed steps. Report missing on-load MIDI separately from the pending name.
-- [x] [Set one preset-load Program Change](qc-usb.md#configure-one-preset-load-program-change) on a full-size Windows QC. Verify the exact working bytes, 141 untouched MIDI entries, all directory records and a complete unsaved inspection. The new name remains pending.
-- [ ] Verify persistence with independent saved evidence, a real reload and observed delivery to the paired H90 after an authorized save.
+- [x] [Set one preset-load Program Change](qc-usb.md#configure-one-preset-load-program-change) on a full-size Windows QC. Verify the exact working bytes, 141 untouched MIDI entries, all directory records and a complete unsaved inspection. The name was pending at that stage.
+- [x] [Create the completed preset](qc-usb.md#save-a-finished-build-and-verify-recall) and verify persistence through a real reload on Windows. The QC initially kept an empty working title while reporting the requested directory name. A separate, selection-only run verified both titles after return, complete source settings, the paired H90 recall, all 255 unrelated QC records and the unchanged H90 playlist.
+- [x] Combine the component operations into one guarded plan. Recompute that workflow offline against the separate hardware journals, including the interrupted creation and recovery without resending.
+- [ ] Complete one uninterrupted `qc-install` execution on a separate approved vacant position, with the H90 roles already installed. Keep independent QC stored-file verification separate.
 - [ ] Validate another firmware profile separately, including migration changes to controls, routing, assignments, identities and dependencies. Keep unverified targets blocked.
 
 ## Acceptance test for rebuilding a complete rig
