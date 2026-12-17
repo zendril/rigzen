@@ -104,6 +104,68 @@ impl WorkingPlan {
         })
     }
 
+    /// Separate opt-in after the entire ordinary construction journal
+    /// verifies, including its final return to A. This cannot run as a
+    /// fallback or extra step of normal construction.
+    pub fn on_load(mut self, program: u8) -> Result<Self> {
+        let e = &self.evidence;
+        ensure!(
+            self.steps.is_empty()
+                && self.review["phase"] == "inspect"
+                && e.current.dirty()
+                && e.current.scene() == 'A'
+                && e.current.working_title()?.is_empty(),
+            "finish and verify the unsaved QC construction on Scene A first"
+        );
+        let installed = &e.install["installed_h90"];
+        let message = on_load::resolve(&e.source, installed, program)?;
+        let current = e.current.working_grid();
+        let expected = on_load::expected(current, message)?;
+        let observed = start::decode_working(&expected)?;
+        let mut target = e.source.clone();
+        target.name.clone_from(&observed.name);
+        ensure!(
+            target.encode()? == observed.encode()?,
+            "on-load insertion would leave other QC settings different"
+        );
+        let step = Action::OnLoad { message };
+        let (_, preview) = step.request(1, 'A')?;
+        step.request(u64::MAX, 'A')?;
+        self.steps.push(step);
+        let mut review = json!({
+            "format":"rigzen.qc-on-load-plan","version":1,"phase":"on_load",
+            "destination":e.position,"active_scene":"A","dirty":true,
+            "firmware":e.install["firmware"],"installation_name":e.source.name,
+            "source_sha256":e.install["source_sha256"],"installation_plan_id":e.install["plan_id"],
+            "inspection_id":self.review["build_id"],"initial_observation_sha256":fingerprint(&e.current)?,
+            "current_grid_sha256":digest(current),"expected_grid_sha256":digest(&expected),
+            "on_preset_load":installed["pairings"]["on_preset_load"],
+            "manual_pairing":installed["pairings"]["manual"],"load_index":0,
+            "changes":self.steps,"request_count":1,"working_only":true,
+            "includes_save":false,"includes_midi_writes":true,"includes_preset_selection":false,
+            "direct_midi_send":false,"h90_access":false,"physical_recall_verified":false,
+            "request_id_1_body_sha256":digest(&preview)
+        });
+        review["build_id"] = digest(&serde_json::to_vec(&review)?).into();
+        self.review = review;
+        Ok(self)
+    }
+
+    /// Resolve the actual working message against the previously verified
+    /// playlist role. This does not establish delivery to the H90.
+    pub fn observed_load(&self) -> Result<Value> {
+        let e = &self.evidence;
+        let installed = &e.install["installed_h90"];
+        let pairing = &installed["pairings"]["on_preset_load"];
+        let slot = pairing["slot"].as_u64().context("missing H90 slot")?;
+        let observed = start::decode_working(e.current.working_grid())?;
+        let message = on_load::resolve(&observed, installed, u8::try_from(slot)?)?;
+        Ok(
+            json!({"index":0,"channel":message.channel,"program_change":message.param3,
+            "first_pc":pairing["first_pc"],"h90_program":slot,"other_active_midi_messages":0}),
+        )
+    }
+
     pub fn review(&self) -> &Value {
         &self.review
     }
@@ -235,12 +297,17 @@ impl WorkingPermit {
             "incomplete QC working phase"
         );
         let p = &self.plan.review;
-        Ok(
-            json!({"format":"rigzen.qc-working-result","version":1,"build_id":p["build_id"],
+        let load = matches!(self.plan.steps.as_slice(), [Action::OnLoad { .. }]);
+        let mut result = json!({"format":"rigzen.qc-working-result","version":1,"build_id":p["build_id"],
             "phase":p["phase"],"destination":self.position(),"verified_requests":self.completed,
             "last_observation_sha256":fingerprint(self.current())?,"active_scene":"A","dirty":self.current().dirty(),
-            "directory_unchanged":true,"saved":false,"preset_switched":false,"midi_written":false,
-            "audio_verified":false,"complete_installation":false}),
-        )
+            "directory_unchanged":true,"saved":false,"preset_switched":false,"midi_written":load,
+            "audio_verified":false,"complete_installation":false});
+        if load {
+            result["observed_on_load"] = self.plan.observed_load()?;
+            result["direct_midi_send"] = false.into();
+            result["physical_recall_verified"] = false.into();
+        }
+        Ok(result)
     }
 }

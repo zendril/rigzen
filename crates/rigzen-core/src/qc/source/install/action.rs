@@ -10,11 +10,16 @@ pub(super) enum Action {
     Split { row: u8, points: Split },
     Insert { row: u8, column: u8, model: u32 },
     Setting { change: Operation },
+    OnLoad { message: MidiMessage },
 }
 
 impl Action {
     pub(super) fn request(&self, id: u64, scene: char) -> Result<(u16, Vec<u8>)> {
         ensure!(id > 0, "invalid QC message ID");
+        if let Self::OnLoad { message } = self {
+            ensure!(scene == 'A', "QC load settings require Scene A");
+            return Ok((wire::MIDI_SETTINGS, on_load::request(id, *message)?));
+        }
         let (command, body) = match self {
             Self::Setting {
                 change:
@@ -74,6 +79,14 @@ impl Action {
         let mut p = Preset::decode(previous.encode()?.as_slice())?;
         let actual = Preset::decode(observed.encode()?.as_slice())?;
         match self {
+            Self::OnLoad { message } => {
+                ensure!(
+                    target.midi.on_load.get(&0) == Some(message)
+                        && on_load::expected(old, *message)? == new,
+                    "QC MIDI readback differs from the reviewed single-entry change"
+                );
+                return Ok(());
+            }
             Self::Ports { row, input, output } => {
                 let lane = &mut p.chains[usize::from(*row)];
                 ensure!(

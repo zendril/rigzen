@@ -29,6 +29,7 @@ const MAX_MESSAGES: usize = 4096;
 pub(super) const GRID: u16 = 1;
 const POSITION: u16 = 2;
 const FILE: u16 = 4;
+pub(super) const MIDI_SETTINGS: u16 = 8;
 const VERSION: u16 = 10;
 pub(super) const SCENE: u16 = 13;
 pub(super) const SCENE_LABEL: u16 = 23;
@@ -76,7 +77,7 @@ fn command_name(command: u16) -> Option<&'static str> {
         3 => "IOSettings",
         FILE => "File",
         5 => "IOMeter",
-        8 => "MIDISettings",
+        MIDI_SETTINGS => "MIDISettings",
         9 => "GeneralSettings",
         VERSION => "Version",
         SCENE => "Scene",

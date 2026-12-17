@@ -1,5 +1,5 @@
-//! No file, preset selection, MIDI or rollback commands. Only the message
-//! for the next precomputed step may follow a matching fresh observation.
+//! Only a reviewed volatile setting may follow a fresh matching observation.
+//! No preset selection, file creation, MIDI event, retry or rollback.
 use super::*;
 #[cfg(test)]
 mod tests;

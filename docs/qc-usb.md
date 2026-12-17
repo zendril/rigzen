@@ -52,7 +52,7 @@ Review `phase`, `destination`, `catalog_evidence`, `changes`, `planned_midi` and
 - **routing** establishes supported ports and split points. A linked path connects the downstream row first.
 - **models** inserts one model at a time into an empty cell. The device provides the defaults. After each insertion Rigzen checks the model identity, native layout, protected settings and every unrelated field. It checks the resulting layout codes before applying settings. Selectors, including microphones, must agree with the observed defaults. The builder cannot change them.
 - **settings** applies only required changes to supported values, scene and bypass assignments, labels and colors. When writing scene data, Rigzen checks the current scene and visits the remaining scenes, ending on A.
-- **inspect** has no executable requests. Review any outstanding differences, including the name and on-load MIDI. An empty change list cannot certify a complete preset.
+- **inspect** has no executable requests. Review any outstanding differences, including the name and on-load MIDI. An empty change list cannot certify a complete preset. For a single pending load role, see [the separate on-load command](#configure-one-preset-load-program-change).
 
 After reviewing the specific phase, confirm that external monitoring is muted and supply a new private run folder. Only `--execute` with the full matching ID, `--muted` and `--out` can open the device. The flag confirms that you muted the audio externally. Rigzen cannot mute it for you.
 
@@ -66,6 +66,24 @@ The second command replays the recorded observations offline and previews the ne
 Each exclusive session starts with a new check of the hardware, directory, catalog, scene, dirty flag and exact working bytes. After writing the private preflight and each intent, Rigzen rechecks the current selection and grid immediately before sending one update. It checks the complete directory and two fresh grid reads after each update. The original directory must remain unchanged.
 
 **Stop on any error.** The grid may be partially edited or on another scene. Keep the evidence and inspect the actual selection before doing anything else. An intent is not proof of delivery. Rigzen never retries automatically, restores an older buffer, switches presets, sends a preset MIDI table, names the working grid or saves it. An interrupted phase cannot be replayed as a completed one. Switching away may discard unsaved work.
+
+## Configure one preset-load Program Change
+
+`qc-on-load` fills the first preset-load MIDI slot on a verified **unsaved** build. It is separate from `qc-build`. The command contacts only the QC when explicitly executed. It never triggers a live MIDI event, selects a preset, changes a scene or saves anything. Use the [H90 target archives](install.md#stage-one-qc-preset) as files.
+
+The source must declare a single preset-load Program Change in the first slot with no bank selection. Its default scene must be A. Every H90 role must match the checked saved playlist and its own working observation. A declared manual pairing remains manual. The QC must have finished the preceding construction phases and still have an unchanged, unnamed, dirty working grid on A with all 142 MIDI entries blank. Existing messages, incomplete tables and any other outstanding setting block this operation.
+
+Keep the original collection, target and role evidence from every build phase. Use `--previous` once per completed phase in order. Replace the example folders and program with your own. In this example the human-readable H90 playlist position is 5. With first PC 0, the wire value is 4. The argument checks the declared role. It cannot override the source channel, offset or program.
+
+```sh
+rigzen qc-on-load trial/collection.json --preset trial --before first --check second --position 47 --vacant run/after --installed-playlist final --load-working first-program --manual-working second-program --previous routing --previous models --previous settings --program 5
+```
+
+Review the destination, current working hash, `on_preset_load`, `manual_pairing`, the single change and the new `build_id`. Only after authorizing this setting, repeat that preview with `--execute --build-id REVIEWED_LOAD_ID --out load-run`. Use a fresh private folder and leave all controls untouched. The CLI verifies a fresh backup and checks the grid and directory immediately before sending one dedicated settings update. It sends the twelve preset-load entries in position order, with eleven blank entries. Neither general MIDI table is sent. Any mismatch stops the operation without retry or rollback.
+
+To verify the run offline, append `--verify load-run --build-id REVIEWED_LOAD_ID` to the **preview** command. Review `observed_on_load`, `working_settings_match` and `midi_matches`. Use `load-run/step-001/after` with [`--inspect-working`](install.md#stage-one-qc-preset) for an independent full working comparison. If a run stops short of verified readback, inspect the actual device state before any further action. Do not resend an uncertain update.
+
+A Windows test on a full-size QC running CorOS 4.1.0 passed. The resulting grid matched the expected bytes exactly and the directory remained unchanged. Automatic recall still needs a separately authorized save, a real preset reload and a fresh observation of the H90. Switching away from an unsaved grid can discard it.
 
 ## Check a manual preset reload
 

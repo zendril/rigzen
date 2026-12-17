@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod action;
 mod compute;
+mod on_load;
 mod working;
 pub use working::{WorkingPermit, WorkingPlan};
 mod checkpoint;

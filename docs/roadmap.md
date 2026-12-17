@@ -86,7 +86,8 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 - [x] Create two H90 programs from standalone sources on Windows in separate, approved single-slot operations. Verify the first saved result before planning the second. Check each notification, saved bytes, every other slot and the active working reply.
 - [x] Verify both new H90 programs after independent MIDI recalls on Windows. Supported active controls, properties, routing and mappings matched. All 99 saved files and playlist entries matched the final archive after both imports.
 - [x] Build and verify supported controls, scene assignments, labels, colors, bypass and a full scene cycle on the unsaved Windows QC grid. End in A and compare every working observation against the reviewed steps. Report missing on-load MIDI separately from the pending name.
-- [ ] Verify full-size QC preset MIDI delivery and a complete working inspection. Verify the saved result independently after an authorized save and recall.
+- [x] [Set one preset-load Program Change](qc-usb.md#configure-one-preset-load-program-change) on a full-size Windows QC. Verify the exact working bytes, 141 untouched MIDI entries, all directory records and a complete unsaved inspection. The new name remains pending.
+- [ ] Verify persistence with independent saved evidence, a real reload and observed delivery to the paired H90 after an authorized save.
 - [ ] Validate another firmware profile separately, including migration changes to controls, routing, assignments, identities and dependencies. Keep unverified targets blocked.
 
 ## Acceptance test for rebuilding a complete rig

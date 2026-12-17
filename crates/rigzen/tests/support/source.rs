@@ -440,6 +440,47 @@ fn paired_qc_targets_pin_raw_directory_keys_and_the_handshake_data() {
     ];
     let build = [&["qc-build"][..], &args[3..], &["--vacant", "later"]].concat();
     f.fail(&build, "expected a QC vacant-position observation");
+    let load = [&["qc-on-load"][..], &build[1..]].concat();
+    f.fail(&load, "--program");
+    f.fail(&[&load[..], &["--program", "0"]].concat(), "invalid value");
+    f.fail(
+        &[&load[..], &["--program", "5", "--execute", "--out", "run"]].concat(),
+        "--build-id",
+    );
+    f.fail(
+        &[
+            &load[..],
+            &[
+                "--program",
+                "5",
+                "--execute",
+                "--out",
+                "run",
+                "--build-id",
+                "old",
+                "--verify",
+                "run",
+            ],
+        ]
+        .concat(),
+        "cannot be used with",
+    );
+    f.fail(
+        &[
+            &load[..],
+            &[
+                "--program",
+                "5",
+                "--execute",
+                "--out",
+                "run",
+                "--build-id",
+                "old",
+            ],
+        ]
+        .concat(),
+        "expected a QC vacant-position observation",
+    );
     f.fail(
         &[
             &build[..],

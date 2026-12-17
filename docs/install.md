@@ -2,7 +2,7 @@
 
 The **source** is the portable JSON described in [Rebuild a rig](source.md). A compatible executable and the declared source files are enough for the first rehearsal. It starts with no sounds in its simulated stores. Set aside exports, backups and previous build products.
 
-Every `source` command works offline. MCP cannot contact a device. The separate Windows `h90-create` command has an experimental, explicitly gated persistent action. **Physical installation of a complete rig remains [unverified](roadmap.md#acceptance-test-for-rebuilding-a-complete-rig).** The standalone CLI offers guarded QC [selection](qc-usb.md#guarded-preset-selection), [unsaved construction](qc-usb.md#build-an-unsaved-qc-grid), [copy](qc-usb.md#native-copy-to-an-empty-position) and [control edits](qc-usb.md#guarded-qc-edits).
+Every `source` command works offline. MCP cannot contact a device. The separate Windows `h90-create` command has an experimental, explicitly gated persistent action. **Physical installation of a complete rig remains [unverified](roadmap.md#acceptance-test-for-rebuilding-a-complete-rig).** The standalone CLI offers guarded QC [selection](qc-usb.md#guarded-preset-selection), [unsaved construction](qc-usb.md#build-an-unsaved-qc-grid), [preset-load MIDI settings](qc-usb.md#configure-one-preset-load-program-change), [copy](qc-usb.md#native-copy-to-an-empty-position) and [control edits](qc-usb.md#guarded-qc-edits).
 
 ## Start with the collection alone
 
@@ -103,7 +103,7 @@ To inspect subsequent unsaved work, repeat that plan with `--plan-id PLAN_ID --i
 
 If `can_stage` is true, repeat with `--plan-id PLAN_ID --stage qc-stage`. Use `--plan-id PLAN_ID --verify qc-stage` to compare the receipt and working projection. For separate post-save, away and back evidence use `--plan-id PLAN_ID --after post --away away --recalled back`. Check `working_grid_match`. To audit a prior creation with a single baseline, use `qc-audit` in place of `qc-plan` with `--before`, `--position`, the three later captures and any destination alias. Omit `--check` and `--plan-id` for the audit.
 
-For a supported source and a verified unnamed starting grid, [`qc-build`](qc-usb.md#build-an-unsaved-qc-grid) can apply routing, insert models and update supported settings in separately reviewed phases. The `qc-plan` and `qc-checkpoint` commands remain offline. The build command leaves the preset unsaved. On-load MIDI, a final preset name, independent saved bytes, recall and audio still need separate validation. Do not clear a MIDI difference by removing the intended message from the source.
+For a supported source and a verified unnamed starting grid, [`qc-build`](qc-usb.md#build-an-unsaved-qc-grid) can apply routing, insert models and update supported settings in separately reviewed phases. The `qc-plan` and `qc-checkpoint` commands remain offline. The build command leaves the preset unsaved. When the only pending setting is a single H90 load role, [`qc-on-load`](qc-usb.md#configure-one-preset-load-program-change) can fill the first blank entry after checking the complete build history and installed H90 evidence. Include the same H90 evidence from the beginning. The new name, independent saved bytes, actual recall and audio still need separate validation. Do not remove an intended message from the source to clear a MIDI difference.
 
 ## Stage one H90 program
 

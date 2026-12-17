@@ -212,6 +212,106 @@ fn defaults_protected_fields_assignments_and_collateral_drift_cannot_be_assumed(
     assert!(plan_with(p).is_err());
     Ok(())
 }
+fn pc(value: u32) -> qc::preset::MidiMessage {
+    qc::preset::MidiMessage {
+        kind: 3,
+        channel: 6,
+        param1: u32::MAX,
+        param2: u32::MAX,
+        param3: value,
+    }
+}
+
+fn for_role(slot: u8, index: usize, verified: bool) -> Result<WorkingPlan> {
+    use crate::{
+        h90,
+        source::{InstalledPrograms, Load},
+    };
+    let mut desired = buffer(3)?;
+    desired.name = "Stage".into();
+    desired.midi_messages[index] = pc(u32::from(slot - 1));
+    let raw = h90::source::tests::program(false, None);
+    let source = Source::draft(
+        Some(&desired.encode_to_vec()),
+        Some(&raw),
+        None,
+        Some(Load {
+            channel: 6,
+            first_pc: 0,
+            slot,
+        }),
+        None,
+    )?;
+    let installer = Installer::source(&source, &Default::default(), None)?;
+    let (saved, on_load) = h90::install::load_evidence(slot, &raw)?;
+    let role = verified.then_some(InstalledPrograms {
+        saved: &saved,
+        on_load: &on_load,
+        manual: None,
+    });
+    let plan = installer
+        .qc_plan_with_programs(capture(1)?, capture(2)?, 7, None, role)?
+        .working(sample(3, 0)?)?;
+    assert!(plan.review()["includes_midi_writes"] == false);
+    let second = next(plan, 0)?;
+    let third = next(second, 1)?;
+    let finished = next(third, 2)?;
+    assert_eq!(finished.review()["phase"], "inspect");
+    Ok(finished)
+}
+
+#[test]
+fn on_load_is_optional_requires_matching_role_and_never_uses_an_unrelated_slot() -> Result<()> {
+    assert!(plan()?.on_load(1).is_err());
+    assert!(for_role(2, 0, false)?.on_load(2).is_err());
+    assert!(for_role(2, 0, true)?.on_load(3).is_err());
+    assert!(for_role(2, 1, true)?.on_load(2).is_err());
+    let initial = for_role(1, 0, true)?;
+    let original_id = initial.review()["build_id"].as_str().unwrap().to_owned();
+    assert!(initial.on_load(1)?.authorize(&original_id).is_err());
+    let edit = for_role(1, 0, true)?.on_load(1)?;
+    assert_eq!(edit.review()["request_count"], 1);
+    assert_eq!(edit.review()["on_preset_load"]["program_change"], 0);
+    let record = edit.record()?;
+    let done = edit.replay(&record, |i| {
+        let mut p = buffer(3)?;
+        if i == 1 {
+            p.midi_messages[0] = pc(0)
+        }
+        observation(12 + i as u64, true, p, 0)
+    })?;
+    assert_eq!(done.review()["midi_matches"], true);
+    assert!(done.on_load(1).is_err());
+    Ok(())
+}
+
+#[test]
+fn on_load_requires_exact_bytes_and_stops_on_any_other_midi_or_grid_change() -> Result<()> {
+    for fault in 0..8 {
+        let edit = for_role(2, 0, true)?.on_load(2)?;
+        let record = edit.record()?;
+        let result = edit.replay(&record, |i| {
+            let mut p = buffer(3)?;
+            if i == 1 {
+                p.midi_messages[0] = pc(1);
+                match fault {
+                    0 => p.midi_messages[0] = pc(0),
+                    1 => p.midi_messages[1] = pc(1),
+                    2 => p.midi_messages_general[0] = pc(0),
+                    3 => p.midi_messages_general_v2[119] = pc(4),
+                    4 => p.scene_labels[1] = "other".into(),
+                    5 => p.midi_messages[0].channel += 1,
+                    6 => p.midi_messages[0].param1 = 0,
+                    _ => p.name = "Other".into(),
+                }
+            }
+            observation(12 + i as u64, true, p, 0)
+        });
+        assert!(result.is_err(), "{fault}");
+    }
+    Ok(())
+}
+
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
 enum Fault {
     #[default]
@@ -232,6 +332,7 @@ struct Device {
     fault: Fault,
     writes: usize,
     observations: usize,
+    load: Option<u8>,
 }
 impl Device {
     fn reply(&mut self, command: u16, mut data: Vec<u8>) {
@@ -275,7 +376,33 @@ impl Transport for Device {
             }
             VERSION => reply.extend([112, 1]),
             MODEL_REPO => reply.extend(bytes(26, &example("abc", false))),
+            crate::qc::wire::MIDI_SETTINGS => {
+                let program = self.load.expect("unexpected MIDI settings request");
+                self.writes += 1;
+                assert_eq!(self.writes, 1);
+                assert_eq!(head.action, UPDATE);
+                assert!(head.id > 0);
+                // The wire command must have one load group, no source,
+                // one PC and eleven empty entries. In particular a zero
+                // program omits the value field, never the typed message.
+                let mut raw_pc = vec![
+                    8, 3, 16, 6, 24, 255, 255, 255, 255, 15, 32, 255, 255, 255, 255, 15,
+                ];
+                if program != 0 {
+                    raw_pc.extend([40, program]);
+                }
+                let mut group = bytes(18, &raw_pc);
+                for _ in 1..12 {
+                    group.extend([18, 0]);
+                }
+                assert_eq!(&raw[reply.len()..], bytes(26, &bytes(10, &group)));
+                if self.fault == Fault::UnknownDelivery {
+                    anyhow::bail!("uncertain delivery")
+                }
+                return Ok(());
+            }
             crate::qc::wire::GRID => {
+                assert!(self.load.is_none());
                 self.writes += 1;
                 assert_eq!(self.writes, 1);
                 assert_eq!(head.action, UPDATE);
@@ -300,14 +427,22 @@ impl Transport for Device {
                         ]);
                     }
                     SCENE => reply.extend([24, 0]),
-                    DIRTY => reply.extend([24, u8::from(written)]),
+                    DIRTY => reply.extend([24, u8::from(written || self.load.is_some())]),
                     FILE => {
                         reply.extend([24, 0]);
                         reply.extend(bytes(34, &listing()));
                     }
                     PRESET => {
                         self.observations += 1;
-                        let mut data = buffer(u8::from(written))?;
+                        let mut data = if let Some(program) = self.load {
+                            let mut p = buffer(3)?;
+                            if written {
+                                p.midi_messages[0] = pc(program.into())
+                            }
+                            p
+                        } else {
+                            buffer(u8::from(written))?
+                        };
                         if self.fault == Fault::Before
                             || (self.fault == Fault::ChangedDuringBackup && self.observations >= 3)
                             || (self.fault == Fault::Collateral && written)
@@ -323,6 +458,49 @@ impl Transport for Device {
         self.reply(cmd, reply);
         Ok(())
     }
+}
+
+#[test]
+fn only_one_load_update_even_if_delivery_or_readback_is_uncertain() -> Result<()> {
+    use Fault::{Before, ChangedDuringBackup, Collateral, UnknownDelivery, WrongPointer};
+    for (slot, fault) in [
+        (1, Fault::None),
+        (12, Fault::None),
+        (12, Before),
+        (1, ChangedDuringBackup),
+        (12, UnknownDelivery),
+        (12, WrongPointer),
+        (1, Collateral),
+    ] {
+        let plan = for_role(slot, 0, true)?.on_load(slot)?;
+        let id = plan.review()["build_id"].as_str().unwrap().to_string();
+        let mut d = Device {
+            load: Some(slot - 1),
+            fault,
+            ..Default::default()
+        };
+        let result = build_working(&mut d, plan.authorize(&id)?, |_| Ok(()));
+        assert_eq!(result.is_ok(), fault == Fault::None, "{fault:?} {result:?}");
+        assert_eq!(
+            d.writes,
+            usize::from(!matches!(fault, Before | ChangedDuringBackup))
+        );
+        if let Ok(report) = result {
+            assert_eq!(report["midi_written"], true);
+            assert_eq!(report["observed_on_load"]["channel"], 6);
+            assert_eq!(report["observed_on_load"]["h90_program"], slot);
+            assert_eq!(report["observed_on_load"]["program_change"], slot - 1);
+            for key in [
+                "physical_recall_verified",
+                "direct_midi_send",
+                "saved",
+                "preset_switched",
+            ] {
+                assert_eq!(report[key], false);
+            }
+        }
+    }
+    Ok(())
 }
 
 #[test]

@@ -28,6 +28,28 @@ mod packet;
 mod tests;
 mod transaction;
 
+// Create synthetic, independently verifiable saved and working H90
+// evidence before reviewing QC load settings. No real device endpoints.
+#[cfg(test)]
+pub(crate) fn load_evidence(slot: u8, raw: &[u8]) -> Result<(Playlist, Playlist)> {
+    let d = Definition::read(raw)?;
+    let mut saved = guarded_target()?;
+    saved.manifest = None;
+    let bound = saved.bind(slot, &d, true, &mut saved.reserved())?;
+    let init = saved.entries[&slot].clone();
+    receive(&mut saved, slot, &bound.frame, &init)?;
+    saved.manifest = Some(digest(b"installed archive"));
+    let mut active = saved.clone();
+    active.working = Some(slot);
+    active.working_sha256 = digest(b"recalled");
+    active.manifest = Some(digest(b"working archive"));
+    active.working_performance = Some(builder::performance_example(
+        &active.entries[&slot].raw,
+        slot,
+    )?);
+    Ok((saved, active))
+}
+
 #[derive(Default)]
 pub struct Policy {
     /// Explicit destinations for offline candidate creation. All others
