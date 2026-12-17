@@ -20,6 +20,8 @@ pub struct Field {
     pub(crate) choices: Vec<f64>,
     #[serde(default, skip_serializing)]
     pub(crate) working_switch: Option<[&'static str; 2]>,
+    #[serde(default, skip_serializing)]
+    pub(crate) labels: Option<[&'static str; 2]>,
 }
 
 // Keep the measured native rendering API backed by the same controls.

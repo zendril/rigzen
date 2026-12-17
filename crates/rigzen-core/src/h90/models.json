@@ -60,12 +60,12 @@
         {"key":"dcay","name":"Decay","unit":"s","min":0,"max":99},
         {"key":"tnsn","name":"Tension","unit":"raw","min":0,"max":100},
         {"key":"nspr","name":"Springs","unit":"raw","min":1,"max":3,"integer":true},
-        {"key":"styp","name":"Spring Type","unit":"raw","min":0,"max":1,"integer":true,"working_switch":["spring type","Spring Type"]},
+        {"key":"styp","name":"Spring Type","unit":"raw","min":0,"max":1,"integer":true,"labels":["Small","Large"],"working_switch":["spring type","Spring Type"]},
         {"key":"mod_","name":"Mod Level","unit":"raw","min":0,"max":100},
         {"key":"ldmp","name":"Low Damping","unit":"raw","min":0,"max":100},
         {"key":"hdmp","name":"High Damping","unit":"raw","min":0,"max":100},
         {"key":"reso","name":"Resonance","unit":"raw","min":0,"max":100},
-        {"key":"trpp","name":"Tremolo Position","unit":"raw","min":0,"max":1,"integer":true,"working_switch":["tremolo","Tremolo"]},
+        {"key":"trpp","name":"Tremolo Position","unit":"raw","min":0,"max":1,"integer":true,"labels":["Pre","Post"],"working_switch":["tremolo","Tremolo"]},
         {"key":"tint","name":"Tremolo Intensity","unit":"raw","min":0,"max":100},
         {"key":"tspd","name":"Tremolo Speed","unit":"raw","min":0,"max":100}
       ],
@@ -78,6 +78,7 @@
     {
       "name": "Rotary",
       "product": "com.eventide.h9.rotary",
+      "initial": {"mmis":52.88,"type":0,"rhmx":98.9,"rspd":0.8,"hspd":0.8,"tone":45,"dmod":0.71,"smod":0.71},
       "code": 6030860,
       "class": 1,
       "version": "3",
@@ -90,7 +91,7 @@
       "edit_endpoints": true,
       "controls": [
         {"key":"mmis","name":"Mix","unit":"%","min":0,"max":100},
-        {"key":"type","name":"Type","unit":"raw","min":0,"max":1,"integer":true},
+        {"key":"type","name":"Type","unit":"raw","min":0,"max":1,"integer":true,"labels":["Standard","Giant"]},
         {"key":"rhmx","name":"Balance","unit":"raw","min":0,"max":198},
         {"key":"rspd","name":"Rotor Speed","unit":"raw","min":0,"max":99},
         {"key":"hspd","name":"Horn Speed","unit":"raw","min":0,"max":99},
@@ -98,7 +99,7 @@
         {"key":"dmod","name":"Depth Mod","unit":"raw","min":0,"max":99},
         {"key":"smod","name":"Speed Mod","unit":"raw","min":0,"max":99},
         {"key":"mrat","name":"Mod Rate","unit":"raw","min":0.125,"max":0.25,"choices":[0.125,0.25]},
-        {"key":"msrc","name":"Mod Source","unit":"raw","min":0,"max":1,"integer":true}
+        {"key":"msrc","name":"Mod Source","unit":"raw","min":0,"max":1,"integer":true,"labels":["Sine","Triangle"]}
       ],
       "mappings": [
         {"knob":8,"key":"rspd","kind":"expression","sides":["A"]},

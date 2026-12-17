@@ -63,9 +63,36 @@ struct Bank {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     settings: Overrides,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    controls: BTreeMap<String, f64>,
+    controls: BTreeMap<String, ControlValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     assignments: Option<BTreeMap<String, Assignment>>,
+}
+
+// Preserve human-readable choices in the author's YAML. Resolve them
+// through the exact same registry as numeric input at the device boundary.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+#[serde(untagged)]
+enum ControlValue {
+    Number(f64),
+    Label(String),
+}
+
+impl ControlValue {
+    fn number(&self, field: &crate::h90::edit::Field) -> Result<f64> {
+        match self {
+            Self::Number(n) => Ok(*n),
+            Self::Label(text) => {
+                let labels = field
+                    .labels
+                    .with_context(|| format!("{} needs a number", field.name))?;
+                let index = labels
+                    .iter()
+                    .position(|label| label == text)
+                    .with_context(|| format!("{} needs one of {labels:?}", field.name))?;
+                Ok(index as f64)
+            }
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
@@ -158,14 +185,17 @@ impl Bank {
         let specified = model.resolve(&self.controls)?;
         let mut controls = BTreeMap::new();
         for f in &model.controls {
-            let val = match (specified.get(f.key), mode) {
-                (Some(val), _) => **val,
+            let input = match (specified.get(f.key), mode) {
+                (Some(val), _) => (*val).clone(),
                 (None, Mode::Working) => continue,
-                (None, Mode::Program) => *model
-                    .initial
-                    .get(f.key)
-                    .with_context(|| format!("supply {side}.{} explicitly", f.name))?,
+                (None, Mode::Program) => ControlValue::Number(
+                    *model
+                        .initial
+                        .get(f.key)
+                        .with_context(|| format!("supply {side}.{} explicitly", f.name))?,
+                ),
             };
+            let val = input.number(f)?;
             ensure!(
                 effects::valid(f, val) && effects::valid(f, f64::from(val as f32)),
                 "invalid {side}.{} ({}..{} {})",
@@ -174,7 +204,7 @@ impl Bank {
                 f.max,
                 f.unit
             );
-            controls.insert(f.name.to_owned(), val);
+            controls.insert(f.name.to_owned(), input);
         }
         self.controls = controls;
         match mode {
@@ -213,7 +243,7 @@ impl Bank {
         let mut controls = Settings::new();
         for f in &m.controls {
             let v = self.controls.get(f.name).context("missing H90 setting")?;
-            controls.insert(f.key.to_owned(), quantize(*v));
+            controls.insert(f.key.to_owned(), quantize(v.number(f)?));
             if let Some(a) = input.get(f.name) {
                 assignments.push(a.resolve(m, letter, f.key)?);
             }
@@ -424,9 +454,10 @@ impl Tone {
                 .filter(|m| m.name == bank.algorithm)
                 .context("wrong H90 algorithm")?;
             for (index, f) in model.controls.iter().enumerate() {
-                let Some(&requested) = bank.controls.get(f.name) else {
+                let Some(input) = bank.controls.get(f.name) else {
                     continue;
                 };
+                let requested = input.number(f)?;
                 let base = match a.controls.get(f.key) {
                     Some(Scalar::Float(n)) => *n as f32,
                     Some(Scalar::Integer(n)) => *n as f32,
@@ -460,27 +491,32 @@ impl Tone {
             "device_access":false,"hardware_verified":false,"saved":false});
         let mut eligible = Vec::new();
         let mut fixed = Vec::new();
+        let mut limits = Vec::new();
         for (side, bank) in [('A', Some(&self.a)), ('B', self.b.as_ref())] {
             let Some(bank) = bank else { continue };
             let model = BOOK.named(&bank.algorithm).context("missing H90 model")?;
             for f in &model.controls {
-                let Some(&requested) = bank.controls.get(f.name) else {
+                let Some(input) = bank.controls.get(f.name) else {
                     continue;
                 };
+                let requested = input.number(f)?;
                 let key = format!("{side}.{}", f.name);
-                if model
+                if let Some(rule) = model
                     .working_mix_trial
                     .as_ref()
-                    .is_some_and(|m| m.side == side && m.control == f.key)
-                    && BOOK.working_mix(requested)
+                    .filter(|m| m.side == side && m.control == f.key)
                 {
-                    eligible.push(key);
-                } else {
-                    fixed.push(key);
+                    if BOOK.working_mix(requested) {
+                        eligible.push(key);
+                        continue;
+                    }
+                    limits.push(json!({"control":key,"requested":requested,"reason":"requires_reversible_whole_percent",
+                        "whole_percent":rule.whole_percent,"applies_to":["saved","working","requested"]}));
                 }
+                fixed.push(key);
             }
         }
-        report["working"] = json!({"eligible_for_preview":eligible,"must_already_match":fixed,
+        report["working"] = json!({"eligible_for_preview":eligible,"must_already_match":fixed,"entry_limits":limits,
              "requires_current_observation":true,"saved_and_working_values_must_be_reversible":true});
         if self.mode == Mode::Program {
             let d = self.definition()?;
@@ -549,7 +585,7 @@ pub fn discover(algorithm: Option<&str>) -> Value {
                 (
                     f.name,
                     json!({"key":f.key,"unit":f.unit,"min":f.min,"max":f.max,
-                "integer":f.integer,"choices":f.choices,"default":m.initial.get(f.key),
+                "integer":f.integer,"choices":f.choices,"named_values":f.labels.map(|[a,b]|json!({(a):0,(b):1})),"default":m.initial.get(f.key),
                 "required_for_program": !m.initial.contains_key(f.key),
                 "assignment":binding,"working_entry":working}),
                 )
@@ -673,6 +709,68 @@ b:
         ] {
             assert!(Tone::parse(input.replace(a, b).as_bytes()).is_err(), "{a}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn scoped_names_and_partial_defaults_compile_to_the_same_numeric_program() -> Result<()> {
+        let spec = discover(Some("Rotary"));
+        let fields = spec["algorithms"]["Rotary"]["controls"]
+            .as_object()
+            .unwrap();
+        let required = fields
+            .iter()
+            .filter(|(_, v)| v["required_for_program"] == true)
+            .map(|(k, _)| k.as_str())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(required, BTreeSet::from(["Mod Rate", "Mod Source"]));
+        assert_eq!(fields["Mod Source"]["named_values"]["Triangle"], 1);
+        let text = r#"format: rigzen.h90
+version: 1
+name: Labels
+a:
+  algorithm: Rotary
+  controls: {Type: Giant, Mod Source: Triangle, Mod Rate: 0.125}
+  assignments: {Horn Speed: {expression: [0, 1]}}
+b:
+  algorithm: Spring
+  controls: {Spring Type: Small, Tremolo Position: Post}
+  assignments: {Tremolo Intensity: {hot_switch: 2, end: 0.5}}
+"#;
+        let t = Tone::parse(text.as_bytes())?;
+        let yaml = t.yaml()?;
+        assert!(yaml.contains("Triangle") && yaml.contains("Small"));
+        let mut numeric = serde_json::to_value(&t)?;
+        for (side, key, n) in [
+            ("a", "Type", 1),
+            ("a", "Mod Source", 1),
+            ("b", "Spring Type", 0),
+            ("b", "Tremolo Position", 1),
+        ] {
+            numeric[side]["controls"][key] = json!(n);
+        }
+        let d = Tone::parse(&serde_json::to_vec(&numeric)?)?.definition()?;
+        assert_eq!(t.definition()?.encode()?, d.encode()?);
+        assert_eq!(d.a.algorithm.as_ref().unwrap().controls.len(), 10);
+        assert_eq!(d.b.algorithm.as_ref().unwrap().controls.len(), 12);
+        assert_eq!(t.requests(&d)?.len(), 22);
+        for (a, b) in [
+            ("Triangle", "Giant"),
+            ("Small", "Triangle"),
+            ("Post", "true"),
+            ("Mod Source: Triangle, ", ""),
+            (", Mod Rate: 0.125", ""),
+            ("0.125", "\"0.125\""),
+        ] {
+            assert!(Tone::parse(text.replace(a, b).as_bytes()).is_err(), "{a}");
+        }
+        let defaults = Tone::parse(EXAMPLE.replace("Mix: 24, ", "").as_bytes())?;
+        let check = defaults.check()?;
+        assert_eq!(check["working"]["entry_limits"][0]["control"], "A.Mix");
+        assert_eq!(
+            check["working"]["entry_limits"][0]["whole_percent"],
+            json!([1, 100])
+        );
         Ok(())
     }
 

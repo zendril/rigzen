@@ -268,6 +268,13 @@ impl Book {
                             .iter()
                             .all(|v| v.is_finite() && (c.min..=c.max).contains(v))
                         && c.choices.windows(2).all(|w| w[0] < w[1])
+                        && c.labels.is_none_or(|[a, b]| c.integer
+                            && c.min == 0.
+                            && c.max == 1.
+                            && c.choices.is_empty()
+                            && !a.is_empty()
+                            && !b.is_empty()
+                            && a != b)
                         && c.working_switch.is_none_or(|[k, l]| c.integer
                             && c.min == 0.
                             && c.max == 1.
@@ -477,6 +484,9 @@ mod tests {
             .as_mut()
             .unwrap()
             .verified_percent = vec![15, 15];
+        assert!(b.validate().is_err());
+        let mut b = read();
+        b.algorithms[0].controls[0].labels = Some(["Bad", "Bad"]);
         assert!(b.validate().is_err());
         let mut b = read();
         b.algorithms[0].controls[0].choices = vec![-1.0];
