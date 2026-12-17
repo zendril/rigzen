@@ -71,6 +71,7 @@ fn discovery_is_sufficient_to_author_shared_and_scene_values() -> Result<()> {
         let at = match row["role"].as_str().unwrap() {
             "input" => "R1.input",
             "output" => "R1.output",
+            "mixer" => "R3.mixer",
             "cell" => "R1C1",
             _ => panic!("unexpected tone role"),
         };
@@ -88,6 +89,11 @@ fn discovery_is_sufficient_to_author_shared_and_scene_values() -> Result<()> {
                 }
             }
             let mut doc = json!({"format":"rigzen.tone","version":1,"name":"Open","blocks":{"R1C1":{"id":16005}}});
+            if at == "R3.mixer" {
+                doc["parallel"] = json!({"split":2,"merge":6});
+                doc["blocks"]["R3C2"] = json!({"id":1183});
+                doc["blocks"]["R4C2"] = json!({"id":1181});
+            }
             if at == "R1C1" {
                 let bypass = if scope == "scenes" && row["bypass"]["scenes"] == true {
                     json!({"C":true})
@@ -266,5 +272,122 @@ fn reject_bad_ranges_unknowns_selectors_and_unsafe_scope() -> Result<()> {
                 && v["domain"]["min"] == -60.
                 && v["shared"] == true)
     );
+    Ok(())
+}
+
+const PARALLEL: &str = r#"format: rigzen.tone
+version: 1
+name: Branches
+parallel: {split: 2, merge: 6}
+blocks:
+  R1C1: {id: 16005}
+  R3C2: {id: 1183, controls: {GAIN: 2.5}}
+  R3C4: {id: 12081}
+  R4C2: {id: 1139, controls: {GAIN: 3.5}}
+  R4C6: {id: 12025}
+  R3C8: {id: 8012}
+lanes:
+  R3.mixer: {"LEVEL A (dB)": -2, "LEVEL B (dB)": -3}
+"#;
+
+#[test]
+fn parallel_keeps_each_amp_blend_and_shared_effect_independent() -> Result<()> {
+    let mut t = Tone::parse(PARALLEL.as_bytes())?;
+    let data = t.check()?;
+    assert_eq!(data["routing"], "linked_parallel");
+    assert_eq!(data["branch_a"], json!(["R3C2", "R3C4"]));
+    assert_eq!(data["branch_b"], json!(["R4C2", "R4C6"]));
+    assert_eq!(data["common_input"], json!(["R1C1"]));
+    assert_eq!(data["common_output"], json!(["R3C8"]));
+    let mut qc = Simulation::default();
+    let start = qc.apply(&t, None)?;
+    let ops = start["placement"].as_array().unwrap();
+    assert_eq!(ops[2]["operation"], "split");
+    assert_eq!(ops[2]["points"], json!({"split":1,"mix":5}));
+    assert_eq!(ops.last().unwrap()["column"], 7);
+    for (at, key, next) in [
+        ("R4C2", "GAIN", 4.),
+        ("R3.mixer", "LEVEL B (dB)", -6.),
+        ("R3C8", "MIX (%)", 12.),
+    ] {
+        t = t.revise(at, key, None, json!(next))?;
+        let new = qc.apply(&t, None)?;
+        assert_eq!(new["placement"], json!([]));
+        assert_eq!(new["request_count"], 1);
+        assert_eq!(new["changes"][0]["at"], at);
+        assert_eq!(new["changes"][0]["control"], key);
+        assert_eq!(new["unchanged_outside_plan"], true);
+        qc = Simulation::restore(&qc.snapshot()?)?;
+        assert_eq!(qc.apply(&t, None)?["request_count"], 0);
+    }
+    let prev = qc.snapshot()?;
+    let rerouted = Tone::parse(PARALLEL.replace("merge: 6", "merge: 7").as_bytes())?;
+    assert!(qc.apply(&rerouted, None).is_err());
+    assert_eq!(prev, qc.snapshot()?);
+    assert_eq!(qc.save(&t)?["simulated_recall_matches"], true);
+    Ok(())
+}
+
+#[test]
+fn manual_mix_is_preserved_and_an_empty_branch_stops_other_changes() -> Result<()> {
+    let t = Tone::parse(PARALLEL.replace("  R1C1: {id: 16005}\n", "").as_bytes())?;
+    let baseline = simulation::placement(&t)?;
+    let manual = t.revise("R3.mixer", "LEVEL A (dB)", None, json!(-4))?;
+    let mut actual = manual.resolve(&baseline)?;
+    let gain = t.revise("R4C2", "GAIN", None, json!(5))?;
+    let merged = gain.diff(Some(&t), &baseline, &actual)?;
+    assert_eq!(merged.steps.len(), 1);
+    assert_eq!(
+        merged.report["pending_manual_changes"][0]["control"],
+        "R3.mixer.LEVEL A (dB)"
+    );
+    assert_eq!(
+        merged.goal.encode()?,
+        manual
+            .revise("R4C2", "GAIN", None, json!(5))?
+            .resolve(&baseline)?
+            .encode()?
+    );
+    let conflict = gain
+        .revise("R3.mixer", "LEVEL A (dB)", None, json!(-8))?
+        .diff(Some(&t), &baseline, &actual)?;
+    assert!(conflict.ready().is_err());
+    assert!(conflict.steps.is_empty());
+    for col in [1, 3] {
+        actual.rows[2].cells[col].as_mut().unwrap().bypass = States::Shared(true);
+    }
+    assert!(gain.diff(Some(&t), &baseline, &actual).is_err());
+    Ok(())
+}
+
+#[test]
+fn parallel_rejects_wrong_span_empty_branches_and_unsafe_routes() -> Result<()> {
+    for (old, new) in [
+        ("split: 2", "split: 0"),
+        ("split: 2", "split: 1"),
+        ("merge: 6", "merge: 2"),
+        ("merge: 6", "merge: 9"),
+        ("R4C2", "R4C1"),
+        ("R4C6", "R4C7"),
+        ("R4C2", "R2C2"),
+        ("R3.mixer", "R4.mixer"),
+    ] {
+        assert!(
+            Tone::parse(PARALLEL.replace(old, new).as_bytes()).is_err(),
+            "{new}"
+        );
+    }
+    let upper_bypassed = PARALLEL
+        .replace("id: 1183", "id: 1183, bypass: true")
+        .replace("id: 12081", "id: 12081, bypass: true");
+    assert!(Tone::parse(upper_bypassed.as_bytes()).is_err());
+    let t = Tone::parse(PARALLEL.as_bytes())?;
+    let mut baseline = simulation::placement(&t)?;
+    let old = t.resolve(&baseline)?;
+    let mut moved = old.clone();
+    moved.rows[2].split_points[0].mix = 6;
+    assert!(t.diff(Some(&t), &baseline, &moved).is_err());
+    baseline.rows[2].split_points[0].mix = 6;
+    assert!(t.resolve(&baseline).is_err());
     Ok(())
 }

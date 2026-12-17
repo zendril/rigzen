@@ -42,6 +42,23 @@ struct Block {
 #[serde(transparent)]
 pub struct Tone(Document, #[serde(skip)] MicMap);
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Parallel {
+    // Public addresses are one-based and include both endpoints.
+    split: u8,
+    merge: u8,
+}
+
+impl Parallel {
+    fn points(self) -> Split {
+        Split {
+            split: i32::from(self.split) - 1,
+            mix: i32::from(self.merge) - 1,
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
@@ -53,6 +70,8 @@ struct Document {
     lanes: BTreeMap<String, Controls>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     scenes: BTreeMap<char, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parallel: Option<Parallel>,
 }
 
 fn supports(c: &models::Control, scene: bool) -> bool {
@@ -89,12 +108,13 @@ fn short_number(r: crate::qc::catalog::Range, x: f64) -> Value {
     json!(x)
 }
 
-fn lane(key: &str, linked: bool) -> Result<u32> {
+fn lane(key: &str, linked: bool, parallel: bool) -> Result<u32> {
     let role = match key {
         "R1.input" => Role::Input,
         "R1.output" if !linked => Role::Output,
         "R3.output" if linked => Role::Output,
-        _ => anyhow::bail!("use R1.input and the final row's output (R1.output or R3.output)"),
+        "R3.mixer" if parallel => Role::Mixer,
+        _ => anyhow::bail!("use R1.input, the final output or R3.mixer on a parallel route"),
     };
     Ok(models::lane(role))
 }
@@ -113,7 +133,12 @@ pub fn discover_with_mics(
     let target = catalog.map(crate::qc::source::repository::Repository::read);
     let listed = target.as_ref().map(|r| r.discover(query)).transpose()?;
     let mut rows = Vec::new();
-    for m in models::all().filter(|m| matches!(m.role, Role::Cell | Role::Input | Role::Output)) {
+    for m in models::all().filter(|m| {
+        matches!(
+            m.role,
+            Role::Cell | Role::Input | Role::Output | Role::Mixer
+        )
+    }) {
         let id = m.id;
         if query.is_some_and(|q| id != q) {
             continue;
@@ -182,12 +207,13 @@ pub fn discover_with_mics(
     ensure!(!rows.is_empty(), "unsupported QC tone model");
     Ok(
         json!({"format":"rigzen.tone.models","version":1,"firmware":models::BOOK.firmware,
-        "models":rows,"routing":["single_row","linked_serial"],
+        "models":rows,"routing":["single_row","linked_serial","linked_parallel"],
         "authoring":{"format":"rigzen.tone","version":1,
-        "blocks":"R1C1..R1C8, optionally R3C1..R3C8 in series",
-        "lanes":["R1.input","R1.output or R3.output"],"scenes":"A through H, shared scalar or partial scene map",
+        "blocks":"R1C1..R1C8, optionally R3C1..R3C8 in series or parallel with R4",
+        "parallel":{"example":{"split":2,"merge":6},"mixer":{"at":"R3.mixer","id":models::lane(Role::Mixer)},"columns":"one-based inclusive, 2 <= split < merge <= 8","a":"R3 between split and merge","b":"R4 within the same span","common":"R1 and the rest of R3","requires":"each branch has an active block in every scene"},
+        "lanes":["R1.input","R1.output or R3.output","R3.mixer for parallel only"],"scenes":"A through H, shared scalar or partial scene map",
         "revisions":"controls, lane levels, bypass and scene labels on the same models and positions",
-        "microphones":"Inspect the cabinet ID. Use offline.key for shared dB estimates in simulation. Selector choices are dependencies only. Neither grants a device edit.",
+        "microphones":"Inspect the cabinet ID. Use working_level for supported shared dB edits. Use offline.key for estimates in simulation. Selector choices are dependencies only.",
         "save":"separate review for one new QC preset with recall"},
         "defaults":"Omitted controls inherit the settings observed immediately after insertion. Catalog declarations are advisory.",
         "catalog_supplied":target.is_some(),"device_access":false,"h90_required":false}),
@@ -268,17 +294,26 @@ impl Tone {
                 && !crate::capture::unsafe_native_name(&doc.name),
             "use a QC name of 1 to 32 letters, digits, spaces, hyphens or underscores"
         );
-        ensure!(
-            !doc.blocks.is_empty() && doc.blocks.len() <= 16,
-            "provide 1 to 16 QC models"
-        );
+        if let Some(p) = doc.parallel {
+            ensure!(
+                p.split >= 2 && p.split < p.merge && p.merge <= 8,
+                "parallel uses one-based columns with 2 <= split < merge <= 8"
+            );
+        }
+        ensure!(!doc.blocks.is_empty(), "provide at least one QC model");
         let mut first = false;
         let mut linked = false;
         for (at, b) in &mut doc.blocks {
-            let (r, _) = grid_address(at)?;
+            let (r, c) = grid_address(at)?;
             ensure!(
-                r == 0 || r == 2,
-                "{at} requires an unsupported route. Use row 1 and optionally row 3"
+                r == 0
+                    || r == 2
+                    || (r == 3
+                        && doc
+                            .parallel
+                            .is_some_and(|p| (usize::from(p.split)..=usize::from(p.merge))
+                                .contains(&(c + 1)))),
+                "{at} requires an unsupported route. Use row 1, row 3 or a declared parallel branch on row 4"
             );
             first |= r == 0;
             linked |= r == 2;
@@ -294,9 +329,20 @@ impl Tone {
             mics.bind(at, b)?;
             verify_controls(at, b.id, &b.controls)?;
         }
-        ensure!(first, "start the signal path on row 1");
+        ensure!(
+            first || doc.parallel.is_some(),
+            "start the serial signal path on row 1"
+        );
+        if let Some(p) = doc.parallel {
+            for row in [3, 4] {
+                ensure!(
+                    (p.split..=p.merge).any(|i| doc.blocks.contains_key(&format!("R{row}C{i}"))),
+                    "parallel needs a block inside the declared span on row {row}"
+                );
+            }
+        }
         for (at, c) in &doc.lanes {
-            verify_controls(at, lane(at, linked)?, c)?;
+            verify_controls(at, lane(at, linked, doc.parallel.is_some())?, c)?;
         }
         let tone = Self(doc, mics.clone());
         // This also checks bypass, scene scope, switches, conflicts and
@@ -331,7 +377,11 @@ impl Tone {
                 block.controls.entry(key.to_string()).or_default()
             }
         } else {
-            lane(at, self.layout() == StudyLayout::LinkedSerial)?;
+            lane(
+                at,
+                self.layout() == StudyLayout::LinkedSerial,
+                self.0.parallel.is_some(),
+            )?;
             next.lanes
                 .entry(at.to_string())
                 .or_default()
@@ -369,7 +419,44 @@ impl Tone {
         &self.0.name
     }
 
-    pub(super) fn layout(&self) -> StudyLayout {
+    pub(super) fn routing(&self) -> &'static str {
+        if self.0.parallel.is_some() {
+            "linked_parallel"
+        } else if self.layout() == StudyLayout::LinkedSerial {
+            "linked_serial"
+        } else {
+            "single_row"
+        }
+    }
+
+    pub(super) fn split(&self) -> Option<Split> {
+        self.0.parallel.map(Parallel::points)
+    }
+
+    // The two linked shapes share ports. A split is an additional,
+    // explicitly approved operation on a neutral downstream lane.
+    pub(super) fn route(&self, d: &mut Definition) -> Result<()> {
+        for (r, (input, output)) in self.layout().ports().into_iter().enumerate() {
+            d.rows[r].input_port = input;
+            d.rows[r].output_port = output;
+        }
+        if let Some(points) = self.split() {
+            let upper = &mut d.rows[2];
+            ensure!(
+                matches!(upper.split_points.as_slice(),[p] if p.split == -1 && p.mix == -1)
+                    && upper.mix_bypass == [false; 8]
+                    && upper.split_bypass == [false; 8]
+                    && SCENES
+                        .into_iter()
+                        .all(|scene| paths::check_balance(upper, scene)),
+                "parallel routing needs an unused row 3 split with a verified centered, normal splitter and mixer"
+            );
+            upper.split_points = vec![points];
+        }
+        Ok(())
+    }
+
+    fn layout(&self) -> StudyLayout {
         if self.0.blocks.keys().any(|s| s.starts_with("R3")) {
             StudyLayout::LinkedSerial
         } else {
@@ -400,7 +487,11 @@ impl Tone {
         };
         let mut values = json!({});
         d.visit_layout(|at, m, role| {
-            if role.is_some() && at != "R1.input" && at != output {
+            if role.is_some()
+                && at != "R1.input"
+                && at != output
+                && !(at == "R3.mixer" && self.0.parallel.is_some())
+            {
                 return;
             }
             let mut controls = BTreeMap::new();
@@ -445,9 +536,16 @@ impl Tone {
             signal.push(json!({"at":at,"id":b.id,"model":models::model(b.id).unwrap().name}));
         }
         let mut result = json!({"format":"rigzen.tone.check","valid":true,"definition_id":self.id()?,
-            "name":self.0.name,"firmware":models::BOOK.firmware,"routing":self.layout(),
+            "name":self.0.name,"firmware":models::BOOK.firmware,"routing":self.routing(),
             "signal_chain":signal,"default_scene":"A","h90_required":false,"midi":false,
             "requires_actual_insertion_defaults":true,"target_checked":false,"device_access":false});
+        if let Some(p) = self.0.parallel {
+            result["parallel"] = json!(p);
+            let path = paths::audit(&self.resolve(&simulation::placement(self)?)?);
+            for key in ["common_input", "branch_a", "branch_b", "common_output"] {
+                result[key] = path[key].clone();
+            }
+        }
         self.annotate(&mut result);
         self.mic_requirements(&mut result, None)?;
         Ok(result)
@@ -456,7 +554,13 @@ impl Tone {
     // Reuse the existing source variation semantics, including assignment
     // guards, physical units, positional addressing and partial scene maps.
     pub(super) fn resolve(&self, placement: &Definition) -> Result<Definition> {
-        adapt::check_template(placement, false)?;
+        adapt::check_template(placement, self.0.parallel.is_some())?;
+        if let Some(p) = self.split() {
+            ensure!(
+                placement.rows[2].split_points == [p],
+                "QC split or merge differs from approved columns"
+            );
+        }
         let mut grid = BTreeMap::new();
         placement.visit_layout(|at, m, role| {
             if role.is_none() {
@@ -464,7 +568,7 @@ impl Tone {
             }
         });
         ensure!(
-            self.grid() == grid && paths::audit(placement)["profile"] == json!(self.layout()),
+            self.grid() == grid && paths::audit(placement)["profile"] == self.routing(),
             "QC signal chain differs from the authorized placement"
         );
         let mut blocks = BTreeMap::new();
@@ -488,7 +592,7 @@ impl Tone {
         for (at, c) in &self.0.lanes {
             lanes.insert(
                 at,
-                json!({"id":lane(at,self.layout()==StudyLayout::LinkedSerial)?,"controls":c}),
+                json!({"id":lane(at,self.layout()==StudyLayout::LinkedSerial,self.0.parallel.is_some())?,"controls":c}),
             );
         }
         let variation: variation::Changes = serde_json::from_value(json!({

@@ -69,13 +69,17 @@ impl Action {
         self.compare_inner(old, new, Some(target))
     }
 
-    /// Initial tone placement has IDs and ports only. There is no complete
+    /// Initial tone placement has IDs and routing only. There is no complete
     /// target grid until the device has returned every inserted model.
     pub(super) fn compare_placement(&self, old: &[u8], new: &[u8], approved: &Value) -> Result<()> {
         match self {
             Self::Ports { .. } => {}
+            Self::Split { row: 2, points } => ensure!(
+                approved["split_and_merge_zero_based"] == json!([points.split, points.mix]),
+                "unapproved tone split"
+            ),
             Self::Insert { row, column, model } => ensure!(
-                approved[format!("R{}C{}", row + 1, column + 1)] == *model,
+                approved["grid"][format!("R{}C{}", row + 1, column + 1)] == *model,
                 "unapproved tone insertion"
             ),
             _ => anyhow::bail!("tone placement cannot edit settings"),

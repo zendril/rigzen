@@ -6,7 +6,7 @@ use crate::{
     qc::{
         self,
         preset::{Block, ParamValue, Preset, Split},
-        source::repository::tests::example,
+        source::repository::tests::example_for,
         wire::{Directory, WorkingPlan, vacant::Observation},
     },
     source::{Installer, Source},
@@ -61,7 +61,18 @@ fn scene_capture(
     let meta = serde_json::to_vec(&json!({"source":"live_working_grid","qc":qc,
         "session":{"device":"Quad Cortex","firmware":firmware::COROS,"position":position,"active_scene":scene as u8 - b'A',
         "dirty":dirty,"directory":listing,"binding":binding}}))?;
-    Qc::decode(digest(&meta), &meta, &grid)?.with_target(&dir, &example("abc", false))
+    Qc::decode(digest(&meta), &meta, &grid)?.with_target(&dir, &working_catalog())
+}
+
+// Include the combined splitter in the same synthetic catalog for both
+// preflight and independent working readbacks.
+fn working_catalog() -> Vec<u8> {
+    let bytes = qc::source::tests::install_grid("Example");
+    let mut p = Preset::decode(bytes.as_slice()).unwrap();
+    let mut splitter = Block::decode(p.chains[0].mixer[0].encode_to_vec().as_slice()).unwrap();
+    splitter.hash = 10004;
+    p.chains[2].combined_splitter = vec![splitter];
+    example_for(&p.encode_to_vec(), "abc", false)
 }
 
 fn buffer(phase: u8) -> Result<Preset> {
@@ -105,7 +116,7 @@ fn observation(time: u64, dirty: bool, p: Preset, scene: u8) -> Result<VacantGri
         },
         p.encode_to_vec(),
         listing(),
-        example("abc", false),
+        working_catalog(),
     )
 }
 fn plan_with(mut p: Preset) -> Result<WorkingPlan> {
@@ -1135,7 +1146,7 @@ impl Transport for Device {
                 reply.extend([96, 0]);
             }
             VERSION => reply.extend([112, 1]),
-            MODEL_REPO => reply.extend(bytes(26, &example("abc", false))),
+            MODEL_REPO => reply.extend(bytes(26, &working_catalog())),
             POSITION if self.leave && head.action == UPDATE => {
                 self.writes += 1;
                 assert_eq!(self.writes, 1);
@@ -1969,7 +1980,7 @@ fn qc_save_binds_the_full_journey_and_cannot_skip_pending_work() -> Result<()> {
         },
         preset: grid.encode_to_vec(),
         listing: saved_listing(Fault::None),
-        catalog: example("abc", false),
+        catalog: working_catalog(),
     };
     let after = created(20, save_grid(false)?);
     let mut bad = save_grid(false)?;
@@ -2088,7 +2099,7 @@ fn clean_creation_with_unrefreshed_title_can_only_leave_for_the_reviewed_positio
         },
         preset: save_grid(false)?.encode_to_vec(),
         listing: saved_listing(None),
-        catalog: example("abc", false),
+        catalog: working_catalog(),
     };
     let review = permit.leave(&after)?;
     for fault in [

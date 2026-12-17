@@ -457,14 +457,16 @@ impl WorkingPermit {
             step.compare_placement(
                 old.working_grid(),
                 observation.working_grid(),
-                &self.plan.review["grid"],
+                &self.plan.review,
             )?;
         } else {
             step.compare(old.working_grid(), observation.working_grid(), source)?;
         }
         match self.plan.purpose {
             Purpose::Models(_) | Purpose::TonePlacement => {
-                study::check_step(&self.plan.evidence.baseline, step, &observation)?
+                let parallel = matches!(self.plan.purpose, Purpose::TonePlacement)
+                    && self.plan.review.get("split_and_merge_zero_based").is_some();
+                study::check_step(&self.plan.evidence.baseline, step, &observation, parallel)?
             }
             Purpose::Ports => ensure!(
                 matches!(

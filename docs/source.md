@@ -38,9 +38,27 @@ blocks:
 
 - Use `tone models ID` for exact control keys, units, valid domains and shared or scene permissions. The optional `model` string must agree with the ID. The model list reflects Rigzen support. Available licenses and DSP headroom still depend on the target.
 - Supply `--capture FOLDER` to `tone models`, `tone check` or `tone mcp` for declarations from a previously verified target archive. Declared defaults are advisory. Omitted values inherit the observed insertions on a real QC. A simulation uses synthetic defaults and cannot certify real settings or audio.
-- Place blocks left to right on row 1, columns 1–8. Adding row 3 continues the serial path there. Use `lanes` with `R1.input` and `R1.output` or `R3.output` for supported lane controls. Parallel paths and external MIDI are outside this format.
+- Place blocks left to right on row 1, columns 1–8. Adding row 3 continues the serial path there. Use `lanes` with `R1.input` and `R1.output` or `R3.output` for supported lane controls. For two branches, add a [parallel section](#mix-two-parallel-paths). External MIDI stays outside this format.
 - A number or boolean applies to a shared setting. A map such as `{"LEVEL (dB)": {A: -2, B: 1}}` assigns scenes. Unspecified scenes inherit the original insertion value. Use `bypass` at block level and check the model's scene permission. Optional `latch` binds an available primary footswitch during construction. Top-level `scenes: {A: Clean, B: Lift}` sets labels. The default and final active scene is A.
 - `tone check sound.yaml --yaml` also renders JSON as standalone YAML. Validation rejects unknown fields, duplicate keys, values outside the declared ranges, unsupported scopes and hidden native payloads.
+
+### Mix two parallel paths
+
+Add `parallel` at the top level. The split and merge are inclusive column numbers with `2 <= split < merge <= 8`. Within that span, row 3 is branch A and row 4 is branch B. Row 1 and any row 3 blocks before the split feed both branches. Row 3 blocks after the merge process their combined output. Row 4 must stay within the span. Each branch needs an active block in every scene.
+
+```yaml
+format: rigzen.tone
+version: 1
+name: Paths
+parallel: {split: 2, merge: 6}
+blocks:
+  R3C2: {id: 1183}
+  R4C2: {id: 1139}
+lanes:
+  R3.mixer: {"LEVEL A (dB)": -2, "LEVEL B (dB)": -3}
+```
+
+Use `tone models 11000` for the mixer's level, pan and scene permissions. `tone check` lists the common input, both branches and the common output. To lower B alone, change `LEVEL B (dB)` or use `tone_adjust` with `{"at":"R3.mixer","control":"LEVEL B (dB)","value":-6}`. The split and merge stay fixed throughout the session. Placement requires the centered normal splitter and matching target declarations. This authoring path has been checked offline. Real headroom and audible balance still depend on the device.
 
 ### Set cabinet microphone levels
 

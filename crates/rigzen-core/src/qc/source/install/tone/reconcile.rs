@@ -150,6 +150,14 @@ impl Merge {
             if r == 0 {
                 self.model("R1.input", &row.input, &mut now.input, &mut target.input)?;
             }
+            if r == 2 && matches!(row.split_points.as_slice(),[p] if p.split>=0) {
+                self.model(
+                    "R3.mixer",
+                    row.mixer.as_ref().context("missing baseline mixer")?,
+                    now.mixer.as_mut().context("missing working mixer")?,
+                    target.mixer.as_mut().context("missing requested mixer")?,
+                )?;
+            }
             if row.output_port == 19 {
                 self.model(
                     &format!("R{}.output", r + 1),
@@ -302,6 +310,11 @@ impl Tone {
             );
         }
         let ok = merge.conflicts.is_empty();
+        if ok && self.split().is_some() && !merge.pending.is_empty() {
+            // A preserved bypass can remove the last active block on a
+            // branch, even when the requested definition alone is valid.
+            compute::check_target(&goal)?;
+        }
         let steps = if ok { settings(&goal, actual)? } else { vec![] };
         let current = self.values(actual);
         let changes = steps
@@ -327,7 +340,7 @@ impl Tone {
             "the session is bound to the original preset name"
         );
         ensure!(
-            self.grid() == next.grid(),
+            self.grid() == next.grid() && self.0.parallel == next.0.parallel,
             "signal chain changed. An incremental edit cannot replace, move or remove models. No rebuild was attempted"
         );
         for (key, b) in &self.0.blocks {

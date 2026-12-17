@@ -194,14 +194,16 @@ impl WorkingPlan {
 
 /// A successful insertion is evidence about one specific set of defaults.
 /// Keep it separate from permissions to set an arbitrary value.
-pub(super) fn check_step(baseline: &Qc, step: &Action, current: &VacantGrid) -> Result<()> {
+pub(super) fn check_step(
+    baseline: &Qc,
+    step: &Action,
+    current: &VacantGrid,
+    parallel: bool,
+) -> Result<()> {
     match step {
         Action::Ports { row: 0 | 2, .. } => Ok(()),
-        Action::Insert {
-            row: row @ (0 | 2),
-            column,
-            ..
-        } => {
+        Action::Split { row: 2, .. } if parallel => Ok(()),
+        Action::Insert { row, column, .. } if matches!(row, 0 | 2) || (*row == 3 && parallel) => {
             let observed = start::decode_working(current.working_grid())?;
             let cell = observed.rows[*row as usize].cells[*column as usize]
                 .as_ref()

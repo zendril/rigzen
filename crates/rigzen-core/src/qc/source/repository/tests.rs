@@ -196,13 +196,24 @@ pub(crate) fn example_for(grid: &[u8], blob: &str, omit_tempo: bool) -> Vec<u8> 
                 attrs.insert("max", "1".into());
                 attrs.insert("steps", "2".into());
                 if c.unit == "selector" {
-                    let labels = if (m.id, i) == (46, 3) {
-                        "TS,BB"
-                    } else {
-                        "Normal,Split"
+                    let crate::qc::models::Domain::Selector { choices, base } =
+                        &crate::qc::models::control(m.id, i).unwrap().domain
+                    else {
+                        panic!("missing selector choices")
                     };
-                    attrs.insert("stepNames", labels.into());
-                    attrs.insert("defaultValue", "0".into());
+                    attrs.insert("stepNames", choices.join(","));
+                    attrs.insert("min", base.to_string());
+                    attrs.insert("max", (base + choices.len() - 1).to_string());
+                    attrs.insert("steps", choices.len().to_string());
+                    attrs.insert("defaultValue", base.to_string());
+                }
+            }
+            if let Some(cond) =
+                crate::qc::models::control(m.id, i).and_then(|c| c.condition.as_ref())
+            {
+                attrs.insert(cond.key, cond.control.to_string());
+                if let Some(step) = cond.step {
+                    attrs.insert("toggleStep", step.to_string());
                 }
             }
             body.push_str("<Parameter");

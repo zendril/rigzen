@@ -63,7 +63,7 @@ struct Sound {
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Adjust {
-    /// Exact grid address or lane name, such as R1C2 or R1.output.
+    /// Grid address or lane, such as R1C2, R1.output or R3.mixer on parallel paths.
     at: String,
     /// Exact key from tone_models, including units, or bypass.
     control: String,
@@ -240,7 +240,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Discover QC models without a preset. Supply id for exact YAML keys, domains, permissions and catalog defaults when available. Includes a standalone example.",
+        description = "Discover QC models, serial and parallel routing without a preset. Supply id for exact YAML keys, domains, permissions and catalog defaults when available. Use 11000 for R3.mixer.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,

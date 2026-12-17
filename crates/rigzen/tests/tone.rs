@@ -90,6 +90,17 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
     assert!(bad.get("error").is_some());
     let models = call("tone_models", json!({"id":1183}));
     assert_eq!(models, cli(&work, &["models", "1183"]));
+    let split = &models["authoring"]["parallel"];
+    let mixer = call("tone_models", json!({"id":split["mixer"]["id"]}));
+    assert_eq!(mixer, cli(&work, &["models", "11000"]));
+    let key = mixer["models"][0]["controls"][2]["key"].as_str().unwrap();
+    let branch = json!({"format":"rigzen.tone","version":1,"name":"Paths","parallel":split["example"],
+        "blocks":{"R3C2":{"id":1183},"R4C2":{"id":1139}},
+        "lanes":{(split["mixer"]["at"].as_str().unwrap()):{(key):-4}}});
+    let pending = call("tone_preview", json!({"definition":branch.to_string()}));
+    assert_eq!(pending["insertions"], 2, "{pending}");
+    assert_eq!(pending["changes"][0]["at"], "R3.mixer");
+    assert_eq!(pending["changes"][0]["control"], "LEVEL B (dB)");
     let mut yaml="format: rigzen.tone\nversion: 1\nname: Quiet Lights\nblocks:\n  R1C2: {id: 1183, controls: {GAIN: 2.5, TREBLE: 4}}\n  R1C4: {id: 12081}\n  R1C5: {id: 8012, controls: {\"MIX (%)\": 14}}\n".to_owned();
     let check = call("tone_check", json!({"definition":yaml}));
     assert_eq!(check["valid"], true, "{check}");

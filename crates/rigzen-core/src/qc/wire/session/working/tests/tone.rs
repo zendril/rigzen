@@ -158,7 +158,7 @@ fn placement_and_revisions_reuse_one_guarded_grid_then_create_and_recall() -> Re
             },
             preset: changed(4)?.encode_to_vec(),
             listing: saved_listing(Fault::None),
-            catalog: example("abc", false),
+            catalog: working_catalog(),
         })
     };
     let after = created(51)?;
@@ -306,5 +306,88 @@ fn cannot_reuse_a_start_or_reset_pending_work_and_pc_zero_is_not_silent() -> Res
             .accept(observation(22, true, changed(3)?, 0)?)
             .is_err()
     );
+    Ok(())
+}
+
+// A blank with independent splitter and mixer defaults. The receiver
+// applies one operation at a time, without consulting the placement plan.
+fn parallel_grid(n: usize) -> Result<Preset> {
+    let mut p = serial_buffer(n.min(2))?;
+    let mut simple = Block::decode(p.chains[0].splitter[0].encode_to_vec().as_slice())?;
+    let mut combined = Block::decode(simple.encode_to_vec().as_slice())?;
+    combined.hash = 10004;
+    for _ in 3..8 {
+        let data = combined.params[0].encode_to_vec();
+        combined
+            .params
+            .push(qc::preset::Param::decode(data.as_slice())?);
+    }
+    for f in [&mut simple.params[0], &mut combined.params[2]] {
+        f.param_values = vec![ParamValue::from_float(0.5); 8];
+    }
+    let mixer = Block::decode(p.chains[0].mixer[0].encode_to_vec().as_slice())?;
+    let downstream = &mut p.chains[2];
+    downstream.splitter = vec![simple];
+    downstream.combined_splitter = vec![combined];
+    downstream.mixer = vec![mixer];
+    downstream.split_bypass = vec![qc::preset::Flag { bypass: false }; 8];
+    downstream.mix_bypass = vec![qc::preset::Flag { bypass: false }; 8];
+    if n >= 3 {
+        downstream.split_control_points = vec![Split { split: 1, mix: 5 }];
+    }
+    let model = buffer(2)?.chains[0].models[0].encode_to_vec();
+    for (row, col) in [(0, 0), (2, 1), (3, 4), (2, 7)]
+        .into_iter()
+        .take(n.saturating_sub(3))
+    {
+        p.chains[row].models[col] = Block::decode(model.as_slice())?;
+        p.bypass[row].columns[col].scene_mode = Some(false);
+    }
+    Ok(p)
+}
+
+#[test]
+fn parallel_placement_is_bound_to_the_split_and_stops_on_neighbor_drift() -> Result<()> {
+    let tone = Tone::parse(
+        br#"format: rigzen.tone
+version: 1
+name: Two paths
+parallel: {split: 2, merge: 6}
+blocks:
+  R1C1: {id: 1181}
+  R3C2: {id: 1181}
+  R3C8: {id: 1181}
+  R4C5: {id: 1181}
+"#,
+    )?;
+    let make = |blank: Preset| -> Result<_> {
+        let start = tone.start(alternate(1, false)?, alternate(2, false)?, 7)?;
+        assert_eq!(start.review()["routing"], "linked_parallel");
+        let key = start.review()["start_id"].as_str().unwrap().to_owned();
+        start.placement(&key, alternate(3, false)?, observation(4, false, blank, 0)?)
+    };
+    let mut altered = parallel_grid(0)?;
+    altered.chains[2].split_bypass[3].bypass = true;
+    assert!(make(altered).is_err());
+    let plan = make(parallel_grid(0)?)?;
+    let key = build_id(plan.review());
+    assert_eq!(plan.review()["request_count"], 7);
+    let observe = |n: usize| observation(5 + n as u64, n > 0, parallel_grid(n)?, 0);
+    let (record, receipt) = exercise(plan.authorize(&key)?, observe)?;
+    let verified = make(parallel_grid(0)?)?.verify(
+        &record,
+        &receipt,
+        observe,
+        observation(14, true, parallel_grid(7)?, 0)?,
+    )?;
+    assert_eq!(verified.initial()?.review()["request_count"], 0);
+    let wrong = |n: usize| {
+        let mut p = parallel_grid(n)?;
+        if n == 3 {
+            p.chains[2].split_control_points[0].mix = 6;
+        }
+        observation(5 + n as u64, n > 0, p, 0)
+    };
+    assert!(exercise(make(parallel_grid(0)?)?.authorize(&key)?, wrong).is_err());
     Ok(())
 }

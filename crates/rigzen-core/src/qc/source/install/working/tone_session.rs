@@ -68,11 +68,21 @@ impl Tone {
             models::lane(models::Role::Input),
             models::lane(models::Role::Output),
         ]);
+        if self.split().is_some() {
+            ids.extend(
+                [
+                    models::Role::Splitter,
+                    models::Role::CombinedSplitter,
+                    models::Role::Mixer,
+                ]
+                .map(models::lane),
+            );
+        }
         let (selection, plugins) =
             before.tone_destination(check, position, self.name(), &self.id()?, &ids)?;
         let mut review = json!({"format":"rigzen.tone.start","version":1,"firmware":models::BOOK.firmware,
             "definition_id":self.id()?,"name":self.name(),"selection":selection,"from":prior,
-            "position":position,"grid":self.grid(),"routing":self.layout(),"requested":self,
+            "position":position,"grid":self.grid(),"routing":self.routing(),"requested":self,
             "plugin_dependencies":plugins,"licenses_confirmed":false,"reads_h90":false,
             "qc_only_recall_available":alternate.is_some(),"max_preset_switches":1,
             "session_scope":"one blank, then settings only on its unnamed working grid",
@@ -108,34 +118,39 @@ impl Start {
         crate::qc::wire::check_keys(blank.target_data().0, self.tone.name())?;
         let mut routed = start::decode_working(blank.working_grid())?;
         let base = routed.clone();
-        for (r, (input, output)) in self.tone.layout().ports().into_iter().enumerate() {
-            routed.rows[r].input_port = input;
-            routed.rows[r].output_port = output;
-        }
+        self.tone.route(&mut routed)?;
         let (mut steps, existing) = compute::topology(&routed, &base)?;
         ensure!(existing.is_empty(), "unexpected model in starting grid");
-        for (at, model) in self.tone.grid() {
-            let (row, column) = crate::qc::source::grid_address(&at)?;
-            steps.push(Action::Insert {
-                row: row as u8,
-                column: column as u8,
-                model,
-            });
-        }
+        let cells = self
+            .tone
+            .grid()
+            .into_iter()
+            .map(|(at, model)| {
+                let (row, column) = crate::qc::source::grid_address(&at)?;
+                Ok((row as u8, column as u8, model))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        steps.extend(compute::insertions(&routed, cells));
         for step in &steps {
-            ensure!(
-                matches!(
-                    step,
-                    Action::Ports { row: 0 | 2, .. } | Action::Insert { row: 0 | 2, .. }
-                ),
-                "invalid tone placement"
-            );
+            let approved = match step {
+                Action::Ports { row: 0 | 2, .. } | Action::Insert { row: 0 | 2, .. } => true,
+                Action::Insert { row: 3, column, .. } => self
+                    .tone
+                    .split()
+                    .is_some_and(|p| (p.split..=p.mix).contains(&i32::from(*column))),
+                Action::Split { row: 2, points } => self.tone.split().as_ref() == Some(points),
+                _ => false,
+            };
+            ensure!(approved, "invalid tone placement");
             step.request(u64::MAX, 'A')?;
         }
         let mut review = json!({"format":"rigzen.tone.placement","version":1,"phase":"placement",
             "start_id":id,"grid":self.tone.grid(),"destination":self.position,
             "initial_observation_sha256":fingerprint(&blank)?,"request_count":steps.len(),
             "changes":steps,"working_only":true,"includes_save":false});
+        if let Some(points) = self.tone.split() {
+            review["split_and_merge_zero_based"] = json!([points.split, points.mix]);
+        }
         review["build_id"] = digest(&serde_json::to_vec(&review)?).into();
         let install =
             json!({"plan_id":id,"firmware":models::BOOK.firmware,"source_sha256":self.tone.id()?});

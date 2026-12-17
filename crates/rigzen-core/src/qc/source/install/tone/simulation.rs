@@ -102,8 +102,21 @@ fn blank(name: &str) -> Result<Definition> {
     })
 }
 
+fn neutral_grid(tone: &Tone) -> Result<Definition> {
+    let mut d = blank(tone.name())?;
+    if tone.split().is_some() {
+        let lane = &mut d.rows[2];
+        lane.splitter = Some(model(models::lane(Role::Splitter))?);
+        lane.combined_splitter = Some(model(models::lane(Role::CombinedSplitter))?);
+        lane.mixer = Some(model(models::lane(Role::Mixer))?);
+        lane.split_bypass = vec![false; 8];
+        lane.mix_bypass = vec![false; 8];
+    }
+    Ok(d)
+}
+
 pub(super) fn placement(tone: &Tone) -> Result<Definition> {
-    let neutral = blank(tone.name())?;
+    let neutral = neutral_grid(tone)?;
     let mut d = neutral.clone();
     for (at, id) in tone.grid() {
         let (r, c) = grid_address(&at)?;
@@ -112,11 +125,16 @@ pub(super) fn placement(tone: &Tone) -> Result<Definition> {
             bypass: States::Shared(false),
         });
     }
-    tone.layout().fixture(&d, &neutral)
+    if tone.split().is_some() {
+        tone.route(&mut d)?;
+        Ok(d)
+    } else {
+        tone.layout().fixture(&d, &neutral)
+    }
 }
 
 fn place(tone: &Tone, goal: &Definition) -> Result<(Definition, Vec<Value>)> {
-    let mut grid = blank(tone.name())?;
+    let mut grid = neutral_grid(tone)?;
     let (routes, models) = compute::topology(goal, &grid)?;
     let mut steps = Vec::new();
     for action in routes.into_iter().chain(models) {
@@ -127,6 +145,9 @@ fn place(tone: &Tone, goal: &Definition) -> Result<(Definition, Vec<Value>)> {
                 let lane = &mut grid.rows[usize::from(row)];
                 lane.input_port = input;
                 lane.output_port = output;
+            }
+            Action::Split { row: 2, ref points } => {
+                grid.rows[2].split_points = vec![points.clone()];
             }
             Action::Insert {
                 row,

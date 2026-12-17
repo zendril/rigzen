@@ -144,7 +144,7 @@ fn split(row: &Row) -> Option<(i32, i32)> {
     }
 }
 
-fn check_balance(row: &Row, scene: char) -> bool {
+pub(super) fn check_balance(row: &Row, scene: char) -> bool {
     let Some(simple) = row.splitter.as_ref() else {
         return false;
     };

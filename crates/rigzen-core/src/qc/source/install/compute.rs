@@ -72,7 +72,6 @@ pub(super) fn topology(
     base: &Definition,
 ) -> Result<(Vec<Action>, Vec<Action>)> {
     let mut routes = vec![];
-    let mut models = vec![];
     let mut order = vec![];
     // Connect the downstream lane before directing signal into it.
     for row in [2u8, 0, 1, 3] {
@@ -113,22 +112,27 @@ pub(super) fn topology(
                 );
                 continue;
             }
-            let row = i as u8;
-            let column = c as u8;
-            // Finish both branches before placing the shared output.
-            let rank = if row == 2 && to.split_points.first().is_some_and(|p| p.mix < c as i32) {
-                4
-            } else {
-                row
-            };
-            order.push((rank, column, row, cell.model.id));
+            order.push((i as u8, c as u8, cell.model.id));
         }
     }
-    order.sort_unstable();
-    for (_, column, row, model) in order {
-        models.push(Action::Insert { row, column, model });
-    }
-    Ok((routes, models))
+    Ok((routes, insertions(target, order)))
+}
+
+/// Use the same order with observed native targets and newly authored IDs.
+/// Finish both branches before placing the shared output.
+pub(super) fn insertions(target: &Definition, mut cells: Vec<(u8, u8, u32)>) -> Vec<Action> {
+    cells.sort_unstable_by_key(|&(row, column, _)| {
+        let after = row == 2
+            && target.rows[2]
+                .split_points
+                .first()
+                .is_some_and(|p| p.mix < i32::from(column));
+        (if after { 4 } else { row }, column)
+    });
+    cells
+        .into_iter()
+        .map(|(row, column, model)| Action::Insert { row, column, model })
+        .collect()
 }
 
 /// Rehearse the actual sparse subset over *observed* defaults. At an
