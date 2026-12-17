@@ -1,6 +1,7 @@
-//! Offline working-property projection. Only a checked working reply
-//! can resolve the read-side row. There is no sender, packet builder,
-//! import fallback, implicit mapping change or acknowledgement here.
+//! Shared working-property projection. Operator trials are a separate,
+//! tightly bounded subset. The source planner stays entirely offline.
+#[path = "mix.rs"]
+mod mix;
 use super::*;
 use crate::h90::{
     models::BOOK,
@@ -10,6 +11,7 @@ use crate::h90::{
     },
     sysex::{Control, WORKING_VALUE},
 };
+pub use mix::{ParameterTrial, ParameterWrite};
 
 /// Borrow the entire checked model. A proposal owns at most one different
 /// scalar. All other properties and the inventory remain immutable.
@@ -114,6 +116,14 @@ impl Definition {
             "offline_only":true,"hardware_verified":false,"device_write_allowed":false,
             "write_address_verified":false,"wire_value_verified":false,"device_access":false,
             "program_imports":0,"saves":0,"device_messages":0});
+        if let Some(t) = &knob.model.working_mix_trial
+            && knob.side == t.side
+            && knob.model.controls[knob.index].key == t.control
+        {
+            result["working_mix_trial"] = json!({"command":"h90-edit",
+             "verified_percent":t.verified_percent,"requires_exact_working_and_saved_values":true,
+             "requested_value_supported":BOOK.working_mix(knob.requested),"persistence_verified":false});
+        }
         if let Some(obs) = observation {
             let p = obs.project(self, &knob)?;
             let row = p.row;
@@ -186,6 +196,7 @@ h90:
         assert_eq!(row.midi_cc.as_ref().map(|m| m.number), Some(0));
         assert_eq!(proposed.value, Some(json!(32.25)));
         row.value = proposed.value.unwrap();
+        row.display = Some("32".into());
         assert!(model == after.working.controls);
         assert_eq!(before.working.id, after.working.id);
         assert_eq!(before.working.preset_ids, after.working.preset_ids);
@@ -213,6 +224,14 @@ h90:
         assert_eq!(plan["status"], "offline_candidate");
         assert_eq!(plan["intent"]["side"], "A");
         assert_eq!(plan["intent"]["algorithm"], "Room");
+        assert_eq!(
+            plan["working_mix_trial"]["requested_value_supported"],
+            false
+        );
+        assert_eq!(
+            plan["working_mix_trial"]["verified_percent"],
+            json!([14, 15])
+        );
         assert_eq!(plan["intent"]["requested_f32"], 32.25);
         assert_eq!(plan["readback"]["address"], json!([0, 6, 0]));
         assert_eq!(plan["readback"]["kind"], "float32");

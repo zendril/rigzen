@@ -153,6 +153,13 @@ pub fn discover_with_mics(
                     "shared_write_observed":read.is_some_and(|r|r.shared.contains(&i)),
                     "scene_write_observed":read.is_some_and(|r|r.scene.contains(&i))});
                     if let Some(offline) = level::discovery(id, i, evidence) {
+                        // The original native field remains protected. Tone
+                        // overrides use a separate dB key and a smaller scope.
+                        if let Some([low, high])=m.tone_mic_db && offline["status"]=="offline_candidate" {
+                            v["working_level"]=json!({"key":level::key(id,i),"unit":"dB",
+                                "min":low,"max":high,"shared":true,"scenes":false,
+                                "requires_catalog_match":true,"scope":"tone","persistence_verified":false});
+                        }
                         v["offline"] = offline;
                     }
                     if matches!(c.domain, Domain::Mic) {

@@ -12,7 +12,35 @@ pub(super) use audit::evidence as encoding_evidence;
 #[cfg(test)]
 pub(super) use audit::with_lf;
 #[cfg(test)]
-pub(super) use working_tests::{performance_example, working_example};
+pub(super) use working_tests::{mix_events, performance_example, working_example};
+
+/// Only the two reversible Room Mix positions used in the first working
+/// edit validation. No arbitrary address, text, side or file payload.
+pub(super) fn room_mix_edit(percent: u8) -> Result<Vec<u8>> {
+    ensure!(
+        super::models::BOOK.working_mix(f64::from(percent)),
+        "unsupported Room Mix trial value"
+    );
+    let mut w = Writer::default();
+    let text = w.text(&percent.to_string());
+    let value = w.table(&[4], vec![0; 4], &[(4, text)]);
+    let mut body = vec![0; 12];
+    body[3] = 2; // string
+    body[4..8].copy_from_slice(&2i32.to_le_bytes()); // display entry
+    let property = w.table(&[8, 7, 12], body, &[(12, value)]);
+    let properties = w.pointers(&[property]);
+    let row = w.table(
+        &[0, 7, 0, 8],
+        vec![0, 0, 0, 6, 0, 0, 0, 0],
+        &[(8, properties)],
+    );
+    let envelope = w.table(&[4], vec![0; 4], &[(4, row)]);
+    let root = w.table(&[7, 8], vec![0, 0, 0, 0x18, 0, 0, 0, 0], &[(8, envelope)]);
+    let offset = w.reversed.len() + 4 - root;
+    w.push(&(offset as u32).to_le_bytes());
+    w.reversed.reverse();
+    Ok(w.reversed)
+}
 
 #[derive(Default)]
 struct Writer {

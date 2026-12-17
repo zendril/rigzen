@@ -249,10 +249,19 @@ impl Session {
     pub fn initial(self) -> Result<Update> {
         ensure!(self.revision == 0, "initial settings already verified");
         let tone = self.tone.clone();
-        self.plan(&tone, false)
+        self.plan(&tone, false, false)
     }
 
-    pub fn preview(mut self, tone: &Tone, observed: VacantGrid) -> Result<Update> {
+    pub fn preview(self, tone: &Tone, observed: VacantGrid) -> Result<Update> {
+        self.update(tone, observed, false)
+    }
+
+    /// Verify a historical operator trial. Never issues a new write permit.
+    pub fn replay_mic_levels(self, tone: &Tone, observed: VacantGrid) -> Result<Update> {
+        self.update(tone, observed, true)
+    }
+
+    fn update(mut self, tone: &Tone, observed: VacantGrid, mic_trial: bool) -> Result<Update> {
         ensure!(self.revision > 0, "verify the initial tone first");
         self.tone.require_continuation(tone)?;
         let e = &mut self.evidence;
@@ -268,11 +277,23 @@ impl Session {
         );
         let changed = !e.current.same_trial(&observed);
         e.current = observed;
-        self.plan(tone, changed)
+        self.plan(tone, changed, mic_trial)
     }
 
-    fn plan(self, tone: &Tone, changed: bool) -> Result<Update> {
-        tone.require_device_controls()?;
+    fn plan(self, tone: &Tone, changed: bool, mic_trial: bool) -> Result<Update> {
+        if mic_trial {
+            ensure!(
+                self.revision > 0 && !changed,
+                "microphone trial requires unchanged, previously verified working settings"
+            );
+            self.tone.check_mic_revision(tone)?;
+        } else {
+            self.tone.require_device_controls()?;
+            tone.require_device_controls()?;
+        }
+        let catalog = self.evidence.current.target_data().1;
+        self.tone.check_catalog(catalog)?;
+        tone.check_catalog(catalog)?;
         let mut e = self.evidence;
         let current = start::decode_working(e.current.working_grid())?;
         let prior = (self.revision > 0).then_some(&self.tone);
@@ -280,6 +301,20 @@ impl Session {
         WorkingPlan::check_models(&delta.goal, &e.install)?;
         let mut review = delta.report;
         let n = delta.steps.len();
+        if mic_trial {
+            ensure!(
+                n <= 2
+                    && delta.steps.iter().all(|action| matches!(action,
+                Action::Setting {change:op @ Operation::Value {model,index,scene:None,..}}
+                if sparse::exact_shared(op) && models::mic_level(*model,*index).is_some())),
+                "unrelated operation blocked in microphone trial"
+            );
+            ensure!(
+                review["can_apply"] == true && review["manual_changes"] == json!([]),
+                "resolve any manual adjustments before testing microphone levels"
+            );
+            tone.replay_level_report(&mut review)?;
+        }
         ensure!(n <= 998, "tone update exceeds journal capacity");
         let rev = self
             .revision
@@ -346,6 +381,10 @@ impl Update {
         self.plan.review()
     }
     pub fn authorize(self, id: &str) -> Result<WorkingPermit> {
+        ensure!(
+            self.plan.review["mic_level_trial"] != true,
+            "historical level trials can only be replayed offline"
+        );
         ensure!(
             self.plan.review["can_apply"] == true,
             "resolve the manual control conflict before applying"

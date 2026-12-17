@@ -143,6 +143,11 @@ impl Inbox {
     /// This queue is never used as input to a subsequent query.
     #[cfg(any(windows, test))]
     fn post_selection(&self, wait: Duration) -> Result<Vec<u8>> {
+        self.notifications(wait, [0x17, 0x19], true)
+    }
+
+    #[cfg(any(windows, test))]
+    fn notifications(&self, wait: Duration, kinds: [u8; 2], silence_ok: bool) -> Result<Vec<u8>> {
         let start = Instant::now();
         let mut events = Vec::new();
         let mut partial = None;
@@ -151,25 +156,24 @@ impl Inbox {
             let left = wait.saturating_sub(start.elapsed());
             let chunk = match self.queue.recv_timeout(left) {
                 Err(RecvTimeoutError::Timeout) => break,
-                Err(RecvTimeoutError::Disconnected) => bail!("H90 disconnected after selection"),
+                Err(RecvTimeoutError::Disconnected) => {
+                    bail!("H90 disconnected during notifications")
+                }
                 Ok(data) => data,
             };
             ensure!(
                 !self.failed.load(Ordering::Acquire),
-                "H90 selection input overflow"
+                "H90 notification input overflow"
             );
             ensure!(!chunk.is_empty(), "empty H90 MIDI event");
             for piece in chunk.split_inclusive(|b| *b == 0xf7) {
-                ensure!(
-                    count < 2,
-                    "unexpected extra traffic after H90 Program Change"
-                );
+                ensure!(count < 2, "unexpected extra H90 traffic");
                 let packet = partial.get_or_insert_with(ReplyBuffer::default);
                 if let Some(frame) = packet.push(piece)? {
-                    let expected = if count == 0 { 0x17 } else { 0x19 };
+                    let expected = kinds[count];
                     ensure!(
                         frame[6] == 0 && frame[7] == expected,
-                        "unexpected SysEx after H90 selection"
+                        "unexpected H90 notification type"
                     );
                     events.extend_from_slice(&frame);
                     partial = None;
@@ -178,8 +182,10 @@ impl Inbox {
             }
         }
         ensure!(
-            !self.failed.load(Ordering::Acquire) && partial.is_none() && matches!(count, 0 | 2),
-            "incomplete or lost H90 recall notifications"
+            !self.failed.load(Ordering::Acquire)
+                && partial.is_none()
+                && (count == 2 || (silence_ok && count == 0)),
+            "incomplete or lost H90 notifications"
         );
         Ok(events)
     }
@@ -278,6 +284,17 @@ impl MidiSession {
         // The pedal can publish two events here. Never treat these as
         // acknowledgments or substitute them for the independent queries.
         self.inbox.post_selection(Duration::from_millis(1500))
+    }
+
+    #[cfg(windows)]
+    pub(super) fn mix(
+        &mut self,
+        request: rigzen_core::h90::install::ParameterWrite,
+    ) -> Result<Vec<u8>> {
+        self.inbox.quiet(Duration::from_millis(100))?;
+        self.sender.send(&request.into_bytes())?;
+        self.inbox
+            .notifications(Duration::from_millis(1000), [0x19, 0x34], false)
     }
 
     fn query(&mut self, bytes: &[u8]) -> Result<Vec<u8>> {
@@ -421,6 +438,27 @@ mod tests {
         };
         drop(tx);
         assert!(inbox.post_selection(Duration::ZERO).is_err());
+    }
+
+    #[test]
+    fn mix_needs_a_complete_separate_ordered_pair() {
+        let (tx, queue) = sync_channel(10);
+        let inbox = Inbox {
+            queue,
+            failed: Default::default(),
+        };
+        let read = || inbox.notifications(Duration::ZERO, [0x19, 0x34], false);
+        assert!(read().is_err());
+        let frames = [0x19, 0x34]
+            .into_iter()
+            .flat_map(|k| [0xf0, 0x1c, 0x77, 0, 1, 0, 0, k, 1, 2, 0xf7])
+            .collect::<Vec<u8>>();
+        for chunk in frames.chunks(5) {
+            tx.send(chunk.to_vec()).unwrap();
+        }
+        assert_eq!(read().unwrap(), frames);
+        tx.send(frames[..11].to_vec()).unwrap();
+        assert!(read().is_err());
     }
 
     #[test]

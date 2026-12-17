@@ -28,6 +28,17 @@ impl Variation {
 }
 
 impl Source {
+    /// A stand-alone trial binds to a checked working observation. It has
+    /// no source document against which to accept a base_sha256.
+    pub(crate) fn working_h90_change(bytes: &[u8]) -> Result<h90::source::variation::Changes> {
+        let v = Variation::read(bytes, &Value::Null)?;
+        ensure!(
+            v.qc.is_none() && v.manual_h90.is_none(),
+            "expected only the active H90 variation"
+        );
+        v.h90.context("expected a single H90 control")
+    }
+
     pub(super) fn h90_parameter(
         &self,
         bytes: &[u8],

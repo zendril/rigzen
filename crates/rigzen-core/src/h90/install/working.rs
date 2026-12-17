@@ -17,6 +17,7 @@ pub struct WorkingObservation {
     inventory: Playlist,
     slot: u8,
     working_body: String,
+    working_data: Vec<u8>,
     list_body: String,
     against_saved: Comparison,
     working: sysex::Working,
@@ -24,6 +25,7 @@ pub struct WorkingObservation {
 
 #[path = "parameter.rs"]
 mod parameter;
+pub use parameter::{ParameterTrial, ParameterWrite};
 
 impl WorkingObservation {
     /// A validated capture contains a playlist and working reply in order.
@@ -42,15 +44,17 @@ impl WorkingObservation {
             let (actual, data) =
                 wire::decode(frames.next().context("missing H90 frame")?, &mut budget)?;
             ensure!(actual == kind, "unexpected H90 reply in working comparison");
-            Ok::<_, anyhow::Error>(digest(&data))
+            Ok::<_, anyhow::Error>(data)
         };
-        let list_body = body(0x28)?;
-        let working_body = body(0x15)?;
+        let list_body = digest(&body(0x28)?);
+        let working_data = body(0x15)?;
+        let working_body = digest(&working_data);
         ensure!(frames.next().is_none(), "extra H90 reply");
         Ok(Self {
             inventory,
             slot,
             working_body,
+            working_data,
             list_body,
             against_saved,
             working: snapshot.working.context("missing H90 working model")?,
@@ -127,7 +131,15 @@ mod tests {
     use serde_json::json;
 
     pub(super) fn sample(marker: Option<u8>, mix: Option<f32>) -> Result<WorkingObservation> {
-        let p = guarded_target()?;
+        model(guarded_target()?, marker, mix)
+    }
+    pub(super) fn mix_sample(marker: Option<u8>, mix: Option<f32>) -> Result<WorkingObservation> {
+        let p = super::super::device::tests::guarded_mix(Some(14.))?;
+        let mut o = model(p.clone(), marker, mix)?;
+        o.inventory = o.inventory.with_profile(p.profile.unwrap())?;
+        Ok(o)
+    }
+    fn model(p: Playlist, marker: Option<u8>, mix: Option<f32>) -> Result<WorkingObservation> {
         let syx = builder::working_example(
             &p.list,
             p.entries.values().map(|e| (&e.ids, e.name.as_str())),

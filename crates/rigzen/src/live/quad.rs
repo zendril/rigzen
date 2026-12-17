@@ -49,7 +49,35 @@ pub(super) fn created(position: u8) -> Result<wire::CreatedGrid> {
 }
 
 pub(super) fn vacant(position: u8) -> Result<wire::VacantGrid> {
-    exclusive_session(move |queue| wire::read_vacant(queue, position))
+    // Windows can report no interface immediately after closing a write
+    // handle. Refresh enumeration only, before opening a handle or sending
+    // any request. Never retry a connection, protocol operation or write.
+    let mut api = HidApi::new()?;
+    refresh_if_absent(
+        |refresh| {
+            if refresh {
+                api.refresh_devices()?;
+            }
+            Ok(candidates(&api).next().is_some())
+        },
+        std::thread::sleep,
+    )?;
+    with_api(&api, move |queue| wire::read_vacant(queue, position))
+}
+
+fn refresh_if_absent(
+    mut present: impl FnMut(bool) -> Result<bool>,
+    mut wait: impl FnMut(Duration),
+) -> Result<()> {
+    if !present(false)? {
+        for delay in [100, 250, 500] {
+            wait(Duration::from_millis(delay));
+            if present(true)? {
+                break;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn read() -> Result<LiveSnapshot> {
@@ -107,8 +135,12 @@ pub(super) fn copy(
 
 fn exclusive_session<T: Send>(run: impl FnOnce(&mut Queue) -> Result<T> + Send) -> Result<T> {
     let api = HidApi::new()?;
-    let selected = unique(candidates(&api))?;
-    let io = platform::open(&api, selected)
+    with_api(&api, run)
+}
+
+fn with_api<T: Send>(api: &HidApi, run: impl FnOnce(&mut Queue) -> Result<T> + Send) -> Result<T> {
+    let selected = unique(candidates(api))?;
+    let io = platform::open(api, selected)
         .context("could not open QC exclusively. Close all other clients")?;
     buffered(io, 8192, run)
 }
@@ -461,6 +493,26 @@ mod tests {
                 result?;
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn discovery_only_waits_for_a_missing_interface_and_is_bounded() -> Result<()> {
+        for (found, delays) in [(0, 0), (2, 2), (usize::MAX, 3)] {
+            let mut checks = 0;
+            let mut paused = 0;
+            refresh_if_absent(
+                |refresh| {
+                    assert_eq!(refresh, checks > 0);
+                    checks += 1;
+                    Ok(checks > found)
+                },
+                |_| paused += 1,
+            )?;
+            assert_eq!(paused, delays);
+            assert_eq!(checks, delays + 1);
+        }
+        assert!(refresh_if_absent(|_| anyhow::bail!("enumeration failed"), |_| panic!()).is_err());
         Ok(())
     }
 

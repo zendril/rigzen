@@ -152,7 +152,15 @@ impl<'a> Journal<'a> {
                 );
                 session.initial()?
             } else {
-                session.preview(&tone, vacant(&dir.join("observed"))?)?
+                let observed = vacant(&dir.join("observed"))?;
+                // Rebuild the permit and prove its exact shape before trusting any journal data.
+                let recorded: Value =
+                    serde_json::from_slice(&archive::member(&dir, "update.json")?)?;
+                if recorded["mic_level_trial"] == true {
+                    session.replay_mic_levels(&tone, observed)?
+                } else {
+                    session.preview(&tone, observed)?
+                }
             };
             equal(
                 &dir,

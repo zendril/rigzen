@@ -39,6 +39,17 @@ fn control(
         PropertyValue::Float(f) => (1, f.to_bits()),
     };
     props.push(prop(w, 0, ty, value, None));
+    if at == [0, 6, 0] && key == Some("mmix") && ty == 1 {
+        let percent = f32::from_bits(value);
+        // Deliberately arbitrary synthetic taper. Never derive a real knob
+        // position from percent or use it in an outgoing message.
+        props.push(prop(w, 1, 1, (percent / 128.).to_bits(), None));
+        props.push(prop(w, 2, 2, 0, Some(&format!("{percent:3.0}"))));
+        props.push(prop(w, -65536, 2, 0, Some("Mix")));
+        props.push(prop(w, -65535, 1, 0, None));
+        props.push(prop(w, -65534, 1, 100f32.to_bits(), None));
+        props.push(prop(w, -65520, 3, 31, None));
+    }
     let all = w.pointers(&props);
     let mut links = vec![(12, all)];
     if let Some(bytes) = record {
@@ -210,6 +221,46 @@ fn working_frame(
 }
 
 // Construct notifications from synthetic typed controls. No wire capture.
+/// Simulate two independent post-edit notifications, including one
+/// unrelated program row. The readback comes from working_frame.
+pub(in crate::h90) fn mix_events(id: &str, slot: u8, amount: u8) -> Vec<u8> {
+    fn packet(mut w: Writer, kind: u8, payload: usize) -> Vec<u8> {
+        let root = w.table(&[7, 8], vec![0, 0, 0, kind, 0, 0, 0, 0], &[(8, payload)]);
+        let delta = w.reversed.len() + 4 - root;
+        w.push(&(delta as u32).to_le_bytes());
+        w.reversed.reverse();
+        sysex::wire::frame_body(1, kind, w.reversed)
+    }
+    let n = f32::from(amount);
+    let mut w = Writer::default();
+    let props = [
+        prop(&mut w, 0, 1, n.to_bits(), None),
+        prop(&mut w, 1, 1, (n / 128.).to_bits(), None),
+        prop(&mut w, 2, 2, 0, Some(&format!("{amount:3}"))),
+    ];
+    let fields = w.pointers(&props);
+    let row = w.table(&[0, 7, 0, 8], vec![0, 0, 0, 6, 0, 0, 0, 0], &[(8, fields)]);
+    let other = control(
+        &mut w,
+        [0, 0, 4],
+        "routing_option-obj",
+        None,
+        PropertyValue::Integer(0),
+        None,
+    );
+    let vector = w.pointers(&[other, row]);
+    let inner = w.table(&[4], vec![0; 4], &[(4, vector)]);
+    let payload = w.table(&[4], vec![0; 4], &[(4, inner)]);
+    let mut events = packet(w, 0x19, payload);
+    let mut w = Writer::default();
+    let program = w.text(id);
+    let mut payload = vec![0; 8];
+    payload[4] = slot - 1;
+    let payload = w.table(&[4, 8], payload, &[(4, program)]);
+    events.extend(packet(w, 0x34, payload));
+    events
+}
+
 fn tempo_event(tempo: f32, field: u32) -> Vec<u8> {
     let mut w = Writer::default();
     let scalar = w.table(&[4], tempo.to_bits().to_le_bytes().to_vec(), &[]);

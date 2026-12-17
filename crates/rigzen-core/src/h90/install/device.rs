@@ -395,10 +395,18 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn guarded_target() -> Result<Playlist> {
+        guarded_mix(None)
+    }
+    pub(crate) fn guarded_mix(mix: Option<f64>) -> Result<Playlist> {
         use super::super::receive;
         let mut original = Playlist::simulated()?;
         let mut defs = programs();
         defs.get_mut(&99).unwrap().name = "Existing".into();
+        if let Some(percent) = mix {
+            defs.get_mut(&99)
+                .unwrap()
+                .set_controls(&BTreeMap::from([("A.mmix", percent)]))?;
+        }
         let old = original.entries[&99].clone();
         let c = original.bind(99, &defs[&99], true, &mut original.reserved())?;
         receive(&mut original, 99, &c.frame, &old)?;

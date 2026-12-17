@@ -1,5 +1,5 @@
-//! Optional simulation-only projection. Exact native fields in independent
-//! sources, settings replay permissions and historical captures stay intact.
+//! Separate the full simulation scale from shared working adjustments.
+//! Exact native fields in sources and historical captures stay intact.
 use super::*;
 use crate::qc::catalog::Range;
 
@@ -68,6 +68,16 @@ pub(super) fn normalize(scale: Range, v: &Value) -> Result<f32> {
     Ok(raw)
 }
 
+pub(super) fn working_level(id: u32, value: &Value) -> bool {
+    models::model(id)
+        .and_then(|m| m.tone_mic_db)
+        .is_some_and(|[lo, hi]| {
+            value
+                .as_f64()
+                .is_some_and(|db| (f64::from(lo)..=f64::from(hi)).contains(&db))
+        })
+}
+
 fn set(model: &mut Model, index: usize, scale: Range, v: &Value) -> Result<()> {
     let p = &mut model.parameters[index];
     ensure!(
@@ -91,7 +101,7 @@ fn set(model: &mut Model, index: usize, scale: Range, v: &Value) -> Result<()> {
 }
 
 impl Tone {
-    pub(super) fn offline_levels(&self) -> impl Iterator<Item = (&str, u32, usize, Range, &Value)> {
+    pub(super) fn levels(&self) -> impl Iterator<Item = (&str, u32, usize, Range, &Value)> {
         self.0.blocks.iter().flat_map(|(at, b)| {
             b.controls.iter().filter_map(move |(name, v)| {
                 let (i, scale) = find(b.id, name)?;
@@ -101,7 +111,7 @@ impl Tone {
     }
 
     pub(super) fn project_levels(&self, grid: &mut Definition) -> Result<()> {
-        for (at, id, i, scale, v) in self.offline_levels() {
+        for (at, id, i, scale, v) in self.levels() {
             ensure!(
                 grid.firmware.modified == models::BOOK.firmware,
                 "unverified cabinet level firmware"
@@ -118,26 +128,104 @@ impl Tone {
     }
 
     pub(super) fn annotate(&self, result: &mut Value) {
-        let fields = self.offline_levels().map(|(at,id,i,_,v)| {
-            json!({"at":at,"control":key(id,i),"value":v,"unit":"dB","status":"offline_candidate","hardware_verified":false})
-        }).collect::<Vec<_>>();
-        if !fields.is_empty() {
+        let mut working = vec![];
+        let mut offline = vec![];
+        for (at, id, i, _, v) in self.levels() {
+            if working_level(id, v) {
+                working.push(json!({"at":at,"control":key(id,i),"value":v,"unit":"dB",
+                    "scope":"shared","requires_catalog_match":true,"persistence_verified":false}));
+            } else {
+                offline.push(json!({"at":at,"control":key(id,i),"value":v,"unit":"dB",
+                    "status":"offline_candidate","hardware_verified":false}));
+            }
+        }
+        if !working.is_empty() {
+            result["working_mic_levels"] = json!(working);
+        }
+        if !offline.is_empty() {
             result["offline_only"] = true.into();
-            result["offline_controls"] = json!(fields);
+            result["offline_controls"] = json!(offline);
             result["device_write_allowed"] = false.into();
         }
     }
 
-    /// Refuse unverified conversions before *any* hardware observation,
-    /// placement, session update or save, including a mixed document.
+    /// Only the pinned model's shared interval can reach a device. The
+    /// session separately checks the active firmware and live metadata.
     pub fn require_device_controls(&self) -> Result<()> {
         ensure!(
             self.microphones().next().is_none(),
             "microphone selectors are dependencies only. No QC access"
         );
+        for (at, id, i, _, v) in self.levels() {
+            ensure!(
+                working_level(id, v),
+                "{at}.{} outside the model's reviewed working range. No QC access",
+                key(id, i)
+            );
+        }
+        Ok(())
+    }
+
+    /// Keep the original review bytes for experimental sessions that
+    /// predate the registry permission. This is only used during replay.
+    pub(in crate::qc::source::install) fn replay_level_report(
+        &self,
+        report: &mut Value,
+    ) -> Result<()> {
+        let fields = report.as_object_mut().context("expected a tone review")?;
+        fields.remove("working_mic_levels");
+        fields.remove("offline_only");
+        fields.remove("offline_controls");
+        fields.remove("device_write_allowed");
+        let levels=self.levels().map(|(at,id,i,_,v)| {
+            json!({"at":at,"control":key(id,i),"value":v,"unit":"dB","status":"offline_candidate","hardware_verified":false})
+        }).collect::<Vec<_>>();
+        if !levels.is_empty() {
+            report["candidate_levels"] = json!(levels);
+        }
+        for row in report["changes"]
+            .as_array_mut()
+            .context("missing changes")?
+        {
+            row["status"] = "offline_candidate".into();
+            row["hardware_verified"] = false.into();
+        }
+        report["mic_level_trial"] = true.into();
+        report["display_verified"] = false.into();
+        report["working_only"] = true.into();
+        Ok(())
+    }
+
+    /// Both directions of a trial use the same authored sound and defaults.
+    /// Remove an override to restore its original float without rounding.
+    pub(in crate::qc::source::install) fn check_mic_revision(&self, next: &Self) -> Result<()> {
+        self.require_continuation(next)?;
+        let mut sites = BTreeSet::new();
+        let mut rest = Vec::new();
+        for doc in [self, next] {
+            ensure!(
+                doc.microphones().next().is_none(),
+                "no microphone selection in a level trial"
+            );
+            let mut unchanged = doc.0.clone();
+            for (at, id, i, _, v) in doc.levels() {
+                ensure!(
+                    v.as_f64().is_some_and(|db| db <= 0.0),
+                    "trial levels must be cuts or unity"
+                );
+                sites.insert(at);
+                unchanged
+                    .blocks
+                    .get_mut(at)
+                    .context("missing tone cabinet")?
+                    .controls
+                    .remove(&key(id, i));
+            }
+            rest.push(serde_json::to_vec(&unchanged)?);
+        }
         ensure!(
-            self.offline_levels().next().is_none(),
-            "cabinet microphone dB controls are offline candidates only. No QC access"
+            sites.len() == 1 && rest[0] == rest[1],
+            "a level trial can only revise the two shared levels on one existing cabinet"
         );
         Ok(())
     }
@@ -146,7 +234,7 @@ impl Tone {
     /// declaration, once per distinct cabinet, without trusting its defaults.
     pub fn check_catalog(&self, catalog: &[u8]) -> Result<()> {
         let ids = self
-            .offline_levels()
+            .levels()
             .map(|(_, id, ..)| id)
             .chain(self.microphones().map(|(_, id, ..)| id))
             .collect::<BTreeSet<_>>();
@@ -156,7 +244,7 @@ impl Tone {
         let repo = crate::qc::source::repository::Repository::read(catalog);
         for id in ids {
             let target = &repo.discover(Some(id))?["models"][0];
-            for (_, m, i, scale, _) in self.offline_levels() {
+            for (_, m, i, scale, _) in self.levels() {
                 ensure!(
                     m != id || compatible(target, i, scale),
                     "unverified target microphone scale for model {id} control {i}"
@@ -204,6 +292,16 @@ impl Tone {
                     obj.retain(|name, _| {
                         find(id, name).is_some_and(|(i, scale)| compatible(target, i, scale))
                     });
+                    // Retain the old estimate view for archive clients. Also
+                    // surface checked, editable values with the usual knobs.
+                    let editable = obj
+                        .iter()
+                        .filter(|(_, v)| working_level(id, v))
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect::<Vec<_>>();
+                    if let Some(controls) = view[at]["controls"].as_object_mut() {
+                        controls.extend(editable);
+                    }
                 }
             }
         }
@@ -355,6 +453,128 @@ blocks:
         let unchanged = restored.apply(&Tone::parse(revised.yaml()?.as_bytes())?, None)?;
         assert_eq!(unchanged["request_count"], 0);
         assert_eq!(unchanged["working_sha256"], next["working_sha256"]);
+        Ok(())
+    }
+
+    #[test]
+    fn shared_audition_checks_model_scope_limits_and_mixed_edits() -> Result<()> {
+        let t=Tone::parse(br#"{"format":"rigzen.tone","version":1,"name":"Lantern","blocks":{"R1C2":{"id":1139},"R1C4":{"id":12025}}}"#)?;
+        let first = "LEVEL [2] (dB)";
+        let second = "LEVEL [10] (dB)";
+        let data = discover(Some(12025), None)?;
+        for i in INDICES {
+            let c = &data["models"][0]["controls"][i];
+            assert_eq!(c["working_level"]["key"], key(12025, i));
+            assert_eq!(c["working_level"]["min"], -6);
+            assert_eq!(c["working_level"]["max"], 0);
+            assert_eq!(c["working_level"]["scenes"], false);
+            assert_eq!(c["shared"], false);
+        }
+        let other = discover(Some(12033), None)?;
+        assert!(
+            other["models"][0]["controls"][2]
+                .get("working_level")
+                .is_none()
+        );
+        let cab =
+            t.revise("R1C4", first, None, json!(-3))?
+                .revise("R1C4", second, None, json!(-6))?;
+        cab.require_device_controls()?;
+        assert_eq!(
+            cab.check()?["working_mic_levels"].as_array().unwrap().len(),
+            2
+        );
+        assert!(cab.check_catalog(&[]).is_err());
+        for outside in [-40., -6.01, 0.01, 6.] {
+            let o = cab.revise("R1C4", first, None, json!(outside))?;
+            assert!(o.require_device_controls().is_err());
+            assert_eq!(o.check()?["offline_only"], true);
+        }
+        assert!(cab.revise("R1C4", second, Some('B'), json!(-5)).is_err());
+        let mut sim = Simulation::default();
+        sim.apply(&cab, None)?;
+        let next = cab.revise("R1C4", first, None, json!(-4.5))?.revise(
+            "R1C2",
+            "GAIN",
+            None,
+            json!(3.75),
+        )?;
+        let update = sim.apply(&next, None)?;
+        assert_eq!(update["request_count"], 2);
+        assert_eq!(update["insertions"], 0);
+        assert_eq!(sim.apply(&next, None)?["request_count"], 0);
+        Ok(())
+    }
+
+    #[test]
+    fn manual_mic_adjustment_before_the_first_override_survives_other_edits() -> Result<()> {
+        let base = Tone::parse(
+            br#"format: rigzen.tone
+version: 1
+name: Soft Edge
+blocks:
+  R1C1: {id: 1139, controls: {GAIN: 3}}
+  R1C3: {id: 12025}
+  R1C5: {id: 12033}
+"#,
+        )?;
+        let c = "LEVEL [10] (dB)";
+        let defaults = simulation::placement(&base)?;
+        let manual = base
+            .revise("R1C3", c, None, json!(-4.5))?
+            .resolve(&defaults)?;
+        let amp = base.revise("R1C1", "GAIN", None, json!(4.0))?;
+        let adjusted = amp.diff(Some(&base), &defaults, &manual)?;
+        assert_eq!(adjusted.steps.len(), 1);
+        assert_eq!(adjusted.report["changes"][0]["control"], "GAIN");
+        assert_eq!(
+            adjusted.report["pending_manual_changes"][0]["control"],
+            "R1C3.LEVEL [10] (dB)"
+        );
+        let adopted = amp.revise("R1C3", c, None, json!(-4.5))?;
+        assert_eq!(
+            adjusted.goal.encode()?,
+            adopted.resolve(&defaults)?.encode()?
+        );
+        let adopt = adopted.diff(Some(&amp), &defaults, &adjusted.goal)?;
+        assert!(adopt.steps.is_empty());
+        assert_eq!(adopt.report["pending_manual_changes"], json!([]));
+        let conflict =
+            amp.revise("R1C3", c, None, json!(-2))?
+                .diff(Some(&base), &defaults, &manual)?;
+        assert!(conflict.steps.is_empty() && conflict.ready().is_err());
+        let unsupported = base
+            .revise("R1C5", c, None, json!(-4.5))?
+            .resolve(&defaults)?;
+        assert!(adopted.diff(Some(&base), &defaults, &unsupported).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn level_trial_is_reversible_and_cannot_include_other_edits() -> Result<()> {
+        let base = Tone::parse(EXAMPLE.as_bytes())?;
+        let a = base.revise("R1C3", "LEVEL [2] (dB)", None, json!(-3))?;
+        let b = a.revise("R1C3", "LEVEL [10] (dB)", None, json!(-6))?;
+        base.check_mic_revision(&b)?;
+        b.check_mic_revision(&base)?;
+        b.check_mic_revision(&b)?;
+        assert!(base.check_mic_revision(&base).is_err());
+        assert!(b.require_device_controls().is_err());
+        for bad in [
+            b.revise("R1C3", "HPF (Hz)", None, json!(90))?,
+            b.revise("R1C3", "LEVEL [2] (dB)", None, json!(1))?,
+            b.revise("R1C3", "bypass", None, json!(true))?,
+            b.revise("R1C2", "GAIN", None, json!(4))?,
+        ] {
+            assert!(base.check_mic_revision(&bad).is_err());
+        }
+        let defaults = simulation::placement(&base)?;
+        let original = base.resolve(&defaults)?;
+        let change = b.diff(Some(&base), &defaults, &original)?;
+        assert_eq!(change.steps.len(), 2);
+        let undo = base.diff(Some(&b), &defaults, &change.goal)?;
+        assert_eq!(undo.steps.len(), 2);
+        assert_eq!(undo.goal.encode()?, original.encode()?);
         Ok(())
     }
 

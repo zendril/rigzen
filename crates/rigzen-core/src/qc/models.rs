@@ -319,6 +319,10 @@ pub(crate) struct Model {
     #[serde(default)]
     pub legacy: bool,
     pub bypass_index: Option<usize>,
+    // Shared working levels in the auditioned interval only. Independent
+    // of native replay rights and of the historical readback report.
+    #[serde(default, skip_serializing)]
+    pub tone_mic_db: Option<[i8; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub readback: Option<Readback>,
 }
@@ -408,6 +412,19 @@ impl Book {
                 c.validate(fields, i, m.role)
                     .with_context(|| format!("QC model {} field {i}", m.id))?;
             }
+            if let Some([lo, hi]) = m.tone_mic_db {
+                ensure!(
+                    m.role == Role::Cell
+                        && matches!(m.layout, 12025 | 12079 | 32078)
+                        && -40 <= lo
+                        && lo < hi
+                        && hi <= 6
+                        && [2, 10]
+                            .into_iter()
+                            .all(|i| fields.get(i).is_some_and(|c| c.replay_shared_level)),
+                    "invalid shared cabinet mic level scope"
+                );
+            }
             if let Some(r) = &m.readback {
                 r.validate(&m, fields)?;
             }
@@ -448,8 +465,8 @@ pub(crate) fn fields(id: u32) -> Option<&'static [Control]> {
 pub(crate) fn control(id: u32, index: usize) -> Option<&'static Control> {
     fields(id)?.get(index)
 }
-/// The scale is a candidate for the two protected microphone controls
-/// only. Deliberately separate from Control::range and live permissions.
+/// Full conversion scale for the two native microphone controls. Working
+/// tone permissions are narrower and checked against the actual catalog.
 pub(crate) fn mic_level(id: u32, index: usize) -> Option<Range> {
     let m = model(id)?;
     if BOOK.firmware != "4.1.0"
@@ -534,6 +551,8 @@ mod tests {
         });
         reject(|v| v["layouts"][0]["controls"][0]["packet"] = json!("override"));
         reject(|v| v["models"][0]["readback"] = json!({"shared":[999]}));
+        reject(|v| v["models"][0]["tone_mic_db"] = json!([-6, 7]));
+        reject(|v| v["models"][0]["tone_mic_db"] = json!([-6, 0]));
         reject(|v| v["layouts"][0]["controls"][0]["replay_shared_level"] = json!(true));
         reject(|v| v["layouts"][0]["controls"][1]["replay_shared_pitch"] = json!(true));
     }

@@ -10,7 +10,7 @@ pub(in crate::qc::source::install) struct Delta {
 
 #[derive(Default)]
 struct Merge {
-    candidate_levels: bool,
+    candidate_levels: BTreeSet<String>,
     manual: Vec<Value>,
     pending: Vec<Value>,
     conflicts: Vec<Value>,
@@ -89,13 +89,17 @@ impl Merge {
                 && old.parameters.len() == next.parameters.len(),
             "working model or layout changed at {at}"
         );
+        // A manual turn on a supported cabinet can precede the first YAML
+        // override. A simulation on another cabinet grants no such scope.
+        let levels = self.candidate_levels.contains(at)
+            || models::model(old.id).is_some_and(|m| m.tone_mic_db.is_some());
         for (i, c) in models::fields(old.id)
             .context("unknown QC model")?
             .iter()
             .enumerate()
         {
             let p = &old.parameters[i];
-            if self.candidate_levels
+            if levels
                 && let Some(scale) = models::mic_level(old.id, i)
                 && p.expression.is_none()
                 && matches!(p.values, States::Shared(_))
@@ -213,8 +217,15 @@ fn describe(step: &Action, values: &Value) -> Result<Value> {
                 &crate::qc::source::parameter_out(*model, *index, value.clone())?,
             )
             .context("invalid microphone level")?;
-            json!({"operation":"set","at":position(*at),"control":control,"scene":null,
-                "from":from,"value":to,"status":"offline_candidate","hardware_verified":false})
+            let mut change = json!({"operation":"set","at":position(*at),"control":control,"scene":null,
+                "from":from,"value":to});
+            if level::working_level(*model, &to) {
+                change["status"] = "shared_working_level".into();
+            } else {
+                change["status"] = "offline_candidate".into();
+                change["hardware_verified"] = false.into();
+            }
+            change
         }
         Operation::Value {
             at,
@@ -273,8 +284,11 @@ impl Tone {
     ) -> Result<Delta> {
         let mut goal = self.resolve(defaults)?;
         let mut merge = Merge {
-            candidate_levels: self.offline_levels().next().is_some()
-                || previous.is_some_and(|p| p.offline_levels().next().is_some()),
+            candidate_levels: self
+                .levels()
+                .chain(previous.into_iter().flat_map(Tone::levels))
+                .map(|(at, ..)| at.to_owned())
+                .collect(),
             ..Merge::default()
         };
         if let Some(prior) = previous {

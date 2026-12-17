@@ -17,6 +17,7 @@
       "custom_label": false,
       "control_references": [],
       "edit_endpoints": false,
+      "working_mix_trial": {"side":"A","control":"mmix","verified_percent":[14,15]},
       "controls": [
         {"key":"mmix","name":"Mix","unit":"%","min":0,"max":100},
         {"key":"dcay","name":"Decay","unit":"s","min":0,"max":99},

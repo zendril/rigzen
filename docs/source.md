@@ -42,9 +42,9 @@ blocks:
 - A number or boolean applies to a shared setting. A map such as `{"LEVEL (dB)": {A: -2, B: 1}}` assigns scenes. Unspecified scenes inherit the original insertion value. Use `bypass` at block level and check the model's scene permission. Optional `latch` binds an available primary footswitch during construction. Top-level `scenes: {A: Clean, B: Lift}` sets labels. The default and final active scene is A.
 - `tone check sound.yaml --yaml` also renders JSON as standalone YAML. Validation rejects unknown fields, duplicate keys, values outside the declared ranges, unsupported scopes and hidden native payloads.
 
-### Preview cabinet microphone levels offline
+### Set cabinet microphone levels
 
-In `tone models ID`, look for `offline.status: offline_candidate` on a mic level. The nested `offline.key` is the key for a shared, simulation-only override. The original native control stays protected. These estimates use a −40 to +6 dB range on the two matching mic controls in the 4.1.0 registry.
+Run `rigzen tone models 12025`. In the returned controls, `working_level` gives the exact YAML key, unit and shared interval for working edits. This permission applies to model 12025 on the full-size QC with CorOS 4.1.0. Both microphone levels support −6 through 0 dB on the same authorized grid. The target catalog must agree. The native fields remain protected outside this tone path.
 
 ```yaml
 format: rigzen.tone
@@ -52,14 +52,16 @@ version: 1
 name: Paper Lantern
 blocks:
   R1C2: {id: 1139, controls: {GAIN: 3.2}}
-  R1C3:
-    id: 12079
-    controls: {"LEVEL [2] (dB)": -6, "LEVEL [10] (dB)": -12}
+  R1C4:
+    id: 12025
+    controls: {"LEVEL [2] (dB)": -4, "LEVEL [10] (dB)": -2}
 ```
 
-Try `tone_adjust` on `R1C3` with `LEVEL [2] (dB)` and `-3` in a simulation. Only that level changes. A repeat produces zero requests. Leaving the level out inherits the original normalized value. Re-entering the original value rounded to hundredths also preserves it. The rounding convention is local to Rigzen. Firmware display precision and behavior at the minimum remain unverified.
+For a darker blend when mic 2 is brighter, lower just `LEVEL [10] (dB)` in the definition. Use [the same session](#work-on-one-authorized-qc-grid) for preview and apply, or propose it with `tone_adjust`. Repeating the applied definition produces zero requests. Removing a level override restores the original insertion float. Re-entering its display value rounded to hundredths preserves that float. Manual changes use the same conflict checks as other controls.
 
-Use `tone check sound.yaml --capture FOLDER` to require compatible archived level declarations. An offline `tone preview sound.yaml --session FOLDER` can also estimate a revision against an existing session's last readback. A device request with an unverified mic override fails before contacting the QC. Scene or expression edits of these levels are unsupported.
+On Windows the player confirmed −3 dB on mic 1 and −6 dB on mic 2. Independent readback verified the two working changes, then the exact original grid and setlist after reversal. This verifies the shared operation at those points. Persistence after saving, scene and expression assignments, other cabinets and selector writes are separate.
+
+For simulations, the `offline` entry describes the wider conversion range of −40 to +6 dB on matching declarations. A field with only `offline` has no working permission. The minimum display behavior and rounding away from the observed settings remain unverified. Use `tone check sound.yaml --capture FOLDER` to compare archived declarations. A definition outside the working scope fails before device access.
 
 #### Check a microphone dependency
 

@@ -21,7 +21,7 @@
     {"id":10002,"name":"Splitter Balance","role":"splitter","layout":10002,"legacy":true},
     {"id":10004,"name":"Splitter","role":"combined_splitter","layout":10004,"legacy":true},
     {"id":11000,"name":"Mixer","role":"mixer","layout":11000,"legacy":true,"readback":{"assign":[0,2],"scene":[0,2],"shared":[0,2,3]}},
-    {"id":12025,"name":"212 Zila Open Gold 19 (M)","role":"cell","layout":12025,"bypass_index":22,"readback":{"insert":true,"shared":[2,10],"scene_bypass":true}},
+    {"id":12025,"name":"212 Zila Open Gold 19 (M)","role":"cell","layout":12025,"tone_mic_db":[-6,0],"bypass_index":22,"readback":{"insert":true,"shared":[2,10],"scene_bypass":true}},
     {"id":12033,"name":"412 CA Trad S H30 15 (M)","role":"cell","layout":12025,"legacy":true,"readback":{"insert":true,"shared":[4,5,8,16,17]}},
     {"id":12036,"name":"412 CA Stand OS A V30 03 (M)","role":"cell","layout":12025,"bypass_index":22,"readback":{"insert":true,"shared":[2,10],"primary_latch":true,"scene_bypass":true}},
     {"id":12079,"name":"John Mayer Smooth Operator Cab (M)","role":"cell","layout":12079,"legacy":true,"readback":{"insert":true,"shared":[0,13]}},

@@ -36,6 +36,14 @@ pub(super) struct Target {
     pub variation: Option<Variation>,
 }
 
+/// The working transport is narrower than the saved control domain.
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WorkingMix {
+    pub side: char,
+    pub control: &'static str,
+    pub verified_percent: Vec<u8>,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Model {
@@ -47,6 +55,7 @@ pub(crate) struct Model {
     pub custom_label: bool,
     pub control_references: Vec<&'static str>,
     pub edit_endpoints: bool,
+    pub(super) working_mix_trial: Option<WorkingMix>,
     pub controls: Vec<Field>,
     pub(super) mappings: Vec<Target>,
 }
@@ -140,6 +149,26 @@ impl Book {
                     m.name
                 );
             }
+            if let Some(t) = &m.working_mix_trial {
+                let f = &m.controls[0];
+                ensure!(
+                    m.name == "Room"
+                        && m.version == "3"
+                        && m.product == "com.eventide.h9.room"
+                        && t.side == 'A'
+                        && t.control == "mmix"
+                        && f.key == t.control
+                        && f.unit == "%"
+                        && f.min == 0.
+                        && f.max == 100.
+                        && !f.integer
+                        && f.choices.is_empty()
+                        && t.verified_percent.len() >= 2
+                        && t.verified_percent.windows(2).all(|w| w[0] < w[1])
+                        && t.verified_percent.iter().all(|n| (10..=99).contains(n)),
+                    "unsupported H90 working Mix transport domain"
+                );
+            }
             let mut knobs = BTreeSet::new();
             let mut keys = BTreeSet::new();
             for t in &m.mappings {
@@ -205,6 +234,11 @@ impl Book {
     }
     pub(crate) fn named(&self, name: &str) -> Option<&Model> {
         self.algorithms.iter().find(|m| m.name == name)
+    }
+    pub(super) fn working_mix(&self, value: f64) -> bool {
+        self.named("Room")
+            .and_then(|m| m.working_mix_trial.as_ref())
+            .is_some_and(|t| t.verified_percent.iter().any(|n| value == f64::from(*n)))
     }
     pub(crate) fn codes(&self) -> impl Iterator<Item = u32> + '_ {
         std::iter::once(self.thru.code).chain(self.algorithms.iter().map(|m| m.code))
@@ -284,6 +318,16 @@ mod tests {
         let mut b = read();
         b.validate().unwrap();
         b.algorithms[1].code = b.algorithms[0].code;
+        assert!(b.validate().is_err());
+        let mut b = read();
+        b.algorithms[0].working_mix_trial.as_mut().unwrap().side = 'B';
+        assert!(b.validate().is_err());
+        let mut b = read();
+        b.algorithms[0]
+            .working_mix_trial
+            .as_mut()
+            .unwrap()
+            .verified_percent = vec![15, 15];
         assert!(b.validate().is_err());
         let mut b = read();
         b.algorithms[0].controls[0].choices = vec![-1.0];

@@ -276,6 +276,68 @@ pub fn read(
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn h90_edit(
+    checked: &archive::Checked,
+    mut trial: rigzen_core::h90::install::ParameterTrial<'_>,
+    id: &str,
+    dir: &Path,
+) -> Result<Value> {
+    use crate::{stage, write_new};
+    use rigzen_core::h90::install::WorkingObservation;
+
+    let out = std::path::absolute(dir)?;
+    let marker = out
+        .parent()
+        .context("missing H90 output parent")?
+        .join(format!("h90-edit-{id}.attempt.json"));
+    ensure!(
+        !out.try_exists()? && !marker.try_exists()?,
+        "existing H90 trial or attempt. Inspect before any further edit"
+    );
+    let mut io = midi::MidiSession::open()?;
+    let observed = io.read(true, true)?;
+    let data = serde_json::to_vec_pretty(&observed.report())?;
+    let (kind, files) = observed.members(&data);
+    ensure!(
+        checked.matches(kind, &files),
+        "H90 state changed since review"
+    );
+    if trial.review()["edit_count"] == 0 {
+        let mut result = trial.review().clone();
+        result["current_observation_verified"] = true.into();
+        return Ok(result);
+    }
+    let members = files.into_iter().map(|(k, v)| (k, v.to_vec())).collect();
+    let fresh = WorkingObservation::from_capture(checked.fingerprint.clone(), &members)?;
+    let request = trial.authorize(id, &fresh)?;
+    stage::create(&out)?;
+    write_new(
+        &out.join("review.json"),
+        &serde_json::to_vec_pretty(trial.review())?,
+    )?;
+    write_new(&marker, crate::DELIVERY_INTENT)?;
+    // Once delivery is possible, even missing or unexpected notifications
+    // must lead to readback, never to another write.
+    let delivery = io.mix(request);
+    let after = io.read(true, true).and_then(|a| a.save(&out.join("after")));
+    if let Ok(bytes) = &delivery {
+        write_new(&out.join("events.syx"), bytes)?;
+    }
+    let readback = after
+        .context("H90 delivery uncertain. Inspect with a fresh read, do not retry")?
+        .working_observation()?;
+    let events =
+        delivery.context("ambiguous H90 edit. Inspect the independent readback, do not retry")?;
+    let mut report = trial.verify(&readback, &events)?;
+    report["offline_verification"] = false.into();
+    write_new(
+        &out.join("result.json"),
+        &serde_json::to_vec_pretty(&report)?,
+    )?;
+    Ok(report)
+}
+
 impl midi::Observation {
     fn report(&self) -> Value {
         json!({"source":"live_working_program","sysex":self.collection.report,
