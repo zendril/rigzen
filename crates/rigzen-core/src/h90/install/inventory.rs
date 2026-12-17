@@ -266,6 +266,47 @@ impl Playlist {
         }
     }
 
+    /// Exclude all collection references, even unused declarations. Preserve
+    /// separate INIT groups because one reviewed digest must cover both roles.
+    pub(crate) fn survey_slots(&self, reserved: &BTreeSet<u8>) -> Result<Value> {
+        ensure!(
+            self.profile.is_some() && self.manifest.is_some(),
+            "survey requires an H90 target archive"
+        );
+        let known = self.require_known_start().is_ok();
+        let room = self
+            .catalog
+            .bind([super::catalog::ROOM, 0], |_| Ok(String::new()))
+            .is_ok();
+        let mut by_digest = BTreeMap::<String, Vec<u8>>::new();
+        let mut claimed = vec![];
+        let mut other = vec![];
+        let mut unresolved = vec![];
+        for (&slot, entry) in &self.entries {
+            if !entry.blank {
+                other.push(slot);
+            } else if reserved.contains(&slot) {
+                claimed.push(slot);
+            } else if !known
+                || !room
+                || self
+                    .working
+                    .is_some_and(|s| self.aliases(slot).contains(&s))
+            {
+                unresolved.push(slot);
+            } else {
+                by_digest.entry(digest(&entry.raw)).or_default().push(slot);
+            }
+        }
+        Ok(
+            json!({"inventory":self.inventory()?,"known_unique_working_selection":known,
+            "room_references_available":room,"non_init_positions":other,"declared_positions":reserved,
+            "reserved_init_positions":claimed,"excluded_init_positions":unresolved,
+            "has_same_template_pair":by_digest.values().any(|group|group.len()>=2),
+            "unclaimed_init_by_sha256":by_digest,"external_references_checked":false}),
+        )
+    }
+
     /// The INIT digest is deliberately private evidence for later review.
     pub fn inventory(&self) -> Result<Value> {
         let mut placeholders = BTreeMap::<String, Vec<u8>>::new();

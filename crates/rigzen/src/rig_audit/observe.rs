@@ -62,7 +62,7 @@ impl Record {
             self.version == 1
                 && self.previous_sha256 == digest(previous)
                 && self.confirmation == statement,
-            "manual pairing record belongs to another review, phase or choice"
+            "observation record belongs to another review, phase or choice"
         );
         let q = &self.qc_start;
         let h = &self.h90;
@@ -75,7 +75,7 @@ impl Record {
                 && h.start_us < h.end_us
                 && h.end_us <= last.start_us
                 && last.start_us < last.end_us,
-            "manual pairing observations are missing, overlapping or out of order"
+            "QC and H90 observations are missing, overlapping or out of order"
         );
         Ok(())
     }
@@ -119,8 +119,36 @@ fn observe(
     let mut line = String::new();
     io::stdin().read_line(&mut line)?;
     ensure!(line.trim() == statement, "manual observation cancelled");
-    let confirmed_us = now()?;
+    record_series(dir, previous, statement, first)
+}
+
+// Create only the two fixed children before review.json seals the root.
+// The regular staging guard remains in force for all user-selected paths.
+fn prepare_manual(dir: &Path, review: &[u8]) -> Result<()> {
     crate::stage::create(dir)?;
+    for phase in ["before", "after"] {
+        crate::stage::create(&dir.join(phase))?;
+    }
+    crate::write_new(&dir.join("review.json"), review)?;
+    Ok(())
+}
+
+fn empty_session(dir: &Path) -> Result<()> {
+    ensure!(
+        dir.symlink_metadata()?.is_dir() && std::fs::read_dir(dir)?.next().is_none(),
+        "observation needs an empty regular session directory"
+    );
+    Ok(())
+}
+
+fn record_series(
+    dir: &Path,
+    previous: &[u8],
+    statement: &str,
+    first: impl FnOnce(&Qc) -> Result<()>,
+) -> Result<()> {
+    let confirmed_us = now()?;
+    empty_session(dir)?;
     let start = dir.join("qc-start");
     let qc_start = read(&start, Device::Qc)?;
     first(&archive::checked(&start)?.qc()?)?;
@@ -141,7 +169,7 @@ fn observe(
 fn bracket(dir: &Path, previous: &[u8], statement: &str, earliest: u64) -> Result<Bracket> {
     ensure!(
         dir.symlink_metadata()?.is_dir(),
-        "missing manual observation folder"
+        "missing observation folder"
     );
     let bytes = archive::member(dir, "observations.json")?;
     let record: Record = serde_json::from_slice(&bytes)?;
@@ -150,7 +178,7 @@ fn bracket(dir: &Path, previous: &[u8], statement: &str, earliest: u64) -> Resul
         let data = archive::checked(&dir.join(part))?;
         ensure!(
             data.fingerprint == stamp.archive_sha256,
-            "manual observation changed after recording"
+            "observation changed after recording"
         );
         Ok(data)
     };
@@ -166,6 +194,23 @@ fn bracket(dir: &Path, previous: &[u8], statement: &str, earliest: u64) -> Resul
         record,
         bytes,
     })
+}
+
+/// A separate, read-only inventory can be reviewed against different
+/// source collections. It cannot stand in for either manual pairing step.
+pub(crate) fn inventory(dir: &Path, read_devices: bool) -> Result<(Qc, Playlist, Qc, String)> {
+    let purpose = b"rigzen.rig-survey.v1";
+    let choice = "READ ONLY SURVEY";
+    if read_devices {
+        ensure!(
+            cfg!(windows),
+            "a new combined survey requires native Windows"
+        );
+        crate::stage::create(dir)?;
+        record_series(dir, purpose, choice, |_| Ok(()))?;
+    }
+    let b = bracket(dir, purpose, choice, 0)?;
+    Ok((b.start, b.active, b.end, digest(&b.bytes)))
 }
 
 /// Both paths re-read the same evidence. The observer only adds new files
@@ -191,8 +236,7 @@ pub(super) fn check_manual(anchor: ManualAnchor, dir: &Path, live: bool) -> Resu
             io::stdin().is_terminal(),
             "manual verification needs an interactive terminal"
         );
-        crate::stage::create(dir)?;
-        crate::write_new(&dir.join("review.json"), &review)?;
+        prepare_manual(dir, &review)?;
     }
     ensure!(
         dir.symlink_metadata()?.is_dir() && archive::member(dir, "review.json")? == review,
@@ -245,6 +289,31 @@ impl Observe {
 mod tests {
     use super::*;
     use clap::Parser;
+    #[test]
+    fn manual_session_can_open_both_phases_without_unsealing_the_review() -> Result<()> {
+        let root =
+            std::env::temp_dir().join(format!("rigzen-manual-{}-{}", std::process::id(), now()?));
+        prepare_manual(&root, b"sealed")?;
+        for part in ["before", "after"] {
+            let child = root.join(part);
+            empty_session(&child)?;
+            crate::write_new(&child.join("observations.json"), b"record")?;
+            assert!(empty_session(&child).is_err());
+        }
+        assert!(prepare_manual(&root, b"changed").is_err());
+        assert!(crate::stage::create(&root.join("extra")).is_err());
+        assert!(prepare_manual(&root.join("before/sub"), b"changed").is_err());
+        assert_eq!(archive::member(&root, "review.json")?, b"sealed");
+        for phase in ["before", "after"] {
+            let folder = root.join(phase);
+            std::fs::remove_file(folder.join("observations.json"))?;
+            std::fs::remove_dir(folder)?;
+        }
+        std::fs::remove_file(root.join("review.json"))?;
+        std::fs::remove_dir(root)?;
+        Ok(())
+    }
+
     #[test]
     fn only_a_separate_explicit_interactive_request_can_start_observation() {
         let cli = |args: &[&str]| {

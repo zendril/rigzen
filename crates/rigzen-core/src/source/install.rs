@@ -28,6 +28,7 @@ pub struct Installer {
     programs: BTreeMap<u8, h90::source::Definition>,
     pairings: Value,
     selection: Option<Value>,
+    collection_map: Option<(u8, u8)>,
 }
 
 impl Installer {
@@ -77,6 +78,7 @@ impl Installer {
             programs,
             pairings,
             selection: None,
+            collection_map: None,
         })
     }
 
@@ -130,6 +132,10 @@ impl Installer {
             programs,
             pairings: Value::Object(pairings),
             selection: None,
+            collection_map: Some((
+                serde_json::from_value(collection.report["channel"].clone())?,
+                serde_json::from_value(collection.report["first_pc"].clone())?,
+            )),
         })
     }
 

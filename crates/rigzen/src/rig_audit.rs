@@ -7,7 +7,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use clap::Args;
-pub(crate) use observe::Observe;
+pub(crate) use observe::{Observe, inventory};
 use rigzen_core::{
     digest,
     h90::install::{PairInput, PairReceipt, Playlist, Policy},

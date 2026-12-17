@@ -862,6 +862,94 @@ fn history_separates_working_changes_from_the_narrower_directory_interval() -> R
 }
 
 #[test]
+fn inventory_excludes_even_unused_collection_positions_and_unmarked_unknown_records() -> Result<()>
+{
+    use crate::h90;
+    let target = |time, channel| -> Result<Qc> {
+        let mut p = prior()?;
+        p.midi_messages[0].channel = channel;
+        let mut d = listing();
+        // The last row has an extra unknown field but no title or key.
+        d.pop();
+        d.extend([2, 32, 1]);
+        make_capture(time, d, 0, "Prior", p.encode_to_vec())
+    };
+    let mut grid = save_grid(true)?;
+    grid.midi_messages[0].channel = 1;
+    let voice = Source::draft(Some(&grid.encode_to_vec()), None, None, None, None)?;
+    let program = |id: u8| -> Result<Vec<u8>> {
+        let mut d = h90::source::Definition::read(&h90::source::tests::program(false, Some(id)))?;
+        d.name = format!("Setting {id}");
+        Ok(serde_json::to_vec(&Source::draft(
+            None,
+            Some(&d.encode()?),
+            None,
+            None,
+            None,
+        )?)?)
+    };
+    let manifest = json!({"format":"rigzen.collection","version":1,"channel":1,"first_pc":0,
+        "presets":{"voice":{"file":"q.json","on_load_slot":1,"manual":{"scene":"G","slot":3}}},
+        "programs":[{"slot":1,"file":"p.json"},{"slot":3,"file":"m.json"},{"slot":5,"file":"u.json"}]});
+    let whole = Installer::collection(
+        &serde_json::to_vec(&manifest)?,
+        &Default::default(),
+        |name| match name {
+            "q.json" => Ok(serde_json::to_vec(&voice)?),
+            "p.json" => program(1),
+            "m.json" => program(3),
+            "u.json" => program(5),
+            _ => anyhow::bail!("unexpected file"),
+        },
+    )?;
+    let playlist = h90::install::guarded_target()?;
+    let inventory = whole.survey(&target(1, 1)?, &target(2, 1)?, &playlist)?;
+    assert_eq!(inventory["qc"]["unresolved_unmarked"], json!([255]));
+    assert_eq!(inventory["qc"]["protected"], json!([0]));
+    assert_eq!(
+        inventory["qc"]["blank_records"].as_array().unwrap().len(),
+        254
+    );
+    assert_eq!(
+        inventory["h90"]["reserved_init_positions"],
+        json!([1, 3, 5])
+    );
+    let slots = inventory["h90"]["unclaimed_init_by_sha256"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()
+        .as_array()
+        .unwrap();
+    assert_eq!(slots.len(), 95);
+    assert!(
+        slots
+            .iter()
+            .all(|s| ![1, 3, 5, 99].contains(&s.as_u64().unwrap()))
+    );
+    assert_eq!(inventory["detour"]["mapping"]["h90_program"], 99);
+    assert_eq!(inventory["target_blockers"], json!([]));
+    assert_eq!(inventory["device_write_allowed"], false);
+    assert!(
+        whole
+            .survey(&target(2, 1)?, &target(1, 1)?, &playlist)
+            .is_err()
+    );
+    assert!(
+        whole
+            .survey(&target(1, 1)?, &target(2, 2)?, &playlist)
+            .is_err()
+    );
+    let different = whole.survey(&target(1, 6)?, &target(2, 6)?, &playlist)?;
+    assert_eq!(
+        different["target_blockers"],
+        json!(["incompatible_qc_detour"])
+    );
+    Ok(())
+}
+
+#[test]
 fn a_single_rig_review_requires_current_qc_evidence_before_either_device_changes() -> Result<()> {
     use crate::{
         h90::{

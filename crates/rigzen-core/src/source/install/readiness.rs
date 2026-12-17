@@ -8,6 +8,55 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl Installer {
+    /// Inspect pre-existing targets and the original collection before
+    /// choosing destinations for a separate trial. No candidate is selected.
+    pub fn survey(&self, before: &Qc, check: &Qc, playlist: &Playlist) -> Result<Value> {
+        let (channel, first_pc) = self
+            .collection_map
+            .context("use a complete collection for the inventory")?;
+        ensure!(
+            self.selection.is_none() && !self.presets.is_empty(),
+            "survey a complete QC collection"
+        );
+        let qc = before.survey_positions(check)?;
+        let reserved = self.programs.keys().copied().collect();
+        let h90 = playlist.survey_slots(&reserved)?;
+        let coverage = self.readiness(Some(check), Some(playlist), None)?;
+        let detour = match install::WorkingPlan::survey_detour(check, playlist) {
+            Ok(sample) => json!({"status":"checked","mapping":sample,
+                "same_as_active":h90["inventory"]["working_slot"]==sample["h90_program"]}),
+            Err(e) => json!({"status":"blocked","reason":e.to_string()}),
+        };
+        let mut blockers = Vec::new();
+        if (channel, first_pc) != (1, 0) {
+            blockers.push("unsupported_combined_midi_mapping");
+        }
+        if qc["blank_records"] == json!([]) {
+            blockers.push("no_qc_blank_records");
+        }
+        if h90["known_unique_working_selection"] != true {
+            blockers.push("unresolved_h90_working_state");
+        }
+        if h90["room_references_available"] != true {
+            blockers.push("missing_room_effect_references");
+        }
+        if h90["has_same_template_pair"] != true {
+            blockers.push("no_unclaimed_h90_pair");
+        }
+        if detour["status"] != "checked" {
+            blockers.push("incompatible_qc_detour");
+        }
+        let mut report = json!({"format":"rigzen.rig-survey","version":1,"source_sha256":self.fingerprint,
+            "firmware":self.firmware,"qc":qc,"h90":h90,"detour":detour,"target_blockers":blockers,
+            "collection_mapping":{"channel":channel,"first_pc":first_pc},
+            "detour_assumption":{"channel":1,"first_pc":0},"coverage":coverage,
+            "source_settings_compared":true,"other_qc_working_grids_checked":false,
+            "external_dependencies_verified":false,"device_write_allowed":false,
+            "destinations_reserved":false,"hardware_acceptance_passed":false});
+        report["survey_id"] = crate::digest(&serde_json::to_vec(&report)?).into();
+        Ok(report)
+    }
+
     pub fn readiness(
         &self,
         capture: Option<&Qc>,

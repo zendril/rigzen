@@ -33,6 +33,26 @@ fn matches_source(e: &Evidence, raw: &[u8], unnamed: bool) -> Result<()> {
 }
 
 fn via_program(baseline: &Qc, expected: u8, load: &Value, saved: &Playlist) -> Result<Value> {
+    let channel = load["channel"]
+        .as_u64()
+        .context("missing mapped H90 channel")?;
+    let first = load["first_pc"]
+        .as_u64()
+        .context("missing verified H90 mapping")?;
+    let returning = load["h90_program"]
+        .as_u64()
+        .context("missing H90 return program")?;
+    checked_detour(baseline, expected, saved, channel, first, Some(returning))
+}
+
+fn checked_detour(
+    baseline: &Qc,
+    expected: u8,
+    saved: &Playlist,
+    channel: u64,
+    first: u64,
+    returning: Option<u64>,
+) -> Result<Value> {
     let (position, title, scene) = baseline.clean_local_position()?;
     let other = Definition::read(baseline.working_grid()?)?;
     ensure!(
@@ -49,14 +69,11 @@ fn via_program(baseline: &Qc, expected: u8, load: &Value, saved: &Playlist) -> R
         .get(&0)
         .context("missing alternate on-load program")?;
     on_load::check(pc)?;
-    let first = load["first_pc"]
-        .as_u64()
-        .context("missing verified H90 mapping")?;
     let slot = (u64::from(pc.param3) + 1)
         .checked_sub(first)
         .context("alternate program outside playlist")?;
     ensure!(
-        (1..=99).contains(&slot) && load["channel"] == pc.channel && load["h90_program"] != slot,
+        (1..=99).contains(&slot) && channel == u64::from(pc.channel) && returning != Some(slot),
         "alternate preset must select a different H90 program on the same channel"
     );
     saved.require_alternate(u8::try_from(slot)?)?;
@@ -67,6 +84,11 @@ fn via_program(baseline: &Qc, expected: u8, load: &Value, saved: &Playlist) -> R
 }
 
 impl WorkingPlan {
+    pub(crate) fn survey_detour(baseline: &Qc, saved: &Playlist) -> Result<Value> {
+        let (position, _, _) = baseline.clean_local_position()?;
+        checked_detour(baseline, position, saved, 1, 0, None)
+    }
+
     pub(crate) fn installation_route(
         source: &Definition,
         baseline: &Qc,

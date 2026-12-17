@@ -33,6 +33,17 @@ pub struct Input {
 }
 
 impl Input {
+    pub(crate) fn whole(source: PathBuf) -> Self {
+        Self {
+            source,
+            collection: true,
+            preset: None,
+            h90_slot: None,
+            coros: firmware::COROS.into(),
+            h90_firmware: firmware::H90.into(),
+        }
+    }
+
     pub(crate) fn open(&self) -> Result<Installer> {
         let target = Target {
             coros: self.coros.clone(),

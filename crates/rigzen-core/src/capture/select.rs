@@ -115,6 +115,39 @@ fn destination(q: &Qc, position: u8, expected_name: Option<&str>) -> Result<()> 
 }
 
 impl Qc {
+    // Apply exactly the same blank-slot and baseline rules as selection,
+    // without minting a selection ID or assuming factory grid contents.
+    pub(crate) fn survey_positions(&self, check: &Qc) -> Result<Value> {
+        pair(self, check, true)?;
+        let (via, name, scene) = check.clean_local_position()?;
+        let directory = check
+            .state
+            .directory
+            .as_ref()
+            .context("missing QC directory")?;
+        let mut vacant = vec![];
+        let mut ambiguous = vec![];
+        let mut protected = vec![];
+        for position in 0..=u8::MAX {
+            let slot = &directory.slots[position as usize];
+            if destination(self, position, None).is_ok()
+                && destination(check, position, None).is_ok()
+            {
+                vacant.push(position);
+            } else if slot.unmarked() {
+                ambiguous.push(position);
+            } else {
+                protected.push(position);
+            }
+        }
+        Ok(
+            json!({"before_sha256":self.fingerprint,"check_sha256":check.fingerprint,
+            "position":via,"name":name,"scene":scene,"setlist":directory.name,
+            "blank_records":vacant,"protected":protected,"unresolved_unmarked":ambiguous,
+            "matching_directory_records":256,"vacant_grid_contents_verified":false}),
+        )
+    }
+
     /// Bound an observation to a recorded host read interval.
     pub fn check_read_window(&self, start_us: u64, end_us: u64) -> Result<()> {
         let instant = self

@@ -9,6 +9,7 @@ mod qc_select;
 mod rig_audit;
 mod rig_install;
 mod stage;
+mod survey;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod live {
     use super::*;
@@ -175,6 +176,8 @@ enum Command {
     H90Create(Box<h90_create::Create>),
     /// Review both H90 creations in role order. File-only unless explicitly executed.
     H90Install(Box<h90_pair::Install>),
+    /// Check target choices for a collection. Only --read can open the devices.
+    RigSurvey(Box<survey::Survey>),
     /// Stage two H90 roles and review the whole installation offline in a private folder.
     RigPrepare(Box<rig_install::Prepare>),
     /// Review one staged installation. Only explicit execution on Windows can change either device.
@@ -739,6 +742,7 @@ fn dispatch(command: Command) -> Result<()> {
             ensure!(read(&out)? == bytes, "extract readback mismatch");
             println!("{}", serde_json::json!({"extracted_bytes":bytes.len()}));
         }
+        Command::RigSurvey(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::RigPrepare(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::RigInstall(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::RigObserve(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),

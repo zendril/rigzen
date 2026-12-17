@@ -66,6 +66,21 @@ Supply 2 to 128 verified working captures in chronological order. The first and 
 
 Read `working_observations` for settings compared with the source and with the previous tracked grid. A numeric `control.delta` is the later value minus the earlier value on a supported display scale. Read `directory_change_intervals` separately. A different directory hash can narrow the interval when a record changed, even if the preset was never selected in between. It cannot date a knob change. An unchanged record does not establish an unchanged working grid. Session firmware, preset tags, working values, physical update history and saved bytes are distinct evidence.
 
+## Survey possible destinations
+
+Check the **whole original collection** before choosing trial slots. Use two clean matching QC target archives at the original preset and a complete H90 target archive. The following example is offline.
+
+```sh
+rigzen rig-survey collection.json --before first --check second --playlist pedal
+```
+
+- Review `qc.blank_records` separately from `qc.protected` and `qc.unresolved_unmarked`. A blank directory record still needs a live grid check before construction.
+- `h90.unclaimed_init_by_sha256` groups inactive INIT positions by exact template. The survey excludes all program numbers declared in the collection, even unused ones. `declared_positions` and `reserved_init_positions` show the declarations and their intersection with INIT. Two new roles need a common digest. Keep the digest private.
+- `target_blockers` covers the initial targets and the tested combined MIDI mapping. Check `detour` for the program the original QC preset would select, and `coverage` for individual source limits, external dependencies and possible existing sounds. A matching active H90 selection cannot establish why it was selected.
+- No destination is reserved or chosen. Controllers, other libraries, unseen presets and other setlists may still use those positions. These archives describe previous observations.
+
+For a **new Windows read-only survey** with both devices idle and explicit approval, use `rigzen rig-survey collection.json --read survey`. This performs a QC read, an H90 read and another QC read without switching, editing or saving. The folder must be new. Recheck the archives and host read order offline with `rigzen rig-survey collection.json --verify survey`. Use `survey/qc-start`, `survey/qc-end` and `survey/h90` as the three input folders for [preparing one session](#prepare-and-reopen-the-session-offline). Three separately supplied archives cannot prove their relative read order.
+
 ## Prepare a detached trial
 
 If protected originals already occupy the logical destinations, create a **separate** trial collection. Choose distinct names and logical slots. This example assumes both roles are present. Omit the two manual arguments for a preset with just the on-load role.

@@ -113,6 +113,8 @@ This table describes the development branch. The public prerelease above has a s
 - [ ] Establish model licensing and external asset availability beyond the tested target. Catalog membership alone cannot establish either.
 - [x] Create two H90 programs from standalone sources on Windows in separate, approved single-slot operations. Verify the first saved result before planning the second. Check each notification, saved bytes, every other slot and the active working reply.
 - [x] [Review both H90 creations together](install.md#review-two-h90-programs-together). Check the second candidate against the verified successor playlist, stop on a missing response and reconcile an interruption without retrying. Test simulated delivery and audit two prior individual operations offline.
+- [x] [Survey candidate positions](install.md#survey-possible-destinations) across two QC archives and an H90 target. Keep unknown records, active or unsupported programs and all original collection declarations out of the candidates. Verify the inventory differences across a recorded installation.
+- [ ] Validate the combined read-only survey and its time records on Windows. Confirm continuity of the original preset and H90 working state.
 - [x] Prepare one joint review, reject known prior sounds by default, recheck the QC before either import and bind the installed roles to the exact QC sequence. Test both H90 recalls, early stops and replay using synthetic transports.
 - [ ] Verify both guarded USB Program Changes in one uninterrupted Windows `rig-install` session. Confirm no other device or unknown mapping is affected.
 - [ ] Verify one continuous paired H90 creation on approved INIT destinations and collect fresh active readback after both saves.
