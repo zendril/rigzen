@@ -689,6 +689,81 @@ fn local_comparisons_separate_matching_settings_from_capture_state() {
 }
 
 #[test]
+fn isolated_folder_is_exact_and_the_mcp_preview_needs_no_files_after_startup() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        process::{Command, Stdio},
+    };
+    let f = Fixture::empty();
+    fs::write(f.0.join("demo.pb"), complete_grid()).unwrap();
+    for dst in ["used.json", "unused.json"] {
+        f.ok(&["source", "draft", "--qc", "demo.pb", "--out", dst]);
+    }
+    let index = json!({"format":"rigzen.collection","version":1,"channel":5,"first_pc":0,"programs":[],
+        "presets":{"focus":{"file":"used.json"},"extra":{"file":"unused.json"}}});
+    save(&f.0.join("list.json"), index);
+    let base = ["source", "isolate", "list.json", "--preset", "focus"];
+    let preview = f.json(&base);
+    assert_eq!(preview["file_readback_verified"], false);
+    assert_eq!(preview["excluded_members"], 1);
+    let out = [&base[..], &["--out", "reduced"]].concat();
+    let verify = [&base[..], &["--verify", "reduced"]].concat();
+    let stored = f.json(&out);
+    assert_eq!(stored["file_readback_verified"], true);
+    assert_eq!(stored["isolation_id"], preview["isolation_id"]);
+    let dir = f.0.join("reduced");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    assert!(dir.join("used.json").is_file());
+    assert_eq!(f.json(&verify), stored);
+    f.fail(&out, "new candidate directory");
+    fs::create_dir(dir.join(".git")).unwrap();
+    assert_eq!(f.json(&verify), stored);
+    fs::write(dir.join("extra.pb"), b"unused").unwrap();
+    f.fail(&verify, "unexpected file");
+    fs::remove_file(dir.join("extra.pb")).unwrap();
+    fs::write(dir.join("used.json"), b"changed").unwrap();
+    f.fail(&verify, "differs from reconstruction");
+    fs::remove_file(dir.join("used.json")).unwrap();
+    f.fail(&verify, "missing file");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rigzen"))
+        .current_dir(&f.0)
+        .args(["source", "mcp", "list.json", "--preset", "focus"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    writeln!(input,"{}",json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}})).unwrap();
+    assert!(lines.next().unwrap().unwrap().contains("protocolVersion"));
+    for name in ["list.json", "used.json", "unused.json", "demo.pb"] {
+        fs::remove_file(f.0.join(name)).unwrap();
+    }
+    writeln!(
+        input,
+        "{}",
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"})
+    )
+    .unwrap();
+    writeln!(
+        input,
+        "{}",
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+            "name":"inspect_rig","arguments":{"compact":true,"isolate_source":true}
+        }})
+    )
+    .unwrap();
+    let result: serde_json::Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    assert_eq!(
+        result["result"]["structuredContent"]["source"]["isolation"],
+        preview
+    );
+    assert_eq!(fs::read_dir(&f.0).unwrap().count(), 1);
+}
+
+#[test]
 fn collection_resolves_relative_to_index_and_never_writes_a_partial_selection() {
     let f = Fixture::empty();
     let dir = f.0.join("set");

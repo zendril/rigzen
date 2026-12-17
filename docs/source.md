@@ -104,6 +104,22 @@ The new slot must be 1 through 99 and absent from this index. Every resulting PC
 
 **No physical slot is checked or reserved.** An undeclared number may be occupied on a device. This proposal writes only a new offline collection when explicitly applied in the CLI.
 
+### Isolate a single preset
+
+For a smaller source-only collection, export one preset and exactly the programs its pairings name. This keeps the existing names, logical slots, bank and channel settings and manual scene. Use [a detached trial](install.md#prepare-a-detached-trial) separately to change destinations.
+
+```sh
+rigzen source isolate collection.json --preset lead
+rigzen source isolate collection.json --preset lead --out portable
+rigzen source isolate collection.json --preset lead --verify portable
+```
+
+The preview checks all original members, then rebuilds the selected sound a second time with access only to the reduced index and its referenced JSON files. It checks both the assembled definition and the reconstructed outputs. The report lists dependencies, blockers and file digests. The original index filename and preset key stay the same. A shared H90 program becomes a standalone member in the new collection. Future edits to it have no effect on the original library.
+
+The new folder contains just the index and one QC definition and up to two H90 definitions. No native files, receipts or device observations are included. Verification compares each file byte for byte with the expected subset. Extra files fail the check. A `.git` directory is ignored without opening it. Git history, device licenses and the physical MIDI path remain separate checks.
+
+In a collection MCP session, `inspect_rig` with `isolate_source: true` returns the same in-memory preview under `source.isolation`. Only the CLI can write or compare a directory.
+
 ### Rebuild the entire collection
 
 ```sh

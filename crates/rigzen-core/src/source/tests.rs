@@ -444,6 +444,55 @@ fn selected_rehearsals_pin_all_sources_and_shared_users_in_both_review_modes() -
 }
 
 #[test]
+fn isolated_sources_load_from_the_minimal_members_without_a_fallback() -> Result<()> {
+    let mut originals = members();
+    let mut all = index();
+    all["programs"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"slot":31,"file":"unused.json"}));
+    originals.insert("unused.json", originals["second.json"].clone());
+    for (name, n, slots) in [("main", 4, json!([1, 12])), ("other", 3, json!([1]))] {
+        let session =
+            Session::from_collection("set.json", &serde_json::to_vec(&all)?, name, false, |k| {
+                Ok(originals[k].clone())
+            })?;
+        let output = session.isolate()?;
+        assert_eq!(output.report["program_slots"], slots);
+        assert_eq!(output.report["pairings"]["program_change"], 0);
+        assert_eq!(
+            output.report["definition_sha256"],
+            session.info()["definition_sha256"]
+        );
+        let mut files = output.files;
+        assert_eq!(files.len(), n);
+        assert!(!files.contains_key("unused.json"));
+        assert_eq!(files.contains_key("other.json"), name == "other");
+        assert_eq!(files.contains_key("second.json"), name == "main");
+        let smaller = files.remove("set.json").unwrap();
+        for (k, v) in &files {
+            assert_eq!(&originals[k.as_str()], v);
+        }
+        let isolated =
+            Session::from_collection("set.json", &smaller, name, false, |k| Ok(files[k].clone()))?;
+        assert_eq!(
+            session.info()["definition_sha256"],
+            isolated.info()["definition_sha256"]
+        );
+        assert_eq!(isolated.isolate()?.report["excluded_members"], 0);
+        files.remove("first.json");
+        assert!(
+            Session::from_collection("set.json", &smaller, name, false, |k| files
+                .get(k)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("missing")))
+            .is_err()
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn paired_trial_is_detached_preserves_shared_users_and_checks_every_declared_role() -> Result<()> {
     let mut inputs = members();
     for name in ["main.json", "other.json"] {

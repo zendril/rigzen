@@ -6,6 +6,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod isolate;
 pub(super) mod remap;
 
 type Files = BTreeMap<String, Vec<u8>>;

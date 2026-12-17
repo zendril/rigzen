@@ -50,6 +50,8 @@ struct NoArgs {}
 struct Inspect {
     /// Rebuild the complete startup source using empty in-memory devices. No files or ports.
     rehearse_installation: Option<bool>,
+    /// Show which JSON members are needed to rebuild a selected collection preset.
+    isolate_source: Option<bool>,
     /// Simulation slot 1 through 99, required only for a standalone H90 source.
     h90_slot: Option<u8>,
     /// Use true for a compact inventory before drafting a focused recipe.
@@ -242,7 +244,7 @@ impl Server {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Inspect supplied QC and H90 exports, protocol captures or audio comparisons. Audio pass labels are unverified, trim suggestions are advisory. Start with compact=true for block addresses and scenes. When present, captures.scene_check compares supplied endpoints. A MIDI log cannot prove the source or cause. Use only reported conversions. Source sessions support rehearse_installation=true for an offline rebuild of both pairings and source creation blockers. These files may be unrelated and cannot establish live state."
+        description = "Inspect supplied QC and H90 exports, protocol captures or audio comparisons. Audio pass labels are unverified, trim suggestions are advisory. Start with compact=true for block addresses and scenes. When present, captures.scene_check compares supplied endpoints. A MIDI log cannot prove the source or cause. Use only reported conversions. For a collection preset, isolate_source=true checks the minimal source files in memory. Source sessions support rehearse_installation=true for an offline rebuild of both pairings and source creation blockers. These files may be unrelated and cannot establish live state."
     )]
     fn inspect_rig(
         &self,
@@ -253,6 +255,21 @@ impl Server {
         } else {
             json!(self.rig())
         });
+        if args.isolate_source.unwrap_or(false) {
+            let Startup::Source(session) = &self.startup else {
+                return Ok(CallToolResult::structured_error(
+                    json!({"error":"isolation needs a selected collection preset"}),
+                ));
+            };
+            match session.isolate() {
+                Ok(isolated) => report["source"]["isolation"] = isolated.report,
+                Err(err) => {
+                    return Ok(CallToolResult::structured_error(
+                        json!({"error":err.to_string()}),
+                    ));
+                }
+            }
+        }
         if args.rehearse_installation.unwrap_or(false) {
             let Startup::Source(session) = &self.startup else {
                 return Ok(CallToolResult::structured_error(

@@ -58,6 +58,18 @@ pub enum Action {
         #[arg(long, requires = "preset")]
         out: Option<PathBuf>,
     },
+    /// Isolate one preset and its referenced programs as a source-only collection.
+    Isolate {
+        index: PathBuf,
+        #[arg(long)]
+        preset: String,
+        /// Create a new folder containing only the index and standalone JSON members.
+        #[arg(long, conflicts_with = "verify")]
+        out: Option<PathBuf>,
+        /// Rebuild from the original collection and compare an isolated folder byte for byte.
+        #[arg(long)]
+        verify: Option<PathBuf>,
+    },
     /// Draft schema 1 YAML or a source-only JSON proposal.
     Recipe {
         #[command(flatten)]
@@ -432,6 +444,42 @@ fn directory(
     Ok(())
 }
 
+// A checkout can contain Git metadata. Never enter it, run Git, accept
+// arbitrary output members or relax the regular staging directory checks.
+fn verify_isolated(
+    dir: &std::path::Path,
+    files: &std::collections::BTreeMap<String, Vec<u8>>,
+) -> Result<()> {
+    ensure!(
+        dir.symlink_metadata()?.is_dir(),
+        "expected an isolated source directory"
+    );
+    let mut remaining = files
+        .iter()
+        .map(|(k, v)| (k.as_str(), v))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("invalid source filename"))?;
+        let ty = entry.file_type()?;
+        if name == ".git" && ty.is_dir() {
+            continue;
+        }
+        let expected = remaining
+            .remove(name.as_str())
+            .context("unexpected file in isolated collection")?;
+        ensure!(
+            ty.is_file() && &read(&entry.path())? == expected,
+            "isolated source file differs from reconstruction"
+        );
+    }
+    ensure!(remaining.is_empty(), "missing file in isolated collection");
+    Ok(())
+}
+
 fn emit(path: Option<PathBuf>, bytes: &[u8]) -> Result<()> {
     if let Some(path) = path {
         save(&path, bytes)?;
@@ -476,6 +524,30 @@ impl Action {
                 )?
                 .json()?;
                 return emit(out, &bytes);
+            }
+            Self::Isolate {
+                index,
+                preset,
+                out,
+                verify,
+            } => {
+                let selected = Selection {
+                    source: index,
+                    preset: Some(preset),
+                    manual: false,
+                }
+                .open()?;
+                let mut isolated = selected.isolate()?;
+                let create = out.is_some();
+                if let Some(dir) = out.or(verify) {
+                    if create {
+                        directory(dir, true, isolated.files, None)?;
+                    } else {
+                        verify_isolated(&dir, &isolated.files)?;
+                    }
+                    isolated.report["file_readback_verified"] = true.into();
+                }
+                return emit(None, &serde_json::to_vec_pretty(&isolated.report)?);
             }
             Self::Collection {
                 index,

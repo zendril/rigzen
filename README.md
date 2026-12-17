@@ -54,6 +54,8 @@ rigzen source verify rig.json --built review
 
 Use [a source recipe or a read-only MCP session](docs/source.md#review-tone-changes) to plan a revision. [Compare independent observations](docs/source.md#compare-independent-observations) to check both saved programs and the QC grid against the same source.
 
+To share one preset with all of its H90 dependencies, [isolate a source-only collection](docs/source.md#isolate-a-single-preset) with `rigzen source isolate collection.json --preset lead --out portable`.
+
 When several presets share one H90 program, [keep a single definition per sound](docs/source.md#share-programs-across-a-collection). An index declares the preset-load and manual pairings. Check every dependency and rebuild the set in one pass.
 
 ```sh
