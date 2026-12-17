@@ -33,6 +33,57 @@ pub struct YamlArgs {
 }
 
 #[derive(clap::Args)]
+pub struct AddArgs {
+    /// An existing private collection index.
+    index: PathBuf,
+    /// A complete QC rig, a QC source without MIDI, or one H90 program.
+    source: PathBuf,
+    /// New collection key for a QC preset.
+    #[arg(long, required_unless_present = "slot")]
+    key: Option<String>,
+    /// Logical position when adding an independent H90 program.
+    #[arg(long,conflicts_with_all=["key","on_load_slot","manual_slot"])]
+    slot: Option<u8>,
+    /// Use this logical slot and remap only the new preset's existing on-load PC.
+    #[arg(long, requires = "key")]
+    on_load_slot: Option<u8>,
+    /// Set the logical manual program without changing QC MIDI.
+    #[arg(long, requires = "key")]
+    manual_slot: Option<u8>,
+    /// Refuse changed inputs, dependencies or options after preview.
+    #[arg(long)]
+    review_id: Option<String>,
+    /// Write a new source directory exclusively. Omit to preview.
+    #[arg(long, conflicts_with = "verify")]
+    out: Option<PathBuf>,
+    /// Verify an earlier addition against the current inputs.
+    #[arg(long)]
+    verify: Option<PathBuf>,
+}
+
+impl AddArgs {
+    fn run(self) -> Result<()> {
+        let index = IndexFiles::open(&self.index)?;
+        let request = rigzen_core::source::Addition {
+            key: self.key.as_deref(),
+            slot: self.slot,
+            on_load_slot: self.on_load_slot,
+            manual_slot: self.manual_slot,
+        };
+        let result = request.review(&index.bytes, &read(&self.source)?, |name| {
+            index.member(name)
+        })?;
+        if let Some(id) = self.review_id {
+            ensure!(
+                result.report["review_id"] == id,
+                "collection addition differs from the reviewed inputs"
+            );
+        }
+        emit_collection(result, self.out, self.verify)
+    }
+}
+
+#[derive(clap::Args)]
 pub struct ArrangeArgs {
     /// The explicitly selected collection. All references must be declared here.
     index: PathBuf,
@@ -284,6 +335,8 @@ pub enum Action {
     Vary(Box<VaryArgs>),
     /// Reuse complete QC blocks in one collection and check the resulting placement.
     Arrange(Box<ArrangeArgs>),
+    /// Add a standalone rig or program to a new collection. Keep existing members unchanged.
+    Add(Box<AddArgs>),
     /// Convert an offline native export to a private, standalone JSON source.
     Draft(Box<DraftArgs>),
     /// Check a collection, or assemble one preset with its declared programs.
@@ -774,6 +827,7 @@ impl Action {
                 return emit(out, text.as_bytes());
             }
             Self::Arrange(args) => return args.run(),
+            Self::Add(args) => return args.run(),
             Self::Vary(args) => return args.run(),
             Self::Compose(args) => return args.run(),
             Self::Compile(args) => {

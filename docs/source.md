@@ -192,6 +192,24 @@ The second command assembles a complete source for one preset after checking the
 - Use a unique preset key. The key is independent of any hardware destination. Omit both pairing fields only for a preset with no MIDI messages. A preset with a load message must declare its slot even for PC 0.
 - Slots run from 1 through 99. Declare a manual pairing only alongside a different on-load slot. The same pairing checks used by `source draft` apply. Slot ownership is logical. Device aliases, physical settings and external dependencies still need verification.
 
+### Add a variation to the library
+
+Use `source add` after [making a variation](#make-a-variation), [arranging blocks](#reuse-blocks-from-a-collection) or [combining members](#combine-standalone-members). Supply the standalone YAML or JSON and a new key. Omit `--out` to preview. This example adds the earlier `late.yaml` variation to the synthetic library with two new logical program numbers.
+
+```sh
+rigzen source example --out sample
+rigzen source add sample/collection.json late.yaml --key evening --on-load-slot 2 --manual-slot 3
+rigzen source add sample/collection.json late.yaml --key evening --on-load-slot 2 --manual-slot 3 --out enlarged
+rigzen source add sample/collection.json late.yaml --key evening --on-load-slot 2 --manual-slot 3 --verify enlarged
+rigzen source capabilities enlarged/collection.json --collection --summary
+```
+
+- For a QC-only change, leave the slot options out. An identical program at the same logical slot is shared. The report lists each program's action and all its users.
+- A changed H90 program cannot take an existing slot. Use `--on-load-slot` or `--manual-slot` to give the changed role a separate number. Only an on-load move changes the new QC preset's PC. Its MIDI index and channel stay fixed, including when moving from PC 0. The channel and first PC must agree with the collection. Neither option changes another preset.
+- To add one H90 program on its own, use `rigzen source add collection.json program.yaml --slot 15 --out expanded`. A standalone QC preset with empty MIDI only needs `--key`. Compose a rig first if the QC member has an active on-load message.
+- A new directory contains `collection.json`, the earlier members byte for byte and a separate YAML file for each new definition. Rigzen compares earlier settings and reassembles the new rig before writing. Add `--review-id` with the preview's ID to require the exact reviewed result. Use `--verify` with the same inputs and options to check an earlier export.
+- Check `added_members`, `pairings` and the [collection summary](install.md#find-missing-support-across-a-collection). These are logical references. No hardware slot is checked or reserved, and no verification of the physical destination follows from a source check.
+
 ### Review edits across a collection
 
 You can point the recipe, plan, apply and MCP commands at the index with `--preset`. The key selects one QC preset and its program dependencies. The output of a collection apply is a **new directory**. Keep the original collection intact for comparison.

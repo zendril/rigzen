@@ -341,6 +341,154 @@ fn coverage_groups_shared_roles_and_keeps_prior_evidence_separate() {
 }
 
 #[test]
+fn addition_protects_shared_programs_and_only_remaps_the_new_rig() {
+    let f = Fixture::empty();
+    let index = "original/collection.json";
+    f.json(&["source", "example", "--out", "original"]);
+    f.ok(&["source", "yaml", "--example", "--out", "rig.yaml"]);
+    let before = f.json(&["source", "collection", index, "--preset", "split"]);
+    let request = ["source", "add", index, "rig.yaml", "--key", "Split"];
+    let shared = f.json(&request);
+    assert_eq!(shared["programs"]["1"]["action"], "share");
+    assert_eq!(shared["programs"]["12"]["action"], "share");
+    assert_eq!(shared["pairings"]["program_change"], 0);
+    assert_eq!(shared["added_members"], json!(["qc-Split.yaml"]));
+    assert_eq!(shared["physical_slot_checked"], false);
+    f.fail(
+        &["source", "add", index, "rig.yaml", "--key", "split"],
+        "already in use",
+    );
+    fs::write(f.0.join("settings.yaml"),"format: rigzen.variation\nversion: 1\nqc: {name: Evening}\nh90: {name: One}\nmanual_h90: {name: Two}\n").unwrap();
+    f.ok(&[
+        "source",
+        "vary",
+        "rig.yaml",
+        "settings.yaml",
+        "--out",
+        "new.yaml",
+    ]);
+    let fork = ["source", "add", index, "new.yaml", "--key", "night"];
+    f.fail(&fork, "different H90 program at logical slot 1 ");
+    let primary = [&fork[..], &["--on-load-slot", "3"]].concat();
+    f.fail(&primary, "different H90 program at logical slot 12 ");
+    f.fail(
+        &[&primary[..], &["--manual-slot", "3"]].concat(),
+        "overlapping",
+    );
+    let args = [&primary[..], &["--manual-slot", "4"]].concat();
+    let preview = f.json(&args);
+    assert_eq!(preview["preserved_members"], 3);
+    assert_eq!(preview["programs"]["3"]["action"], "add");
+    assert_eq!(preview["programs"]["4"]["users"][0]["scene"], "F");
+    assert_eq!(preview["original_pairings"]["program_change"], 0);
+    assert_eq!(preview["pairings"]["program_change"], 2);
+    assert_eq!(preview["device_write_allowed"], false);
+    let review = preview["review_id"].as_str().unwrap();
+    let write = [&args[..], &["--review-id", review, "--out", "set"]].concat();
+    let created = f.json(&write);
+    assert_eq!(created["file_readback_verified"], true);
+    assert_eq!(created, f.json(&[&args[..], &["--verify", "set"]].concat()));
+    f.fail(&write, "new candidate directory");
+    for name in ["first.json", "second.json", "qc.json"] {
+        assert_eq!(
+            fs::read(f.0.join("set").join(name)).unwrap(),
+            fs::read(f.0.join("original").join(name)).unwrap()
+        );
+    }
+    assert_eq!(
+        f.json(&[
+            "source",
+            "collection",
+            "set/collection.json",
+            "--preset",
+            "split"
+        ]),
+        before
+    );
+    let mut expected = f.json(&["source", "compile", "new.yaml"]);
+    let actual = f.json(&[
+        "source",
+        "collection",
+        "set/collection.json",
+        "--preset",
+        "night",
+    ]);
+    expected["qc"]["midi"]["on_load"]["0"]["param3"] = json!(2);
+    expected["pairings"]["program_change"] = json!(2);
+    expected["pairings"]["manual"]["slot"] = json!(4);
+    expected["pairings"]["on_preset_load"]["slot"] = json!(3);
+    expected["protected_sha256"] = actual["protected_sha256"].clone();
+    assert_eq!(actual, expected);
+    fs::write(f.0.join("set/extra.yaml"), "other").unwrap();
+    f.fail(
+        &[&args[..], &["--verify", "set"]].concat(),
+        "unexpected file",
+    );
+    let original = f.0.join("original/first.json");
+    let mut raw = fs::read(&original).unwrap();
+    raw.push(b' ');
+    fs::write(original, raw).unwrap();
+    f.fail(
+        &[&args[..], &["--review-id", review, "--out", "stale"]].concat(),
+        "differs from the reviewed inputs",
+    );
+    assert!(!f.0.join("stale").exists());
+}
+
+#[test]
+fn addition_supports_program_only_and_never_treats_pc_zero_as_empty() {
+    let f = Fixture::empty();
+    let index = "sample/collection.json";
+    f.json(&["source", "example", "--out", "sample"]);
+    f.fail(
+        &["source", "add", index, "sample/qc.json", "--key", "plain"],
+        "require empty MIDI",
+    );
+    f.fail(
+        &["source", "add", index, "sample/first.json", "--slot", "1"],
+        "already declared",
+    );
+    f.fail(
+        &["source", "add", index, "sample/first.json", "--slot", "0"],
+        "invalid or overlapping",
+    );
+    let add = ["source", "add", index, "sample/first.json", "--slot", "7"];
+    let out = f.json(&[&add[..], &["--out", "more"]].concat());
+    assert_eq!(out["programs"]["7"]["users"], json!([]));
+    let check = f.json(&["source", "collection", "more/collection.json"]);
+    assert_eq!(
+        check["programs"]["7"]["definition_sha256"],
+        check["programs"]["1"]["definition_sha256"]
+    );
+    let qc = f.0.join("bare.pb");
+    fs::write(qc, complete_grid()).unwrap();
+    f.ok(&["source", "draft", "--qc", "bare.pb", "--out", "bare.json"]);
+    let isolated = f.json(&[
+        "source",
+        "add",
+        index,
+        "bare.json",
+        "--key",
+        "../../no-path",
+        "--out",
+        "extra",
+    ]);
+    let name = isolated["added_members"][0].as_str().unwrap();
+    assert!(name.starts_with("qc-") && name.ends_with(".yaml") && !name.contains('/'));
+    assert_eq!(isolated["programs"], json!({}));
+    assert_eq!(
+        f.json(&[
+            "source",
+            "collection",
+            "extra/collection.json",
+            "--preset",
+            "../../no-path"
+        ]),
+        get(&f.0.join("bare.json"))
+    );
+}
+
+#[test]
 fn arrangement_preserves_both_roles_and_refuses_a_novel_or_stale_grid() {
     let f = Fixture::empty();
     f.json(&["source", "example", "--out", "lib"]);
