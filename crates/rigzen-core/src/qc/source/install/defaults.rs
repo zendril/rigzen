@@ -12,10 +12,84 @@ struct Variant {
 #[derive(Default)]
 pub(crate) struct Defaults {
     inputs: BTreeSet<String>,
+    placements: Option<BTreeMap<String, Definition>>,
     models: BTreeMap<u32, BTreeMap<String, Variant>>,
 }
 
 impl Defaults {
+    pub(crate) fn with_placements() -> Self {
+        Self {
+            placements: Some(BTreeMap::new()),
+            ..Self::default()
+        }
+    }
+
+    // Treat a placement as one indivisible observation. A pool with every
+    // requested model may still contain no example of this layout. Model
+    // values, lane controls and DSP metadata never come from the target.
+    fn rehearse(
+        examples: &BTreeMap<String, Definition>,
+        target: &Definition,
+        grid: &Value,
+    ) -> Result<Value> {
+        let stored = working::rehearse_stored_ports(target).ok();
+        let stage = stored.as_ref().map_or(target, |(d, _)| d);
+        let mut report = json!({
+            "status":"blocked","simulated":true,"includes_name":false,"includes_midi":false,
+            "physical_verification":false,"device_write_allowed":false,"save_verified":false,
+            "matching_placements":[],"uses_stored_ports":stored.is_some()
+        });
+        let mut matched = Vec::new();
+        let mut candidates = BTreeMap::new();
+        for (sha, layout) in examples {
+            if !checkpoint::placements(stage, layout).is_empty() {
+                continue;
+            }
+            // Two titles do not make distinct factory settings.
+            let mut unnamed = layout.clone();
+            unnamed.name.clone_from(&stage.name);
+            matched.push(sha);
+            candidates
+                .entry(digest(&unnamed.encode()?))
+                .or_insert(layout);
+        }
+        report["matching_placements"] = json!(matched);
+        let issues = compute::target_issues(stage, &paths::audit(stage));
+        let reason = if !issues.is_empty() {
+            report["issues"] = json!(issues);
+            "unsupported_source"
+        } else if grid["conflicting_models"] != json!([]) {
+            "conflicting_models"
+        } else if grid["missing_models"] != json!([]) {
+            "missing_models"
+        } else if candidates.is_empty() {
+            "no_matching_placement"
+        } else if candidates.len() != 1 {
+            "conflicting_placements"
+        } else if grid["blocked_cells"] != json!([]) {
+            "blocked_cells"
+        } else {
+            let layout = candidates.values().next().context("missing QC placement")?;
+            match adapt::rehearse(stage, layout) {
+                Ok(steps) => {
+                    report["status"] = json!("matched_except_name_and_midi");
+                    report["request_count"] = json!(steps.len());
+                    report["changes"] = json!(steps);
+                    if let Some((_, trial)) = stored {
+                        report["stored_port_trial"] = trial;
+                    }
+                    return Ok(report);
+                }
+                Err(e) => {
+                    report["detail"] = json!(e.to_string());
+                    "settings_mismatch"
+                }
+            }
+        };
+        report["reason"] = json!(reason);
+        Ok(report)
+    }
+
     pub(crate) fn insert(&mut self, d: &Definition, key: &str) -> Result<()> {
         adapt::check_template(d, true)?;
         ensure!(
@@ -25,6 +99,9 @@ impl Defaults {
         // Canonicalize through the native representation so equivalent
         // displayed floats do not cause spurious conflicts.
         let placement = Definition::read(&d.encode()?)?;
+        if let Some(examples) = &mut self.placements {
+            examples.insert(key.to_owned(), placement.clone());
+        }
         for (r, row) in placement.rows.into_iter().enumerate() {
             for (c, placed) in row.cells.into_iter().enumerate() {
                 let Some(cell) = placed else { continue };
@@ -115,7 +192,11 @@ impl Defaults {
         let mut used = BTreeSet::new();
         let mut rows = BTreeMap::new();
         for (key, d) in targets {
-            rows.insert(key, self.compare(d, &mut used)?);
+            let mut grid = self.compare(d, &mut used)?;
+            if let Some(examples) = &self.placements {
+                grid["settings_rehearsal"] = Self::rehearse(examples, d, &grid)?;
+            }
+            rows.insert(key, grid);
         }
         ensure!(!rows.is_empty(), "expected at least one QC preset");
         let mut models = BTreeMap::new();
@@ -145,7 +226,8 @@ impl Defaults {
             "template_sha256":self.inputs,"presets":rows,"models":models,
             "distinct_models":used.len(),"models_with_consistent_examples":covered,
             "missing_models":missing,"conflicting_models":conflicts,
-            "scope":"grid_cells_only","offline_only":true,"device_write_allowed":false,
+            "scope":if self.placements.is_some() {"grid_cells_and_settings_rehearsal"}else{"grid_cells_only"},
+            "offline_only":true,"device_write_allowed":false,
             "examples_authenticated":false,"layout_verified":false,
             "hardware_ready":false,"audio_verified":false}))
     }

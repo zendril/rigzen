@@ -92,6 +92,7 @@ pub(crate) fn capabilities(d: &Definition, paired: bool, compact: bool) -> Resul
         let observed=descriptor.and_then(|model|model.readback.as_ref());
         let mut fields=Vec::new();
         let mut counts=Counts::default();
+        let mut restrictions=BTreeMap::<&str,BTreeMap<&str,Vec<usize>>>::new();
         for p in &m.parameters {
             let i=p.index;
             let key=(pos.clone(),i);
@@ -112,15 +113,22 @@ pub(crate) fn capabilities(d: &Definition, paired: bool, compact: bool) -> Resul
                 c.exact_native_replay+=usize::from(builds&&native);
                 c.working_value_readbacks+=usize::from(readback);
             }
+            let method=if !builds {"match_default"}else if native {"exact_shared_normalized"}else{"sparse"};
+            let reason=match catalog.map(|c|&c.domain) {
+                Some(models::Domain::Native{reason,..})=>Some(*reason),
+                Some(models::Domain::Mic | models::Domain::Selector{..})=>Some("selector_requires_observed_default"),
+                Some(models::Domain::Switch{..}) if !source_edit && p.expression.is_some()=>Some("switch_expression_present"),
+                Some(models::Domain::Switch{..}) if !source_edit=>Some("switch_edit_restricted"),
+                None=>Some("unregistered_or_native_trailer"),
+                _ if !builds=>Some("no_verified_writer_for_scope"),
+                _ if !source_edit=>Some("source_edit_restricted"),
+                _=>None
+            };
+            if !source_edit && role.is_none() {
+                restrictions.entry(reason.unwrap_or("source_edit_restricted")).or_default()
+                    .entry(method).or_default().push(i);
+            }
             if !compact {
-                let method=if !builds {"match_default"}else if native {"exact_shared_normalized"}else{"sparse"};
-                let reason=match catalog.map(|c|&c.domain) {
-                    Some(models::Domain::Native{reason,..})=>Some(*reason),
-                    Some(models::Domain::Mic | models::Domain::Selector{..})=>Some("selector_requires_observed_default"),
-                    None=>Some("unregistered_or_native_trailer"),
-                    _ if !builds=>Some("no_verified_writer_for_scope"),
-                    _=>None
-                };
                 fields.push(json!({"index":i,"key":super::super::author::setting_key(m.id,i),
                     "unit":p.unit,"scope":if assigned{"scenes"}else{"shared"},
                     "source_edit":source_edit,"build":method,"reason":reason,
@@ -135,6 +143,7 @@ pub(crate) fn capabilities(d: &Definition, paired: bool, compact: bool) -> Resul
             "grid_block":role.is_none(),"counts":counts,
             "known_layout":descriptor.is_some() || (role.is_some() && m.id==models::BOOK.tempo.id),
             "windows_insertion_readback":role.is_none().then(||observed.is_some_and(|r|r.insert))});
+        if role.is_none(){position["protected_by_reason"]=json!(restrictions);}
         if let Some(v)=bypass.remove(&pos){position["bypass"]=v;}
         if !compact {position["controls"]=Value::Array(fields);}
         positions.insert(pos,position);

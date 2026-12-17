@@ -179,6 +179,18 @@ pub(super) fn describe(stage: &Definition, goal: &Definition) -> Value {
         "signal_flow_inferred":false,"save_supported":false,"audio_verified":false})
 }
 
+pub(in crate::qc::source::install) fn rehearse_stored_ports(
+    goal: &Definition,
+) -> Result<(Definition, Value)> {
+    let derived = serial_stage(goal)?;
+    let changes = port_steps(&derived, goal)?;
+    let mut trial = describe(&derived, goal);
+    trial["changes"] = json!(changes);
+    trial["request_count"] = json!(changes.len());
+    trial["route_status"] = paths::audit(goal)["status"].clone();
+    Ok((derived, trial))
+}
+
 /// Convert a fully rehearsed serial placement into its standalone port
 /// trial. The sound supplies all requested ports. The serial source must
 /// be exactly reproducible without retaining the defaults file.
@@ -196,17 +208,12 @@ pub(crate) fn retain_stored_ports(
         r.input_port = input;
         r.output_port = output;
     }
-    let derived = serial_stage(&goal)?;
+    let (derived, trial) = rehearse_stored_ports(&goal)?;
     ensure!(
         derived.encode()? == stage.encode()?,
         "the placement is not the required linked serial stage"
     );
-    let changes = port_steps(&derived, &goal)?;
     let route = paths::audit(&goal);
-    let mut trial = describe(&derived, &goal);
-    trial["changes"] = json!(changes);
-    trial["request_count"] = json!(changes.len());
-    trial["route_status"] = route["status"].clone();
     review["stored_port_trial"] = trial;
     review["ports"] = json!(ports(&goal));
     review["working_build_blockers"] = json!(compute::target_issues(&goal, &route));

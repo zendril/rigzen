@@ -7,8 +7,12 @@ use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-fn load(inputs: impl IntoIterator<Item = Result<Vec<u8>>>) -> Result<Defaults> {
-    let mut bank = Defaults::default();
+fn load(inputs: impl IntoIterator<Item = Result<Vec<u8>>>, rehearse: bool) -> Result<Defaults> {
+    let mut bank = if rehearse {
+        Defaults::with_placements()
+    } else {
+        Defaults::default()
+    };
     let mut total = 0;
     for (n, item) in inputs.into_iter().enumerate() {
         let bytes = item?;
@@ -37,8 +41,16 @@ impl Session {
         &self,
         inputs: impl IntoIterator<Item = Result<Vec<u8>>>,
     ) -> Result<Value> {
+        self.compare_defaults_with_rehearsal(inputs, false)
+    }
+
+    pub fn compare_defaults_with_rehearsal(
+        &self,
+        inputs: impl IntoIterator<Item = Result<Vec<u8>>>,
+        rehearse: bool,
+    ) -> Result<Value> {
         let preset = self.source.qc.as_ref().context("expected a QC source")?;
-        let mut report = load(inputs)?.report([("source", preset)])?;
+        let mut report = load(inputs, rehearse)?.report([("source", preset)])?;
         report["definition_sha256"] = self.report["definition_sha256"].clone();
         Ok(report)
     }
@@ -49,7 +61,15 @@ impl CollectionReview {
         &self,
         inputs: impl IntoIterator<Item = Result<Vec<u8>>>,
     ) -> Result<Value> {
-        let bank = load(inputs)?;
+        self.compare_defaults_with_rehearsal(inputs, false)
+    }
+
+    pub fn compare_defaults_with_rehearsal(
+        &self,
+        inputs: impl IntoIterator<Item = Result<Vec<u8>>>,
+        rehearse: bool,
+    ) -> Result<Value> {
+        let bank = load(inputs, rehearse)?;
         let mut targets = BTreeMap::new();
         for (key, preset) in self.report["presets"]
             .as_object()

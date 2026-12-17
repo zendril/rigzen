@@ -118,6 +118,7 @@ Start with `qc.with_source_blockers` and `qc.without_source_blockers`. The first
 
 - `qc.grid_models` groups the affected preset keys and cell addresses by model ID. Use `unverified_scene_bypass` to find the addresses that require a new bypass mapping. A prior Windows insertion check only covers insertion of that model.
 - `qc.grid_controls` and `qc.lane_and_tempo_controls` count each parameter once per position. Compare editable counts with fields that need a matching default. These requirements remain open until the actual block or lane can be checked.
+- `qc.grid_protection` accounts for each grid control whose source value is protected. `occurrences` counts repeated uses. `model_controls` lists each affected index once per model. Follow `by_build` to distinguish an observed default, an exact normalized value and a sparse writer. For example, a switch may permit reproducing its existing value while remaining closed to source edits. See the per-position `protected_by_reason` for the individual indices.
 - Each preset lists `routing_issues` and `stomp_blockers`. A separate `stored_port_trial` entry appears for eligible working-only trials. It never clears an installation issue. Switches use zero-based indices. An omitted mode is unresolved. Request an explicit latch in a [new variation](source.md#make-a-variation) only if that is the intended behavior.
 - `h90.slots_by_layout` groups programs by both sides and route. Each program counts once even if several presets share it. Compare `assignments_with_editable_fields` for performance proposals and `assignments_with_variations` for variations. Both count existing mappings only. An assignment can be preserved without exposing any editable fields.
 
@@ -136,6 +137,23 @@ rigzen source compare-defaults collection.json --collection --defaults first.yam
 Each model has to agree across all its examples after native encoding. Two different examples give `conflicting_examples` at every use of the model. No example gives `missing`. Neither case falls back to another model. Definition digests and cell addresses identify each example.
 
 Read `missing_models` and `conflicting_models` first. Under `presets`, check `blocked_cells` for unresolved differences in otherwise comparable blocks. Inspect the protected values, bypass, model flags and parameters with encoders separately. The counts describe grid cells only. A consistent example cannot authenticate factory defaults, validate a layout, resolve a footswitch mode or grant a write. Review `source_build_blockers` and `stomp_blockers` even with complete model coverage. To rehearse the whole settings phase, [adapt a copy](source.md#adapt-a-qc-source-to-another-placement) to a matching placement.
+
+### Rehearse a whole placement
+
+Use `--rehearse` to check whether Rigzen can reproduce the requested settings from **one complete placement**. Supply the same defaults files as the comparison above. This also works for a standalone sound or selected collection member.
+
+```sh
+rigzen source compare-defaults collection.json --collection --defaults first.yaml --defaults second.yaml --rehearse
+rigzen source compare-defaults sound.yaml --defaults first.yaml --rehearse
+```
+
+Look under each preset's `settings_rehearsal`. A rehearsal uses the working builder's settings planner and checks that every change can be encoded. A successful result lists the ordered changes, excluding the title and MIDI. For a [stored port trial](qc-usb.md#rebuild-stored-ports-from-one-yaml) it checks the intermediate serial stage and lists the final port requests separately. The ordinary routing blocker remains.
+
+- `matching_placements` lists the digests of examples with the required ports, split points, lane models and occupied cells in the right positions. `no_matching_placement` can occur even when each model appears somewhere.
+- `conflicting_placements` means multiple matching layouts have different native data after ignoring the name. A model with distinct defaults in other layouts also blocks rehearsal. Rigzen never combines unrelated examples to fill a layout.
+- `unsupported_source`, `missing_models`, `conflicting_models`, `blocked_cells` and `settings_mismatch` retain the per-cell comparison. Inspect the reason, any detail and the source blockers before changing a definition.
+
+This check does not borrow placement metadata or correct protected settings. Observed layout codes, controls, switches, lane values and other protected data must agree after the supported settings changes. A passed rehearsal cannot establish availability, actual defaults, device delivery, MIDI pairing or saved state.
 
 ## Check creation coverage
 

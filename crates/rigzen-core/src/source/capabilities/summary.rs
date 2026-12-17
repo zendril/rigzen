@@ -23,9 +23,17 @@ struct GridModel<'a> {
     windows_insertion_readback: bool,
 }
 
+#[derive(Default, Serialize)]
+struct Protection<'a> {
+    occurrences: usize,
+    by_build: BTreeMap<&'a str, usize>,
+    model_controls: BTreeMap<u64, BTreeSet<u64>>,
+}
+
 #[derive(Default)]
 struct Grid<'a> {
     blocks: usize,
+    protection: BTreeMap<&'a str, Protection<'a>>,
     models: BTreeMap<u64, GridModel<'a>>,
     grid_controls: BTreeMap<&'a str, u64>,
     other_controls: BTreeMap<&'a str, u64>,
@@ -56,6 +64,24 @@ impl<'a> Grid<'a> {
                         .or_default()
                         .push(address);
                 }
+                let mut protected = 0;
+                for (reason, methods) in rows(&p["protected_by_reason"])? {
+                    let group = self.protection.entry(reason).or_default();
+                    for (method, fields) in rows(methods)? {
+                        let indices = list(fields)?;
+                        group.occurrences += indices.len();
+                        protected += indices.len();
+                        *group.by_build.entry(method).or_default() += indices.len();
+                        let controls = group.model_controls.entry(id).or_default();
+                        for index in indices {
+                            controls.insert(count(index)?);
+                        }
+                    }
+                }
+                ensure!(
+                    protected as u64 == count(&p["counts"]["protected"])?,
+                    "incomplete QC protection report"
+                );
                 blocks += 1;
                 observed += usize::from(inserted);
                 controls += count(&p["counts"]["controls"])?;
@@ -196,7 +222,7 @@ impl CollectionReview {
         }
         summary["qc"] = json!({"presets":presets,"count":presets.len(),"without_source_blockers":clear,
             "with_source_blockers":gaps,"blocks":grid.blocks,"distinct_grid_models":grid.models.len(),
-            "grid_models":grid.models,"grid_controls":grid.grid_controls,"lane_and_tempo_controls":grid.other_controls});
+            "grid_models":grid.models,"grid_protection":grid.protection,"grid_controls":grid.grid_controls,"lane_and_tempo_controls":grid.other_controls});
         Ok(summary)
     }
 }

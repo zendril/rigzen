@@ -207,6 +207,14 @@ fn source_capabilities_distinguish_writers_defaults_and_profile_evidence() {
     assert_eq!(pedal["bypass"]["windows_readback"], true);
     assert_eq!(pedal["controls"][3]["build"], "match_default");
     assert_eq!(pedal["controls"][3]["source_edit"], false);
+    assert_eq!(
+        pedal["controls"][3]["reason"],
+        "selector_requires_observed_default"
+    );
+    assert_eq!(
+        pedal["protected_by_reason"]["selector_requires_observed_default"]["match_default"],
+        json!([3])
+    );
     assert_eq!(pedal["controls"][0]["build"], "sparse");
     let bright = &q["models"]["R3C3"]["controls"][1];
     assert_eq!(bright["source_edit"], true);
@@ -303,6 +311,18 @@ fn coverage_groups_shared_roles_and_keeps_prior_evidence_separate() {
             .iter()
             .any(|s| s.as_str().unwrap().ends_with(".custom_label"))
     );
+    let protection = q["grid_protection"].as_object().unwrap();
+    let occurrences = protection
+        .values()
+        .map(|v| v["occurrences"].as_u64().unwrap())
+        .sum::<u64>();
+    assert_eq!(
+        occurrences,
+        q["grid_controls"]["protected"].as_u64().unwrap()
+    );
+    let selectors = &protection["selector_requires_observed_default"];
+    assert_eq!(selectors["model_controls"]["46"], json!([3]));
+    assert!(selectors["by_build"]["match_default"].as_u64().unwrap() >= 2);
     let grid = q["grid_controls"]["controls"].as_u64().unwrap();
     let lanes = q["lane_and_tempo_controls"]["controls"].as_u64().unwrap();
     assert!(grid > 0 && lanes > 0);

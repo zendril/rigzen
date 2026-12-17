@@ -55,11 +55,13 @@ Repeat `--qc` for other captures or add `--reference-qc earlier.pb` to check an 
 
 Use `rigzen source capabilities rig.yaml --compact` or `rigzen source capabilities collection.json --collection --compact` to [see exactly which controls can be edited and built](docs/install.md#check-the-controls-in-one-sound). Omit `--compact` for control-level details and previous operation readbacks.
 
-To create a new sound from one or more existing definitions, [combine QC and H90 sources](docs/source.md#combine-standalone-members), [reuse QC blocks](docs/source.md#reuse-blocks-from-a-collection) [extract one scene](docs/source.md#extract-a-single-qc-scene), [adapt to another QC placement](docs/source.md#adapt-a-qc-source-to-another-placement) or [apply a short variation](docs/source.md#make-a-variation). Review the diff before creating the new standalone YAML. [Add it to a collection](docs/source.md#add-a-variation-to-the-library) with identical programs shared or revised programs on distinct logical slots. Read-only MCP can preview variations on an already assembled source.
+To create a new sound from one or more existing definitions, [combine QC and H90 sources](docs/source.md#combine-standalone-members), [reuse QC blocks](docs/source.md#reuse-blocks-from-a-collection), [extract one scene](docs/source.md#extract-a-single-qc-scene), [adapt to another QC placement](docs/source.md#adapt-a-qc-source-to-another-placement) or [apply a short variation](docs/source.md#make-a-variation). Review the diff before creating the new standalone YAML. [Add it to a collection](docs/source.md#add-a-variation-to-the-library) with identical programs shared or revised programs on distinct logical slots. Read-only MCP can preview variations on an already assembled source.
 
 For a library, run [`rigzen source capabilities collection.json --collection --summary`](docs/install.md#find-missing-support-across-a-collection). It shows which presets share each program, the QC blocks and switches that need attention and the presets that passed the source checks.
 
 Use [`rigzen models`](docs/install.md#look-up-models-and-controls) to see the model inventory without connecting either device. For example, `rigzen models --qc 46` shows parameter order, units, choices and edit limits. `rigzen models --h90 Spring` shows the supported side combinations and assignments. Use `--capture` with a target archive to check the QC declarations or count saved H90 effect usage, including unreviewed entries.
+
+To [rehearse settings across complete layouts](docs/install.md#rehearse-a-whole-placement), run `rigzen source compare-defaults collection.json --collection --defaults placement.yaml --rehearse`. Repeat `--defaults` for each placement. This shows when the model list is complete but there is no matching grid.
 
 ## Document a QC sound
 

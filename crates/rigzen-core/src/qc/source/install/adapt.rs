@@ -197,7 +197,7 @@ pub(crate) fn adapt(
     Ok((target, review))
 }
 
-fn rehearse(target: &Definition, template: &Definition) -> Result<Vec<action::Action>> {
+pub(super) fn rehearse(target: &Definition, template: &Definition) -> Result<Vec<action::Action>> {
     let steps = compute::settings(target, template, true)?;
     let mut scene = 'A';
     for step in &steps {
@@ -416,6 +416,62 @@ mod tests {
     }
 
     #[test]
+    fn settings_rehearsal_requires_a_whole_consistent_placement() -> Result<()> {
+        let (original, layout) = pair()?;
+        let (target, check) = adapt(&original, &layout, "Fresh", &[])?;
+        let mut moved = layout.clone();
+        moved.rows[0].cells.swap(1, 6);
+        let inspect = |bank: &Defaults, d: &Definition| -> Result<Value> {
+            let view = bank.report([("lead", d)])?;
+            Ok(view["presets"]["lead"]["settings_rehearsal"].clone())
+        };
+        let mut ordinary = Defaults::default();
+        ordinary.insert(&layout, "original")?;
+        assert!(inspect(&ordinary, &target)?.is_null());
+
+        let mut samples = Defaults::with_placements();
+        samples.insert(&moved, "outside")?;
+        let report = samples.report([("lead", &target)])?;
+        assert!(report["missing_models"].as_array().unwrap().is_empty());
+        assert_eq!(report["presets"]["lead"]["blocked_cells"], json!([]));
+        assert_eq!(
+            inspect(&samples, &target)?["reason"],
+            "no_matching_placement"
+        );
+        samples.insert(&layout, "first")?;
+        let mut renamed = layout.clone();
+        renamed.name = "New label".into();
+        samples.insert(&renamed, "second")?;
+        let ok = inspect(&samples, &target)?;
+        assert_eq!(ok["matching_placements"], json!(["first", "second"]));
+        assert_eq!(ok["status"], "matched_except_name_and_midi");
+        assert_eq!(ok["changes"], check["settings_rehearsal"]["changes"]);
+        assert_eq!(ok["includes_midi"], false);
+        let mut wrong = target.clone();
+        wrong.layout_codes[0] ^= 1;
+        assert_eq!(inspect(&samples, &wrong)?["reason"], "settings_mismatch");
+        let mut other = layout.clone();
+        other.scenes.get_mut(&'C').unwrap().label = "Different".into();
+        samples.insert(&other, "third")?;
+        let blocked = inspect(&samples, &target)?;
+        assert_eq!(blocked["reason"], "conflicting_placements");
+        assert!(blocked.get("changes").is_none());
+        moved.rows[0].cells[6].as_mut().unwrap().bypass = States::Shared(true);
+        samples.insert(&moved, "conflict")?;
+        assert_eq!(inspect(&samples, &target)?["reason"], "conflicting_models");
+
+        let mut missing = Defaults::with_placements();
+        moved.rows[2].cells[7] = None;
+        missing.insert(&moved, "partial")?;
+        assert_eq!(inspect(&missing, &target)?["reason"], "missing_models");
+        assert_eq!(
+            inspect(&missing, &original)?["reason"],
+            "unsupported_source"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn stored_port_derivative_needs_only_the_source_and_matching_insertion_defaults() -> Result<()>
     {
         let (mut original, mut layout) = pair()?;
@@ -459,6 +515,18 @@ mod tests {
             json!({"operation":"ports","row":2,"input":1,"output":19})
         );
         assert_eq!(trial["save_supported"], false);
+        let mut bank = Defaults::with_placements();
+        bank.insert(&layout, "template")?;
+        let confirmed = bank.report([("trial", &expected)])?;
+        let rehearsal = &confirmed["presets"]["trial"]["settings_rehearsal"];
+        assert_eq!(rehearsal["status"], "matched_except_name_and_midi");
+        assert_eq!(rehearsal["stored_port_trial"], *trial);
+        assert_eq!(rehearsal["changes"], info["settings_rehearsal"]["changes"]);
+        let blocked = bank.report([("source", &original)])?;
+        assert_eq!(
+            blocked["presets"]["source"]["settings_rehearsal"]["reason"],
+            "unsupported_source"
+        );
         assert_eq!(
             planned.report["checkpoint"]["scope"],
             "serial_stage_before_final_ports"

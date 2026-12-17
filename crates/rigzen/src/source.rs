@@ -127,6 +127,9 @@ pub struct CompareDefaultsArgs {
     /// QC-only placement YAML or JSON. Repeat for more examples.
     #[arg(long, required = true)]
     defaults: Vec<PathBuf>,
+    /// Also rehearse settings against a complete matching placement. Never combines examples.
+    #[arg(long)]
+    rehearse: bool,
 }
 
 impl CompareDefaultsArgs {
@@ -135,7 +138,7 @@ impl CompareDefaultsArgs {
         let report = if self.collection {
             let index = IndexFiles::open(&self.source)?;
             resolve_collection(&index.bytes, None, |file| index.member(file))?
-                .compare_defaults(examples)?
+                .compare_defaults_with_rehearsal(examples, self.rehearse)?
         } else {
             Selection {
                 source: self.source,
@@ -143,7 +146,7 @@ impl CompareDefaultsArgs {
                 manual: false,
             }
             .open()?
-            .compare_defaults(examples)?
+            .compare_defaults_with_rehearsal(examples, self.rehearse)?
         };
         emit(None, &serde_json::to_vec_pretty(&report)?)
     }

@@ -7,6 +7,7 @@ mod bypass;
 mod ports;
 mod save;
 mod study;
+pub(super) use ports::rehearse_stored_ports;
 pub(crate) use ports::retain_stored_ports;
 pub use ports::{PortPlan, PortResult};
 pub use save::{LeavePermit, SavePermit, SavePlan};
