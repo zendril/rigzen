@@ -56,6 +56,16 @@ An unsupported target, unknown required layout, inconsistent version tags or new
 
 A migration comparison separates `exact`, `version_tags_only`, `settings_changed`, `unrecognized_version_change` and `incompatible_provenance`. Review `differences` and `truncated` even when the command succeeds. The comparison covers the source projection. It does not migrate a device, rewrite tags, establish saved state or authorize a downgrade. For a new firmware profile retain independent before and after evidence, check actual setting changes and validate its transport separately.
 
+### Trace a preset across working captures
+
+```sh
+rigzen source install qc-history collection.json --preset main --position 11 --capture first --capture intervening --capture last
+```
+
+Supply 2 to 128 verified working captures in chronological order. The first and last must select the same clean local preset at the tracked zero-based position. Other selections can contribute directory evidence. Rigzen checks device, setlist, time, preset identity for the tracked selections and all 256 directory record hashes.
+
+Read `working_observations` for settings compared with the source and with the previous tracked grid. A numeric `control.delta` is the later value minus the earlier value on a supported display scale. Read `directory_change_intervals` separately. A different directory hash can narrow the interval when a record changed, even if the preset was never selected in between. It cannot date a knob change. An unchanged record does not establish an unchanged working grid. Session firmware, preset tags, working values, physical update history and saved bytes are distinct evidence.
+
 ## Prepare a detached trial
 
 If protected originals already occupy the logical destinations, create a **separate** trial collection. Choose distinct names and logical slots. This example assumes both roles are present. Omit the two manual arguments for a preset with just the on-load role.

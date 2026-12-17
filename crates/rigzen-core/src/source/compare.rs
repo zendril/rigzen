@@ -54,6 +54,38 @@ impl Changes {
     }
 }
 
+/// Annotate value changes only when both sides describe the same control.
+/// No unit or display scale is inferred from a path or the raw value.
+fn control_change(path: &str, old: &Value, new: &Value) -> Option<Value> {
+    let relative = path.strip_prefix("/qc")?;
+    let (field, _) = relative.split_once("/values/")?;
+    let (model, index) = field.rsplit_once("/parameters/")?;
+    let index = index.parse::<usize>().ok()?;
+    let old_id = old.pointer(model)?.get("id")?;
+    let id = u32::try_from(old_id.as_u64()?).ok()?;
+    let a = old.pointer(field)?;
+    let b = new.pointer(field)?;
+    if old_id != new.pointer(model)?.get("id")?
+        || a["name"] != b["name"]
+        || a["unit"] != b["unit"]
+        || a["index"] != index
+        || b["index"] != index
+    {
+        return None;
+    }
+    let mut control = json!({"model":id,"index":index,"name":a["name"],"unit":a["unit"]});
+    if let Some(scale) = qc::catalog::range(id, index)
+        && a["unit"] == scale.unit
+        && let (Some(from), Some(to)) = (
+            old.pointer(relative)?.as_f64(),
+            new.pointer(relative)?.as_f64(),
+        )
+    {
+        control["delta"] = json!(to - from);
+    }
+    Some(control)
+}
+
 /// Compare actual native provenance separately from every other source
 /// setting. A newer timestamp or version cannot excuse a musical change.
 pub(super) fn qc_migration(expected: &qc::source::Definition, bytes: &[u8]) -> Result<Value> {
@@ -66,6 +98,14 @@ pub(super) fn qc_migration(expected: &qc::source::Definition, bytes: &[u8]) -> R
         ..Default::default()
     };
     settings.walk("/qc", Some(&old), Some(&new));
+    for row in &mut settings.rows {
+        if let Some(info) = row["path"]
+            .as_str()
+            .and_then(|p| control_change(p, &old, &new))
+        {
+            row["control"] = info;
+        }
+    }
     let profile = crate::firmware::COROS;
     let reason = crate::firmware::check_qc_tags(&observed)
         .err()

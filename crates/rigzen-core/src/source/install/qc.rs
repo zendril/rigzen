@@ -11,6 +11,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod history;
 mod observed;
 pub use observed::{ManualAnchor, ManualPhase};
 

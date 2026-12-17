@@ -187,6 +187,27 @@ impl Qc {
         Ok((selected, protected))
     }
 
+    pub(crate) fn history_sample(&self) -> Result<(&crate::qc::wire::Binding, u8, Value)> {
+        let selected = endpoint(&self.state)?;
+        let evidence = self
+            .state
+            .binding
+            .as_ref()
+            .context("missing QC history binding")?;
+        ensure!(
+            evidence.records.len() == 256,
+            "QC history requires every record fingerprint"
+        );
+        let active = u8::try_from(selected.position)?;
+        Ok((
+            evidence,
+            active,
+            json!({"observed_us":evidence.observed_us,"position":active,
+            "active_scene":selected.active_scene,"dirty":selected.dirty,"manifest_sha256":self.fingerprint,
+            "working_sha256":self.grid_sha256,"raw_directory_rechecked":self.target.is_some()}),
+        ))
+    }
+
     pub(crate) fn observed_us(&self) -> Result<u64> {
         Ok(self
             .state

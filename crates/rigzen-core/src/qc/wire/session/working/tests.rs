@@ -757,6 +757,111 @@ fn ready_plan() -> Result<WorkingPlan> {
 }
 
 #[test]
+fn history_separates_working_changes_from_the_narrower_directory_interval() -> Result<()> {
+    let mut source = prior()?;
+    for tag in [
+        &mut source.created_version,
+        &mut source.modified_version,
+        &mut source.oldest_compatible_version,
+    ] {
+        *tag = vec!["4.0.0".into()];
+    }
+    let mut changed = Preset::decode(source.encode_to_vec().as_slice())?;
+    changed.modified_version = vec!["4.1.0".into()];
+    changed.oldest_compatible_version = vec!["4.1.0".into()];
+    changed.chains[2].output_control[0].params[0].param_values =
+        vec![ParamValue::from_float(0.25); 8];
+    let build = Source::draft(Some(&source.encode_to_vec()), None, None, None, None)?;
+    let plan = Installer::source(&build, &Default::default(), None)?;
+    let selected = |time, tag: bool, grid: &Preset| {
+        let mut d = saved_listing(Fault::None);
+        if tag {
+            // An explicit false read-only flag changes only one raw record.
+            let prefix = bytes(10, b"local").len();
+            let end = prefix + 2 + d[prefix + 1] as usize;
+            d[prefix + 1] += 3;
+            d.splice(end..end, [0x98, 1, 0]);
+        }
+        make_capture(time, d, 0, "Prior", grid.encode_to_vec())
+    };
+    let other = || {
+        make_capture(
+            9,
+            saved_listing(Fault::None),
+            7,
+            "Stage",
+            save_grid(true)?.encode_to_vec(),
+        )
+    };
+    let result = plan.qc_history(
+        0,
+        [
+            selected(1, false, &source),
+            other(),
+            selected(12, true, &changed),
+        ],
+    )?;
+    let first = &result["directory_change_intervals"][0];
+    assert_eq!(first["changed_positions"], json!([0]));
+    assert_eq!(first["after_us"], 9);
+    assert_eq!(first["by_us"], 12);
+    assert_eq!(result["other_positions_with_observed_changes"], json!([]));
+    let delta = &result["working_observations"][1]["since_previous_selection"];
+    assert_eq!(delta["after_us"], 1);
+    assert_eq!(delta["comparison"]["classification"], "settings_changed");
+    let differences = delta["comparison"]["differences"].as_array().unwrap();
+    assert_eq!(differences.len(), 1);
+    assert_eq!(differences[0]["control"]["unit"], "dB");
+    assert_eq!(differences[0]["control"]["delta"], 13.);
+    assert_eq!(result["setting_change_time_proven"], false);
+    assert_eq!(result["firmware_update_proven"], false);
+    let again = plan.qc_history(
+        0,
+        [
+            selected(1, false, &source),
+            selected(2, true, &source),
+            selected(3, false, &source),
+        ],
+    )?;
+    assert_eq!(
+        again["directory_change_intervals"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        again["working_observations"][1]["from_source"]["classification"],
+        "exact"
+    );
+    assert!(
+        plan.qc_history(0, [selected(1, false, &source), other()])
+            .is_err()
+    );
+    assert!(
+        plan.qc_history(0, [selected(1, false, &source), selected(1, true, &source)])
+            .is_err()
+    );
+    assert!(
+        plan.qc_history(
+            0,
+            [
+                selected(1, false, &source),
+                make_capture(
+                    2,
+                    saved_listing(Fault::Directory),
+                    0,
+                    "Prior",
+                    source.encode_to_vec()
+                )
+            ]
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn a_single_rig_review_requires_current_qc_evidence_before_either_device_changes() -> Result<()> {
     use crate::{
         h90::{

@@ -125,6 +125,7 @@ This table describes the development branch. The public prerelease above has a s
 - [x] Exercise the [manual pairing checks](install.md#observe-the-manual-pairing) offline, including wrong or stale scenes, changed grids, invalid timing, collateral changes and a repeated H90 program.
 - [ ] Observe the alternate QC scene with the preset-load program still active, followed by manual selection of the other H90 program. Verify both read-only observation sequences.
 - [ ] Complete one uninterrupted `qc-install` execution on a separate approved vacant position, with the H90 roles already installed. Keep independent QC stored-file verification separate.
+- [x] [Trace QC changes across archives](install.md#trace-a-preset-across-working-captures) with separate record intervals, session firmware and preset settings. Compare every tracked grid against its source and predecessor, including a record that later reverted.
 - [ ] Validate another firmware profile separately, including migration changes to controls, routing, assignments, identities and dependencies. Keep unverified targets blocked.
 
 ## Acceptance test for rebuilding a complete rig

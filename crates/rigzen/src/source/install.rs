@@ -120,6 +120,17 @@ pub enum Command {
         #[arg(long)]
         capture: Option<PathBuf>,
     },
+    /// Trace a named QC preset across ordered archives, separating tags, settings and directory changes.
+    QcHistory {
+        #[command(flatten)]
+        input: Input,
+        /// Zero-based monitored position, selected in the first and last captures.
+        #[arg(long)]
+        position: u8,
+        /// Repeat for each working capture, oldest first. Intermediate positions can differ.
+        #[arg(long, required = true)]
+        capture: Vec<PathBuf>,
+    },
     /// Audit a previous QC creation or copy from four archives without issuing a plan.
     QcAudit {
         #[command(flatten)]
@@ -651,6 +662,14 @@ impl Command {
                     installer.qc_checkpoint(&read(&qc.context("missing QC checkpoint input")?)?)?
                 }
             }
+            Self::QcHistory {
+                input,
+                position,
+                capture,
+            } => input.open()?.qc_history(
+                position,
+                capture.iter().map(|dir| archive::checked(dir)?.qc()),
+            )?,
             Self::QcMigration { input, qc, capture } => {
                 let installer = input.open()?;
                 if let Some(path) = capture {
