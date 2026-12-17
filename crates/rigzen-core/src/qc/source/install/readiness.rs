@@ -122,6 +122,11 @@ pub(crate) fn readiness(
         .filter(|k| current[*k] != goal[*k])
         .collect::<Vec<_>>();
         let attempt = compute::topology(d, start).and_then(|(routes, models)| {
+            // An intermediate grid does not yet have the referenced cells.
+            // Stop here instead of attaching a valid group to absent models.
+            if !d.stomps.assignments.is_empty() {
+                return Ok(json!({"routing_requests":routes.len(),"insertions":models.len()}));
+            }
             let edits = compute::settings(d, start, routes.is_empty() && models.is_empty())?;
             Ok(
                 json!({"routing_requests":routes.len(),"insertions":models.len(),
@@ -129,6 +134,10 @@ pub(crate) fn readiness(
             )
         });
         blank_check = match attempt {
+            Ok(counts) if !d.stomps.assignments.is_empty() => json!({
+                "initial_phase_supported":false,"reason":"stomp_creation_unsupported",
+                "topology_only":counts,"protected_differences":differences,
+                "inserted_defaults_checked":false}),
             Ok(counts) => json!({"initial_phase_supported":true,"request_counts":counts,
                 "protected_differences":differences,"inserted_defaults_checked":false}),
             Err(e) => {
@@ -179,6 +188,31 @@ pub(crate) fn readiness(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unplaced_stomp_target_is_a_writer_limit_not_a_bad_starting_grid() -> Result<()> {
+        let mut target = Definition::read(&crate::qc::source::tests::install_grid("Stomp"))?;
+        let mut blank = Definition::read(&crate::qc::source::tests::neutral_grid()?)?;
+        for row in &mut target.rows {
+            row.input_port = 0;
+            row.output_port = 0;
+            row.split_points.clear();
+        }
+        target.rows[0].input_port = 1;
+        target.rows[0].output_port = 19;
+        blank.rows[0].input_port = 1;
+        blank.rows[0].output_port = 19;
+        let review = super::readiness(&target, None, true, Some(&blank))?;
+        let b = &review["blank_comparison"];
+        assert_eq!(b["initial_phase_supported"], false);
+        assert_eq!(b["reason"], "stomp_creation_unsupported");
+        assert_eq!(b["topology_only"]["insertions"], 2);
+        let blockers = review["blockers"].as_array().unwrap();
+        assert!(blockers.contains(&json!("stomp_creation_unsupported")));
+        assert!(!blockers.contains(&json!("initial_grid_incompatible")));
+        assert!(compute::check_target(&target).is_err());
+        Ok(())
+    }
 
     #[test]
     fn matching_ignores_only_title_and_the_load_destination() -> Result<()> {

@@ -90,6 +90,9 @@ pub enum Action {
         /// Move this program and all its references to an undeclared logical slot.
         #[arg(long,requires="preset",conflicts_with_all=["block","scene","scene_states","h90_performance"])]
         remap_slot: Option<u8>,
+        /// Relocate an existing QC stomp group to a free index (both zero-based).
+        #[arg(long,num_args=2,value_names=["FROM","TO"],conflicts_with_all=["block","scene","scene_states","shared_states","h90_performance","remap_slot"])]
+        move_stomp: Option<Vec<u8>>,
         #[arg(long)]
         out: Option<PathBuf>,
     },
@@ -575,9 +578,16 @@ impl Action {
                 shared_states,
                 h90_performance,
                 remap_slot,
+                move_stomp,
                 out,
             } => {
                 let session = selection.open()?;
+                if let Some(indices) = move_stomp {
+                    let [from, to]: [u8; 2] = indices
+                        .try_into()
+                        .map_err(|_| anyhow::anyhow!("expected two stomp indices"))?;
+                    return emit(out, &session.move_stomp(from, to)?);
+                }
                 if let Some(to) = remap_slot {
                     return emit(out, &session.remap_slot(to)?);
                 }

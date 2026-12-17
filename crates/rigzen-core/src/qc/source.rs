@@ -16,6 +16,7 @@ pub(crate) mod install;
 mod layout;
 pub(crate) mod repository;
 mod states;
+mod stomps;
 #[cfg(test)]
 pub(crate) mod tests;
 

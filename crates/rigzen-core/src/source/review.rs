@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 mod collection;
 mod performance;
 mod states;
+mod stomp;
 mod trial;
 pub use collection::Revision;
 
@@ -139,6 +140,7 @@ impl Session {
                 Some(collection::remap::FORMAT) => return self.review_remap(input),
                 Some(states::FORMAT | states::SHARED) => self.review_states(input),
                 Some(performance::FORMAT) => self.review_performance(input),
+                Some(stomp::FORMAT) => self.review_stomp(input),
                 _ => anyhow::bail!("unrecognized source proposal"),
             }?
         } else {

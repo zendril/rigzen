@@ -202,6 +202,20 @@ rigzen source apply rig.json shared.json --plan-id REVIEWED_ID --out revised.jso
 - On supported mono and stereo cabinets, MIC BYPASS at indices 0 and 8 is true when that mic is bypassed. POLARITY at 6 and 14 uses the stored on/off state. The first index in each pair addresses mic 1. The proposal preserves both selectors, levels, position, distance and pan or balance. A polarity flag cannot establish acoustic alignment.
 - The other supported switches are BOOST on 45, FAT, C45, VOICE and SAT on 1028, BRIGHT on 1181 and 1183, MID on 1183, HIGH CUT on 5011 and PHASE INVERT on 16005. Timing, grid modes, trails and other unlisted switches remain protected. Review every change before applying.
 
+### Move an existing QC stomp group
+
+Use the zero-based `stomp_index` reported by `draft_qc_patch` or in the QC definition. This example moves every assignment on index 2 to the unused index 5. The index refers to the preset's stored mapping. Check your physical layout separately.
+
+```sh
+rigzen source recipe rig.json --move-stomp 2 5 --out stomp.json
+rigzen source plan rig.json stomp.json
+rigzen source apply rig.json stomp.json --plan-id REVIEWED_ID --out revised.json
+```
+
+The `rigzen.move-stomp` version 1 proposal shows each target, model, primary or secondary role and bypass table. It carries both label fields and the momentary setting. Null means absent. An explicit false stays false. Review the group as a whole. To change the destination, draft another move. A conflicting destination, missing group or general MIDI entry blocks the move.
+
+Rigzen reconstructs the QC grid from the new source and checks the moved group after decoding. It then reverses the move in memory and requires the original reconstructed bytes, including every scene and MIDI entry. A collection revision changes just the selected QC member. Use `draft_recipe` with `{"move_stomp":[2,5]}` in a source MCP session and preview with `plan_changes`. This proposal cannot add assignments or change any bypass values, labels, momentary settings or H90 programs. Live stomp creation remains unsupported.
+
 ### Review H90 routing and assignments
 
 Choose the intended program first. This example reviews the manual pairing. Omit `--manual` throughout for the primary program or a standalone H90 source.
@@ -308,6 +322,6 @@ Neither an earlier blank record nor a preservation report establishes a safe des
 
 QC parameter indices are zero-based within each model. A control has one `values.shared` or a `values.scenes` table keyed A–H. The `scene` in a recipe refers to the same letter. Empty slots retain their position. Mic selectors and uncalibrated levels are distinct. Native values with unresolved display conversions keep their types. Check `qc.coverage.protected_controls` for reasons. A preserved value can still lack an approved edit conversion.
 
-Only catalog-backed continuous QC parameters and recognized H90 algorithm `controls` may be edited directly in a copy of the source. Keep the checksum in place. Re-run `check` to validate ranges and inspect `qc.rounding` for differences caused by native float precision. The requested and reconstructed values must encode to the same QC value. For eligible switches and bypass, use the corresponding [scene](#change-an-assigned-qc-switch-or-bypass) or [shared](#change-a-shared-qc-switch-or-bypass) proposal. Some [H90 routing and assignment changes](#review-h90-routing-and-assignments) also support reviewed proposals. Other protected fields require a fresh supported draft. The checksum catches accidental changes. It is neither a signature nor authorization to write devices.
+Only catalog-backed continuous QC parameters and recognized H90 algorithm `controls` may be edited directly in a copy of the source. Keep the checksum in place. Re-run `check` to validate ranges and inspect `qc.rounding` for differences caused by native float precision. The requested and reconstructed values must encode to the same QC value. For eligible switches and bypass, use the corresponding [scene](#change-an-assigned-qc-switch-or-bypass) or [shared](#change-a-shared-qc-switch-or-bypass) proposal. Some [H90 routing and assignment changes](#review-h90-routing-and-assignments) and [moves of existing stomp groups](#move-an-existing-qc-stomp-group) also support reviewed proposals. Other protected fields require a fresh supported draft. The checksum catches accidental changes. It is neither a signature nor authorization to write devices.
 
 The [complete rebuild acceptance test](roadmap.md#acceptance-test-for-rebuilding-a-complete-rig) also requires installation on authorized targets, save, recall, fresh device readback, verification of both pairings and preservation of unrelated material. Offline verification covers only the file portion.

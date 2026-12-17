@@ -149,9 +149,46 @@ fn source_mcp_rehearsal_matches_cli_after_startup_file_is_removed() {
         process::{Command, Stdio},
     };
     let f = Fixture::empty();
-    fs::write(f.0.join("input.pb"), fixture_grid(true, b"Sample", true)).unwrap();
+    let mut grid = fixture_grid(true, b"Sample", true);
+    grid.extend(bytes(
+        27,
+        &[value(1, 1), value(2, 2), value(3, 3), value(4, 0)].concat(),
+    ));
+    fs::write(f.0.join("input.pb"), grid).unwrap();
     f.ok(&["source", "draft", "--qc", "input.pb", "--out", "sound.json"]);
     fs::remove_file(f.0.join("input.pb")).unwrap();
+    let args = ["source", "recipe", "sound.json", "--move-stomp", "3", "0"];
+    let draft = f.json(&args);
+    assert_eq!(draft["group"]["assignments"][0]["address"], "R2C3");
+    assert!(draft["group"]["momentary"].is_null());
+    f.fail(
+        &[&args[..], &["--block", "R2C3"]].concat(),
+        "cannot be used",
+    );
+    save(&f.0.join("move.json"), draft.clone());
+    let review = f.json(&["source", "plan", "sound.json", "move.json"]);
+    assert_eq!(review["reverse_grid_match"], true);
+    let id = review["plan_id"].as_str().unwrap();
+    let result = f.json(&[
+        "source",
+        "apply",
+        "sound.json",
+        "move.json",
+        "--plan-id",
+        id,
+        "--out",
+        "revised.json",
+    ]);
+    assert_eq!(result["file_readback_verified"], true);
+    let changed = get(&f.0.join("revised.json"));
+    assert_eq!(changed["qc"]["stomps"]["assignments"][0]["stomp_index"], 0);
+    let mut expected = get(&f.0.join("sound.json"));
+    expected["qc"]["stomps"]["assignments"][0]["stomp_index"] = json!(0);
+    expected["protected_sha256"] = changed["protected_sha256"].clone();
+    assert_eq!(changed, expected);
+    for path in ["move.json", "revised.json"] {
+        fs::remove_file(f.0.join(path)).unwrap();
+    }
     let cli = f.json(&["source", "install", "rehearse", "sound.json"]);
     let readiness = f.json(&["source", "install", "readiness", "sound.json"]);
     assert_eq!(readiness["summary"]["qc_install_blocked"], 1);
@@ -182,6 +219,28 @@ fn source_mcp_rehearsal_matches_cli_after_startup_file_is_removed() {
     .unwrap();
     let response: serde_json::Value =
         serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+    let mut call = |id: u32, name: &str, arguments: serde_json::Value| {
+        writeln!(input,"{}",json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":arguments}})).unwrap();
+        serde_json::from_str::<serde_json::Value>(&lines.next().unwrap().unwrap()).unwrap()["result"].clone()
+    };
+    let proposal = call(3, "draft_recipe", json!({"move_stomp":[3,0]}));
+    let recipe = &proposal["structuredContent"]["recipe"];
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(recipe.as_str().unwrap()).unwrap(),
+        draft
+    );
+    assert_eq!(
+        call(4, "plan_changes", json!({"recipe":recipe}))["structuredContent"],
+        review
+    );
+    assert_eq!(
+        call(
+            5,
+            "draft_recipe",
+            json!({"move_stomp":[3,0],"scene_states":true})
+        )["isError"],
+        true
+    );
     drop(input);
     assert!(child.wait().unwrap().success());
     assert_eq!(

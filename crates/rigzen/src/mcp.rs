@@ -32,6 +32,8 @@ struct Focus {
     h90_performance: Option<bool>,
     /// Collection only. Change the logical slot and all of this program's references.
     remap_slot: Option<u8>,
+    /// Source sessions only. Move a complete existing QC stomp group [from, to], zero-based 0..7.
+    move_stomp: Option<[u8; 2]>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -115,7 +117,7 @@ impl Server {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Draft YAML for supported QC and H90 controls. In source sessions use scene_states=true for assigned QC switches and bypass, shared_states=true for shared controls, or h90_performance=true for H90 routing and assignments. Change only value and preserve base. In a collection use remap_slot by itself to propose a new logical program slot. No files written."
+        description = "Draft YAML for supported QC and H90 controls. In source sessions use scene_states=true for assigned QC switches and bypass, shared_states=true for shared controls, or h90_performance=true for H90 routing and assignments. Change only value and preserve base. Use move_stomp=[from,to] alone to move one observed group to a free stomp index. In a collection use remap_slot by itself to propose a new logical program slot. No files written."
     )]
     fn draft_recipe(
         &self,
@@ -124,31 +126,39 @@ impl Server {
         let states = filter.scene_states == Some(true);
         let shared = filter.shared_states == Some(true);
         let performance = filter.h90_performance == Some(true);
-        let scopes = [states, shared, performance, filter.remap_slot.is_some()]
-            .into_iter()
-            .filter(|v| *v)
-            .count();
+        let scopes = [
+            states,
+            shared,
+            performance,
+            filter.remap_slot.is_some(),
+            filter.move_stomp.is_some(),
+        ]
+        .into_iter()
+        .filter(|v| *v)
+        .count();
         if scopes > 0 {
-            let bytes = match (&self.startup, filter.remap_slot) {
-                (Startup::Files(_), _) => Err(anyhow::anyhow!(
+            let bytes = match (&self.startup, filter.remap_slot, filter.move_stomp) {
+                (Startup::Files(_), _, _) => Err(anyhow::anyhow!(
                     "typed proposals require a standalone source"
                 )),
                 _ if scopes != 1
                     || (filter.scene.is_some() && !states)
-                    || (filter.remap_slot.is_some() && filter.block.is_some()) =>
+                    || ((filter.remap_slot.is_some() || filter.move_stomp.is_some())
+                        && filter.block.is_some()) =>
                 {
                     Err(anyhow::anyhow!(
                         "choose one proposal type and compatible filters"
                     ))
                 }
-                (Startup::Source(session), Some(to)) => session.remap_slot(to),
-                (Startup::Source(session), _) if performance => {
+                (Startup::Source(session), Some(to), _) => session.remap_slot(to),
+                (Startup::Source(session), _, Some([from, to])) => session.move_stomp(from, to),
+                (Startup::Source(session), _, _) if performance => {
                     session.h90_performance(filter.block.as_deref())
                 }
-                (Startup::Source(session), _) if shared => {
+                (Startup::Source(session), _, _) if shared => {
                     session.shared_states(filter.block.as_deref())
                 }
-                (Startup::Source(session), _) => {
+                (Startup::Source(session), _, _) => {
                     session.scene_states(filter.block.as_deref(), filter.scene)
                 }
             };
@@ -204,7 +214,7 @@ impl Server {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Preview a recipe against startup files, including QC switch, H90 performance or slot remap proposals in source sessions. Standalone sources produce source plans only. Review program selection, conflicts and blockers. This tool cannot write files or contact devices."
+        description = "Preview a recipe against startup files, including QC switch, stomp relocation, H90 performance or slot remap proposals in source sessions. Standalone sources produce source plans only. Review program selection, conflicts and blockers. This tool cannot write files or contact devices."
     )]
     fn plan_changes(
         &self,

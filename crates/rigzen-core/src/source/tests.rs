@@ -1231,6 +1231,55 @@ fn shared_mix_review_names_every_affected_preset_and_preserves_untouched_documen
 }
 
 #[test]
+fn stomp_move_rejects_stale_tampered_or_unsupported_group_proposals() -> Result<()> {
+    let session = draft().session(false)?;
+    for (a, b) in [(0, 0), (1, 0), (0, 8), (8, 2)] {
+        assert!(session.move_stomp(a, b).is_err());
+    }
+    let proposal = session.move_stomp(0, 5)?;
+    let review = session.plan_document(&proposal)?;
+    let id = review["plan_id"].as_str().unwrap();
+    assert_eq!(review["reverse_grid_match"], true);
+    assert_eq!(review["device_write_allowed"], false);
+    assert!(
+        session
+            .apply_document(&session.move_stomp(0, 4)?, id)
+            .is_err()
+    );
+    assert!(
+        draft()
+            .session(true)?
+            .apply_document(&proposal, id)
+            .is_err()
+    );
+    for path in [
+        "/group/momentary",
+        "/group/label",
+        "/group/assignments/0/role",
+        "/group/assignments/0/bypass",
+        "/definition_sha256",
+    ] {
+        let mut altered: Value = serde_json::from_slice(&proposal)?;
+        *altered.pointer_mut(path).unwrap() = json!(null);
+        assert!(
+            session
+                .plan_document(&serde_json::to_vec(&altered)?)
+                .is_err()
+        );
+    }
+    let revised = session.apply_document(&proposal, id)?;
+    let after = Source::parse(&revised)?.session(false)?;
+    assert!(after.plan_document(&proposal).is_err());
+    let back = after.move_stomp(5, 0)?;
+    let reverse = after.plan_document(&back)?;
+    assert_eq!(
+        after.apply_document(&back, reverse["plan_id"].as_str().unwrap())?,
+        draft().json()?
+    );
+    Ok(())
+}
+
+#[test]
 fn collection_only_rewrites_the_member_containing_the_selected_control() {
     let original = members();
     let session = open_set(true, &original);
@@ -1242,6 +1291,11 @@ fn collection_only_rewrites_the_member_containing_the_selected_control() {
     program["controls"]["routing"]["value"] = json!("series");
     for (doc, changed, slots) in [
         (scene, "main.json", json!([])),
+        (
+            serde_json::from_slice(&session.move_stomp(0, 6).unwrap()).unwrap(),
+            "main.json",
+            json!([]),
+        ),
         (program, "second.json", json!([12])),
     ] {
         let intent = serde_json::to_vec(&doc).unwrap();
