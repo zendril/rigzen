@@ -431,6 +431,73 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn compact_definitions_bind_save_evidence_and_recall_to_the_same_settings() -> Result<()> {
+        use super::super::{packet, receive};
+        use crate::{
+            h90::tone,
+            source::{Installer, Source},
+        };
+        let before = guarded_target()?;
+        let policy = Policy {
+            allowed: [1].into(),
+            init_sha256: Some(before.init_digest(1)?),
+        };
+        let spring = r#"{"format":"rigzen.h90","version":1,"name":"Single",
+            "a":{"algorithm":"Spring","controls":{"Spring Type":"Small"},
+                "assignments":{"Tremolo Speed":{"expression":[1,0]}}}}"#;
+        let pair = r#"format: rigzen.h90
+version: 1
+name: Pair
+program: {output_gain_db: -0.7, tempo_bpm: 112.25}
+a:
+  algorithm: Rotary
+  controls: {Mod Source: Triangle, Mod Rate: 0.125}
+  assignments: {Horn Speed: {expression: [0, 1]}}
+b:
+  algorithm: Spring
+  settings: {input_gain_db: -2.5, tails: true}
+  assignments: {Tremolo Intensity: {hot_switch: 2, end: 0.5}}
+"#;
+        for (doc, controls) in [(tone::EXAMPLE, 10), (spring, 12), (pair, 22)] {
+            let source = Source::parse(doc.as_bytes())?;
+            let installer = Installer::source(&source, &Default::default(), Some(1))?;
+            let plan = installer.h90_plan(&before, &policy)?;
+            let stage = plan.stage(&before, plan.report()["plan_id"].as_str().unwrap())?;
+            let frame = packet::encode(&before.list, 1, &stage.programs[&1])?;
+            let reviewed = plan.creation(super::super::Staged {
+                report: stage.report.clone(),
+                programs: stage.programs.clone(),
+            })?;
+
+            let yaml = tone::Tone::parse(doc.as_bytes())?.yaml()?;
+            let saved = Source::parse(yaml.as_bytes())?;
+            let reader = Installer::source(&saved, &Default::default(), Some(1))?;
+            let check = reader.h90_plan(&before, &policy)?.creation(stage)?;
+            assert_eq!(check.preview(), reviewed.preview());
+            let mut after = before.clone();
+            after.manifest = None;
+            receive(&mut after, 1, &frame, &before.entries[&1])?;
+            after.manifest = Some(digest(b"independent"));
+            let intent = serde_json::to_vec_pretty(&reviewed.journal()?)?;
+            let reply = packet::simulated_response(
+                &before.list,
+                1,
+                &before.entries[&1],
+                &after.entries[&1],
+            )?;
+            let (proof, verified) = check.check_saved(&before, &intent, &after, Some(&reply))?;
+            assert!(verified);
+            assert_eq!(proof["recall_verified"], false);
+            assert_eq!(proof["other_slots_unchanged"], 98);
+            let selection = reader.h90_selection(&after, 1)?;
+            assert_eq!(selection.preview()["working_controls_expected"], controls);
+            assert_eq!(selection.preview()["saved_sha256"], proof["saved_sha256"]);
+            assert!(reader.h90_selection(&before, 1).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn reconciliation_distinguishes_missing_replies_changed_slots_and_stale_journals() -> Result<()>
     {
         use super::super::{packet, receive};
@@ -452,9 +519,10 @@ pub(crate) mod tests {
         saved.manifest = None;
         receive(&mut saved, 1, &frame, &base.entries[&1])?;
         saved.manifest = Some(digest(b"independent"));
-        let lost = review.reconcile(&base, &intent, &saved, None)?;
+        let (lost, verified) = review.check_saved(&base, &intent, &saved, None)?;
         assert_eq!(lost["observed_status"], "candidate_and_preservation_match");
         assert_eq!(lost["response"], "missing");
+        assert!(!verified);
         assert_eq!(lost["device_write_proven"], false);
         assert!(review.reconcile(&saved, &intent, &base, None).is_err());
         let reply =
@@ -468,8 +536,9 @@ pub(crate) mod tests {
             "inconsistent"
         );
         saved.entries.insert(5, saved.entries[&1].clone());
-        let changed = review.reconcile(&base, &intent, &saved, Some(&reply))?;
+        let (changed, verified) = review.check_saved(&base, &intent, &saved, Some(&reply))?;
         assert_eq!(changed["matching_candidate_and_preservation"], false);
+        assert!(!verified);
         assert_eq!(changed["changed_other_slots"], serde_json::json!([5]));
         saved.profile = None;
         assert!(review.reconcile(&base, &intent, &saved, None).is_err());

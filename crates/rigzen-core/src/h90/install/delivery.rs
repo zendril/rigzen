@@ -114,6 +114,18 @@ impl Creation {
         after: &Playlist,
         reply: Option<&[u8]>,
     ) -> Result<Value> {
+        Ok(self.check_saved(before, intent, after, reply)?.0)
+    }
+
+    /// Also return whether the notification, saved candidate, other entries
+    /// and working state agree. Keep the original journal format stable.
+    pub fn check_saved(
+        &self,
+        before: &Playlist,
+        intent: &[u8],
+        after: &Playlist,
+        reply: Option<&[u8]>,
+    ) -> Result<(Value, bool)> {
         ensure!(
             intent == serde_json::to_vec_pretty(&self.journal()?)?,
             "H90 operation journal differs from the approved stage"
@@ -169,16 +181,20 @@ impl Creation {
             Some(_) => "inconsistent",
             None => "missing",
         };
-        Ok(json!({
-            "format":"rigzen.h90-create-check","version":1,"offline_only":true,
-            "create_id":self.preview["create_id"],"slot":slot,"observed_status":status,
-            "response":response,"matching_candidate_and_preservation":matches,
-            "matching_saved_settings":settings,"previous_program_unchanged":prior,"native_encoding":encoding,
-            "saved_sha256":digest(&observed.raw),"observation_sha256":after.manifest,
-            "working_unchanged":same_working,"other_slots_unchanged":98-modified.len(),"changed_other_slots":modified,
-            "device_write_proven":false,"freshness_proven":false,"recall_verified":false,
-            "retry_allowed":false,"device_write_allowed":false,"hardware_acceptance_passed":false
-        }))
+        let verified = matches && same_working && response == "matches_saved_change";
+        Ok((
+            json!({
+                "format":"rigzen.h90-create-check","version":1,"offline_only":true,
+                "create_id":self.preview["create_id"],"slot":slot,"observed_status":status,
+                "response":response,"matching_candidate_and_preservation":matches,
+                "matching_saved_settings":settings,"previous_program_unchanged":prior,"native_encoding":encoding,
+                "saved_sha256":digest(&observed.raw),"observation_sha256":after.manifest,
+                "working_unchanged":same_working,"other_slots_unchanged":98-modified.len(),"changed_other_slots":modified,
+                "device_write_proven":false,"freshness_proven":false,"recall_verified":false,
+                "retry_allowed":false,"device_write_allowed":false,"hardware_acceptance_passed":false
+            }),
+            verified,
+        ))
     }
 
     pub fn preview(&self) -> &Value {

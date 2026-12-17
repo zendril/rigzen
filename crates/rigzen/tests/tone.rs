@@ -284,6 +284,49 @@ fn status_rejects_a_concurrent_or_interrupted_session_even_with_a_claimed_succes
 }
 
 #[test]
+fn h90_status_never_accepts_a_receipt_or_retries_an_incomplete_save() {
+    let dir = std::env::temp_dir().join(format!("rigzen-h90-status-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("session.lock"), []).unwrap();
+    fs::write(
+        dir.join("h90-save.json"),
+        br#"{"slot":1,"save_id":"untrusted"}"#,
+    )
+    .unwrap();
+    let out = dir.join("delivery");
+    fs::create_dir(&out).unwrap();
+    let fake = br#"{"saved_readback_verified":true,"saved":true}"#;
+    fs::write(out.join("result.json"), fake).unwrap();
+    let status = || {
+        app()
+            .args(["status", "--session"])
+            .arg(&dir)
+            .output()
+            .unwrap()
+    };
+    for step in ["save", "working"] {
+        let result = status();
+        assert!(!result.status.success());
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["format"], "rigzen.tone.interrupted");
+        assert_eq!(report["mode"], "h90");
+        assert_eq!(report["phase"], step);
+        assert_eq!(report["automatic_retry"], false);
+        assert_eq!(report["can_apply"], false);
+        assert_eq!(report["device_access"], false);
+        assert!(report["saved"].is_null());
+        if step == "save" {
+            assert_eq!(fs::read_dir(&out).unwrap().count(), 1);
+            assert_eq!(fs::read(out.join("result.json")).unwrap(), fake);
+            fs::remove_dir_all(&out).unwrap();
+            fs::remove_file(dir.join("h90-save.json")).unwrap();
+            fs::write(dir.join("h90-start.json"), fake).unwrap();
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn state_changing_commands_require_a_mode_and_reject_mixed_authority() {
     for args in [
         &[

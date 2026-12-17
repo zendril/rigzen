@@ -62,7 +62,7 @@ pub enum Action {
     Apply(Iteration),
     /// Separate save review. QC saves include recall. H90 creates one new program without recall.
     Save(Iteration),
-    /// Show the last completed revision offline.
+    /// Verify a working session or save from local evidence only.
     Status {
         #[arg(long)]
         session: PathBuf,
@@ -351,7 +351,7 @@ impl Action {
         println!("{}", serde_json::to_string_pretty(&response)?);
         ensure!(
             response["format"] != "rigzen.tone.interrupted",
-            "incomplete QC evidence. Any last_verified definition is historical only. Do not repeat the operation"
+            "incomplete session evidence. Any last_verified definition is historical only. Do not repeat the operation"
         );
         Ok(())
     }

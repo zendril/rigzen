@@ -1,5 +1,4 @@
-//! The offline source commands never open a device. This separate CLI is
-//! the only caller that can turn an H90 review into one persistent import.
+//! Staged H90 creation and file-only checks shared with the tone workflow.
 use crate::{archive, read, source::read_stage};
 use anyhow::{Context, Result, ensure};
 use clap::Args;
@@ -8,7 +7,7 @@ use rigzen_core::{
     source::{Installer, Source},
 };
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Args)]
 pub(crate) struct Create {
@@ -46,6 +45,36 @@ pub(crate) struct Create {
     out: Option<PathBuf>,
 }
 
+/// Rebuild the saved comparison from observations. Never infer a result
+/// from a claimed receipt, a reviewed candidate or a single file.
+pub(crate) fn reconcile(
+    creation: &Creation,
+    folder: &Path,
+    after: &Path,
+    attempt: Option<&[u8]>,
+) -> Result<(Value, bool)> {
+    ensure!(
+        folder.symlink_metadata()?.is_dir(),
+        "expected an H90 creation journal"
+    );
+    ensure!(
+        archive::member(folder, "create.json")? == serde_json::to_vec_pretty(creation.preview())?,
+        "H90 run differs from this creation preview"
+    );
+    let before = archive::checked(&folder.join("before"))?.installation_playlist()?;
+    let after = archive::checked(after)?.installation_playlist()?;
+    let intent = archive::member(folder, "intent.json")?;
+    if let Some(record) = attempt {
+        ensure!(record == intent, "H90 attempt and delivery intent differ");
+    }
+    let response = match folder.join("response.syx").symlink_metadata() {
+        Ok(_) => Some(archive::member(folder, "response.syx")?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    creation.check_saved(&before, &intent, &after, response.as_deref())
+}
+
 impl Create {
     fn prepare(&self) -> Result<Creation> {
         let source = Source::parse(&read(&self.source)?)?;
@@ -65,25 +94,13 @@ impl Create {
     pub(crate) fn run(self) -> Result<Value> {
         let creation = self.prepare()?;
         if let Some(folder) = self.check_run {
-            ensure!(
-                folder.symlink_metadata()?.is_dir(),
-                "expected an H90 creation journal"
-            );
-            ensure!(
-                archive::member(&folder, "create.json")?
-                    == serde_json::to_vec_pretty(creation.preview())?,
-                "H90 run differs from this creation preview"
-            );
-            let before = archive::checked(&folder.join("before"))?.installation_playlist()?;
-            let after = archive::checked(&self.after.context("missing observation")?)?
-                .installation_playlist()?;
-            let intent = archive::member(&folder, "intent.json")?;
-            let response = match folder.join("response.syx").symlink_metadata() {
-                Ok(_) => Some(archive::member(&folder, "response.syx")?),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-                Err(e) => return Err(e.into()),
-            };
-            return creation.reconcile(&before, &intent, &after, response.as_deref());
+            return reconcile(
+                &creation,
+                &folder,
+                &self.after.context("missing observation")?,
+                None,
+            )
+            .map(|(result, _)| result);
         }
         if !self.execute {
             return Ok(creation.preview().clone());

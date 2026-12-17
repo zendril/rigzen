@@ -139,7 +139,7 @@ impl Pair {
             log.preview == serde_json::to_vec_pretty(creation.preview())?,
             "H90 pair child preview mismatch"
         );
-        let evidence = creation.reconcile(
+        let (evidence, verified) = creation.check_saved(
             &log.before,
             &log.intent,
             &log.after,
@@ -147,9 +147,7 @@ impl Pair {
         )?;
         if strict {
             ensure!(
-                evidence["matching_candidate_and_preservation"] == true
-                    && evidence["response"] == "matches_saved_change"
-                    && evidence["working_unchanged"] == true,
+                verified,
                 "incomplete H90 verification at slot {}. Inspect both programs without resubmitting",
                 creation.preview()["slot"]
             );

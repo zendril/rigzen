@@ -11,6 +11,7 @@ use rigzen_core::{
 use serde_json::json;
 
 const START: &str = "h90-start.json";
+const SAVE: &str = "h90-save.json";
 
 pub(super) fn models(algorithm: Option<&str>, path: Option<&Path>) -> Result<Value> {
     match path {
@@ -80,8 +81,15 @@ fn create(dir: &Path) -> Result<fs::File> {
     lock(dir)
 }
 
+fn save_files(dir: &Path) -> Result<bool> {
+    Ok(dir.join(SAVE).try_exists()?
+        || dir.join("delivery").try_exists()?
+        || dir.join("baseline").try_exists()?
+        || dir.join("candidate").try_exists()?)
+}
+
 pub(super) fn exists(dir: &Path) -> Result<bool> {
-    Ok(dir.join(START).try_exists()?)
+    Ok(dir.join(START).try_exists()? || save_files(dir)?)
 }
 
 fn start(dir: &Path, tone: &Patch) -> Result<Value> {
@@ -118,6 +126,7 @@ impl History {
     }
 
     fn open(dir: &Path) -> Result<Self> {
+        ensure!(!save_files(dir)?, "use a separate H90 working session");
         let mut h = Self {
             start: String::new(),
             count: 0,
@@ -195,9 +204,21 @@ impl History {
     }
 }
 
+fn interrupted(phase: &str, reason: &str) -> Value {
+    json!({"format":"rigzen.tone.interrupted","version":1,"mode":"h90","phase":phase,
+        "reason":reason,"current_grid_known":false,"can_apply":false,"saved":null,
+        "device_access":false,"automatic_retry":false,"freshness_proven":false,
+        "action":"Keep the H90 and its journal intact. Inspect the device separately. Never repeat a possible edit or import."})
+}
+
 pub(super) fn status(dir: &Path) -> Result<Value> {
     let _lock = lock(dir)?;
-    History::open(dir)?.status()
+    let (phase, result) = if save_files(dir)? {
+        ("save", save_status(dir))
+    } else {
+        ("working", History::open(dir).and_then(|h| h.status()))
+    };
+    Ok(result.unwrap_or_else(|e| interrupted(phase, &format!("{e:#}"))))
 }
 
 fn run_update(
@@ -283,13 +304,13 @@ fn deliver(
     }
 }
 
-fn preview_creation(dir: &Path, source: &Source, slot: u8, new: bool) -> Result<Creation> {
-    let folder = dir.join("baseline");
-    let baseline = if new {
-        capture(&folder)?
-    } else {
-        target(&folder)?
-    };
+fn preview_creation(
+    dir: &Path,
+    source: &Source,
+    baseline: &archive::Checked,
+    slot: u8,
+    new: bool,
+) -> Result<Creation> {
     let playlist = baseline.installation_playlist()?;
     let installer = Installer::source(source, &Default::default(), Some(slot))?;
     // Bind the exact checked INIT bytes into the approval the operator
@@ -309,7 +330,62 @@ fn preview_creation(dir: &Path, source: &Source, slot: u8, new: bool) -> Result<
     plan.creation(staged)
 }
 
-fn save(opts: &Iteration, dir: &Path, source: &Source, slot: u8) -> Result<Value> {
+fn review_save(creation: &Creation) -> Value {
+    let mut review = creation.preview().clone();
+    review["save_id"] = review["create_id"].clone();
+    review
+}
+
+// Reopen a reviewed save entirely from private evidence. An untrusted
+// receipt, a saved candidate or a working observation cannot imply success.
+fn save_status(dir: &Path) -> Result<Value> {
+    ensure!(
+        !dir.join(START).try_exists()?,
+        "mixed H90 working and save sessions"
+    );
+    let header: Value = serde_json::from_slice(&archive::member(dir, SAVE)?)?;
+    let slot: u8 = serde_json::from_value(header["slot"].clone())?;
+    ensure!((1..=99).contains(&slot), "invalid H90 save destination");
+    let yaml = stored(dir)?.yaml()?;
+    let source = Source::parse(yaml.as_bytes())?;
+    let baseline = target(&dir.join("baseline"))?;
+    let creation = preview_creation(dir, &source, &baseline, slot, false)?;
+    let review = review_save(&creation);
+    same(dir, SAVE, &review)?;
+    let key = id(&review, "save_id")?;
+    let attempt = format!("h90-{key}.attempt.json");
+    let delivery = dir.join("delivery");
+    let mut data = json!({"format":"rigzen.h90.save_status","version":1,
+        "slot":slot,"save_id":key,"yaml":yaml,"saved":null,"state":"reviewed",
+        "device_access":false,"freshness_proven":false,"recall_verified":false,
+        "automatic_retry":false,"saved_readback_verified":false,"device_write_proven":false});
+    if !delivery.try_exists()? {
+        ensure!(
+            !dir.join(attempt).try_exists()?,
+            "missing H90 delivery journal after intent"
+        );
+        return Ok(data);
+    }
+    let record = archive::member(dir, &attempt)?;
+    let (proof, verified) =
+        crate::h90_create::reconcile(&creation, &delivery, &delivery.join("after"), Some(&record))?;
+    if verified {
+        data["state"] = "saved_readback_matched".into();
+        data["saved_readback_verified"] = true.into();
+        data["saved"] = true.into();
+    } else {
+        data = interrupted(
+            "save",
+            "H90 response, saved program or preservation check incomplete",
+        );
+    }
+    data["evidence"] = proof;
+    Ok(data)
+}
+
+fn save(opts: &Iteration, dir: &Path, tone: &Patch, slot: u8) -> Result<Value> {
+    let yaml = tone.yaml()?;
+    let source = Source::parse(yaml.as_bytes())?;
     let new = !dir.try_exists()?;
     if opts.approve.is_some() {
         ensure!(
@@ -323,21 +399,28 @@ fn save(opts: &Iteration, dir: &Path, source: &Source, slot: u8) -> Result<Value
         );
     }
     let _lock = if new { create(dir)? } else { lock(dir)? };
+    ensure!(
+        !dir.join(START).try_exists()?,
+        "use a separate H90 save session"
+    );
     let out = dir.join("delivery");
     ensure!(
         !out.try_exists()?,
         "H90 import already attempted. Inspect the journal without repeating"
     );
-    let creation = preview_creation(dir, source, slot, new)?;
-    let mut review = creation.preview().clone();
-    review["save_id"] = review["create_id"].clone();
+    let baseline = if new {
+        write_new(&dir.join("definition.yaml"), yaml.as_bytes())?;
+        capture(&dir.join("baseline"))?
+    } else {
+        target(&dir.join("baseline"))?
+    };
+    ensure!(stored(dir)? == *tone, "H90 definition changed after review");
+    let creation = preview_creation(dir, &source, &baseline, slot, new)?;
+    let review = review_save(&creation);
     if new {
-        write_new(
-            &dir.join("h90-save.json"),
-            &serde_json::to_vec_pretty(&review)?,
-        )?;
+        write_new(&dir.join(SAVE), &serde_json::to_vec_pretty(&review)?)?;
     }
-    same(dir, "h90-save.json", &review)?;
+    same(dir, SAVE, &review)?;
     let Some(key) = opts.approve.as_ref() else {
         return Ok(review);
     };
@@ -387,7 +470,7 @@ pub(super) fn run(opts: &Iteration, task: Task, bytes: &[u8]) -> Result<Value> {
         let slot = opts
             .h90_slot
             .context("H90 saves require a separate --h90-slot and new session")?;
-        return save(opts, dir, &Source::parse(bytes)?, slot);
+        return save(opts, dir, &tone, slot);
     }
     ensure!(
         opts.h90_slot.is_none() && !opts.confirm_clean,
