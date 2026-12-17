@@ -202,7 +202,7 @@ Review the trial and reference port pairs, each change, the remaining difference
 
 ### Rebuild stored ports from one YAML
 
-If the desired sound already has a standalone definition, there is no need to load a reference preset or run a port study. Check for a non-null `qc.stored_port_trial` in the first command below. This trial supports a QC-only definition created on CorOS 4.1.0 with the observed four row pairs, clear recompile flags, explicit supported switch modes, no splits and no MIDI. Even an active Program Change with value zero blocks it.
+Start from a standalone definition, either [prepared from a placement](source.md#keep-the-source-ports-on-a-working-trial) or exported by a verified port study. There is no need to load a reference preset or repeat a study. Check for a non-null `qc.stored_port_trial` in the first command below. This trial supports a QC-only definition created on CorOS 4.1.0 with the observed four row pairs, clear recompile flags, explicit supported switch modes, no splits and no MIDI. Even an active Program Change with value zero blocks it.
 
 ```sh
 rigzen source capabilities observed.yaml --compact

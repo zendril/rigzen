@@ -1,6 +1,6 @@
-//! Isolate port storage on a fully verified working grid. The only source
-//! of ports is the clean named reference observed twice before construction.
-//! This cannot become an install, a settings phase or a save permit.
+//! Isolate port storage on a fully verified working grid. A reference
+//! study reads the starting preset. A standalone trial derives both
+//! layouts from one source. Neither can issue a save permit.
 use super::*;
 
 pub struct PortPlan(WorkingPlan);
@@ -177,6 +177,40 @@ pub(super) fn describe(stage: &Definition, goal: &Definition) -> Value {
     json!({"via_ports":ports(stage),"final_ports":ports(goal),
         "input":"standalone_qc_source","requires_original_sound":false,
         "signal_flow_inferred":false,"save_supported":false,"audio_verified":false})
+}
+
+/// Convert a fully rehearsed serial placement into its standalone port
+/// trial. The sound supplies all requested ports. The serial source must
+/// be exactly reproducible without retaining the defaults file.
+pub(crate) fn retain_stored_ports(
+    original: &Definition,
+    stage: &Definition,
+    review: &mut Value,
+) -> Result<Definition> {
+    ensure!(
+        review["settings_rehearsal"]["status"] == "matched_except_name_and_midi",
+        "resolve the serial placement rehearsal before retaining stored ports"
+    );
+    let mut goal = stage.clone();
+    for (r, (input, output)) in goal.rows.iter_mut().zip(ports(original)) {
+        r.input_port = input;
+        r.output_port = output;
+    }
+    let derived = serial_stage(&goal)?;
+    ensure!(
+        derived.encode()? == stage.encode()?,
+        "the placement is not the required linked serial stage"
+    );
+    let changes = port_steps(&derived, &goal)?;
+    let route = paths::audit(&goal);
+    let mut trial = describe(&derived, &goal);
+    trial["changes"] = json!(changes);
+    trial["request_count"] = json!(changes.len());
+    trial["route_status"] = route["status"].clone();
+    review["stored_port_trial"] = trial;
+    review["ports"] = json!(ports(&goal));
+    review["working_build_blockers"] = json!(compute::target_issues(&goal, &route));
+    Ok(goal)
 }
 
 impl WorkingPlan {

@@ -416,6 +416,66 @@ mod tests {
     }
 
     #[test]
+    fn stored_port_derivative_needs_only_the_source_and_matching_insertion_defaults() -> Result<()>
+    {
+        let (mut original, mut layout) = pair()?;
+        original.midi.on_load.clear();
+        original.rows[0].output_port = 16;
+        original.rows[1].output_port = 19;
+        original.rows[3].output_port = 19;
+        layout.recompile_codes = [0, 0];
+        layout.rows[0].cells[1].as_mut().unwrap().model.notify = Some(true);
+        let yaml =
+            |d: &Definition| Source::draft(Some(&d.encode()?), None, None, None, None)?.yaml();
+        let placement = yaml(&layout)?;
+        let prepare = |source: &Definition, flags: &[String]| {
+            Source::from_yaml(yaml(source)?.as_bytes())?
+                .session(false)?
+                .adapt_qc_stored_ports(placement.as_bytes(), "Trial", flags)
+        };
+        assert!(prepare(&original, &[]).is_err());
+        let accept = ["R1C2".into()];
+        let planned = prepare(&original, &accept)?;
+        let result = Source::from_yaml(planned.yaml.as_bytes())?.build()?;
+        let mut expected = original.clone();
+        expected.name = "Trial".into();
+        expected.layout_codes = layout.layout_codes;
+        expected.recompile_codes = layout.recompile_codes;
+        expected.firmware = layout.firmware.clone();
+        expected.rows[0].cells[1].as_mut().unwrap().model.notify = Some(true);
+        assert_eq!(result.files["qc-offline.pb"], expected.encode()?);
+        let info = &planned.report["placement"];
+        let trial = &info["stored_port_trial"];
+        assert_eq!(info["ports"], info["original_ports"]);
+        assert_eq!(
+            trial["via_ports"],
+            json!([[1, 16], [0, 0], [7, 19], [0, 0]])
+        );
+        assert_eq!(trial["final_ports"], info["ports"]);
+        assert_eq!(trial["route_status"], "unresolved");
+        assert_eq!(trial["request_count"], 3);
+        assert_eq!(
+            trial["changes"][2],
+            json!({"operation":"ports","row":2,"input":1,"output":19})
+        );
+        assert_eq!(trial["save_supported"], false);
+        assert_eq!(
+            planned.report["checkpoint"]["scope"],
+            "serial_stage_before_final_ports"
+        );
+        for issue in 0..3 {
+            let mut changed = original.clone();
+            match issue {
+                0 => changed.rows[1].output_port = 0,
+                1 => changed.stomps.momentary.clear(),
+                _ => changed.midi = pair()?.0.midi,
+            }
+            assert!(prepare(&changed, &accept).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn adapt_notify_is_opt_in_at_an_exact_occupied_cell_and_never_sends_a_flag() -> Result<()> {
         let (base, mut layout) = pair()?;
         layout.rows[0].cells[1].as_mut().unwrap().model.notify = Some(true);

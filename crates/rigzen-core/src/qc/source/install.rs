@@ -22,6 +22,7 @@ mod defaults;
 pub(crate) use defaults::Defaults;
 mod on_load;
 mod working;
+pub(crate) use working::retain_stored_ports;
 pub use working::{
     LeavePermit, PortPlan, PortResult, SavePermit, SavePlan, StudyPlan, StudyResult, WorkingPermit,
     WorkingPlan,

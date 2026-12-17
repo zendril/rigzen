@@ -22,6 +22,27 @@ impl Session {
         name: &str,
         keep_notify: &[String],
     ) -> Result<Adaptation> {
+        self.prepare_adaptation(layout, name, keep_notify, false)
+    }
+
+    /// Keep the original four port pairs on a separate, working-only
+    /// source. Never infer switches or inherit a template's settings.
+    pub fn adapt_qc_stored_ports(
+        &self,
+        layout: &[u8],
+        name: &str,
+        keep_notify: &[String],
+    ) -> Result<Adaptation> {
+        self.prepare_adaptation(layout, name, keep_notify, true)
+    }
+
+    fn prepare_adaptation(
+        &self,
+        layout: &[u8],
+        name: &str,
+        keep_notify: &[String],
+        stored: bool,
+    ) -> Result<Adaptation> {
         let base = &self.source;
         let original = base.qc.as_ref().context("expected a QC source")?;
         let template = Source::parse(layout)?;
@@ -35,12 +56,22 @@ impl Session {
         );
         let prior = base.build()?;
         let layout_check = template.build()?;
-        let (q, placement_review) = install::adapt(original, placement, name, keep_notify)?;
+        let (q, mut placement_review) = install::adapt(original, placement, name, keep_notify)?;
         let projection = install::checkpoint(&q, &placement.encode()?)?;
         let mut baseline = projection.report;
         if let Some(projected) = projection.projected {
             baseline["remaining"] = compare::qc_migration(&q, &projected)?;
         }
+        let q = if stored {
+            ensure!(
+                base.h90.is_none() && base.manual_h90.is_none() && base.pairings.is_none(),
+                "stored port trial requires a QC-only source"
+            );
+            baseline["scope"] = json!("serial_stage_before_final_ports");
+            install::retain_stored_ports(original, &q, &mut placement_review)?
+        } else {
+            q
+        };
         let result = Source::assemble(
             Some(q),
             base.h90.clone(),

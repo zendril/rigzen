@@ -164,6 +164,9 @@ pub struct AdaptQcArgs {
     /// Keep the placement's explicit notify flag at this cell (e.g. R1C2). Repeat per difference.
     #[arg(long, value_name = "CELL")]
     use_placement_notify: Vec<String>,
+    /// Keep one supported set of original port pairs on a new QC-only trial after the serial rehearsal passes.
+    #[arg(long)]
+    keep_stored_ports: bool,
     /// Exclusively create the derived YAML. Omit to see the offline review.
     #[arg(long)]
     out: Option<PathBuf>,
@@ -177,11 +180,12 @@ impl AdaptQcArgs {
             manual: false,
         }
         .open()?;
-        let review = session.adapt_qc_with_notify(
-            &read(&self.placement)?,
-            &self.name,
-            &self.use_placement_notify,
-        )?;
+        let placement = read(&self.placement)?;
+        let review = if self.keep_stored_ports {
+            session.adapt_qc_stored_ports(&placement, &self.name, &self.use_placement_notify)?
+        } else {
+            session.adapt_qc_with_notify(&placement, &self.name, &self.use_placement_notify)?
+        };
         if self.out.is_some() {
             return emit(self.out, review.yaml.as_bytes());
         }

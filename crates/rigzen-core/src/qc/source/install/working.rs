@@ -5,14 +5,16 @@ use crate::{capture::Qc, digest, qc::wire::VacantGrid};
 
 mod bypass;
 mod ports;
-pub(super) fn stored_port_profile(d: &Definition) -> Option<Value> {
-    ports::serial_stage(d).ok().map(|s| ports::describe(&s, d))
-}
 mod save;
 mod study;
+pub(crate) use ports::retain_stored_ports;
 pub use ports::{PortPlan, PortResult};
 pub use save::{LeavePermit, SavePermit, SavePlan};
 pub use study::{StudyPlan, StudyResult};
+
+pub(super) fn stored_port_profile(d: &Definition) -> Option<Value> {
+    ports::serial_stage(d).ok().map(|s| ports::describe(&s, d))
+}
 
 struct Evidence {
     source: Definition,

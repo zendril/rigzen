@@ -123,6 +123,19 @@ Use `collection.json --preset KEY` in place of `sound.yaml` to start from a coll
 
 This offline derivative has different routing or placement provenance when those fields differ. It cannot establish the original signal path, authenticate a firmware migration, authorize changes to the placement study, or verify a save, recall or sound.
 
+#### Keep the source ports on a working trial
+
+For the [supported stored port pattern](qc-usb.md#rebuild-stored-ports-from-one-yaml), add `--keep-stored-ports` to prepare the final sound before any live build. This requires a QC-only source with no MIDI, explicit switch modes, and a matching linked serial placement. Any flag decision still needs its own `--use-placement-notify CELL`. Both inputs stay unchanged.
+
+```sh
+rigzen source adapt-qc sound.yaml defaults.yaml --name "Port trial" --keep-stored-ports
+rigzen source adapt-qc sound.yaml defaults.yaml --name "Port trial" --keep-stored-ports --out trial.yaml
+rigzen source diff sound.yaml trial.yaml
+rigzen source capabilities trial.yaml --compact
+```
+
+This option requires a successful settings rehearsal. `checkpoint.scope` identifies the intermediate serial stage. Inspect `placement.stored_port_trial.changes` for the final three updates. Rigzen checks that the output by itself can regenerate the exact intermediate definition. Once authored, the new YAML is the only sound file needed for this [unsaved build](qc-usb.md#rebuild-stored-ports-from-one-yaml). The trial keeps the requested ports and the placement's layout metadata. It has no inferred signal path or save support.
+
 ### Vary a Room assignment
 
 The variation editor can revise existing Diffusion expression endpoints and the A Mix mapping in a Room program. It checks the original assignment and writes a new source. Use the exact forms listed under `variation_assignment_forms` for the selected role. For example, this variation requires an existing Diffusion expression assignment and either no Mix mapping or a supported one.

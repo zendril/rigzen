@@ -185,10 +185,14 @@ impl CollectionReview {
                 gaps.push(key);
             }
             let blocks = grid.collect(key, p)?;
-            presets.insert(key,json!({"workflow":p["install_workflow"],"grid":blocks,"all_controls":p["counts"],
+            let mut row = json!({"workflow":p["install_workflow"],"grid":blocks,"all_controls":p["counts"],
                 "pairings":p["pairings"],"route":p["route"]["profile"],"routing_issues":p["route"]["issues"],
                 "stomp_blockers":p["stomp_blockers"],"install_blockers":p["install_blockers"],
-                "firmware_blockers":profile,"blocked_h90_creations":missing}));
+                "firmware_blockers":profile,"blocked_h90_creations":missing});
+            if p["stored_port_trial"].is_object() {
+                row["stored_port_trial"] = p["stored_port_trial"].clone();
+            }
+            presets.insert(key, row);
         }
         summary["qc"] = json!({"presets":presets,"count":presets.len(),"without_source_blockers":clear,
             "with_source_blockers":gaps,"blocks":grid.blocks,"distinct_grid_models":grid.models.len(),
