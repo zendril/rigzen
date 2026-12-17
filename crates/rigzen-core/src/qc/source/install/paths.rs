@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 // study can exercise the same port pair without adding a split or mixer.
 type Ports = [(u32, u32); 4];
 const SINGLE: Ports = [(1, 19), (0, 0), (0, 0), (0, 0)];
-const LINKED: Ports = [(1, 16), (0, 0), (7, 19), (0, 0)];
+pub(super) const LINKED: Ports = [(1, 16), (0, 0), (7, 19), (0, 0)];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

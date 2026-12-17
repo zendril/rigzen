@@ -131,6 +131,7 @@ impl WorkingPlan {
     /// preset. It cannot select a convenient substitute if that preset changes.
     pub fn save(self, via: Option<u8>) -> Result<SavePlan> {
         let e = &self.evidence;
+        ensure!(e.stored.is_none(), "stored port trials cannot be saved");
         ensure!(
             self.steps.is_empty()
                 && self.review["phase"] == "inspect"

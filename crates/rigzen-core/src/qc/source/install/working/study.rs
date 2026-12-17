@@ -73,9 +73,10 @@ impl StudyPlan {
                 position,
                 install,
                 saved: None,
+                stored: None,
                 current,
             },
-            study: Some(layout),
+            purpose: Purpose::Models(layout),
             steps,
             review,
         }))
@@ -137,7 +138,7 @@ impl WorkingPlan {
             .count();
         ensure!(
             inserts > 0
-                && (self.study.is_some()
+                && (matches!(self.purpose, Purpose::Models(_))
                     || (self.review()["phase"] == "models" && inserts == count)),
             "expected a model study or insertion phase"
         );
@@ -151,10 +152,11 @@ impl WorkingPlan {
         let trace = paths::audit(&observed);
         ensure!(
             trace["status"] == "traced"
-                && run
-                    .plan
-                    .study
-                    .is_none_or(|layout| trace["profile"] == json!(layout))
+                && match run.plan.purpose {
+                    Purpose::Models(layout) => trace["profile"] == json!(layout),
+                    Purpose::Construction => true,
+                    Purpose::Ports => false,
+                }
                 && observed.midi.is_empty()
                 && observed.stomps.assignments.is_empty(),
             "unexpected layout or settings on the study grid"

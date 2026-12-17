@@ -137,6 +137,7 @@ Review `phase`, `destination`, `catalog_evidence`, `changes`, `planned_midi` and
 - **routing** establishes supported ports and split points. A linked path connects the downstream row first.
 - **models** inserts one model at a time into an empty cell. The device provides the defaults. After each insertion Rigzen checks the model identity, native layout, protected settings and every unrelated field. It checks the resulting layout codes before applying settings. Protected shared cabinet levels and pitch parameters flagged for [exact replay](install.md#look-up-models-and-controls) are compared in native units. Selectors, including microphones, must agree with the observed defaults. The builder cannot change them.
 - **settings** applies only required changes to supported values, primary footswitch assignments, scene and bypass assignments, labels and colors. When writing scene data, Rigzen checks the current scene and visits the remaining scenes, ending on A.
+- **stored_ports** applies only to an explicit [stored port trial](#rebuild-stored-ports-from-one-yaml). It restores three row ports after the complete serial stage has matched.
 - **inspect** has no executable requests. Review any outstanding differences, including the name and on-load MIDI. An empty change list cannot certify a complete preset. For a single pending load role, see [the separate on-load command](#configure-one-preset-load-program-change).
 
 Footswitch creation is add-only. Each switch may have one primary target and each target may use one switch. The builder waits until every block is in place, then checks the row, column, zero-based switch and explicit primary role in Scene A. On the tested full-size QC with CorOS 4.1.0, one primary assignment also created an explicit false momentary flag. The builder requires that exact pair in the same readback. It never sends a separate latch message. A source with an omitted mode stays representable offline and is blocked for creation. The builder rejects existing assignments during placement, conflicting assignments, custom labels, shared groups, secondary roles and momentary activation. Any unexpected change to another group, the mode, MIDI, bypass or scene data stops construction. Source-only group relocation does not grant permission to move a switch on a device.
@@ -183,6 +184,36 @@ rigzen qc-build sound.yaml --before first --check second --position 47 --vacant 
 This offline review requires every earlier intent and readback, a final intent with no readback, no later attempt, and exactly the expected change to one bypass flag. Both independent reads must agree, including the unchanged directory and compatible catalog. A missing change, a second change or any other interrupted command blocks this path. A match establishes the resulting state. It cannot prove what delivered the change.
 
 Check `bypass_continuation`, `next_original_step` and the new ID. Rigzen regenerates the remaining settings and requires the exact unattempted sequence. It cannot resend the interrupted operation. Only a separate approved execution with muted monitoring, a new output folder and a matching exclusive preflight can apply the remainder. Keep both evidence arguments and append the completed remainder with `--previous` for inspection. This recovery path cannot authorize a save or MIDI write.
+
+### Compare stored QC ports on a completed trial
+
+A source may keep an output on a row with no input, or use a separate input on its second populated row. The serial profile cannot establish what those ports do. The experimental `qc-ports` command isolates the stored port numbers. It never infers audio flow or promotes the resulting layout to a supported preset installation.
+
+Use the same source and history as a completed, QC-only linked serial build on a vacant position. Both original clean observations must be of the same local reference on Scene A. Obtain a later independent vacant-position read of the finished trial. The reference and trial must already agree on the blocks, lane values, settings, scenes, assigned switch positions and empty MIDI tables. The review lists the separate names, placement codes, explicit latch choices and per-cell notify differences. No assignment or flag is sent.
+
+```sh
+rigzen qc-ports serial.yaml --before first --check second --position 47 --vacant run/after --previous routing --previous models --previous settings --trial confirmed
+```
+
+Review the trial and reference port pairs, each change, the remaining differences and the new `build_id`. The first populated row keeps its input and link output. The other populated row may change to the same input number. An empty row may retain an output with input zero. Other port numbers, extra cells or splits, MIDI, changes to a control and stale observations block the study.
+
+- Only after approval, mute all monitoring and add `--execute --muted --build-id ID --out port-run`. The new folder holds the fresh preflight, intents and readbacks. Rigzen checks each row independently and stops on any mismatch. Keep the grid unsaved.
+- After completion, obtain a separate [vacant-position read](#experimental-usb-read). Starting from the preview command, add `--verify port-run --build-id ID --independent final --observed-out observed.yaml` to check the evidence offline. This optional export records the working settings with the trial label and observed DSP layout. Review `retained_differences` and `route_status` even when every port matches. A successful comparison cannot authorize MIDI, a save or a recall.
+
+### Rebuild stored ports from one YAML
+
+If the desired sound already has a standalone definition, there is no need to load a reference preset or run a port study. Check for a non-null `qc.stored_port_trial` in the first command below. This trial supports a QC-only definition created on CorOS 4.1.0 with the observed four row pairs, clear recompile flags, explicit supported switch modes, no splits and no MIDI. Even an active Program Change with value zero blocks it.
+
+```sh
+rigzen source capabilities observed.yaml --compact
+rigzen qc-build observed.yaml --stored-ports --before first --check second --position 47 --vacant run/after
+```
+
+The two initial observations can be of an unrelated clean preset. They still protect the current selection, model catalog, name and destination. Review `stored_port_trial.via_ports` and `final_ports`. The entire intermediate linked serial layout comes from the requested sound with just its ports changed. Each phase uses the [ordinary construction checks](#build-an-unsaved-qc-grid). Keep `--stored-ports` on every preview and approved execution, including replays with `--previous`. Never reuse a journal from a different review.
+
+After the settings match, the final phase updates the two empty rows individually, then the input of the lower populated row. Rigzen requires the entire working definition to match except the pending name. Obtain a separate observation and [inspect the result offline](install.md#stage-one-qc-preset) against the final YAML.
+
+The reference study's `standalone_serial_stage_and_port_requests_match` field checks that this method would produce the same serial source and ordered port changes. It does not certify a second physical run. Both methods leave signal flow unresolved. A matching set of stored ports cannot establish audible routing. The ordinary installer, MIDI and save commands cannot continue this trial.
 
 ## Configure one preset-load Program Change
 

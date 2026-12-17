@@ -996,8 +996,10 @@ fn linked_study_observes_every_serial_location_and_stops_at_a_late_failure() -> 
     Ok(())
 }
 
+mod ports;
 #[derive(Default)]
 struct Device {
+    ports: bool,
     linked: bool,
     fail_on: Option<usize>,
     study: bool,
@@ -1103,7 +1105,18 @@ impl Transport for Device {
                 assert!(self.load.is_none());
                 self.writes += 1;
                 assert_eq!(head.action, UPDATE);
-                if self.linked {
+                if self.ports {
+                    let (row, input) = match self.writes {
+                        1 => (1, 0),
+                        2 => (3, 0),
+                        3 => (2, 1),
+                        _ => panic!("extra port write"),
+                    };
+                    assert_eq!(
+                        &raw[reply.len()..],
+                        &[26, 8, 90, 6, 8, input, 16, 19, 112, row]
+                    );
+                } else if self.linked {
                     let body = &raw[reply.len()..];
                     match self.writes {
                         1 => assert_eq!(body, &[26, 8, 90, 6, 8, 7, 16, 19, 112, 2]),
@@ -1159,7 +1172,7 @@ impl Transport for Device {
                         } else if self.save {
                             !written
                         } else {
-                            written || self.load.is_some()
+                            self.ports || written || self.load.is_some()
                         }),
                     ]),
                     FILE => {
@@ -1189,6 +1202,8 @@ impl Transport for Device {
                                 p.midi_messages[0] = pc(program.into())
                             }
                             p
+                        } else if self.ports {
+                            ports::grid(self.writes)?
                         } else if self.linked {
                             serial_buffer(self.writes)?
                         } else {

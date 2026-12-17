@@ -347,6 +347,33 @@ impl QcPlan {
         )
     }
 
+    /// Build the serial stage and observed port profile from one QC source.
+    /// Both initial reads protect the device and directory. Their preset is
+    /// never used as a template for the new sound.
+    pub fn stored_ports(
+        self,
+        initial: crate::qc::wire::VacantGrid,
+    ) -> Result<install::WorkingPlan> {
+        let reviewed = self.with_vacant(&initial)?;
+        ensure!(
+            reviewed.report()["can_stage"] == true
+                && initial.working_title()?.is_empty()
+                && reviewed.saved.is_none()
+                && reviewed.review.get("installed_h90").is_none()
+                && reviewed.review["source_pairings"]
+                    .as_object()
+                    .is_some_and(|roles| roles.len() == 1 && roles.values().all(Value::is_null)),
+            "stored port trial requires a QC-only source and verified unnamed blank"
+        );
+        install::WorkingPlan::stored_ports(
+            reviewed.target,
+            reviewed.later,
+            reviewed.position,
+            reviewed.review,
+            initial,
+        )
+    }
+
     /// A separate restricted plan for an unnamed working buffer. The
     /// install review alone never authorizes a live request.
     pub fn working(self, initial: crate::qc::wire::VacantGrid) -> Result<install::WorkingPlan> {

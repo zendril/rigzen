@@ -189,6 +189,7 @@ pub(crate) fn capabilities(d: &Definition, paired: bool, compact: bool) -> Resul
         json!({"name":d.name,"models":positions,"counts":summary,"default_scene":d.default_scene,
         "route":path,"stomps":stomps,"stomp_blockers":stomp_blockers,"midi":{"active_messages":active,"build":midi,"paired":paired},
         "working_build_blockers":compute::target_issues(d,&review["routing"]),
+        "stored_port_trial":if paired {None}else{super::working::stored_port_profile(d)},
         "install_workflow":workflow,"install_blockers":review["blockers"],
         "paired_install_blockers":paired_limits,
         "requires_matching_defaults":review["must_match_observed_defaults"]["global_fields"],

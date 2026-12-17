@@ -2,12 +2,14 @@
 //! previous-run verification do not open either device.
 mod finish;
 mod install;
+mod ports;
 mod study;
 use crate::{archive, live, source::install::QcInputs};
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 pub use finish::Finish;
 pub use install::Install;
+pub use ports::Ports;
 use rigzen_core::qc::wire::WorkingPlan;
 use std::path::{Path, PathBuf};
 pub use study::Study;
@@ -48,6 +50,9 @@ pub struct Build {
     bypass: BypassEvidence,
     #[command(flatten)]
     history: History,
+    /// Rebuild a supported QC-only stored-port trial via a serial stage. No save or MIDI.
+    #[arg(long, conflicts_with = "inspect_models")]
+    stored_ports: bool,
     /// Apply only this reviewed phase to the matching unsaved grid.
     #[arg(long,requires_all=["build_id","muted","out"])]
     execute: bool,
@@ -76,9 +81,17 @@ impl History {
         self.with_bypass(BypassEvidence::default())
     }
     fn with_bypass(self, bypass: BypassEvidence) -> Result<WorkingPlan> {
+        self.review(bypass, false)
+    }
+    fn review(self, bypass: BypassEvidence, stored_ports: bool) -> Result<WorkingPlan> {
         let mut interrupted = bypass.bypass_readback.zip(bypass.bypass_check);
         let initial = archive::checked(&self.vacant)?.vacant()?;
-        let mut plan = self.inputs.plan()?.working(initial)?;
+        let inputs = self.inputs.plan()?;
+        let mut plan = if stored_ports {
+            inputs.stored_ports(initial)?
+        } else {
+            inputs.working(initial)?
+        };
         let mut check = self.placement_check;
         let mut latch = self.latch_check;
         for dir in self.previous {
@@ -299,7 +312,7 @@ impl OnLoad {
 
 impl Build {
     pub fn run(self) -> Result<()> {
-        let plan = self.history.with_bypass(self.bypass)?;
+        let plan = self.history.review(self.bypass, self.stored_ports)?;
         let result = if let Some(dir) = self.inspect_models {
             let independent =
                 archive::checked(&self.independent.context("missing independent read")?)?

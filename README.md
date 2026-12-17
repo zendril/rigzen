@@ -156,7 +156,7 @@ Try asking “Compare A and B. Draft a change to the final Gain on B only, targe
 
 ## Experimental live inspection
 
-**Hardware access requires `devices`, `read`, `monitor`, `rig-survey --read`, `rig-install --execute`, `qc-select --execute`, `qc-discard --execute`, `qc-build --execute`, `qc-study --execute`, `qc-on-load --execute`, `qc-finish --execute`, `qc-install --execute`, `qc-copy --execute`, `qc-edit --execute`, `h90-create --execute`, `h90-install --execute` or `rig-observe --observe`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
+**Hardware access requires `devices`, `read`, `monitor`, `rig-survey --read`, `rig-install --execute`, `qc-select --execute`, `qc-discard --execute`, `qc-build --execute`, `qc-study --execute`, `qc-ports --execute`, `qc-on-load --execute`, `qc-finish --execute`, `qc-install --execute`, `qc-copy --execute`, `qc-edit --execute`, `h90-create --execute`, `h90-install --execute` or `rig-observe --observe`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
 
 ```sh
 rigzen devices
@@ -179,6 +179,8 @@ In 0.2.0-dev.6 development builds, [compare three working captures](docs/qc-usb.
 **Experimental in 0.2.0-dev.8.** [Review a native copy](docs/qc-usb.md#native-copy-to-an-empty-position) with two verified captures. The standalone CLI previews by default. Execution requires the reviewed copy ID, a new backup directory and an explicit flag. It can permanently create a preset and select it, including any associated MIDI behavior. The command saves the clean working grid as observed. It cannot install a staged file. The MCP server has no hardware access.
 
 ## Try unsaved QC changes
+
+For a complete source on a verified blank, follow the [working build instructions](docs/qc-usb.md#build-an-unsaved-qc-grid). A separate [stored port trial](docs/qc-usb.md#rebuild-stored-ports-from-one-yaml) can reproduce one additional port layout from YAML. This trial always stays unsaved.
 
 **Experimental in 0.2.0-dev.11.** [Review one control at a time](docs/qc-usb.md#guarded-qc-edits) on a verified native copy. Scene-assigned controls affect the active scene. Static controls affect every scene. Each command requires a separate edit ID and backup directory to send anything. To continue a recipe, supply each earlier verified run with `--prior`. Rigzen checks the entire working grid, leaves changes unsaved and never retries automatically. Undo steps individually in reverse order.
 

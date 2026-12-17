@@ -4,13 +4,21 @@ use super::{action::Action, *};
 use crate::{capture::Qc, digest, qc::wire::VacantGrid};
 
 mod bypass;
+mod ports;
+pub(super) fn stored_port_profile(d: &Definition) -> Option<Value> {
+    ports::serial_stage(d).ok().map(|s| ports::describe(&s, d))
+}
 mod save;
 mod study;
+pub use ports::{PortPlan, PortResult};
 pub use save::{LeavePermit, SavePermit, SavePlan};
 pub use study::{StudyPlan, StudyResult};
 
 struct Evidence {
     source: Definition,
+    // Only an explicitly requested, unsaved trial has a distinct final
+    // port target. The serial stage is derived entirely from this target.
+    stored: Option<Box<Definition>>,
     baseline: Qc,
     position: u8,
     install: Value,
@@ -34,8 +42,14 @@ impl Evidence {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Purpose {
+    Construction,
+    Models(StudyLayout),
+    Ports,
+}
 pub struct WorkingPlan {
-    study: Option<StudyLayout>,
+    purpose: Purpose,
     evidence: Evidence,
     steps: Vec<Action>,
     review: Value,
@@ -63,6 +77,7 @@ impl WorkingPlan {
         Self::check_models(&source, &install)?;
         Self::preview(Evidence {
             source,
+            stored: None,
             baseline,
             position,
             install,
@@ -100,16 +115,24 @@ impl WorkingPlan {
             "working QC phase must start on unnamed scene A"
         );
         let base = start::decode_working(current.working_grid())?;
-        let (routes, models) = compute::topology(source, &base)?;
-        let edits = compute::settings(source, &base, routes.is_empty() && models.is_empty())?;
-        let (phase, steps) = if !routes.is_empty() {
-            ("routing", routes)
-        } else if !models.is_empty() {
-            ("models", models)
-        } else if !edits.is_empty() {
-            ("settings", edits)
-        } else {
+        let mut purpose = Purpose::Construction;
+        let (phase, steps) = if ports::stage_complete(&evidence, &base)? {
             ("inspect", vec![])
+        } else {
+            let (routes, models) = compute::topology(source, &base)?;
+            let edits = compute::settings(source, &base, routes.is_empty() && models.is_empty())?;
+            if !routes.is_empty() {
+                ("routing", routes)
+            } else if !models.is_empty() {
+                ("models", models)
+            } else if !edits.is_empty() {
+                ("settings", edits)
+            } else if evidence.stored.is_some() {
+                purpose = Purpose::Ports;
+                ("stored_ports", ports::final_steps(&evidence, &base)?)
+            } else {
+                ("inspect", vec![])
+            }
         };
         let mut scene = current.scene();
         for action in &steps {
@@ -131,9 +154,12 @@ impl WorkingPlan {
             "requires_muted_outputs":true,"audio_verified":false,"hardware_ready":false,
             "settings_match_except_name_and_midi":steps.is_empty(),
         });
+        if let Some(goal) = evidence.stored.as_deref() {
+            review["stored_port_trial"] = ports::describe(source, goal);
+        }
         review["build_id"] = digest(&serde_json::to_vec(&review)?).into();
         Ok(Self {
-            study: None,
+            purpose,
             evidence,
             steps,
             review,
@@ -145,6 +171,10 @@ impl WorkingPlan {
     /// fallback or extra step of normal construction.
     pub fn on_load(mut self, program: u8) -> Result<Self> {
         let e = &self.evidence;
+        ensure!(
+            e.stored.is_none(),
+            "stored port trials cannot configure MIDI"
+        );
         ensure!(
             self.steps.is_empty()
                 && self.review["phase"] == "inspect"
@@ -418,15 +448,42 @@ impl WorkingPermit {
         );
         let source = &self.plan.evidence.source;
         step.compare(old.working_grid(), observation.working_grid(), source)?;
-        if self.plan.study.is_some() {
-            study::check_step(&self.plan.evidence.baseline, step, &observation)?;
-        } else if matches!(
-            step,
-            Action::Insert { .. } | Action::Ports { .. } | Action::Split { .. }
-        ) {
-            let base = start::decode_working(observation.working_grid())?;
-            let (ports, models) = compute::topology(source, &base)?;
-            compute::settings(source, &base, ports.is_empty() && models.is_empty())?;
+        match self.plan.purpose {
+            Purpose::Models(_) => {
+                study::check_step(&self.plan.evidence.baseline, step, &observation)?
+            }
+            Purpose::Ports => ensure!(
+                matches!(
+                    step,
+                    Action::Ports {
+                        row: 1 | 3,
+                        input: 0,
+                        output: 19
+                    } | Action::Ports {
+                        row: 2,
+                        input: 1,
+                        output: 19
+                    }
+                ),
+                "unexpected reference port action"
+            ),
+            Purpose::Construction
+                if matches!(
+                    step,
+                    Action::Insert { .. } | Action::Ports { .. } | Action::Split { .. }
+                ) =>
+            {
+                let base = start::decode_working(observation.working_grid())?;
+                let (ports, models) = compute::topology(source, &base)?;
+                compute::settings(source, &base, ports.is_empty() && models.is_empty())?;
+            }
+            Purpose::Construction => {}
+        }
+        if matches!(self.plan.purpose, Purpose::Ports)
+            && self.completed + 1 == self.count()
+            && let Some(goal) = self.plan.evidence.stored.as_deref()
+        {
+            ports::exact(goal, &start::decode_working(observation.working_grid())?)?;
         }
         self.completed += 1;
         self.plan.evidence.current = observation;

@@ -23,7 +23,8 @@ pub(crate) use defaults::Defaults;
 mod on_load;
 mod working;
 pub use working::{
-    LeavePermit, SavePermit, SavePlan, StudyPlan, StudyResult, WorkingPermit, WorkingPlan,
+    LeavePermit, PortPlan, PortResult, SavePermit, SavePlan, StudyPlan, StudyResult, WorkingPermit,
+    WorkingPlan,
 };
 mod checkpoint;
 pub(crate) use checkpoint::checkpoint;

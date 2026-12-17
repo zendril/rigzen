@@ -1240,6 +1240,56 @@ fn paired_qc_targets_pin_raw_directory_keys_and_the_handshake_data() {
     f.fail(&[&study[..], &["--save"]].concat(), "--save");
     assert!(!f.0.join("unchecked.yaml").exists());
     assert!(!f.0.join("run").exists());
+    f.fail(
+        &[
+            &build[..],
+            &["--stored-ports", "--execute", "--out", "phase", "--muted"],
+        ]
+        .concat(),
+        "--build-id",
+    );
+    f.fail(
+        &[&build[..], &["--stored-ports", "--save"]].concat(),
+        "--save",
+    );
+    f.fail(
+        &[
+            &build[..],
+            &[
+                "--stored-ports",
+                "--inspect-models",
+                "models",
+                "--build-id",
+                "invalid",
+                "--independent",
+                "other",
+            ],
+        ]
+        .concat(),
+        "--inspect-models",
+    );
+    let ports = [&["qc-ports"][..], &build[1..]].concat();
+    f.fail(&ports, "--trial");
+    let checked = [&ports[..], &["--trial", "trial"]].concat();
+    f.fail(&checked, "expected a QC vacant-position observation");
+    f.fail(
+        &[
+            &checked[..],
+            &["--execute", "--build-id", "invalid", "--out", "ports"],
+        ]
+        .concat(),
+        "--muted",
+    );
+    f.fail(
+        &[&checked[..], &["--verify", "out", "--build-id", "invalid"]].concat(),
+        "--independent",
+    );
+    f.fail(
+        &[&checked[..], &["--observed-out", "copy.yaml"]].concat(),
+        "--verify",
+    );
+    f.fail(&[&checked[..], &["--save"]].concat(), "--save");
+    assert!(!f.0.join("copy.yaml").exists() && !f.0.join("ports").exists());
     let load = [&["qc-on-load"][..], &build[1..]].concat();
     f.fail(&load, "--program");
     f.fail(&[&load[..], &["--program", "0"]].concat(), "invalid value");

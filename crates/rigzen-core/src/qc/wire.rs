@@ -10,7 +10,7 @@ pub use created::CreatedGrid;
 pub use session::read_created;
 mod vacant;
 pub use super::source::install::{LeavePermit, SavePermit, SavePlan, WorkingPermit, WorkingPlan};
-pub use super::source::install::{StudyLayout, StudyPlan, StudyResult};
+pub use super::source::install::{PortPlan, PortResult, StudyLayout, StudyPlan, StudyResult};
 pub(crate) use directory::check_keys;
 pub use directory::{Binding, Directory, Slot};
 pub use session::{CopyStep, LiveSnapshot, Transport, copy_to_empty, edit_control, read_snapshot};
