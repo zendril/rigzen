@@ -23,6 +23,9 @@ pub struct WorkingObservation {
     working: sysex::Working,
 }
 
+#[path = "active_save.rs"]
+mod active_save;
+pub use active_save::{ActiveSave, ActiveSaveWrite};
 #[path = "adjust.rs"]
 mod adjust;
 pub use adjust::ToneUpdate;
@@ -144,7 +147,11 @@ mod tests {
         o.inventory = o.inventory.with_profile(p.profile.unwrap())?;
         Ok(o)
     }
-    fn model(p: Playlist, marker: Option<u8>, mix: Option<f32>) -> Result<WorkingObservation> {
+    pub(super) fn model(
+        p: Playlist,
+        marker: Option<u8>,
+        mix: Option<f32>,
+    ) -> Result<WorkingObservation> {
         let syx = builder::working_example(
             &p.list,
             p.entries.values().map(|e| (&e.ids, e.name.as_str())),

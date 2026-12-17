@@ -304,7 +304,7 @@ fn h90_status_never_accepts_a_receipt_or_retries_an_incomplete_save() {
             .output()
             .unwrap()
     };
-    for step in ["save", "working"] {
+    for step in ["save", "working", "active_save"] {
         let result = status();
         assert!(!result.status.success());
         let report: Value = serde_json::from_slice(&result.stdout).unwrap();
@@ -321,6 +321,8 @@ fn h90_status_never_accepts_a_receipt_or_retries_an_incomplete_save() {
             fs::remove_dir_all(&out).unwrap();
             fs::remove_file(dir.join("h90-save.json")).unwrap();
             fs::write(dir.join("h90-start.json"), fake).unwrap();
+        } else if step == "working" {
+            fs::write(dir.join("active-save.attempt.json"), fake).unwrap();
         }
     }
     fs::remove_dir_all(dir).unwrap();
@@ -374,6 +376,41 @@ fn state_changing_commands_require_a_mode_and_reject_mixed_authority() {
         ],
         &["preview", "missing.yaml", "--position", "0"],
         &["save", "missing.yaml", "--device"],
+        &[
+            "save",
+            "missing.yaml",
+            "--confirm-active",
+            "37",
+            "--session",
+            "x",
+        ],
+        &[
+            "save",
+            "missing.yaml",
+            "--device",
+            "--muted",
+            "--approve",
+            "x",
+            "--session",
+            "x",
+            "--confirm-active",
+            "1",
+        ],
+        &[
+            "save",
+            "missing.yaml",
+            "--device",
+            "--muted",
+            "--approve",
+            "x",
+            "--session",
+            "x",
+            "--confirm-active",
+            "37",
+            "--h90-slot",
+            "37",
+        ],
+        &["mcp", "--h90", "--confirm-active", "37"],
     ] {
         let out = app().args(args).output().unwrap();
         assert_eq!(

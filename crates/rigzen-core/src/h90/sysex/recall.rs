@@ -38,6 +38,20 @@ fn check_property(bytes: &[u8], expected: f32) -> Result<()> {
     Ok(())
 }
 
+pub(in crate::h90) fn check_working_event(snapshot: &mut [u8], observed: &[u8]) -> Result<()> {
+    let event = Buffer(snapshot);
+    event.payload(RECALL)?;
+    let tag = event
+        .field_pos(event.follow(0)?, 0, 1)?
+        .context("missing H90 notification tag")?;
+    snapshot[tag] = WORKING;
+    ensure!(
+        snapshot == observed,
+        "H90 notification and independent working response differ"
+    );
+    Ok(())
+}
+
 pub(in crate::h90) fn compare(events: &[u8], working: &[u8], slot: u8) -> Result<Value> {
     check_size(events)?;
     check_size(working)?;
@@ -59,16 +73,7 @@ pub(in crate::h90) fn compare(events: &[u8], working: &[u8], slot: u8) -> Result
     let (kind, observed) = wire::decode(working, &mut budget)?;
     ensure!(kind == WORKING, "expected a separate H90 working response");
 
-    let event = Buffer(&snapshot);
-    event.payload(RECALL)?;
-    let tag = event
-        .field_pos(event.follow(0)?, 0, 1)?
-        .context("missing H90 notification tag")?;
-    snapshot[tag] = WORKING;
-    ensure!(
-        snapshot == observed,
-        "H90 notification and independent working response differ"
-    );
+    check_working_event(&mut snapshot, &observed)?;
     let buffer = Buffer(&observed);
     let readback = buffer.working(buffer.payload(WORKING)?)?;
     ensure!(

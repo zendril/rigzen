@@ -60,7 +60,7 @@ pub enum Action {
     Preview(Iteration),
     /// Apply only the computed changes to a single working grid.
     Apply(Iteration),
-    /// Separate save review. QC saves include recall. H90 creates one new program without recall.
+    /// Review a separate save. QC saves include recall. H90 saves never switch programs.
     Save(Iteration),
     /// Verify a working session or save from local evidence only.
     Status {
@@ -109,6 +109,10 @@ pub struct Iteration {
     /// H90 save execution only. Pedal idle, editors closed and no unsaved changes.
     #[arg(long,requires_all=["h90_slot","approve","muted"])]
     confirm_clean: bool,
+    /// H90 only. Explicitly replace the selected save with the accepted working edit.
+    #[arg(long,value_parser=clap::value_parser!(u8).range(2..=99),requires_all=["device","approve","muted"],
+        conflicts_with_all=["capture","h90_slot","confirm_clean","position","mic_map"])]
+    confirm_active: Option<u8>,
     /// Optional private rigzen.mics YAML or JSON for cabinet-specific lookup.
     #[arg(long)]
     mic_map: Option<PathBuf>,
@@ -196,7 +200,10 @@ impl Iteration {
             return h90::run(&self, task, &bytes);
         }
         ensure!(
-            self.h90_slot.is_none() && self.capture.is_none() && !self.confirm_clean,
+            self.h90_slot.is_none()
+                && self.capture.is_none()
+                && !self.confirm_clean
+                && self.confirm_active.is_none(),
             "H90 options require a rigzen.h90 document"
         );
         let tone = Tone::parse_with_mics(&bytes, &microphones(self.mic_map.as_deref())?)?;

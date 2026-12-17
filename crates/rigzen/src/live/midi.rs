@@ -297,6 +297,17 @@ impl MidiSession {
             .notifications(Duration::from_millis(1000), [0x19, 0x34], false)
     }
 
+    #[cfg(windows)]
+    pub(super) fn save_active(
+        &mut self,
+        request: rigzen_core::h90::install::ActiveSaveWrite,
+    ) -> Result<Vec<u8>> {
+        self.inbox.quiet(Duration::from_millis(100))?;
+        self.sender.send(&request.into_bytes())?;
+        self.inbox
+            .notifications(Duration::from_millis(2000), [0x3e, 0x17], false)
+    }
+
     fn query(&mut self, bytes: &[u8]) -> Result<Vec<u8>> {
         self.inbox.quiet(Duration::ZERO)?;
         self.sender.send(bytes)?;

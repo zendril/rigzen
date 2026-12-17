@@ -606,6 +606,11 @@ pub fn discover(algorithm: Option<&str>) -> Value {
         "program_settings":{"at":"program","fields":settings_catalog(true)},
         "effect_settings":{"at":["a.settings","b.settings"],"fields":settings_catalog(false)},
         "default_scope":"new programs only","working_entry_required_for_changes":true,
+        "persistence":{"operator_cli_only":true,"automatic_save":false,
+            "create":{"flag":"--h90-slot","requires":"inactive_init","slot_min":1,"slot_max":99},
+            "save_active":{"flag":"--confirm-active","slot_min":2,"slot_max":99,"requires_verified_edit":"A.Mix",
+               "effects":["Room","Thru"],"clean_session_start":true,"same_title_ascii":true,
+               "hardware_verified":false,"requires_separate_approval":true,"automatic_recall":false}},
         "program_yaml":EXAMPLE,"working_yaml":WORKING,"device_access":false})
 }
 

@@ -138,7 +138,10 @@ impl ParameterTrial<'_> {
             .context("H90 edit already claimed or no change needed")
     }
 
-    fn check(&self, after: &WorkingObservation) -> Result<mix::Evidence> {
+    pub(in crate::h90::install::working) fn check(
+        &self,
+        after: &WorkingObservation,
+    ) -> Result<mix::Evidence> {
         ensure!(
             self.current != self.desired,
             "unchanged trials have no delivery"

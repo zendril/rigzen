@@ -38,7 +38,9 @@ mod tests;
 mod transaction;
 mod working;
 pub(crate) use readiness::creation_supported;
-pub use working::{ParameterTrial, ParameterWrite, ToneUpdate, WorkingObservation};
+pub use working::{
+    ActiveSave, ActiveSaveWrite, ParameterTrial, ParameterWrite, ToneUpdate, WorkingObservation,
+};
 
 // Create synthetic, independently verifiable saved and working H90
 // evidence before reviewing QC load settings. No real device endpoints.
@@ -118,6 +120,11 @@ struct Candidate {
 fn reidentify(raw: &[u8], replacements: [&str; 3]) -> Result<Vec<u8>> {
     let b = Buffer(raw);
     let m = b.required(b.follow(0)?, 0)?;
+    reidentify_meta(raw, m, replacements)
+}
+
+fn reidentify_meta(raw: &[u8], m: usize, replacements: [&str; 3]) -> Result<Vec<u8>> {
+    let b = Buffer(raw);
     let a = b.required(m, 3)?;
     let z = b.required(m, 4)?;
     let mut spans = BTreeSet::new();

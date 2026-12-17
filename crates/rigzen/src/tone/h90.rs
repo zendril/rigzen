@@ -1,17 +1,20 @@
 //! The H90 has two distinct operations. Applying a definition can only
 //! edit the currently selected program. Creating one requires a separate
-//! reviewed save to an inactive, verified INIT entry.
+//! reviewed save to an inactive, verified INIT entry. Saving a working
+//! edit in place requires separate approval of the current slot.
 use super::*;
 use crate::{Device, live, stage};
 pub(super) use rigzen_core::h90::tone::{self as format, Tone as Patch};
 use rigzen_core::{
-    h90::install::{Creation, Policy, WorkingObservation},
+    h90::install::{ActiveSave, Creation, Policy, WorkingObservation},
     source::{Installer, Source},
 };
 use serde_json::json;
 
 const START: &str = "h90-start.json";
 const SAVE: &str = "h90-save.json";
+const ACTIVE: &str = "active-save";
+const ATTEMPT: &str = "active-save.attempt.json";
 
 pub(super) fn models(algorithm: Option<&str>, path: Option<&Path>) -> Result<Value> {
     match path {
@@ -89,7 +92,7 @@ fn save_files(dir: &Path) -> Result<bool> {
 }
 
 pub(super) fn exists(dir: &Path) -> Result<bool> {
-    Ok(dir.join(START).try_exists()? || save_files(dir)?)
+    Ok(dir.join(START).try_exists()? || save_files(dir)? || active_attempt(dir)?)
 }
 
 fn start(dir: &Path, tone: &Patch) -> Result<Value> {
@@ -109,6 +112,8 @@ fn start(dir: &Path, tone: &Patch) -> Result<Value> {
 struct History {
     start: String,
     count: usize,
+    initial: WorkingObservation,
+    verified_edit: bool,
     checked: archive::Checked,
     tone: Option<Patch>,
 }
@@ -126,16 +131,26 @@ impl History {
     }
 
     fn open(dir: &Path) -> Result<Self> {
+        ensure!(
+            !active_attempt(dir)?,
+            "H90 session closed by a save attempt. Inspect tone status without retrying"
+        );
+        Self::replay(dir)
+    }
+
+    fn replay(dir: &Path) -> Result<Self> {
         ensure!(!save_files(dir)?, "use a separate H90 working session");
+        let checked = target(&dir.join("initial"))?;
         let mut h = Self {
             start: String::new(),
             count: 0,
-            checked: target(&dir.join("initial"))?,
+            initial: checked.working_observation()?,
+            checked,
+            verified_edit: false,
             tone: None,
         };
         let first = stored(dir)?;
-        let mut obs = h.checked.working_observation()?;
-        let mut review = obs.tone_update(&first, None)?.review().clone();
+        let mut review = h.initial.tone_update(&first, None)?.review().clone();
         h.start = id(&review, "preview_id")?.to_owned();
         review["start_id"] = h.start.clone().into();
         same(dir, START, &review)?;
@@ -153,11 +168,12 @@ impl History {
             let tone = stored(&step)?;
             let previous = h.checked.working_observation()?;
             let before = if step.join("manual").try_exists()? {
+                h.verified_edit = false;
                 target(&step.join("manual"))?
             } else {
                 h.checked
             };
-            obs = before.working_observation()?;
+            let obs = before.working_observation()?;
             let last = h.tone.as_ref().map(|t| (&previous, t));
             let plan = obs.tone_update(&tone, last)?;
             let key = id(plan.review(), "preview_id")?.to_owned();
@@ -179,6 +195,7 @@ impl History {
                 )?;
                 proof["offline_verification"] = false.into();
                 same(&out, "result.json", &proof)?;
+                h.verified_edit = true;
                 after
             } else {
                 ensure!(!out.try_exists()?, "unexpected working write");
@@ -193,6 +210,19 @@ impl History {
             h.tone = Some(tone);
         }
         Ok(h)
+    }
+
+    fn save_review<'a>(&self, edited: &'a WorkingObservation) -> Result<ActiveSave<'a>> {
+        ensure!(
+            self.verified_edit,
+            "the current H90 state needs a verified session edit"
+        );
+        edited.active_save(
+            &self.initial,
+            self.tone.as_ref().context("no accepted definition")?,
+            &self.start,
+            self.count,
+        )
     }
 
     fn status(&self) -> Result<Value> {
@@ -215,10 +245,84 @@ pub(super) fn status(dir: &Path) -> Result<Value> {
     let _lock = lock(dir)?;
     let (phase, result) = if save_files(dir)? {
         ("save", save_status(dir))
+    } else if active_attempt(dir)? {
+        ("active_save", active_status(dir))
     } else {
         ("working", History::open(dir).and_then(|h| h.status()))
     };
     Ok(result.unwrap_or_else(|e| interrupted(phase, &format!("{e:#}"))))
+}
+
+fn active_attempt(dir: &Path) -> Result<bool> {
+    Ok(dir.join(ACTIVE).try_exists()? || dir.join(ATTEMPT).try_exists()?)
+}
+
+fn active_status(dir: &Path) -> Result<Value> {
+    let h = History::replay(dir)?;
+    let before = h.checked.working_observation()?;
+    let plan = h.save_review(&before)?;
+    let out = dir.join(ACTIVE);
+    ensure!(
+        out.symlink_metadata()?.is_dir(),
+        "invalid H90 save evidence"
+    );
+    same(dir, ATTEMPT, plan.review())?;
+    same(&out, "review.json", plan.review())?;
+    let after = target(&out.join("after"))?.working_observation()?;
+    let observed = plan.verify(&after, &archive::member(&out, "events.syx")?)?;
+    let mut status = h.status()?;
+    status["saves"] = 1.into();
+    status["saved"] = true.into();
+    status["closed"] = true.into();
+    status["persistence"] = observed;
+    Ok(status)
+}
+
+fn save_active(opts: &Iteration, dir: &Path, tone: &Patch) -> Result<Value> {
+    ensure!(
+        !opts.confirm_clean && !opts.simulate && opts.h90_slot.is_none(),
+        "use a working session for active H90 saving"
+    );
+    let _lock = lock(dir)?;
+    let h = History::open(dir)?;
+    ensure!(
+        h.tone.as_ref() == Some(tone),
+        "apply the accepted definition in this H90 session before saving"
+    );
+    let before = h.checked.working_observation()?;
+    let plan = h.save_review(&before)?;
+    if !opts.device {
+        ensure!(
+            opts.approve.is_none() && opts.confirm_active.is_none() && !opts.muted,
+            "offline H90 review needs no permissions"
+        );
+        return Ok(plan.review().clone());
+    }
+    let key = opts
+        .approve
+        .as_deref()
+        .context("use a separate --approve SAVE_ID")?;
+    let slot = opts
+        .confirm_active
+        .context("confirm replacement with --confirm-active SLOT")?;
+    ensure!(
+        opts.muted && plan.review()["save_id"] == key && plan.review()["slot"] == slot,
+        "confirm the reviewed H90 save ID, exact active slot and muted monitoring"
+    );
+    #[cfg(windows)]
+    {
+        live::h90_save_active(
+            &h.checked,
+            plan,
+            key,
+            slot,
+            &dir.join(ACTIVE),
+            &dir.join(ATTEMPT),
+        )
+        .context("H90 save incomplete. Preserve the session, check tone status and do not resend")
+    }
+    #[cfg(not(windows))]
+    anyhow::bail!("H90 active saving requires Windows")
 }
 
 fn run_update(
@@ -340,7 +444,7 @@ fn review_save(creation: &Creation) -> Value {
 // receipt, a saved candidate or a working observation cannot imply success.
 fn save_status(dir: &Path) -> Result<Value> {
     ensure!(
-        !dir.join(START).try_exists()?,
+        !dir.join(START).try_exists()? && !active_attempt(dir)?,
         "mixed H90 working and save sessions"
     );
     let header: Value = serde_json::from_slice(&archive::member(dir, SAVE)?)?;
@@ -400,7 +504,7 @@ fn save(opts: &Iteration, dir: &Path, tone: &Patch, slot: u8) -> Result<Value> {
     }
     let _lock = if new { create(dir)? } else { lock(dir)? };
     ensure!(
-        !dir.join(START).try_exists()?,
+        !dir.join(START).try_exists()? && !active_attempt(dir)?,
         "use a separate H90 save session"
     );
     let out = dir.join("delivery");
@@ -458,22 +562,28 @@ pub(super) fn run(opts: &Iteration, task: Task, bytes: &[u8]) -> Result<Value> {
         data["freshness_proven"] = false.into();
         return Ok(data);
     }
-    ensure!(
-        opts.device && cfg!(windows),
-        "preview offline with --capture, or use --device on Windows"
-    );
     let dir = opts
         .session
         .as_deref()
         .context("supply a private session folder")?;
-    if task == Task::Save {
-        let slot = opts
-            .h90_slot
-            .context("H90 saves require a separate --h90-slot and new session")?;
+    if task == Task::Save && opts.h90_slot.is_none() {
+        return save_active(opts, dir, &tone);
+    }
+    ensure!(
+        opts.device && cfg!(windows),
+        "preview offline with --capture, or use --device on Windows"
+    );
+    if task == Task::Save
+        && let Some(slot) = opts.h90_slot
+    {
+        ensure!(
+            opts.confirm_active.is_none(),
+            "cannot combine active save and import"
+        );
         return save(opts, dir, &tone, slot);
     }
     ensure!(
-        opts.h90_slot.is_none() && !opts.confirm_clean,
+        opts.h90_slot.is_none() && !opts.confirm_clean && opts.confirm_active.is_none(),
         "only tone save accepts an H90 destination"
     );
     if task == Task::Preview {
@@ -505,7 +615,7 @@ impl Editor {
         ensure!(cfg!(windows), "live H90 editing requires Windows");
         let history = status(&dir)?;
         ensure!(
-            history["start_id"] == id && history["revisions"] != 0,
+            history["start_id"] == id && history["revisions"] != 0 && history["saves"] == 0,
             "attach only to an applied H90 session"
         );
         Ok(Self {
@@ -525,7 +635,10 @@ impl Editor {
     pub(super) fn status(&self) -> Result<Value> {
         self.check()?;
         let record = status(&self.dir)?;
-        ensure!(record["start_id"] == self.id, "H90 session changed");
+        ensure!(
+            record["start_id"] == self.id && record["saves"] == 0,
+            "H90 session changed or closed"
+        );
         Ok(record)
     }
     pub(super) fn models(&self, q: Option<&str>) -> Result<Value> {

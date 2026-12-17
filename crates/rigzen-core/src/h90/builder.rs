@@ -42,6 +42,29 @@ pub(super) fn room_mix_edit(percent: u8) -> Result<Vec<u8>> {
     Ok(w.reversed)
 }
 
+/// Persist the current working program under its existing displayed name.
+/// Slot one has a default-valued index. Its save layout is unconfirmed.
+pub(super) fn active_save(slot: u8, name: &str) -> Result<Vec<u8>> {
+    ensure!(
+        (2..=99).contains(&slot)
+            && !name.is_empty()
+            && name.len() <= 128
+            && name.trim() == name
+            && name.bytes().all(|b| b == b' ' || b.is_ascii_graphic()),
+        "H90 active saves need a unique slot 2 through 99 and an unchanged printable ASCII name"
+    );
+    let mut w = Writer::default();
+    let title = w.text(name);
+    let mut fields = vec![0; 4];
+    fields.extend(u32::from(slot - 1).to_le_bytes());
+    let request = w.table(&[4, 8], fields, &[(4, title)]);
+    let root = w.table(&[7, 8], vec![0, 0, 0, 0x31, 0, 0, 0, 0], &[(8, request)]);
+    let offset = w.reversed.len() + 4 - root;
+    w.push(&(offset as u32).to_le_bytes());
+    w.reversed.reverse();
+    Ok(w.reversed)
+}
+
 #[derive(Default)]
 struct Writer {
     reversed: Vec<u8>,

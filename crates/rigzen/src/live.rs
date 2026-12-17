@@ -284,6 +284,55 @@ pub(crate) fn current_h90() -> Result<archive::Checked> {
     archive::Checked::observed_h90(kind, &members)
 }
 
+/// One reviewed active-program save. The session already retains the
+/// verified original, every revision and the exact working observation.
+#[cfg(windows)]
+pub(crate) fn h90_save_active(
+    checked: &archive::Checked,
+    mut plan: rigzen_core::h90::install::ActiveSave<'_>,
+    key: &str,
+    slot: u8,
+    dir: &Path,
+    attempt: &Path,
+) -> Result<Value> {
+    let mut session = midi::MidiSession::open()?;
+    let mut observe = || -> Result<archive::Checked> {
+        let fresh = session.read(true, true)?;
+        let report = serde_json::to_vec_pretty(&fresh.report())?;
+        let (kind, files) = fresh.members(&report);
+        ensure!(
+            checked.matches(kind, &files),
+            "H90 changed since the last verified edit"
+        );
+        archive::Checked::observed_h90(kind, &files)
+    };
+    observe()?;
+    let review = serde_json::to_vec_pretty(plan.review())?;
+    prepare(dir, "review.json", &review)?;
+    crate::write_new(attempt, &review)?;
+    ensure!(
+        crate::read(attempt)? == review,
+        "H90 save intent readback mismatch"
+    );
+    // Verify again after the durable intent. No disk, approval or user
+    // interaction can intervene after this final read.
+    let fresh = observe()?.working_observation()?;
+    let request = plan.authorize(key, slot, &fresh)?;
+    let sent = session.save_active(request);
+    let readback = session
+        .read(true, true)
+        .and_then(|a| a.save(&dir.join("after")));
+    if let Ok(bytes) = &sent {
+        crate::write_new(&dir.join("events.syx"), bytes)?;
+    }
+    let evidence = readback
+        .context("missing H90 saved readback")?
+        .working_observation()?;
+    let events = sent.context("incomplete H90 save notifications")?;
+    let result = plan.verify(&evidence, &events)?;
+    finish(dir, result)
+}
+
 #[cfg(windows)]
 pub(crate) fn h90_edit(
     checked: &archive::Checked,
