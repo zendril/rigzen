@@ -7,44 +7,54 @@ fn ports(row: &super::super::Row) -> (u32, u32) {
     (row.input_port, row.output_port)
 }
 
+// One source of truth for the live guard and the complete offline review.
+// Keep independent faults so fixing the first does not hide the others.
+pub(super) fn target_issues(d: &Definition, path: &Value) -> Vec<String> {
+    let mut issues = d.installation_layout_gaps();
+    if path["status"] != "traced" {
+        issues.push("unsupported_routing".into());
+    }
+    if d.default_scene != 'A' {
+        issues.push("default_scene_not_a".into());
+    }
+    let s = &d.stomps;
+    if !(s.labels.is_empty()
+        && s.single_labels.is_empty()
+        && s.assignments.is_empty()
+        && s.momentary.is_empty())
+    {
+        issues.push("stomp_creation_unsupported".into());
+    }
+    if !(d.midi.general.is_empty() && d.midi.general_v2.is_empty()) {
+        issues.push("general_midi_unsupported".into());
+    }
+    for (letter, scene) in &d.scenes {
+        if scene.label.len() > 32 || scene.label.chars().any(char::is_control) {
+            issues.push(format!("{letter}.unsupported_scene_label"));
+        }
+    }
+    for (i, row) in d.rows.iter().enumerate() {
+        for (j, cell) in row.cells.iter().enumerate() {
+            if let Some(c) = cell
+                && !matches!(c.bypass, States::Shared(_))
+                && c.model.id != 46
+            {
+                issues.push(format!("R{}C{}.unverified_scene_bypass", i + 1, j + 1));
+            }
+        }
+    }
+    issues
+}
+
 pub(super) fn check_target(d: &Definition) -> Result<()> {
-    ensure!(
-        d.installation_layout_gaps().is_empty(),
-        "QC target model layout is unverified"
-    );
     let path = paths::audit(d);
+    let issues = target_issues(d, &path);
     ensure!(
-        path["status"] == "traced",
-        "unsupported QC routing: {}",
+        issues.is_empty(),
+        "unsupported QC build: {} (routing: {})",
+        issues.join(", "),
         path["issues"]
     );
-    ensure!(
-        d.default_scene == 'A',
-        "only QC default scene A is supported"
-    );
-    ensure!(
-        d.stomps.labels.is_empty()
-            && d.stomps.single_labels.is_empty()
-            && d.stomps.assignments.is_empty()
-            && d.stomps.momentary.is_empty(),
-        "QC stomp creation is unsupported"
-    );
-    ensure!(
-        d.midi.general.is_empty() && d.midi.general_v2.is_empty(),
-        "general QC MIDI assignments are unsupported"
-    );
-    ensure!(
-        d.scenes
-            .values()
-            .all(|x| x.label.len() <= 32 && !x.label.chars().any(char::is_control)),
-        "unsupported QC scene label"
-    );
-    for cell in d.rows.iter().flat_map(|r| &r.cells).flatten() {
-        ensure!(
-            matches!(cell.bypass, States::Shared(_)) || cell.model.id == 46,
-            "unverified scene bypass assignment"
-        );
-    }
     Ok(())
 }
 

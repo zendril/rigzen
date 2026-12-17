@@ -1,7 +1,7 @@
 //! Exactly one reviewed H90 creation. Only an explicit CLI action can
 //! supply a device session. The source, target and stage must agree before
 //! opening it. This type deliberately offers no save-over or recall action.
-use super::{Plan, Playlist, Staged, catalog, codes, packet, transaction::Receiver};
+use super::{Plan, Playlist, Staged, creation_supported, packet, transaction::Receiver};
 use crate::digest;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -66,7 +66,7 @@ impl Plan {
             "use a single standalone H90 source"
         );
         ensure!(
-            codes(item) == [catalog::ROOM, 0] && item.routing == "series",
+            creation_supported(item),
             "the experimental H90 create path requires Room v3 into Thru in series"
         );
         let mut preview = json!({

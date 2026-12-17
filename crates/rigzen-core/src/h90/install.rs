@@ -24,9 +24,11 @@ mod inventory;
 use inventory::Entry;
 pub use inventory::Playlist;
 mod packet;
+mod readiness;
 #[cfg(test)]
 mod tests;
 mod transaction;
+pub(crate) use readiness::creation_supported;
 
 // Create synthetic, independently verifiable saved and working H90
 // evidence before reviewing QC load settings. No real device endpoints.

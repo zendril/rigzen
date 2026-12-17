@@ -153,6 +153,8 @@ fn source_mcp_rehearsal_matches_cli_after_startup_file_is_removed() {
     f.ok(&["source", "draft", "--qc", "input.pb", "--out", "sound.json"]);
     fs::remove_file(f.0.join("input.pb")).unwrap();
     let cli = f.json(&["source", "install", "rehearse", "sound.json"]);
+    let readiness = f.json(&["source", "install", "readiness", "sound.json"]);
+    assert_eq!(readiness["summary"]["qc_install_blocked"], 1);
     let mut child = Command::new(env!("CARGO_BIN_EXE_rigzen"))
         .current_dir(&f.0)
         .args(["source", "mcp", "sound.json"])
@@ -182,6 +184,10 @@ fn source_mcp_rehearsal_matches_cli_after_startup_file_is_removed() {
         serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
     drop(input);
     assert!(child.wait().unwrap().success());
+    assert_eq!(
+        response["result"]["structuredContent"]["source"]["readiness"],
+        readiness
+    );
     assert_eq!(
         response["result"]["structuredContent"]["source"]["installation"],
         cli

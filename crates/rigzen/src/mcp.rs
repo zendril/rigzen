@@ -242,7 +242,7 @@ impl Server {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Inspect supplied QC and H90 exports, protocol captures or audio comparisons. Audio pass labels are unverified, trim suggestions are advisory. Start with compact=true for block addresses and scenes. When present, captures.scene_check compares supplied endpoints. A MIDI log cannot prove the source or cause. Use only reported conversions. Source sessions support rehearse_installation=true for an offline rebuild of both pairings. These files may be unrelated and cannot establish live state."
+        description = "Inspect supplied QC and H90 exports, protocol captures or audio comparisons. Audio pass labels are unverified, trim suggestions are advisory. Start with compact=true for block addresses and scenes. When present, captures.scene_check compares supplied endpoints. A MIDI log cannot prove the source or cause. Use only reported conversions. Source sessions support rehearse_installation=true for an offline rebuild of both pairings and source creation blockers. These files may be unrelated and cannot establish live state."
     )]
     fn inspect_rig(
         &self,
@@ -261,9 +261,12 @@ impl Server {
             };
             match session
                 .installer(&Default::default(), args.h90_slot)
-                .and_then(|i| i.rehearse(None))
+                .and_then(|i| Ok((i.rehearse(None)?, i.readiness(None, None, None)?)))
             {
-                Ok(result) => report["source"]["installation"] = result.report,
+                Ok((result, readiness)) => {
+                    report["source"]["installation"] = result.report;
+                    report["source"]["readiness"] = readiness;
+                }
                 Err(e) => {
                     return Ok(CallToolResult::structured_error(
                         json!({"error":e.to_string()}),

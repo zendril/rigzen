@@ -47,6 +47,14 @@ impl Qc {
         Ok(self)
     }
 
+    pub(crate) fn catalog_requirements(&self, source: &Definition) -> Option<Value> {
+        self.target
+            .as_ref()?
+            .catalog
+            .requirements(source)
+            .map(|(_, v)| v)
+    }
+
     pub(crate) fn check_vacant(
         &self,
         observation: &crate::qc::wire::VacantGrid,

@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 
 mod paired;
 mod qc;
+mod readiness;
 mod rehearsal;
 pub use qc::{InstalledPrograms, QcPlan};
 

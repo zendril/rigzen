@@ -260,6 +260,35 @@ fn paired_plan(slot: u8, index: usize, verified: bool) -> Result<crate::source::
 }
 
 #[test]
+fn readiness_checks_real_starting_fields_and_rejects_a_dirty_or_stale_blank() -> Result<()> {
+    let mut target = buffer(3)?;
+    target.name = "Goal".into();
+    let run = |p: &Preset, t, dirty| -> Result<serde_json::Value> {
+        let d = Source::draft(Some(&p.encode_to_vec()), None, None, None, None)?;
+        let review = Installer::source(&d, &Default::default(), None)?.readiness(
+            Some(&capture(2)?),
+            None,
+            Some(&observation(t, dirty, buffer(0)?, 0)?),
+        )?;
+        Ok(review["presets"]["preset"]["blank_comparison"].clone())
+    };
+    let good = run(&target, 3, false)?;
+    assert_eq!(good["initial_phase_supported"], true);
+    assert_eq!(good["request_counts"]["insertions"], 1);
+    assert_eq!(good["inserted_defaults_checked"], false);
+    assert!(run(&target, 2, false).is_err());
+    assert!(run(&target, 3, true).is_err());
+    target.volume = Some(0.75);
+    let result = run(&target, 3, false)?;
+    assert_eq!(result["initial_phase_supported"], false);
+    assert_eq!(
+        result["protected_differences"],
+        serde_json::json!(["volume"])
+    );
+    Ok(())
+}
+
+#[test]
 fn complete_installation_review_pins_both_switches_and_installed_program() -> Result<()> {
     let qc = paired_plan(1, 0, true)?;
     let select = capture(1)?.plan_selection(capture(2)?, 7, None)?;

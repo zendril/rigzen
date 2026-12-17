@@ -307,6 +307,66 @@ fn file_comparison_checks_every_role_and_distinguishes_missing_zero_and_absent()
 }
 
 #[test]
+fn readiness_propagates_only_the_uncreatable_role_and_finds_renamed_programs() -> Result<()> {
+    let mut files = members();
+    for key in ["main.json", "other.json"] {
+        let raw = crate::qc::source::tests::install_grid(key);
+        files.insert(
+            key,
+            Source::draft(Some(&raw), None, None, None, None)?.json()?,
+        );
+    }
+    let installer =
+        Installer::collection(&serde_json::to_vec(&index())?, &Default::default(), |n| {
+            files.remove(n).context("missing member")
+        })?;
+    let mut observed = crate::h90::source::Definition::read(&program(false, None))?;
+    observed.name = "Different".into();
+    let (saved, _) = crate::h90::install::load_evidence(7, &observed.encode()?)?;
+    let review = installer.readiness(None, Some(&saved), None)?;
+    assert_eq!(review["summary"]["h90_creation_blocked"], 1);
+    assert_eq!(
+        review["presets"]["main"]["blocked_h90_creations"],
+        json!([12])
+    );
+    assert_eq!(
+        review["presets"]["other"]["blocked_h90_creations"],
+        json!([])
+    );
+    let primary = &review["programs"]["1"];
+    assert_eq!(primary["used_by"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        primary["saved_comparison"]["settings_matches"],
+        json!([{"slot":7,"title_changed":true}])
+    );
+    // The other program and the simulated existing one both use parallel
+    // Room. A changed CC mapping must prevent a settings match.
+    assert_eq!(
+        review["programs"]["12"]["saved_comparison"]["settings_matches"],
+        json!([])
+    );
+    let main = &review["presets"]["main"];
+    assert_eq!(main["pairings"]["program_change"], 0);
+    assert!(
+        main["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s == "qc_install_needs_one_bank_free_pc_at_index_zero")
+    );
+    assert!(main["blockers"].as_array().unwrap().len() >= 2);
+    assert!(
+        !main["must_match_observed_defaults"]["parameter_values"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(review["device_write_allowed"], false);
+    assert!(review.get("plan_id").is_none());
+    Ok(())
+}
+
+#[test]
 fn rehearsal_reloads_every_preset_and_both_pairings_including_shared_zero_pc() -> Result<()> {
     let i = serde_json::to_vec(&index())?;
     let mut files = members();

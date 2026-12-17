@@ -26,6 +26,22 @@ Inspect `simulation.complete`, `hardware_blockers` and each role. The operation 
 
 With a source already loaded in [MCP](../README.md#use-an-ai-assistant), call `inspect_rig` with `{"compact":true,"rehearse_installation":true}`. The response includes `source.firmware` and `source.installation`. Add `h90_slot` only for a standalone H90 program. Restart the session to load changed sources.
 
+## Check creation coverage
+
+```sh
+rigzen source install readiness collection.json --collection
+rigzen source install readiness collection.json --preset main --capture qc-check --playlist h90-before
+rigzen source install readiness collection.json --collection --capture qc-check --blank blank-grid
+```
+
+Use `--collection` to see all declared programs, their preset users and every preset affected by a missing writer. The same source-only review appears as `source.readiness` with the MCP rehearsal. Inspect `presets.*.blockers` for QC installation limits, `programs.*.creation_blockers` for H90 writer limits and `presets.*.blocked_h90_creations` for their effect on individual presets. An existing verified H90 program can still be useful when its creation is unsupported. Invalid inputs and unsupported firmware profiles fail before this review.
+
+- Each preset lists paths, scene details and the parameter values the current sparse encoder must leave at their observed defaults. Addresses in the encoder report use zero-based row, column and parameter numbers. These values still take part in the final comparison. An empty list of blockers cannot establish a matching starting grid, entitlements or a safe destination.
+- Supply a QC working capture to compare one grid. A target archive also checks catalog entries and microphone defaults. Optionally pass a later, clean `--blank` archive from that QC and setlist to check the initial routing and protected fields against actual starting values. Inserted model defaults remain unknown until insertion.
+- Supply an H90 target archive to check the saved playlist. A renamed program with identical settings still counts as a possible existing copy. Compare the QC grid with its title and the destination of a single matching bank-free Program Change set aside. The channel, message position, routing, controls and assignments still matter. Inspect unresolved slots separately. These relaxed comparisons only help identify prior sounds. Final verification requires the reviewed titles and destinations.
+
+The report has no write mode or executable plan identifier. A single QC grid and a single H90 playlist cannot establish absence across the devices.
+
 ## Firmware and migration
 
 This profile targets a full-size Quad Cortex on CorOS **4.1.0** and the H90 **1.13.3.91** installation layout. Compatibility uses explicit assumptions. The QC session checks the connected model and version. The H90 target reader checks firmware and effect references in the device replies. Regular playlist archives lack that evidence.

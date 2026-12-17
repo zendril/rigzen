@@ -65,6 +65,20 @@ pub struct Output {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Report source coverage, creation blockers and possible pre-existing copies offline.
+    Readiness {
+        #[command(flatten)]
+        input: Input,
+        /// Optional QC working capture. Include a target archive to check model layouts.
+        #[arg(long)]
+        capture: Option<PathBuf>,
+        /// Optional subsequent clean QC vacant-position capture for checking starting defaults.
+        #[arg(long, requires = "capture")]
+        blank: Option<PathBuf>,
+        /// Optional checked H90 archive for all saved playlist entries.
+        #[arg(long)]
+        playlist: Option<PathBuf>,
+    },
     /// Make a separate paired trial collection with new names and logical slots.
     Trial {
         source: PathBuf,
@@ -521,6 +535,24 @@ impl QcReview {
 impl Command {
     pub fn run(self) -> Result<()> {
         let result = match self {
+            Self::Readiness {
+                input,
+                capture,
+                blank,
+                playlist,
+            } => {
+                let source = input.open()?;
+                let qc = capture
+                    .as_deref()
+                    .map(|p| archive::checked(p)?.qc())
+                    .transpose()?;
+                let h90 = playlist.as_deref().map(playlist_capture).transpose()?;
+                let start = blank
+                    .as_deref()
+                    .map(|p| archive::checked(p)?.vacant())
+                    .transpose()?;
+                source.readiness(qc.as_ref(), h90.as_ref(), start.as_ref())?
+            }
             Self::Trial {
                 source,
                 preset,
