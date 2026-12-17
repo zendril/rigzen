@@ -19,6 +19,56 @@ fn setup() -> (Playlist, Policy) {
 }
 
 #[test]
+fn a_partial_offline_catalog_resolves_only_the_requested_effects() -> Result<()> {
+    use crate::h90::source::tests::effects;
+    let (mut state, policy) = setup();
+    let blank = &state.entries[&1];
+    state.catalog = Catalog::default();
+    state.catalog.register(&blank.ids, blank.codes)?;
+    let mut spring = Definition::read(&effects(false))?;
+    spring.name = "Example single".into();
+    let duo = Definition::read(&effects(true))?;
+    let defs = BTreeMap::from([(1, spring), (99, duo)]);
+    let reference = |code| BTreeMap::from([(code, synthetic(&format!("effect/{code}")))]);
+    state
+        .catalog
+        .merge_references(&reference(catalog::SPRING))?;
+    assert_eq!(
+        state.catalog.requirements(&defs[&1])?,
+        json!({"sides":["com.eventide.h9.spring","empty"],"available":true,"missing":[]})
+    );
+    assert_eq!(
+        state.catalog.requirements(&defs[&99])?,
+        json!({"sides":["com.eventide.h9.rotary","com.eventide.h9.spring"],"available":false,
+            "missing":["com.eventide.h9.rotary"]})
+    );
+    let blocked = state.plan("test", &defs, &policy)?;
+    assert_eq!(
+        blocked.report()["blockers"],
+        json!([{"slot":99,"reason":"missing_effect_reference"}])
+    );
+    state
+        .catalog
+        .merge_references(&reference(catalog::ROTARY))?;
+    assert_eq!(
+        state.catalog.requirements(&programs()[&1])?["available"],
+        false
+    );
+    assert!(
+        defs.values()
+            .all(|d| state.catalog.requirements(d).unwrap()["available"] == true)
+    );
+    let plan = state.plan("test", &defs, &policy)?;
+    let reviewed = plan.report()["plan_id"].as_str().unwrap();
+    let stage = plan.stage(&state, reviewed)?;
+    plan.verify_stage(&stage)?;
+    for (slot, file) in stage.programs {
+        assert!(Definition::read(&file)? == defs[&slot]);
+    }
+    Ok(())
+}
+
+#[test]
 fn both_boundaries_round_trip_through_shared_init_and_new_saved_ids() {
     let original = programs();
     let out = rehearse("test", &original).unwrap();

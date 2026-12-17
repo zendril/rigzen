@@ -176,6 +176,20 @@ impl Catalog {
         })
     }
 
+    /// Resolve exactly the requested A and B references. Thru and an
+    /// absent algorithm are represented by the catalog's empty symbol.
+    pub(super) fn requirements(&self, definition: &Definition) -> Result<Value> {
+        let [a, b] = codes(definition);
+        let symbols = [symbol(a)?, symbol(b)?];
+        let missing: BTreeSet<_> = [a, b]
+            .into_iter()
+            .zip(symbols)
+            .filter_map(|(code, name)| (!self.entries.contains_key(&code)).then_some(name))
+            .collect();
+        Ok(json!({"sides":symbols,"missing":missing,
+            "available":self.bind([a,b], |_| Ok(String::new())).is_ok()}))
+    }
+
     pub(super) fn summary(&self) -> Value {
         json!(
             self.entries

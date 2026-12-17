@@ -1003,6 +1003,17 @@ fn inventory_excludes_even_unused_collection_positions_and_unmarked_unknown_reco
     )?;
     let playlist = h90::install::guarded_target()?;
     let inventory = whole.survey(&target(1, 1)?, &target(2, 1)?, &playlist)?;
+    assert_eq!(inventory["h90"]["source_references_available"], true);
+    let slots_by_source = inventory["h90"]["source_effect_references"]
+        .as_object()
+        .unwrap();
+    assert_eq!(slots_by_source.len(), 3);
+    for key in ["1", "3", "5"] {
+        assert_eq!(
+            slots_by_source[key],
+            json!({"sides":["com.eventide.h9.room","empty"],"available":true,"missing":[]})
+        );
+    }
     assert_eq!(inventory["qc"]["unresolved_unmarked"], json!([255]));
     assert_eq!(inventory["qc"]["protected"], json!([0]));
     assert_eq!(

@@ -289,30 +289,26 @@ impl Playlist {
 
     /// Exclude all collection references, even unused declarations. Preserve
     /// separate INIT groups because one reviewed digest must cover both roles.
-    pub(crate) fn survey_slots(&self, reserved: &BTreeSet<u8>) -> Result<Value> {
+    pub(crate) fn survey_slots(&self, programs: &BTreeMap<u8, Definition>) -> Result<Value> {
+        let reserved: BTreeSet<_> = programs.keys().copied().collect();
         ensure!(
             self.profile.is_some() && self.manifest.is_some(),
             "survey requires an H90 target archive"
         );
         let known = self.require_known_start().is_ok();
-        // Keep the original Room field for saved survey readers. Check every
-        // permitted pair separately before offering an INIT group.
+        // Keep the v1 display field for older readers. It is not a prerequisite
+        // for every source. Use exactly the same resolver as the stage planner.
         let book = &crate::h90::models::BOOK;
-        let can_bind = |codes| self.catalog.bind(codes, |_| Ok(String::new())).is_ok();
-        let room = book
-            .named("Room")
-            .is_some_and(|m| can_bind([m.code, book.thru.code]));
-        let references = book
-            .layouts
+        let room = book.named("Room").is_some_and(|m| {
+            self.catalog
+                .bind([m.code, book.thru.code], |_| Ok(String::new()))
+                .is_ok()
+        });
+        let required = programs
             .iter()
-            .filter(|shape| !shape.create.is_empty())
-            .all(|shape| {
-                can_bind(
-                    shape
-                        .effects
-                        .map(|name| book.named(name).map_or(book.thru.code, |m| m.code)),
-                )
-            });
+            .map(|(slot, definition)| Ok((*slot, self.catalog.requirements(definition)?)))
+            .collect::<Result<BTreeMap<_, _>>>()?;
+        let references = required.values().all(|item| item["available"] == true);
         let mut by_digest = BTreeMap::<String, Vec<u8>>::new();
         let mut claimed = vec![];
         let mut other = vec![];
@@ -335,6 +331,7 @@ impl Playlist {
         }
         Ok(
             json!({"inventory":self.inventory()?,"known_unique_working_selection":known,
+            "source_effect_references":required,"source_references_available":references,
             "room_references_available":room,"non_init_positions":other,"declared_positions":reserved,
             "reserved_init_positions":claimed,"excluded_init_positions":unresolved,
             "has_same_template_pair":by_digest.values().any(|group|group.len()>=2),

@@ -159,6 +159,7 @@ rigzen rig-survey collection.json --before first --check second --playlist pedal
 ```
 
 - Review `qc.blank_records` separately from `qc.protected` and `qc.unresolved_unmarked`. A blank directory record still needs a live grid check before construction.
+- `h90.source_effect_references` lists required effects in A and B order for each declared program, including unused members. `empty` denotes Thru. Check `missing` and `available` on each row. The legacy `room_references_available` flag is informational. A survey uses the source requirements for its decision. Target validation still checks the complete effect catalog for the supported firmware.
 - `h90.unclaimed_init_by_sha256` groups inactive INIT positions by exact template. The survey excludes all program numbers declared in the collection, even unused ones. `declared_positions` and `reserved_init_positions` show the declarations and their intersection with INIT. Two new roles need a common digest. Keep the digest private.
 - `target_blockers` covers the initial targets and the tested combined MIDI mapping. Check `detour` for the program the original QC preset would select, and `coverage` for individual source limits, external dependencies and possible existing sounds. A matching active H90 selection cannot establish why it was selected.
 - No destination is reserved or chosen. Controllers, other libraries, unseen presets and other setlists may still use those positions. These archives describe previous observations.
