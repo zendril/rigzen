@@ -57,7 +57,59 @@ fn control(
     )
 }
 
+// A complete synthetic inventory makes the working edit tests exercise
+// actual frame parsing, native references, aliases and all saved files.
+pub(in crate::h90) fn working_example<'a>(
+    list: &str,
+    entries: impl Iterator<Item = (&'a Ids, &'a str)>,
+    saved: &[u8],
+    marker: Option<u8>,
+    mix: Option<f32>,
+) -> Result<Vec<u8>> {
+    let mut w = Writer::default();
+    let parent = w.text(list);
+    let title = w.text("Rehearsal");
+    let mut rows = vec![];
+    for (i, (ids, name)) in entries.enumerate() {
+        let program = w.text(&ids.program);
+        let name = w.text(name);
+        let a = w.text(&ids.references[0]);
+        let b = w.text(&ids.references[1]);
+        let mut body = vec![0; 20];
+        body.extend((i as u32).to_le_bytes());
+        rows.push(w.table(
+            &[4, 8, 12, 16, 20, 24],
+            body,
+            &[(4, program), (8, name), (12, a), (16, b), (20, parent)],
+        ));
+    }
+    let vector = w.pointers(&rows);
+    let table = w.table(
+        &[4, 8, 0, 12],
+        vec![0; 12],
+        &[(4, parent), (8, title), (12, vector)],
+    );
+    let envelope = w.table(&[4], vec![0; 4], &[(4, table)]);
+    let root = w.table(&[7, 8], vec![0, 0, 0, 0x28, 0, 0, 0, 0], &[(8, envelope)]);
+    let offset = w.reversed.len() + 4 - root;
+    w.push(&(offset as u32).to_le_bytes());
+    w.reversed.reverse();
+    let mut snapshot = sysex::wire::frame_body(1, 0x28, w.reversed);
+    snapshot.extend(working_frame(saved, 99, marker, mix, |_| {})?);
+    Ok(snapshot)
+}
+
 fn frame(saved: &[u8], slot: u8, edit: impl FnOnce(&mut Definition)) -> Result<Vec<u8>> {
+    working_frame(saved, slot, None, None, edit)
+}
+
+fn working_frame(
+    saved: &[u8],
+    slot: u8,
+    marker: Option<u8>,
+    mix: Option<f32>,
+    edit: impl FnOnce(&mut Definition),
+) -> Result<Vec<u8>> {
     let mut d = Definition::read(saved)?;
     edit(&mut d);
     let (ids, _) = Ids::read(saved)?;
@@ -113,7 +165,12 @@ fn frame(saved: &[u8], slot: u8, edit: impl FnOnce(&mut Definition)) -> Result<V
             raw[32..36].copy_from_slice(&end.to_le_bytes());
             raw
         });
-        let v = PropertyValue::Float(props[field.key].as_f64().unwrap() as f32);
+        let saved = props[field.key].as_f64().unwrap() as f32;
+        let v = PropertyValue::Float(if field.key == "mmix" {
+            mix.unwrap_or(saved)
+        } else {
+            saved
+        });
         rows.push(control(
             &mut w,
             [0, 6, i as u32],
@@ -127,11 +184,21 @@ fn frame(saved: &[u8], slot: u8, edit: impl FnOnce(&mut Definition)) -> Result<V
     let controls = w.pointers(&rows);
     let t1 = w.targets(&d.targets[0], false)?;
     let t2 = w.targets(&d.targets[1], true)?;
-    let inner = w.table(
-        &[4, 8, 12, 16],
-        vec![0; 16],
-        &[(4, meta), (8, controls), (12, t1), (16, t2)],
-    );
+    let inner = if let Some(marker) = marker {
+        let mut body = vec![0; 20];
+        body[3] = marker;
+        w.table(
+            &[8, 12, 16, 20, 7],
+            body,
+            &[(8, meta), (12, controls), (16, t1), (20, t2)],
+        )
+    } else {
+        w.table(
+            &[4, 8, 12, 16],
+            vec![0; 16],
+            &[(4, meta), (8, controls), (12, t1), (16, t2)],
+        )
+    };
     let mut body = vec![0; 8];
     body[4] = slot - 1;
     let payload = w.table(&[4, 8], body, &[(4, inner)]);

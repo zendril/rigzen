@@ -201,6 +201,16 @@ impl Checked {
             Ok(capture)
         }
     }
+    pub fn working_observation(&self) -> Result<rigzen_core::h90::install::WorkingObservation> {
+        ensure!(
+            self.manifest.kind.playlist(),
+            "working check needs two complete H90 playlist captures"
+        );
+        rigzen_core::h90::install::WorkingObservation::from_capture(
+            self.fingerprint.clone(),
+            &self.files,
+        )
+    }
     pub fn installation_playlist(&self) -> Result<rigzen_core::h90::install::Playlist> {
         ensure!(
             self.manifest.kind.playlist(),

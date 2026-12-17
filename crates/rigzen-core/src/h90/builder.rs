@@ -12,7 +12,7 @@ pub(super) use audit::evidence as encoding_evidence;
 #[cfg(test)]
 pub(super) use audit::with_lf;
 #[cfg(test)]
-pub(super) use working_tests::performance_example;
+pub(super) use working_tests::{performance_example, working_example};
 
 #[derive(Default)]
 struct Writer {

@@ -35,7 +35,9 @@ pub use recall::{ProgramChange, RecallObservation, RecallPermit, RecallTransport
 #[cfg(test)]
 mod tests;
 mod transaction;
+mod working;
 pub(crate) use readiness::creation_supported;
+pub use working::WorkingObservation;
 
 // Create synthetic, independently verifiable saved and working H90
 // evidence before reviewing QC load settings. No real device endpoints.

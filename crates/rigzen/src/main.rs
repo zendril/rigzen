@@ -176,6 +176,14 @@ enum Command {
     H90Create(Box<h90_create::Create>),
     /// Review both H90 creations in role order. File-only unless explicitly executed.
     H90Install(Box<h90_pair::Install>),
+    /// Compare two complete H90 working and saved observations offline.
+    H90WorkingCheck {
+        before: PathBuf,
+        after: PathBuf,
+        /// Require an unchanged marked knob difference from the saved program.
+        #[arg(long)]
+        require_edit: bool,
+    },
     /// Compare captured H90 selection notifications with a separate target archive offline.
     H90RecallCheck {
         /// Raw pair of post-selection H90 notifications in wire order.
@@ -790,6 +798,22 @@ fn dispatch(command: Command) -> Result<()> {
         Command::RigObserve(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::RigAudit(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::H90Install(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
+        Command::H90WorkingCheck {
+            before,
+            after,
+            require_edit,
+        } => {
+            ensure!(
+                before.canonicalize()? != after.canonicalize()?,
+                "use two different H90 capture folders"
+            );
+            let prior = archive::checked(&before)?.working_observation()?;
+            let later = archive::checked(&after)?.working_observation()?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&prior.compare(&later, require_edit)?)?
+            );
+        }
         Command::H90RecallCheck {
             events,
             after,

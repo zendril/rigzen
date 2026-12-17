@@ -157,6 +157,7 @@ Start with all three sounds absent from the devices. Use the collection's source
 - [x] Validate Windows [H90 discovery and readback](h90.md) including current state and saved playlist files.
 - [ ] Repeat both physical passes on macOS, including exact MIDI port names and HID exclusivity.
 - [x] Read an unsaved QC edit in a separate session and confirm the exact candidate and dirty state.
+- [x] [Compare two H90 working observations](h90.md#compare-working-observations) with their saved programs and complete playlists. Distinguish a repeated marked knob difference from unmarked reads or collateral changes using synthetic tests and archive replay.
 - [ ] Observe an existing H90 edit and verify that read-only sessions leave it intact.
 - [ ] Establish independent QC saved-file evidence without discarding working edits. Keep unknowns explicit.
 
