@@ -90,8 +90,34 @@ fn stdio_negotiates_and_serves_only_snapshot_tools() {
     for tool in tools {
         assert_eq!(tool["annotations"]["readOnlyHint"], true);
         assert!(tool["inputSchema"]["properties"].get("path").is_none());
+        assert!(tool["inputSchema"]["properties"].get("capture").is_none());
     }
     let call = |id: u8, name: &str, args: Value| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":args}});
+    for (index, args, query) in [
+        (60, vec!["models"], json!({"models":true})),
+        (61, vec!["models", "--qc", "46"], json!({"qc_model":46})),
+        (
+            62,
+            vec!["models", "--h90", "Spring"],
+            json!({"h90_model":"Spring"}),
+        ),
+    ] {
+        let result = rigzen().args(args).output().unwrap();
+        assert!(result.status.success());
+        let cli: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(cli["device_write_allowed"], false);
+        assert_eq!(
+            send(call(index, "inspect_rig", query))["structuredContent"],
+            cli
+        );
+    }
+    for bad in [
+        json!({"qc_model":0}),
+        json!({"models":true,"compact":true}),
+        json!({"h90_model":"Room","qc_model":46}),
+    ] {
+        assert_eq!(send(call(63, "inspect_rig", bad))["isError"], true);
+    }
     let info = send(call(3, "inspect_rig", json!({})));
     assert_eq!(info["structuredContent"]["source"], "synthetic_demo");
     let diff = send(call(4, "compare_scenes", json!({"from":"A","to":"B"})));

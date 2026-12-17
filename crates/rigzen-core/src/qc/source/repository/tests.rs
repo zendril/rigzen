@@ -39,6 +39,25 @@ fn sample(body: &str, t: u32) -> Repository {
 }
 
 #[test]
+fn discovery_resolves_clones_without_promoting_or_exposing_opaque_data() -> Result<()> {
+    let ancestor = A.replace("name=\"Voice\"", "name=\"Voice\" plugin_id=\"1\" sku=\"2\"");
+    let repo = sample(&format!("{ancestor}{B}"), 42);
+    let list = repo.discover(None)?;
+    assert_eq!(list["listed"], 2);
+    assert!(list["models"][0].get("controls").is_none());
+    let result = repo.discover(Some(2))?;
+    let row = &result["models"][0];
+    assert_eq!(row["inherits"], json!([1]));
+    assert_eq!(row["has_plugin_dependency"], true);
+    assert_eq!(row["controls"][0]["label"], "Select");
+    assert_eq!(row["controls"][0]["status"], "unreviewed");
+    assert_eq!(result["grants_write_access"], false);
+    assert!(!result.to_string().contains("blob"));
+    assert_eq!(repo.discover(Some(99))?["listed"], 0);
+    Ok(())
+}
+
+#[test]
 fn distinguish_recompression_from_complete_rotation_and_partial_or_real_drift() {
     let original = format!("{A}{B}");
     let first = sample(&original, 1);
@@ -297,6 +316,45 @@ fn positional_aliases_do_not_mask_other_models_or_controls() {
     p.kind = "empty".into();
     assert!(p.label(1139, 8, "DUMMY"));
     assert!(!p.label(1139, 7, "DUMMY"));
+}
+
+#[test]
+fn root_dependency_is_reported_without_invalidating_v1_journals() -> Result<()> {
+    let d = Definition::read(&crate::qc::source::tests::install_grid("Voice"))?;
+    let mut repo = Repository::read(&example("foo", false));
+    let index = repo.index.as_mut().unwrap();
+    let child = index.models.get_mut(&1181).unwrap();
+    let fields = std::mem::take(&mut child.params);
+    child.parent = Some(70001);
+    index.models.insert(
+        70001,
+        Entry {
+            name: "Base".into(),
+            parent: None,
+            plugin: Some(9),
+            sku: Some(1),
+            params: fields,
+        },
+    );
+    let (ok, mut report) = repo.requirements(&d).unwrap();
+    let (historical, bound) = repo.plan_requirements(&d).unwrap();
+    assert!(ok && historical);
+    assert_eq!(report["inherited_model_ids"], json!([70001]));
+    assert_eq!(report["plugin_model_ids"], json!([70001]));
+    assert_eq!(bound["plugin_model_ids"], json!([]));
+    report["plugin_model_ids"] = json!([]);
+    assert_eq!(report, bound);
+    repo.index
+        .as_mut()
+        .unwrap()
+        .models
+        .get_mut(&70001)
+        .unwrap()
+        .params[0]
+        .name = "Changed".into();
+    assert!(!repo.requirements(&d).unwrap().0);
+    assert!(!repo.plan_requirements(&d).unwrap().0);
+    Ok(())
 }
 
 #[test]

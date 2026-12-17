@@ -85,7 +85,7 @@ impl Qc {
                 details = comparison.report;
                 if !comparison.compatible {
                     issues.push("model_repository_changed");
-                } else if let Some((ok, review)) = a.catalog.requirements(source) {
+                } else if let Some((ok, review)) = a.catalog.plan_requirements(source) {
                     layouts = review;
                     if !ok {
                         issues.push("model_layout_mismatch");

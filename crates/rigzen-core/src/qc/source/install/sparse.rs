@@ -2,7 +2,11 @@
 //! unsaved builder. Native data outside a verified type and address
 //! stays in the source projection and cannot be sent.
 use super::{Address, Operation, ParamValue};
-use crate::qc::{edit, wire};
+use crate::qc::{
+    edit,
+    models::{self, Role},
+    wire,
+};
 use anyhow::{Context, Result, ensure};
 use prost::{Message, Oneof};
 use serde_json::{Value, json};
@@ -148,6 +152,12 @@ pub(super) fn one(id: u64, op: &Operation) -> Result<Vec<u8>> {
             "QC selector differs from the observed default"
         );
     }
+    if let Operation::Parameter { model, index, .. } | Operation::Value { model, index, .. } = op {
+        ensure!(
+            models::control(*model, *index).is_some_and(|c| c.build),
+            "QC field requires an observed default"
+        );
+    }
     if let Operation::Value { value, .. } = op {
         value.normalized()?;
     }
@@ -168,12 +178,13 @@ pub(super) fn one(id: u64, op: &Operation) -> Result<Vec<u8>> {
         } if support(*at, *model, *index) => (*at, *index, Action::Set(value.clone())),
         Operation::AssignBypass {
             at: at @ Address::Cell { .. },
-            model: 46,
+            model,
             scene_assigned: true,
-        } => {
-            let count = crate::qc::evidence::count(46).context("missing pedal bypass index")?;
-            (*at, count + 1, Action::Assign(true))
-        }
+        } => (
+            *at,
+            models::bypass(*model).context("unverified QC scene bypass address")?,
+            Action::Assign(true),
+        ),
         _ => anyhow::bail!("unsupported QC setting or assignment"),
     };
     let original = Update::new(id, at, index, action)?.encode_to_vec();
@@ -187,13 +198,15 @@ pub(super) fn one(id: u64, op: &Operation) -> Result<Vec<u8>> {
 }
 
 pub(super) fn support(at: Address, model: u32, index: usize) -> bool {
-    matches!(
-        at,
-        Address::Cell { .. }
-            | Address::Input { .. }
-            | Address::Output { .. }
-            | Address::Mixer { .. }
-    ) && super::super::control_info(model, index).1 != "native"
+    let role = match at {
+        Address::Cell { .. } => Role::Cell,
+        Address::Input { .. } => Role::Input,
+        Address::Output { .. } => Role::Output,
+        Address::Mixer { .. } => Role::Mixer,
+        _ => return false,
+    };
+    models::model(model).is_some_and(|m| m.role == role)
+        && super::super::control_info(model, index).1 != "native"
 }
 
 // Round-trip only the supported part of an operation. Expressions and the
@@ -207,7 +220,7 @@ fn receive(
     mut exchange: impl FnMut(&[u8]) -> Result<Vec<u8>>,
 ) -> Result<Value> {
     let mut counts = BTreeMap::new();
-    let mut pedal_controls = BTreeMap::<Address, usize>::new();
+    let mut pedal_controls = BTreeMap::<(Address, u32), usize>::new();
     let mut bypass_assignments = 0usize;
     let mut checked = 0;
     let mut unchanged_scope = 0;
@@ -215,31 +228,30 @@ fn receive(
     let mut largest = 0;
     for (n, op) in steps.iter_mut().enumerate() {
         let id = super::request_id(n);
-        // For this one model, a scene bypass assignment uses the index
-        // immediately following the complete parameter table. This is
-        // neither the last visible knob nor a bypass value message.
+        // The bypass address is verified separately per model. Account
+        // for the entire observed table, including its protected trailer.
         match op {
             Operation::Parameter {
                 at: at @ Address::Cell { .. },
-                model: 46,
+                model,
                 index,
                 ..
-            } => {
-                let count = pedal_controls.entry(*at).or_default();
-                ensure!(*count == *index, "unexpected pedal parameter order");
+            } if models::bypass(*model).is_some() => {
+                let count = pedal_controls.entry((*at, *model)).or_default();
+                ensure!(*count == *index, "unexpected QC parameter order");
                 *count += 1;
             }
             Operation::AssignBypass {
                 at: at @ Address::Cell { .. },
-                model: 46,
+                model,
                 scene_assigned,
-            } if *scene_assigned => {
+            } if *scene_assigned && models::bypass(*model).is_some() => {
                 let index = pedal_controls
-                    .remove(at)
-                    .context("missing pedal controls")?;
+                    .remove(&(*at, *model))
+                    .context("missing QC controls")?;
                 ensure!(
-                    crate::qc::evidence::count(46) == index.checked_sub(1),
-                    "unsupported pedal bypass index"
+                    models::bypass(*model) == Some(index),
+                    "unexpected QC bypass address"
                 );
                 let request = Update::new(id, *at, index, Action::Assign(true))?.encode_to_vec();
                 let payload = exchange(&request)?;

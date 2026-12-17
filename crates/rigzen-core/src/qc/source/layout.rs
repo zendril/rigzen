@@ -3,7 +3,10 @@
 //! populated model. Preserve a different shape in a source, but never use it
 //! to synthesize installation operations under this profile.
 use super::{Definition, Model, States};
-use crate::qc::evidence;
+use crate::qc::{
+    evidence,
+    models::{self, Domain, Role, lane},
+};
 use serde_json::Value;
 
 impl Definition {
@@ -14,14 +17,22 @@ impl Definition {
     }
 
     pub(super) fn visit_layout(&self, mut visit: impl FnMut(String, &Model, Option<u32>)) {
-        visit("tempo".into(), &self.tempo_program, Some(25000));
+        visit(
+            "tempo".into(),
+            &self.tempo_program,
+            Some(models::BOOK.tempo.id),
+        );
         for (r, row) in self.rows.iter().enumerate() {
             for (role, model, expected) in [
-                ("input", Some(&row.input), 28000),
-                ("output", Some(&row.output), 23000),
-                ("splitter", row.splitter.as_ref(), 10002),
-                ("combined_splitter", row.combined_splitter.as_ref(), 10004),
-                ("mixer", row.mixer.as_ref(), 11000),
+                ("input", Some(&row.input), lane(Role::Input)),
+                ("output", Some(&row.output), lane(Role::Output)),
+                ("splitter", row.splitter.as_ref(), lane(Role::Splitter)),
+                (
+                    "combined_splitter",
+                    row.combined_splitter.as_ref(),
+                    lane(Role::CombinedSplitter),
+                ),
+                ("mixer", row.mixer.as_ref(), lane(Role::Mixer)),
             ] {
                 if let Some(model) = model {
                     visit(format!("R{}.{role}", r + 1), model, Some(expected));
@@ -40,14 +51,16 @@ fn inspect(gaps: &mut Vec<String>, address: &str, model: &Model, role: Option<u3
     let id = model.id;
     let allowed = match role {
         Some(expected) => id == expected,
-        None => !matches!(id, 28000 | 23000 | 10002 | 10004 | 11000 | 25000),
+        None => {
+            id != models::BOOK.tempo.id && models::model(id).is_none_or(|m| m.role == Role::Cell)
+        }
     };
     if !allowed {
         gaps.push(format!("{address}.unexpected_model_{id}"));
         return;
     }
-    let expected = if id == 25000 {
-        24
+    let expected = if id == models::BOOK.tempo.id {
+        models::BOOK.tempo.fields
     } else if let Some(count) = evidence::count(id) {
         count + 1
     } else {
@@ -65,10 +78,15 @@ fn inspect(gaps: &mut Vec<String>, address: &str, model: &Model, role: Option<u3
         if p.unit != "native" {
             continue;
         }
-        let empty_string = matches!(
-            (id, i),
-            (12025 | 12033 | 12036, 19 | 20) | (12079 | 12081 | 32078, 29 | 30)
-        );
+        let empty_string = models::control(id, i).is_some_and(|c| {
+            matches!(
+                c.domain,
+                Domain::Native {
+                    empty_string: true,
+                    ..
+                }
+            )
+        });
         let valid = |v: &Value| {
             if empty_string {
                 v.get("string_value").is_some_and(|s| s == "")
@@ -78,7 +96,7 @@ fn inspect(gaps: &mut Vec<String>, address: &str, model: &Model, role: Option<u3
                     .is_some_and(f64::is_finite)
             }
         };
-        let trailing = id != 25000 && i + 1 == expected;
+        let trailing = id != models::BOOK.tempo.id && i + 1 == expected;
         let verified = match &p.values {
             States::Shared(v) => {
                 valid(v)

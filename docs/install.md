@@ -50,6 +50,24 @@ Inspect `simulation.complete`, `hardware_blockers` and each role. The operation 
 
 With a source already loaded in [MCP](../README.md#use-an-ai-assistant), call `inspect_rig` with `{"compact":true,"rehearse_installation":true}`. The response includes `source.firmware` and `source.installation`. Add `h90_slot` only for a standalone H90 program. Restart the session to load changed sources.
 
+## Look up models and controls
+
+```sh
+rigzen models
+rigzen models --qc 46
+rigzen models --h90 Spring
+rigzen models --capture qc-target
+rigzen models --capture qc-target --qc 46
+```
+
+These queries run offline. The first lists reviewed models, algorithms and H90 side combinations. Choose a numeric QC model ID or H90 algorithm name to expand it. The control array uses zero-based native order. The embedded QC registry in `crates/rigzen-core/src/qc/models.json` gives each model its role and control layout. Multiple models can share a layout. An unregistered model has no inferred controls. The [H90 registry](h90.md#reviewed-effect-layouts) lists effect codes, supported versions, controls, mapping addresses, sides and permitted creation routes.
+
+- A QC continuous domain supplies its units and reversible display conversion. Step counts describe the display. They do not round settings. A native domain records the reason a conversion is unavailable. A symbolic skew or bound never supplies a guessed number.
+- `build` marks a supported sparse control in an otherwise eligible construction. Selectors and microphones still need observed matching defaults. `live_edit` describes the separate reviewed parameter editor. `source_edit` describes shared and scene switch revisions. A missing grant leaves the operation disabled. Installation still requires the complete source, firmware, routing, identities and target checks.
+- With a verified QC target capture, the list reports names and counts after resolving inheritance. Focus on one model to compare its ordered declarations, symbolic tokens and defaults. `unreviewed` fields have no trusted conversion. `protected` fields retain native settings. `conflict` needs review. A declaration check cannot establish factory readback, a license, installed assets or audio behavior.
+
+For read-only MCP, use `inspect_rig` with `{"models":true}`, `{"qc_model":46}` or `{"h90_model":"Spring"}`. Use one query at a time. Target paths are only accepted on the CLI.
+
 ## Check creation coverage
 
 ```sh
@@ -63,6 +81,8 @@ Use `--collection` to see all declared programs, their preset users and every pr
 - Each preset lists paths, scene details and the parameter values the current sparse encoder must leave at their observed defaults. Addresses in the encoder report use zero-based row, column and parameter numbers. These values still take part in the final comparison. An empty list of blockers cannot establish a matching starting grid, entitlements or a safe destination.
 - Supply a QC working capture to compare one grid. A target archive also checks catalog entries and microphone defaults. Under `target_catalog.controls`, inspect selector defaults, declared step counts, symbolic scale tokens and which values satisfy a conditional control in each source scene. These checks describe the catalog and the requested settings. They cannot establish device rounding or how a control affects the audio. Optionally pass a later, clean `--blank` archive from that QC and setlist to check the initial routing and protected fields against actual starting values. Inserted model defaults remain unknown until insertion.
 - Supply an H90 target archive to check the saved playlist. A renamed program with identical settings still counts as a possible existing copy. Compare the QC grid with its title and the destination of a single matching bank-free Program Change set aside. The channel, message position, routing, controls and assignments still matter. Inspect unresolved slots separately. These relaxed comparisons only help identify prior sounds. Final verification requires the reviewed titles and destinations.
+
+Use the readiness report for plugin dependencies. It includes inherited root models. Version 1 installation journals keep their original list of direct and intermediate plugin IDs so existing reviews remain verifiable. Both paths validate the complete inherited parameter layout against the target. Neither can check a license.
 
 The report has no write mode or executable plan identifier. A single QC grid and a single H90 playlist cannot establish absence across the devices.
 

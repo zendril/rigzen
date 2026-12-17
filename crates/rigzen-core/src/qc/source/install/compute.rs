@@ -37,7 +37,7 @@ pub(super) fn target_issues(d: &Definition, path: &Value) -> Vec<String> {
         for (j, cell) in row.cells.iter().enumerate() {
             if let Some(c) = cell
                 && !matches!(c.bypass, States::Shared(_))
-                && c.model.id != 46
+                && crate::qc::models::bypass(c.model.id).is_none()
             {
                 issues.push(format!("R{}C{}.unverified_scene_bypass", i + 1, j + 1));
             }

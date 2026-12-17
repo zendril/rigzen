@@ -10,23 +10,7 @@ fn unassigned(e: &Expression) -> bool {
         && e.expression_max.unwrap_or(1.) == 1.
 }
 
-// Limit shared edits to observed grid layouts and simple on/off controls.
-// Leave modes, time sync, trails, selectors, mute and lane controls alone.
-fn shared_switch(id: u32, i: usize) -> bool {
-    matches!(
-        (id, i),
-        (45, 1)
-            | (1028, 0 | 1 | 3 | 4)
-            | (1181, 1)
-            | (1183, 1 | 2)
-            | (5011, 3)
-            | (16005, 2)
-            | (
-                12025 | 12033 | 12036 | 12079 | 12081 | 32078,
-                0 | 6 | 8 | 14
-            )
-    )
-}
+use crate::qc::models::control as descriptor;
 
 impl Definition {
     /// A missing letter always means a single shared setting. Only the
@@ -83,11 +67,15 @@ impl Definition {
                         Ok(())
                     };
                     match &mut control.values {
-                        States::Shared(value) if known && shared_switch(model.id, i) => {
+                        States::Shared(value)
+                            if known
+                                && descriptor(model.id, i)
+                                    .is_some_and(|c| c.switch_edit(false)) =>
+                        {
                             visit(None, value)?
                         }
                         States::Scenes(table)
-                            if matches!((model.id, i), (1181 | 1183, 1) | (1028, 0)) =>
+                            if descriptor(model.id, i).is_some_and(|c| c.switch_edit(true)) =>
                         {
                             for (&scene, value) in table {
                                 visit(Some(scene), value)?;

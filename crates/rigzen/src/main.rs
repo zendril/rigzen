@@ -112,6 +112,18 @@ enum Command {
     /// Draft, check or build independent offline source definitions.
     #[command(subcommand)]
     Source(source::Action),
+    /// List reviewed models or inspect one model and its control permissions offline.
+    Models {
+        /// QC model ID. Use with --capture for observed declarations.
+        #[arg(long, conflicts_with = "h90")]
+        qc: Option<u32>,
+        /// H90 algorithm name.
+        #[arg(long, conflicts_with = "capture")]
+        h90: Option<String>,
+        /// Private QC target archive. Never opens hardware.
+        #[arg(long)]
+        capture: Option<PathBuf>,
+    },
     /// Show decoded settings as JSON.
     Inspect(Inputs),
     /// List QC blocks and scenes, H90 sides and capture contents.
@@ -714,6 +726,21 @@ fn main() -> Result<()> {
 fn dispatch(command: Command) -> Result<()> {
     match command {
         Command::Source(action) => action.run()?,
+        Command::Models { qc, h90, capture } => {
+            let target = capture.as_deref().map(archive::checked).transpose()?;
+            let data = target
+                .as_ref()
+                .map(archive::Checked::qc_catalog)
+                .transpose()?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&rigzen_core::models::describe(
+                    qc,
+                    h90.as_deref(),
+                    data
+                )?)?
+            );
+        }
         Command::Inspect(inputs) => println!("{}", serde_json::to_string_pretty(&inputs.load()?)?),
         Command::Summary(inputs) => println!(
             "{}",

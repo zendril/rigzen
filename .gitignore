@@ -15,6 +15,7 @@
 *.midi.jsonl
 *.json
 !/crates/rigzen-core/src/h90/models.json
+!/crates/rigzen-core/src/qc/models.json
 *.yaml
 *.yml
 !/.github/workflows/*.yml

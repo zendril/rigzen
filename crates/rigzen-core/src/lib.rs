@@ -4,6 +4,7 @@ pub mod diff;
 pub mod firmware;
 pub mod h90;
 pub mod links;
+pub mod models;
 pub mod monitor;
 pub mod qc;
 pub mod recipe;

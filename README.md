@@ -49,6 +49,10 @@ rigzen mcp-config --profile stage.json
 
 Repeat `--qc` for other captures or add `--reference-qc earlier.pb` to check an older binary export for shared programs. `summary --profile stage.json` includes the [H90 working and saved control comparison](docs/h90.md#compare-working-and-saved-controls) when both inputs are present. Capture-bound recipes carry the verified input fingerprint. Keep the profile and captures private. These commands are offline. The v0.1.0 download supports loose files and capture creation.
 
+## Look up supported controls
+
+Use [`rigzen models`](docs/install.md#look-up-models-and-controls) to see the model inventory without connecting either device. For example, `rigzen models --qc 46` shows parameter order, units, choices and edit limits. `rigzen models --h90 Spring` shows the supported side combinations and assignments. A QC target archive can also show the device's own declarations, including unreviewed models.
+
 ## Document a QC sound
 
 Use `rigzen h90-patch --h90 program.pgm90` to review [saved routing and assignments](docs/h90.md#saved-routing-and-assignments). Plans show H90 coverage separately from changes to the selected controls.

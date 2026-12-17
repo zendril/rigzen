@@ -74,6 +74,13 @@ pub(crate) static BOOK: LazyLock<Book> = LazyLock::new(|| {
     data
 });
 
+/// Export reviewed display and assignment data for read-only model lookup.
+pub(crate) fn registry() -> serde_json::Value {
+    // Ensure the same typed validation has run even for a catalog-only query.
+    LazyLock::force(&BOOK);
+    serde_json::from_str(include_str!("models.json")).expect("validated H90 registry")
+}
+
 impl Book {
     fn validate(&self) -> Result<()> {
         ensure!(

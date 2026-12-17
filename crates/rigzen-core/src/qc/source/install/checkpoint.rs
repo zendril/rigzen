@@ -122,10 +122,10 @@ pub(super) fn apply(p: &mut Preset, op: &Operation) -> Result<bool> {
         }
         Operation::AssignBypass {
             at,
-            model: 46,
+            model,
             scene_assigned: true,
-        } => {
-            let mask = receiver::bypass(p, *at, 46)?;
+        } if crate::qc::models::bypass(*model).is_some() => {
+            let mask = receiver::bypass(p, *at, *model)?;
             Ok(mask.scene_mode.replace(true) != Some(true))
         }
         Operation::Bypass {

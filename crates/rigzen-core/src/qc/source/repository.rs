@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod controls;
+mod discover;
 mod envelope;
 mod impact;
 #[cfg(test)]
@@ -111,6 +112,12 @@ impl Repository {
         }
     }
 
+    /// Version 1 journal hashes include a specific projection of the
+    /// descriptive plugin list. All inherited controls are still checked.
+    /// Readiness and catalog queries list root dependencies as well.
+    pub(crate) fn plan_requirements(&self, source: &Definition) -> Option<(bool, Value)> {
+        self.index.as_ref().map(|i| i.review_fields(source, true))
+    }
     pub(crate) fn requirements(&self, source: &Definition) -> Option<(bool, Value)> {
         self.index.as_ref().map(|i| i.review(source))
     }
@@ -118,13 +125,15 @@ impl Repository {
 
 impl Index {
     fn layout(&self, id: u32, parents: &mut Vec<u32>) -> Result<Vec<&Parameter>> {
-        ensure!(
-            parents.len() < 16 && !parents.contains(&id),
-            "invalid clone graph"
-        );
+        ensure!(parents.len() < 16, "invalid clone graph");
         let m = self.models.get(&id).context("missing catalog model")?;
         let mut out = if let Some(base) = m.parent {
-            parents.push(id);
+            ensure!(
+                base != id && !parents.contains(&base),
+                "cyclic QC model inheritance"
+            );
+            // Retain actual ancestors, including the root where a plugin can be declared.
+            parents.push(base);
             self.layout(base, parents)?
         } else {
             Vec::new()
@@ -148,6 +157,9 @@ impl Index {
     }
 
     fn review(&self, source: &Definition) -> (bool, Value) {
+        self.review_fields(source, false)
+    }
+    fn review_fields(&self, source: &Definition, journal_v1: bool) -> (bool, Value) {
         let mut positions = BTreeMap::<u32, Vec<String>>::new();
         let mut bases = BTreeSet::new();
         let mut licensed = BTreeSet::new();
@@ -176,7 +188,7 @@ impl Index {
             for key in chain.into_iter().chain([id]){
                 let item=&self.models[&key];
                 if let Some(base)=item.parent{bases.insert(base);}
-                if item.plugin.is_some(){licensed.insert(key);}
+                if item.plugin.is_some() && (!journal_v1 || key==id || item.parent.is_some()){licensed.insert(key);}
             }
             // The source has one protected native trailer beyond the catalog.
             if layout.len()+1!=m.parameters.len(){
@@ -225,24 +237,11 @@ impl Parameter {
     // reviewed positions so a swapped control remains a layout failure.
     fn label(&self, model: u32, i: usize, source: &str) -> bool {
         self.name.eq_ignore_ascii_case(source)
-            || matches!(
-                (model, i, self.name.as_str(), source, self.kind.as_str()),
-                (
-                    12025 | 12033 | 12036 | 12079 | 12081 | 32078,
-                    0 | 8,
-                    "bypass",
-                    "MIC BYPASS",
-                    "switch"
-                ) | (
-                    12025 | 12033 | 12036 | 12079 | 12081 | 32078,
-                    6 | 14,
-                    "phi",
-                    "POLARITY",
-                    "switch"
-                ) | (1139, 7, "DUMMY1", "DUMMY", "empty")
-                    | (1139, 8, "DUMMY2", "DUMMY", "empty")
-                    | (1139, 9, "DUMMY3", "DUMMY", "empty")
-            )
+            || crate::qc::models::control(model, i).is_some_and(|c| {
+                c.name == source
+                    && c.alias
+                        .is_some_and(|[a, k]| a == self.name && k == self.kind)
+            })
     }
     fn matches(&self, m: &Model, i: usize) -> bool {
         let c = &m.parameters[i];

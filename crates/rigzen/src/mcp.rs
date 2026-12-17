@@ -50,6 +50,12 @@ struct NoArgs {}
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Inspect {
+    /// Return only the reviewed QC and H90 model inventory, optionally focused by qc_model or h90_model.
+    models: Option<bool>,
+    /// Show one registered QC model's control domains by numeric ID.
+    qc_model: Option<u32>,
+    /// Show controls, assignment targets and layouts for one H90 algorithm name.
+    h90_model: Option<String>,
     /// Rebuild the complete startup source using empty in-memory devices. No files or ports.
     rehearse_installation: Option<bool>,
     /// Show which JSON members are needed to rebuild a selected collection preset.
@@ -254,12 +260,29 @@ impl Server {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Inspect supplied QC and H90 exports, protocol captures or audio comparisons. Audio pass labels are unverified, trim suggestions are advisory. Start with compact=true for block addresses and scenes. Use captures.scene_check or captures.preset_check to compare supplied endpoints and PC/CC traffic. A MIDI log cannot prove the source or cause. Use only reported conversions. For a collection preset, isolate_source=true checks the minimal source files in memory. Source sessions support rehearse_installation=true for an offline rebuild of both pairings and source creation blockers. These files may be unrelated and cannot establish live state."
+        description = "Inspect supplied QC and H90 exports, protocol captures or audio comparisons. Audio pass labels are unverified, trim suggestions are advisory. Use models=true for reviewed models or qc_model and h90_model separately for control and layout details. Start with compact=true for block addresses and scenes. Use captures.scene_check or captures.preset_check to compare supplied endpoints and PC/CC traffic. A MIDI log cannot prove the source or cause. Use only reported conversions. For a collection preset, isolate_source=true checks the minimal source files in memory. Source sessions support rehearse_installation=true for an offline rebuild of both pairings and source creation blockers. These files may be unrelated and cannot establish live state."
     )]
     fn inspect_rig(
         &self,
         Parameters(args): Parameters<Inspect>,
     ) -> Result<CallToolResult, ErrorData> {
+        if args.models.unwrap_or(false) || args.qc_model.is_some() || args.h90_model.is_some() {
+            if args.compact.unwrap_or(false)
+                || args.isolate_source.unwrap_or(false)
+                || args.rehearse_installation.unwrap_or(false)
+                || args.h90_slot.is_some()
+                || args.models == Some(false)
+            {
+                return Ok(CallToolResult::structured_error(
+                    json!({"error":"choose a model query or a rig inspection"}),
+                ));
+            }
+            return Ok(reply(rigzen_core::models::describe(
+                args.qc_model,
+                args.h90_model.as_deref(),
+                None,
+            )));
+        }
         let mut report = self.with_context(if args.compact.unwrap_or(false) {
             self.rig().summary()
         } else {

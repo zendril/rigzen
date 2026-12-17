@@ -33,12 +33,12 @@ impl Entry {
                 "H90 effect table and code disagree"
             );
             if codes[i] != 0
-                && let Ok(product) = super::catalog::symbol(codes[i])
+                && let Some(model) = h90::models::BOOK.code(codes[i])
             {
                 let data = alg.context("absent H90 algorithm")?;
                 ensure!(
-                    data.get("product_id").and_then(Value::as_str) == Some(product)
-                        && data.get("version").and_then(Value::as_str) == Some("3"),
+                    data.get("product_id").and_then(Value::as_str) == Some(model.product)
+                        && data.get("version").and_then(Value::as_str) == Some(model.version),
                     "conflicting H90 effect identity"
                 );
             }

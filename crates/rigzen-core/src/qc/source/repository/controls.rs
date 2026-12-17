@@ -4,6 +4,7 @@
 use super::{Definition, Model, Parameter, Repository, States};
 use crate::qc::{
     catalog,
+    models::{self, Domain},
     observations::{Observation, read_only},
 };
 use serde_json::{Value, json};
@@ -22,47 +23,16 @@ pub(super) fn unit(unit: &str) -> &str {
 // Number of declared display positions, when present. Do not derive a
 // snapping rule from this count or infer it from the display precision.
 pub(super) fn steps(model: u32, index: usize) -> Option<u32> {
-    Some(match (model, index) {
-        (4003, 4) | (4005, 1..=9 | 12) => 241,
-        (4005, 0) => 482,
-        (4005, 10) => 19002,
-        (5005, 0) => 721,
-        (5005, 1) => 190,
-        (5005, 2) | (8012, 2..=4) | (16005, 0) | (24003, 4) => 500,
-        (5005, 3) => 600,
-        (5005, 4) | (28000, 3) => 481,
-        (5005, 5)
-        | (5011, 4)
-        | (6012, 0 | 3 | 4 | 8 | 9)
-        | (8012, 0 | 1 | 5..=7)
-        | (18001 | 28000, 0)
-        | (24003, 9) => 1001,
-        (6012, 5 | 13 | 22) => 101,
-        (6012, 10 | 11) => 200,
-        (6012, 12) => 90,
-        (6012, 16) => 401,
-        (6012, 18) => 551,
-        (6012, 19 | 20) | (24003, 3 | 6 | 8) => 201,
-        (6012, 21) => 121,
-        (12025 | 12033 | 12036 | 12079 | 12081 | 32078, 18) | (32078, 3 | 11) | (24003, 0) => 360,
-        (24003, 1 | 2) => 1000,
-        _ => return None,
-    })
+    if let Domain::Continuous { steps, .. } = models::control(model, index)?.domain {
+        steps
+    } else {
+        None
+    }
 }
 
 fn switch_condition(model: u32, i: usize) -> Option<(&'static str, usize, Option<usize>)> {
-    Some(match (model, i) {
-        (10004, 2) => ("toggleOn", 0, Some(0)),
-        (10004, 3 | 4) => ("toggleOn", 0, Some(1)),
-        (10004, 5 | 6) => ("toggleOn", 0, Some(2)),
-        (7024, 1) => ("toggleOff", 2, None),
-        (7024, 3) => ("toggleOn", 2, None),
-        (6012, 2) => ("toggleOn", 1, None),
-        (6012, 3) => ("toggleOff", 1, None),
-        (6012, 7) => ("toggleOn", 6, None),
-        (6012, 8) => ("toggleOff", 6, None),
-        _ => return None,
-    })
+    let condition = models::control(model, i)?.condition.as_ref()?;
+    Some((condition.key, condition.control, condition.step))
 }
 
 fn condition_evidence(model: &Model, i: usize) -> Option<Value> {
@@ -121,7 +91,9 @@ impl Parameter {
         true
     }
     fn ordinal(&self, model: u32, i: usize, choices: &[&str]) -> Option<usize> {
-        let base = if (model, i) == (7024, 3) { 7 } else { 0 };
+        let Domain::Selector { base, .. } = models::control(model, i)?.domain else {
+            return None;
+        };
         let end = base + choices.len() - 1;
         let default = self.default.as_deref()?.parse::<f64>().ok()?;
         if !(self.equal("min", base as f64)
@@ -151,15 +123,19 @@ impl Parameter {
     }
 
     pub(super) fn control_issue(&self, m: &Model, i: usize) -> Option<&'static str> {
-        let model = m.id;
+        self.descriptor_issue(m.id, i)
+    }
+    pub(super) fn descriptor_issue(&self, model: u32, i: usize) -> Option<&'static str> {
         if !self.condition_matches(model, i) {
             return Some("control_condition");
         }
         if let Some(r) = catalog::range(model, i) {
-            let mixer = matches!((model, i), (11000, 0 | 2 | 5) | (23000, 0));
-            let bounds = if mixer {
-                self.field("min") == Some("MIN_MIXER_DB")
-                    && self.field("max") == Some("MAX_MIXER_DB")
+            let bounds = if let Domain::Continuous {
+                catalog_bounds: Some([min, max]),
+                ..
+            } = models::control(model, i)?.domain
+            {
+                self.field("min") == Some(min) && self.field("max") == Some(max)
             } else {
                 self.equal("min", r.min) && self.equal("max", r.max)
             };
@@ -177,10 +153,13 @@ impl Parameter {
                     }
                 }
                 Some(Observation::Switch(_)) => {
-                    let labels = match self.field("stepNames") {
-                        Some(names) if (model, i) == (16005, 2) => names == "Normal,Inverted",
-                        Some(names) => names.eq_ignore_ascii_case("off,on"),
-                        None => (model, i) != (16005, 2),
+                    let Domain::Switch { labels, .. } = models::control(model, i)?.domain else {
+                        return Some("switch_layout");
+                    };
+                    let labels = match (labels, self.field("stepNames")) {
+                        (Some(pair), actual) => Some(pair) == actual,
+                        (None, Some(names)) => names.eq_ignore_ascii_case("off,on"),
+                        (None, None) => true,
                     };
                     if !(self.equal("min", 0.)
                         && self.equal("max", 1.)

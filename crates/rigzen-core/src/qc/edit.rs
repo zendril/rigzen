@@ -134,17 +134,7 @@ pub(crate) struct Scalar {
 // This allowlist is deliberately narrower than the offline catalog. Do not
 // promote new parameters to hardware access merely by adding a range.
 pub(super) fn supported(model: u32, index: usize, scene: bool) -> bool {
-    match (model, index) {
-        (16005, 0) => scene,
-        (45, 0)
-        | (46, 0..=2)
-        | (1139, 0..=6)
-        | (1181, 0 | 2..=4)
-        | (1183, 3..=8)
-        | (4003, 1 | 3 | 4)
-        | (4005, 0..=10 | 12) => true,
-        _ => false,
-    }
+    super::models::control(model, index).is_some_and(|c| c.live(scene))
 }
 
 // Derive each intermediate grid directly from the staged float spans.
