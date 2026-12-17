@@ -178,6 +178,18 @@ pub(crate) fn example_for(grid: &[u8], blob: &str, omit_tempo: bool) -> Vec<u8> 
             };
             let mut attrs = BTreeMap::from([("name", label.to_owned()), ("type", kind.to_owned())]);
             let i = c.index;
+            if c.unit == "mic_selector" {
+                attrs.insert("defaultValue", "Series_Example_A".into());
+            }
+            if matches!(
+                crate::qc::models::control(m.id, i).map(|c| &c.domain),
+                Some(crate::qc::models::Domain::Native {
+                    empty_string: true,
+                    ..
+                })
+            ) {
+                attrs.insert("type", "string".into());
+            }
             if let Some(r) = crate::qc::catalog::range(m.id, i) {
                 if matches!((m.id, i), (11000, 0 | 2 | 5) | (23000, 0)) {
                     attrs.insert("min", "MIN_MIXER_DB".into());

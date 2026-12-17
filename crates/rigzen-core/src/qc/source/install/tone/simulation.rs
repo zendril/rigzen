@@ -186,6 +186,10 @@ fn receive(actual: &Definition, delta: &reconcile::Delta) -> Result<Vec<u8>> {
             Action::Setting {
                 change: Operation::SelectScene { scene: s },
             } => scene = *s,
+            Action::FactoryMic { selection } => ensure!(
+                checkpoint::apply(&mut p, selection.operation())?,
+                "ineffective microphone change"
+            ),
             Action::Setting { change } => ensure!(
                 checkpoint::apply(&mut p, change)?,
                 "redundant or unsupported tone edit"
@@ -280,21 +284,24 @@ impl Simulation {
             "stale tone preview"
         );
         ensure!(
-            report.get("microphone_dependencies").is_none(),
-            "selector dependencies can be checked but cannot be applied"
-        );
-        ensure!(
             report["can_apply"] == true,
             "working conflict: {}",
             report["conflicts"]
         );
-        let revision = match &self.0 {
-            None => 1,
-            Some(s) if working == s.working && s.definition.id()? == tone.id()? => s.revision,
-            Some(s) => s
-                .revision
-                .checked_add(1)
-                .context("too many tone revisions")?,
+        // The operator can revise menu labels without changing the
+        // canonical keys. Keep the old checkpoint for a no-op so CLI
+        // session files and revision numbers still advance together.
+        let (definition, revision) = match &self.0 {
+            None => (tone.clone(), 1),
+            Some(s) if working == s.working && s.definition.id()? == tone.id()? => {
+                (s.definition.clone(), s.revision)
+            }
+            Some(s) => (
+                tone.clone(),
+                s.revision
+                    .checked_add(1)
+                    .context("too many tone revisions")?,
+            ),
         };
         report["format"] = json!("rigzen.tone.applied");
         report["revision"] = json!(revision);
@@ -302,7 +309,7 @@ impl Simulation {
         report["saved"] = json!(false);
         report["working_sha256"] = json!(digest(&working));
         self.0 = Some(State {
-            definition: tone.clone(),
+            definition,
             working,
             revision,
             saved: false,
@@ -340,14 +347,21 @@ impl Simulation {
         let Some(s) = &self.0 else {
             return Ok(json!({"mode":"simulation","revision":0}));
         };
-        Ok(
-            json!({"mode":"simulation","revision":s.revision,"saved":s.saved,
-            "definition":s.definition,"working_sha256":digest(&s.working)}),
-        )
+        let mut data = json!({"mode":"simulation","revision":s.revision,"saved":s.saved,
+            "definition":s.definition,"working_sha256":digest(&s.working)});
+        if let Some(map) = s.definition.checkpoint()?.get("mic_menu") {
+            data["mic_menu"] = map.clone();
+        }
+        Ok(data)
     }
 
     pub fn restore(doc: &Value) -> Result<Self> {
-        let tone = Tone::parse(&serde_json::to_vec(&doc["definition"])?)?;
+        let checkpoint = if let Some(map) = doc.get("mic_menu") {
+            json!({"definition":doc["definition"],"mic_menu":map})
+        } else {
+            doc["definition"].clone()
+        };
+        let tone = Tone::from_checkpoint(&serde_json::to_vec(&checkpoint)?)?;
         let working = tone.resolve(&placement(&tone)?)?.encode()?;
         let revision = serde_json::from_value::<u32>(doc["revision"].clone())?;
         let saved = doc["saved"].as_bool().context("missing simulation state")?;

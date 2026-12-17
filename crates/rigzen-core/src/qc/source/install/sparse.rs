@@ -207,6 +207,42 @@ pub(super) fn one(id: u64, op: &Operation) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+/// Only the tone compiler can bind a shared factory key to a checked
+/// cabinet and its channel. The generic encoder rejects all selectors.
+pub(super) fn factory_mic(id: u64, selection: &super::tone::FactoryMic) -> Result<Vec<u8>> {
+    let Operation::Value {
+        at: at @ Address::Cell { .. },
+        model,
+        index,
+        scene: None,
+        value,
+    } = selection.operation()
+    else {
+        anyhow::bail!("invalid QC microphone address")
+    };
+    ensure!(
+        models::mono_cabinet(*model)
+            && matches!(*index, 1 | 9)
+            && super::super::control_info(*model, *index).1 == "mic_selector",
+        "unverified microphone channel"
+    );
+    let key = super::super::parameter_out(*model, *index, value.clone())?;
+    ensure!(
+        key.is_string() && key != selection.from,
+        "unexpected microphone key"
+    );
+    let raw = Update::new(id, *at, *index, Action::Set(value.clone()))?.encode_to_vec();
+    let data = wire::check_grid_report(&raw)?;
+    let Action::Set(actual) = Update::unpack(&data, id, *at, *index)? else {
+        anyhow::bail!("microphone changed type")
+    };
+    ensure!(
+        data == raw && actual.encode_to_vec() == value.encode_to_vec(),
+        "QC microphone request changed"
+    );
+    Ok(data)
+}
+
 pub(super) fn support(at: Address, model: u32, index: usize) -> bool {
     let role = match at {
         Address::Cell { .. } => Role::Cell,

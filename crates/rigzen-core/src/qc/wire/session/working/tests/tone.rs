@@ -242,6 +242,103 @@ fn a_manual_setting_can_be_kept_and_adopted_without_writing_it_back() -> Result<
     Ok(())
 }
 
+pub(super) fn cabinet(changed: bool) -> Block {
+    use qc::models::{Domain, fields};
+    let mut model = Block {
+        hash: 12079,
+        notify_flag: Some(false),
+        sidechain_sink_flag: Some(false),
+        sidechain_source_flag: Some(false),
+        ..Default::default()
+    };
+    let layout = fields(model.hash).unwrap();
+    for i in 0..=layout.len() {
+        let value = match layout.get(i).map(|c| &c.domain) {
+            Some(Domain::Mic) => {
+                json!({"string_value": if changed && i==1 {"Series_Example_B"} else {"Series_Example_A"}})
+            }
+            Some(Domain::Native {
+                empty_string: true, ..
+            }) => json!({"string_value":""}),
+            _ => json!({"float_value":0.0}),
+        };
+        model.params.push(qc::preset::Param {
+            expression: Some(0),
+            expression_min: Some(0.),
+            expression_max: Some(1.),
+            param_values: vec![serde_json::from_value(value).unwrap(); 8],
+            ..Default::default()
+        });
+    }
+    model
+}
+
+#[test]
+fn a_second_insertion_checks_its_own_defaults_and_preserves_an_edited_mic() -> Result<()> {
+    let menu = crate::tone::MicMap::parse(&serde_json::to_vec(&json!({
+        "format":"rigzen.mics","version":1,"firmware":firmware::COROS,
+        "cabinets":[{"id":12079,"model":qc::models::model(12079).unwrap().name,
+            "selectors":{"IR SELECTOR [1]":[{"label":"A","key":"Series_Example_A"},{"label":"B","key":"Series_Example_B"}]}}]
+    }))?)?;
+    let mut doc = json!({"format":"rigzen.tone","version":1,"name":"Stage","blocks":{}});
+    doc["blocks"]["R1C2"] = json!({"id":12079,"controls":{"IR SELECTOR [1]":{"label":"B"}}});
+    let tone = Tone::parse_with_mics(&serde_json::to_vec(&doc)?, &menu)?;
+    let grid = |time, first: Option<bool>, second: Option<bool>| {
+        let mut p = buffer(1)?;
+        for (i, key) in [(1, first), (4, second)] {
+            if let Some(key) = key {
+                p.chains[0].models[i] = cabinet(key);
+                p.bypass[0].columns[i].scene_mode = Some(false);
+            }
+        }
+        observation(time, true, p, 0)
+    };
+    let placement = || {
+        let start = tone.start(alternate(1, false)?, alternate(2, false)?, 7)?;
+        let id = start.review()["start_id"].as_str().unwrap().to_owned();
+        start.placement(&id, alternate(3, false)?, sample(4, 0)?)
+    };
+    let id = build_id(placement()?.review());
+    let place = |i: usize| {
+        if i < 2 {
+            sample(5 + i as u64, i as u8)
+        } else {
+            grid(7, Some(false), None)
+        }
+    };
+    let (intent, receipt) = exercise(placement()?.authorize(&id)?, place)?;
+    let update = || {
+        placement()?
+            .verify(&intent, &receipt, place, grid(8, Some(false), None)?)?
+            .initial()
+    };
+    let change = update()?;
+    assert_eq!(change.review()["request_count"], 1);
+    assert_eq!(change.review()["changes"][0]["value"], "Series_Example_B");
+    let read = |i: usize| grid(18 + i as u64, Some(i > 0), None);
+    let key = build_id(change.review());
+    let (record, result) = exercise(change.authorize(&key)?, read)?;
+    let applied = || update()?.verify(Some((&record, &result)), read, grid(20, Some(true), None)?);
+    assert_eq!(applied()?.preview_cached(&tone)?["request_count"], 0);
+    doc["blocks"]["R1C5"] = json!({"id":12079});
+    let next = Tone::parse_with_mics(&serde_json::to_vec(&doc)?, &menu)?;
+    let add = || applied()?.insertion(&next, grid(21, Some(true), None)?);
+    let preview = add()?.review()["preview_id"].as_str().unwrap().to_owned();
+    let second = |i: usize| grid(22 + i as u64, Some(true), (i > 0).then_some(false));
+    let (intent, receipt) = exercise(add()?.authorize(&preview)?, second)?;
+    let done = add()?.verify(
+        &intent,
+        &receipt,
+        second,
+        grid(24, Some(true), Some(false))?,
+    )?;
+    assert_eq!(done.review()["request_count"], 0);
+    let mut bad = add()?.authorize(&preview)?;
+    bad.begin(second(0)?)?;
+    assert!(bad.accept(grid(23, Some(true), Some(true))?).is_err());
+    Ok(())
+}
+
 fn expanded() -> Result<Tone> {
     let mut doc = serde_json::to_value(initial()?)?;
     doc["blocks"]["R1C4"] = json!({"id":1181,"controls":{"TREBLE":7.75}});

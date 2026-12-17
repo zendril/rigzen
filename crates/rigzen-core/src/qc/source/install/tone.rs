@@ -13,6 +13,7 @@ pub(super) use additions::Additions;
 mod conditions;
 mod level;
 mod mics;
+pub(super) use mics::FactoryMic;
 pub use mics::MicMap;
 mod reconcile;
 mod simulation;
@@ -197,6 +198,7 @@ pub fn discover_with_mics(
                     }
                     if matches!(c.domain, Domain::Mic) {
                         v["selector"] = mics.discovery(id, i, evidence);
+                        v["shared"] = (v["selector"]["scope"] == "shared").into();
                     }
                     if let Some(condition) = &c.condition {
                         v["condition"] = json!(condition);
@@ -225,7 +227,7 @@ pub fn discover_with_mics(
         "lanes":["R1.input","R1.output or R3.output","R3.mixer for parallel only"],"scenes":"A through H, shared scalar or partial scene map",
         "revisions":"controls, lane levels, bypass, scene labels and extra blocks in empty cells on the same route",
         "add_blocks":{"method":"resubmit the complete definition","preserves":"existing models, positions and assignments","requires":"unchanged routing, vacant cells and no new latch bindings","device":"separate approval of this preview, or operator-enabled insertions in a muted MCP session","defaults":"read after insertion before planning overrides"},
-        "microphones":"Inspect the cabinet ID. Use working_level for supported shared dB edits. Use offline.key for estimates in simulation. Selector choices are dependencies only.",
+        "microphones":"Inspect the cabinet ID. Use working_level for supported shared dB edits. Use offline.key for estimates in simulation. Factory selectors require a matching mono cabinet menu, channel and target default.",
         "save":"separate review for one new QC preset with recall"},
         "defaults":"Omitted controls inherit observed insertion values, except switches required by explicit controls. Required switch values are shown in the normalized YAML. Catalog declarations are advisory.",
         "catalog_supplied":target.is_some(),"device_access":false,"h90_required":false}),
@@ -362,7 +364,7 @@ impl Tone {
         // routing through the existing source editor and sparse encoders.
         let fixture = simulation::placement(&tone)?;
         let goal = tone.resolve(&fixture)?;
-        settings(&goal, &fixture)?;
+        settings(&tone, None, &fixture, &goal, &fixture)?;
         Ok(tone)
     }
 
@@ -378,11 +380,32 @@ impl Tone {
     /// Edit one authored value without accepting a wire address or a
     /// native payload. All validation also runs on the resulting document.
     pub fn revise(&self, at: &str, key: &str, scene: Option<char>, value: Value) -> Result<Self> {
+        self.revise_with_mics(at, key, scene, value, &self.1)
+    }
+
+    pub fn revise_with_mics(
+        &self,
+        at: &str,
+        key: &str,
+        scene: Option<char>,
+        value: Value,
+        menus: &MicMap,
+    ) -> Result<Self> {
+        let mut next = self.0.clone();
+        if let Some(block) = next.blocks.get_mut(at)
+            && mics::selector(block.id, key).is_some()
+        {
+            ensure!(
+                scene.is_none() && value.is_object(),
+                "use a shared microphone key or label"
+            );
+            block.controls.insert(key.to_string(), value);
+            return Self::parse_with_mics(&serde_json::to_vec(&next)?, menus);
+        }
         ensure!(
             value.is_number() || value.is_boolean(),
             "use a number or boolean in display units"
         );
-        let mut next = self.0.clone();
         let v = if let Some(block) = next.blocks.get_mut(at) {
             if key == "bypass" {
                 block.bypass.get_or_insert(Value::Null)
@@ -422,7 +445,7 @@ impl Tone {
             ensure!(!v.is_object(), "choose a scene for this assigned control");
             *v = value;
         }
-        Self::parse_with_mics(&serde_json::to_vec(&next)?, &self.1)
+        Self::parse_with_mics(&serde_json::to_vec(&next)?, menus)
     }
 
     pub fn id(&self) -> Result<String> {
@@ -648,6 +671,7 @@ impl Tone {
         let mut result = placement.clone();
         result.vary_tone(variation)?;
         self.project_levels(&mut result)?;
+        self.project_mics(&mut result)?;
         compute::check_target(&result)?;
         // All further comparisons use the exact native quantization.
         Definition::read(&result.encode()?)
@@ -656,10 +680,16 @@ impl Tone {
 
 // A scene selection with no following write is not a necessary operation.
 // Start on A, select only scenes that have changed and return to A.
-fn settings(goal: &Definition, base: &Definition) -> Result<Vec<Action>> {
-    let mut result = vec![];
+fn settings(
+    tone: &Tone,
+    prior: Option<&Tone>,
+    defaults: &Definition,
+    goal: &Definition,
+    base: &Definition,
+) -> Result<Vec<Action>> {
+    let (prepared, mut result) = tone.mic_plan(prior, defaults, base, goal)?;
     let mut scene = 'A';
-    for action in compute::settings(goal, base, true)? {
+    for action in compute::settings(goal, &prepared, true)? {
         if matches!(
             action,
             Action::Setting {

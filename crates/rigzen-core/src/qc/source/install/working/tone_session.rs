@@ -64,6 +64,10 @@ fn approved(review: &Value, id: &str) -> Result<()> {
 impl Tone {
     pub fn start(&self, before: Qc, check: Qc, position: u8) -> Result<Start> {
         self.require_device_controls()?;
+        if self.has_mic_selection() {
+            self.check_mic_catalog(before.tone_catalog()?)?;
+            self.check_mic_catalog(check.tone_catalog()?)?;
+        }
         let prior = before.clean_local_position()?.0;
         let alternate = save::qc_alternate(&before).ok();
         let ids = self.required_models();
@@ -175,7 +179,13 @@ fn check_inserted(e: &mut Evidence, tone: &Tone, defaults: &Definition) -> Resul
     let goal = tone.resolve(defaults)?;
     let catalog = e
         .baseline
-        .catalog_requirements(&goal)
+        // The authenticated defaults concern the actual insertion. A
+        // separately scoped factory selection is a later setting.
+        .catalog_requirements(if tone.has_mic_selection() {
+            defaults
+        } else {
+            &goal
+        })
         .context("missing tone catalog")?;
     ensure!(
         catalog.get("required_selector_changes").is_none()

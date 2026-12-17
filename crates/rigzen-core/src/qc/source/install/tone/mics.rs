@@ -1,8 +1,12 @@
 //! Resolve optional operator-supplied cabinet dependencies. A factory
-//! string is meaningful only for its own model and channel. Neither the
-//! private catalog nor a successful lookup grants a selector operation.
+//! string is meaningful only for its own model and channel. A separate
+//! check against an insertion and the QC declarations gates live changes.
 use super::*;
 use std::sync::Arc;
+
+#[path = "factory.rs"]
+mod factory;
+pub(in crate::qc::source::install) use factory::FactoryMic;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -101,6 +105,11 @@ impl MicMap {
             return json!({"status":"incompatible_metadata","device_write_allowed":false});
         }
         let choices = self.0.get(&(id, index));
+        if self.eligible(id, index, target) {
+            return json!({"status":"factory_menu","choices":choices,"scope":"shared","scenes":false,
+                "requires_catalog_default":true,"requires_operator_menu":true,"hardware_verified":false,
+                "by":"exact key or unique label within this cabinet and selector"});
+        }
         let status = if !models::mono_cabinet(id) {
             "unresolved_stereo"
         } else if choices.is_some() {
@@ -191,7 +200,13 @@ impl Tone {
             item["at"] = at.into();
             item["model_id"] = id.into();
             item["control"] = setting_key(id, i).into();
-            item["device_write_allowed"] = false.into();
+            if self.factory_key(id, i, v).is_some() {
+                item["status"] = "factory_selection".into();
+                item["scope"] = "shared".into();
+                item["requires_catalog_default"] = true.into();
+            } else {
+                item["device_write_allowed"] = false.into();
+            }
             item["hardware_verified"] = false.into();
             if let Some(d) = actual
                 && let Some(key) = item["key"].as_str()
@@ -208,7 +223,13 @@ impl Tone {
             requirements.push(item);
         }
         if !requirements.is_empty() {
+            let unresolved = requirements
+                .iter()
+                .any(|v| v["status"] != "factory_selection");
             result["microphone_dependencies"] = json!(requirements);
+            if !unresolved {
+                return Ok(());
+            }
             result["offline_only"] = true.into();
             result["device_write_allowed"] = false.into();
             if actual.is_some() {

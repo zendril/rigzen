@@ -28,7 +28,7 @@ pub enum Action {
         /// Optional private target archive for declared defaults and active controls.
         #[arg(long)]
         capture: Option<PathBuf>,
-        /// Optional private rigzen.mics YAML or JSON for cabinet-specific lookup.
+        /// Optional operator-supplied rigzen.mics YAML or JSON for shared factory microphone choices.
         #[arg(long)]
         mic_map: Option<PathBuf>,
     },
@@ -49,7 +49,7 @@ pub enum Action {
         /// Print the normalized standalone YAML instead of JSON.
         #[arg(long)]
         yaml: bool,
-        /// Optional private rigzen.mics YAML or JSON for cabinet-specific lookup.
+        /// Optional operator-supplied rigzen.mics YAML or JSON for shared factory microphone choices.
         #[arg(long)]
         mic_map: Option<PathBuf>,
         /// Check all required QC model and control declarations in a verified target archive.
@@ -75,7 +75,7 @@ pub enum Action {
         /// Optional verified local catalog for simulation.
         #[arg(long, conflicts_with = "session")]
         capture: Option<PathBuf>,
-        /// Optional private rigzen.mics YAML or JSON for cabinet-specific lookup.
+        /// Optional operator-supplied rigzen.mics YAML or JSON for shared factory microphone choices.
         #[arg(long)]
         mic_map: Option<PathBuf>,
         /// Attach only to this already applied, unsaved session.
@@ -113,7 +113,7 @@ pub struct Iteration {
     #[arg(long,value_parser=clap::value_parser!(u8).range(2..=99),requires_all=["device","approve","muted"],
         conflicts_with_all=["capture","h90_slot","confirm_clean","position","mic_map"])]
     confirm_active: Option<u8>,
-    /// Optional private rigzen.mics YAML or JSON for cabinet-specific lookup.
+    /// Optional operator-supplied rigzen.mics YAML or JSON for shared factory microphone choices.
     #[arg(long)]
     mic_map: Option<PathBuf>,
     /// One private session directory, outside version control.
@@ -131,7 +131,7 @@ pub struct Iteration {
     /// Confirm muted monitoring for the authorized device operation.
     #[arg(long, requires = "device")]
     muted: bool,
-    /// Session start_id for settings, preview_id for QC additions or separate save_id for persistence.
+    /// Session start_id for settings, preview_id for QC additions or mic changes, save_id for persistence.
     /// Optional preview_id in simulation.
     #[arg(long)]
     approve: Option<String>,

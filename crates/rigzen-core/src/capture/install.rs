@@ -47,6 +47,14 @@ impl Qc {
         Ok(self)
     }
 
+    pub(crate) fn tone_catalog(&self) -> Result<&Repository> {
+        Ok(&self
+            .target
+            .as_ref()
+            .context("missing QC tone catalog")?
+            .catalog)
+    }
+
     pub(crate) fn catalog_requirements(&self, source: &Definition) -> Option<Value> {
         let catalog = &self.target.as_ref()?.catalog;
         let (_, mut review) = catalog.requirements(source)?;

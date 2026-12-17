@@ -153,8 +153,9 @@ impl Tone {
     /// session separately checks the active firmware and live metadata.
     pub fn require_device_controls(&self) -> Result<()> {
         ensure!(
-            self.microphones().next().is_none(),
-            "microphone selectors are dependencies only. No QC access"
+            self.microphones()
+                .all(|(_, id, i, v)| self.factory_key(id, i, v).is_some()),
+            "a QC selector needs a verified single-group factory menu. No QC access"
         );
         for (at, id, i, _, v) in self.levels() {
             ensure!(
@@ -233,15 +234,21 @@ impl Tone {
     /// Validate both levels and selector dependencies against the archived
     /// declaration, once per distinct cabinet, without trusting its defaults.
     pub fn check_catalog(&self, catalog: &[u8]) -> Result<()> {
+        if self.levels().next().is_none() && !self.has_mic_selection() {
+            return Ok(());
+        }
+        self.check_mic_catalog(&crate::qc::source::repository::Repository::read(catalog))
+    }
+
+    pub(in crate::qc::source::install) fn check_mic_catalog(
+        &self,
+        repo: &crate::qc::source::repository::Repository,
+    ) -> Result<()> {
         let ids = self
             .levels()
             .map(|(_, id, ..)| id)
             .chain(self.microphones().map(|(_, id, ..)| id))
             .collect::<BTreeSet<_>>();
-        if ids.is_empty() {
-            return Ok(());
-        }
-        let repo = crate::qc::source::repository::Repository::read(catalog);
         for id in ids {
             let target = &repo.discover(Some(id))?["models"][0];
             for (_, m, i, scale, _) in self.levels() {
@@ -250,11 +257,19 @@ impl Tone {
                     "unverified target microphone scale for model {id} control {i}"
                 );
             }
-            for (_, m, i, _) in self.microphones() {
+            for (_, m, i, v) in self.microphones().filter(|(_, m, ..)| *m == id) {
                 ensure!(
-                    m != id || mics::compatible(target, i),
+                    mics::compatible(target, i),
                     "incompatible microphone selector on model {id} control {i}"
                 );
+                if self.factory_key(m, i, v).is_some() {
+                    ensure!(
+                        target["controls"][i]["default"]
+                            .as_str()
+                            .is_some_and(|default| self.1.contains(id, i, default)),
+                        "operator microphone menu lacks the target default for model {id} control {i}"
+                    );
+                }
             }
         }
         Ok(())

@@ -24,7 +24,7 @@ fn text_key<'a>(data: &'a Value, key: &str) -> Result<&'a str> {
 }
 
 fn stored(dir: &Path) -> Result<Tone> {
-    Tone::parse(&archive::member(dir, "tone.json")?)
+    Tone::from_checkpoint(&archive::member(dir, "tone.json")?)
 }
 
 fn vacant(dir: &Path) -> Result<VacantGrid> {
@@ -199,7 +199,8 @@ impl<'a> Journal<'a> {
     fn begin(&self, tone: &Tone) -> Result<Value> {
         let initial = self.start()?;
         ensure!(
-            initial.review()["definition_id"] == tone.id()?,
+            initial.review()["definition_id"] == tone.id()?
+                && stored(self.dir)?.checkpoint()? == tone.checkpoint()?,
             "the reviewed starting definition has changed"
         );
         for path in ["switch", "placement", "defaults", "finish"] {
@@ -234,7 +235,10 @@ impl<'a> Journal<'a> {
             "concurrent update or session revision limit"
         );
         stage::create(&dir)?;
-        write_new(&dir.join("tone.json"), &serde_json::to_vec(tone)?)?;
+        write_new(
+            &dir.join("tone.json"),
+            &serde_json::to_vec(&tone.checkpoint()?)?,
+        )?;
         if n > 1 {
             live::save_vacant(observed, &dir.join("observed"))?;
         }
@@ -457,13 +461,27 @@ impl Editor {
 
     pub(super) fn preview(&self, tone: &Tone) -> Result<Value> {
         let (journal, session) = self.open()?;
-        let update = observe(session, tone, journal.position, self.allow_inserts)?;
+        let update = observe(
+            session,
+            tone,
+            journal.position,
+            Access::Assistant {
+                allow_inserts: self.allow_inserts,
+            },
+        )?;
         Ok(update.review().clone())
     }
 
     pub(super) fn apply(&mut self, tone: &Tone, id: &str) -> Result<Value> {
         let (journal, session) = self.open()?;
-        let update = observe(session, tone, journal.position, self.allow_inserts)?;
+        let update = observe(
+            session,
+            tone,
+            journal.position,
+            Access::Assistant {
+                allow_inserts: self.allow_inserts,
+            },
+        )?;
         ensure!(
             std::time::Instant::now() < self.expires,
             "QC editing authorization expired"
@@ -491,21 +509,46 @@ impl Revision {
     }
 }
 
-fn observe(session: Session, tone: &Tone, position: u8, allow_inserts: bool) -> Result<Revision> {
+enum Access {
+    Preview,
+    Session,
+    Exact,
+    Assistant { allow_inserts: bool },
+}
+
+fn observe(session: Session, tone: &Tone, position: u8, access: Access) -> Result<Revision> {
     tone.require_device_controls()?;
     let insert = session.needs_insertion(tone);
     ensure!(
-        !insert || allow_inserts,
+        !insert
+            || !matches!(
+                access,
+                Access::Assistant {
+                    allow_inserts: false
+                }
+            ),
         "this QC session permits settings only. Ask the operator to authorize block insertion"
     );
-    // Reject replacements, moves and unsupported models before opening the device.
-    session.preview_cached(tone)?;
-    let actual = live::observe_tone(position)?;
-    if insert {
-        Ok(Revision::Insert(Box::new(session.insertion(tone, actual)?)))
-    } else {
-        Ok(Revision::Settings(Box::new(session.preview(tone, actual)?)))
+    // Validate the selected operator menu on reversals as well as new keys.
+    let cached = session.preview_cached(tone)?;
+    tone.require_mic_menu(&cached)?;
+    let exact = insert || Tone::changes_mics(&cached);
+    match access {
+        Access::Session => ensure!(
+            !exact,
+            "adding blocks or changing factory microphones needs the exact preview_id from tone preview"
+        ),
+        Access::Exact => ensure!(exact, "expected the approved start_id for this session"),
+        Access::Preview | Access::Assistant { .. } => {}
     }
+    let actual = live::observe_tone(position)?;
+    let revision = if insert {
+        Revision::Insert(Box::new(session.insertion(tone, actual)?))
+    } else {
+        Revision::Settings(Box::new(session.preview(tone, actual)?))
+    };
+    tone.require_mic_menu(revision.review())?;
+    Ok(revision)
 }
 
 fn replay_insertion(session: Session, tone: &Tone, dir: &Path) -> Result<Update> {
@@ -633,7 +676,10 @@ pub(super) fn run(options: &Iteration, task: Task, dir: &Path, tone: &Tone) -> R
         );
         stage::create(dir)?;
         write_new(&dir.join("session.lock"), &[])?;
-        write_new(&dir.join("tone.json"), &serde_json::to_vec(tone)?)?;
+        write_new(
+            &dir.join("tone.json"),
+            &serde_json::to_vec(&tone.checkpoint()?)?,
+        )?;
         for key in ["before", "check"] {
             live::read(Device::Qc, Some(&dir.join(key)), false, true, None)?;
         }
@@ -669,23 +715,21 @@ pub(super) fn run(options: &Iteration, task: Task, dir: &Path, tone: &Tone) -> R
     if !options.device {
         return session.preview_cached(tone);
     }
-    let adds = session.needs_insertion(tone);
-    if task == Task::Apply {
-        if adds {
-            ensure!(
-                approval != Some(&journal.id),
-                "the settings ID cannot approve adding blocks. Review tone preview and use its preview_id"
-            );
-        } else {
-            ensure!(
-                approval == Some(&journal.id),
-                "expected the approved start_id for this session"
-            );
-        }
-    }
-    let update = observe(session, tone, journal.position, true)?;
+    let exact = approval != Some(&journal.id);
+    let access = if task == Task::Preview {
+        Access::Preview
+    } else if exact {
+        Access::Exact
+    } else {
+        Access::Session
+    };
+    let update = observe(session, tone, journal.position, access)?;
     if task == Task::Preview {
         return Ok(update.review().clone());
     }
-    journal.commit(n + 1, tone, update, if adds { approval } else { None })
+    ensure!(
+        exact || !Tone::changes_mics(update.review()),
+        "microphone selection changed. Review the new preview_id"
+    );
+    journal.commit(n + 1, tone, update, if exact { approval } else { None })
 }

@@ -10,6 +10,7 @@ pub(super) enum Action {
     Split { row: u8, points: Split },
     Insert { row: u8, column: u8, model: u32 },
     Setting { change: Operation },
+    FactoryMic { selection: tone::FactoryMic },
     OnLoad { message: MidiMessage },
 }
 
@@ -21,6 +22,10 @@ impl Action {
             return Ok((wire::MIDI_SETTINGS, on_load::request(id, *message)?));
         }
         let (command, body) = match self {
+            Self::FactoryMic { selection } => {
+                ensure!(scene == 'A', "microphones require Scene A");
+                (wire::GRID, sparse::factory_mic(id, selection)?)
+            }
             Self::Setting {
                 change:
                     Operation::Value {
@@ -152,12 +157,16 @@ impl Action {
             Self::Setting {
                 change: Operation::SelectScene { .. },
             } => {}
+            Self::FactoryMic { selection } => ensure!(
+                checkpoint::apply(&mut p, selection.operation())?,
+                "ineffective QC microphone change"
+            ),
             Self::Setting { change } => ensure!(
                 checkpoint::apply(&mut p, change)?,
                 "unverified or ineffective QC control change"
             ),
         }
-        if !matches!(self, Self::Setting { .. }) {
+        if !matches!(self, Self::Setting { .. } | Self::FactoryMic { .. }) {
             // Derived layout codes can change with actual DSP placement.
             // Never set them. Require the requested pair before settings.
             p.layout_code_1.clone_from(&actual.layout_code_1);

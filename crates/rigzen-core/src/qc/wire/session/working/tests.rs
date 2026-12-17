@@ -72,6 +72,8 @@ fn working_catalog() -> Vec<u8> {
     let mut splitter = Block::decode(p.chains[0].mixer[0].encode_to_vec().as_slice()).unwrap();
     splitter.hash = 10004;
     p.chains[2].combined_splitter = vec![splitter];
+    p.chains[0].models[1] = tone::cabinet(false);
+    p.bypass[0].columns[1].scene_mode = Some(false);
     example_for(&p.encode_to_vec(), "abc", false)
 }
 

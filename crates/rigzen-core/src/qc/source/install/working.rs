@@ -464,9 +464,7 @@ impl WorkingPermit {
         }
         match self.plan.purpose {
             Purpose::Models(_) | Purpose::TonePlacement => {
-                let parallel = matches!(self.plan.purpose, Purpose::TonePlacement)
-                    && self.plan.review.get("split_and_merge_zero_based").is_some();
-                study::check_step(&self.plan.evidence.baseline, step, &observation, parallel)?
+                study::check_step(&self.plan, step, &observation)?
             }
             Purpose::Ports => ensure!(
                 matches!(

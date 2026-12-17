@@ -11,6 +11,7 @@ pub(in crate::qc::source::install) struct Delta {
 #[derive(Default)]
 struct Merge {
     candidate_levels: BTreeSet<String>,
+    mic_menus: BTreeMap<(String, usize), MicMap>,
     manual: Vec<Value>,
     pending: Vec<Value>,
     conflicts: Vec<Value>,
@@ -121,6 +122,26 @@ impl Merge {
                 )?;
                 continue;
             }
+            if matches!(c.domain, Domain::Mic)
+                && let Some(menu) = self.mic_menus.get(&(at.to_owned(), i))
+            {
+                let s = &mut seen.parameters[i].values;
+                let n = &mut next.parameters[i].values;
+                for v in [&p.values, &*s, &*n] {
+                    ensure!(
+                        matches!(v,States::Shared(Value::String(k)) if k=="Simulated mic" || menu.contains(old.id,i,k)),
+                        "unknown or assigned microphone on {at}"
+                    );
+                }
+                self.table(
+                    &format!("{at}.{}", setting_key(old.id, i)),
+                    &p.values,
+                    s,
+                    n,
+                    Value::clone,
+                )?;
+                continue;
+            }
             if !supports(c, matches!(p.values, States::Scenes(_))) || p.expression.is_some() {
                 continue;
             }
@@ -204,6 +225,9 @@ fn previous<'a>(v: &'a Value, scene: &Option<char>) -> Result<&'a Value> {
 }
 
 fn describe(step: &Action, values: &Value) -> Result<Value> {
+    if let Action::FactoryMic { selection } = step {
+        return selection.describe();
+    }
     let Action::Setting { change } = step else {
         return Ok(serde_json::to_value(step)?);
     };
@@ -301,8 +325,27 @@ impl Tone {
         };
         if let Some(prior) = previous {
             prior.require_continuation(self)?;
+            for t in [prior, self] {
+                for (at, id, i, v) in t.microphones() {
+                    if t.factory_key(id, i, v).is_some() {
+                        merge.mic_menus.insert((at.to_owned(), i), t.1.clone());
+                    }
+                }
+            }
             let old = prior.resolve(defaults)?;
             merge.reconcile(&old, actual, &mut goal)?;
+            // If an explicit key equalled the insertion default, dropping
+            // it alone would orphan a manual change and its reviewed menu
+            // in the next revision. Require adoption before removing it.
+            for (at, id, i, _) in prior.microphones() {
+                let field = setting_key(id, i);
+                if !self.0.blocks[at].controls.contains_key(&field) {
+                    let name = format!("{at}.{field}");
+                    if let Some(row) = merge.pending.iter().find(|v| v["control"] == name) {
+                        merge.conflicts.push(row.clone());
+                    }
+                }
+            }
             conditions::conflicts(self, prior, &goal, &mut merge.conflicts)?;
         } else {
             ensure!(
@@ -316,7 +359,11 @@ impl Tone {
             // branch, even when the requested definition alone is valid.
             compute::check_target(&goal)?;
         }
-        let steps = if ok { settings(&goal, actual)? } else { vec![] };
+        let steps = if ok {
+            settings(self, previous, defaults, &goal, actual)?
+        } else {
+            vec![]
+        };
         let current = self.values(actual);
         let changes = steps
             .iter()

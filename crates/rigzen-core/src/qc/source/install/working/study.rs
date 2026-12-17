@@ -194,25 +194,36 @@ impl WorkingPlan {
 
 /// A successful insertion is evidence about one specific set of defaults.
 /// Keep it separate from permissions to set an arbitrary value.
-pub(super) fn check_step(
-    baseline: &Qc,
-    step: &Action,
-    current: &VacantGrid,
-    parallel: bool,
-) -> Result<()> {
+pub(super) fn check_step(plan: &WorkingPlan, step: &Action, current: &VacantGrid) -> Result<()> {
+    let tone = matches!(plan.purpose, Purpose::TonePlacement);
+    let parallel = tone && plan.review.get("split_and_merge_zero_based").is_some();
     match step {
         Action::Ports { row: 0 | 2, .. } => Ok(()),
         Action::Split { row: 2, .. } if parallel => Ok(()),
         Action::Insert { row, column, .. } if matches!(row, 0 | 2) || (*row == 3 && parallel) => {
-            let observed = start::decode_working(current.working_grid())?;
-            let cell = observed.rows[*row as usize].cells[*column as usize]
+            let mut observed = start::decode_working(current.working_grid())?;
+            let (r, c) = (*row as usize, *column as usize);
+            let cell = observed.rows[r].cells[c]
                 .as_ref()
                 .context("missing study cell")?;
             ensure!(
                 start::simple(&cell.model) && cell.model.expression_bypass_info.is_empty(),
                 "unexpected assignment or sidechain on inserted model"
             );
-            let listed = baseline
+            // compare_placement already proved that every other block
+            // is unchanged. Only the newly inserted block must still
+            // have its factory microphones. The independent final read
+            // checks the complete set of original insertion defaults.
+            if tone {
+                let inserted = observed.rows[r].cells[c].take();
+                for lane in &mut observed.rows {
+                    lane.cells.fill(None);
+                }
+                observed.rows[r].cells[c] = inserted;
+            }
+            let listed = plan
+                .evidence
+                .baseline
                 .catalog_requirements(&observed)
                 .context("missing checked catalog")?;
             ensure!(

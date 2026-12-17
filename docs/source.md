@@ -96,9 +96,9 @@ On Windows the player confirmed −3 dB on mic 1 and −6 dB on mic 2. Independe
 
 For simulations, the `offline` entry describes the wider conversion range of −40 to +6 dB on matching declarations. A field with only `offline` has no working permission. The minimum display behavior and rounding away from the observed settings remain unverified. Use `tone check sound.yaml --capture FOLDER` to compare archived declarations. A definition outside the working scope fails before device access.
 
-#### Check a microphone dependency
+#### Select a factory microphone
 
-Provide an optional, private `--mic-map FILE` to `tone models ID`, `tone check`, `tone preview` or `tone mcp`. The operator chooses the file at startup. A synthetic example follows.
+Use a private, trusted `--mic-map FILE` with `tone models ID`, `tone check`, `tone preview`, `tone apply`, `tone save` or `tone mcp`. Keep the same menu available for revisions, including reversals. The assistant cannot choose this file. The following keys are synthetic examples of the format.
 
 ```yaml
 format: rigzen.mics
@@ -108,11 +108,18 @@ cabinets:
   - id: 12079
     model: John Mayer Smooth Operator Cab (M)
     selectors:
-      "IR SELECTOR [1]": [{label: Blue, key: Example_One_Blue}]
-      "IR SELECTOR [9]": [{label: Blue, key: Example_Two_Blue}]
+      "IR SELECTOR [1]":
+        - {label: Blue, key: Example_One_Blue}
+        - {label: Green, key: Example_One_Green}
 ```
 
-In a tone block's `controls`, use `"IR SELECTOR [1]": {label: Blue}` or `{key: Example_One_Blue}`. Each lookup requires that exact cabinet and channel. Normalized YAML keeps the resolved key so a reused label cannot silently change the sound. An ambiguous label needs the full key. Ordinals, paths, and unsupported stereo mappings are rejected. Use `{custom_ir: ExampleAsset}` to declare a separate external dependency. The report lists `microphone_dependencies`. A dependency blocks application even if its key matches. Selector writes and asset loading are unavailable. Omit these fields to preserve the existing microphones during a level adjustment.
+Supply verified factory keys for that exact mono cabinet and channel. Each menu must describe one speaker group and include the channel's catalog default, the working key and the desired key. Rigzen checks the firmware, model, declarations and observed insertion defaults. A matching group and default cannot prove that every entry is a real factory choice. The operator is responsible for the menu. Inspect `selector.scope` and `selector.choices` under the model's controls. Only `shared` permits a change.
+
+In the block's `controls`, use `"IR SELECTOR [1]": {label: Green}` or `{key: Example_One_Green}`. The second channel is `"IR SELECTOR [9]"` and needs its own menu. Normalized YAML keeps the resolved key. Duplicate labels require an exact key. For MCP, `tone_adjust` accepts `{"at":"R1C3","control":"IR SELECTOR [1]","value":{"label":"Green"}}`.
+
+The initial session approval covers the starting definition. For a later **change of microphone**, use the fresh `preview_id` from `tone preview --device` as `--approve` when applying. A matching key needs no write. Removing a previously applied override restores the original insertion key. With MCP, supply the menu at launch and use the single-use preview as usual.
+
+Selector changes have **offline evidence only**. Stereo mappings, mixed speaker groups, scene or expression assignments, asset loading, paths and ordinals remain unsupported. `{custom_ir: ExampleAsset}` records a dependency and blocks application. See `microphone_dependencies` for unresolved choices. Leave the selector out of a new definition to keep its insertion default.
 
 ### Make conversational changes
 
@@ -146,7 +153,7 @@ rigzen tone preview sound.yaml --session SESSION --device
 rigzen tone apply sound.yaml --session SESSION --device --muted --approve PREVIEW_ID
 ```
 
-Use the normal session ID again for subsequent settings. If insertion or verification is interrupted, preserve the device and journal and inspect `tone status`. Never repeat a possible delivery.
+Use the normal session ID again for subsequent settings except [factory microphone changes](#select-a-factory-microphone). If insertion or verification is interrupted, preserve the device and journal and inspect `tone status`. Never repeat a possible delivery.
 
 ### Use a tone assistant
 
@@ -177,7 +184,7 @@ rigzen tone apply sound.yaml --session SESSION --device --muted --approve START_
 
 Initial apply selects the verified blank once, routes it, inserts the specified models, reads their actual defaults and applies the overrides. The sound remains unnamed and unsaved on Scene A. Use `tone status --session SESSION` offline for insertion defaults and the last verified settings. While playing between revisions, return to A and mute again before the next change.
 
-For subsequent settings, repeat the same apply command with the revised file and the same session authorization. No position or manual export is needed. `tone preview sound.yaml --session SESSION` uses the last verified state. Add `--device` for a fresh working preview. Apply always takes a fresh reading.
+For subsequent knob adjustments, repeat the same apply command with the revised file and the same session authorization. No position or manual export is needed. `tone preview sound.yaml --session SESSION` uses the last verified state. Add `--device` for a fresh working preview. Apply always takes a fresh reading.
 
 Alternatively, an operator can launch a **temporary** assistant for one hour on this active grid. Keep this invocation out of persistent client configuration. Only grant this access to a trusted client. The startup check is offline. The preview and adjustment tools read the QC and `tone_apply` can change its unsaved settings. The default scope is settings only. They cannot switch presets, choose files, save, discard or access the H90. Close the server to end its access sooner.
 
