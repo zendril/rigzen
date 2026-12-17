@@ -32,7 +32,7 @@
       "mappings": [
         {"knob":9,"key":"dcay","kind":"hot_switch","sides":["A"]},
         {"knob":2,"key":"diff","kind":"expression","sides":["A"]},
-        {"knob":10,"key":"mmix","kind":"midi_cc","sides":["A"]}
+        {"knob":10,"key":"mmix","kind":"midi_cc","sides":["A"],"editable_cc":[20,21]}
       ]
     },
     {
@@ -61,7 +61,7 @@
       "mappings": [
         {"knob":1,"key":"tint","kind":"hot_switch","sides":["A","B"]},
         {"knob":2,"key":"tspd","kind":"expression","sides":["A","B"]},
-        {"knob":10,"key":"mmix","kind":"midi_cc","sides":["A"]}
+        {"knob":10,"key":"mmix","kind":"midi_cc","sides":["A"],"editable_cc":[20,21]}
       ]
     },
     {
@@ -92,7 +92,7 @@
       "mappings": [
         {"knob":8,"key":"rspd","kind":"expression","sides":["A"]},
         {"knob":7,"key":"hspd","kind":"expression","sides":["A"]},
-        {"knob":10,"key":"mmis","kind":"midi_cc","sides":["A"]}
+        {"knob":10,"key":"mmis","kind":"midi_cc","sides":["A"],"editable_cc":[20,21]}
       ]
     }
   ],

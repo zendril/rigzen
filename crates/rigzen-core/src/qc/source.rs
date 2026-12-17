@@ -22,6 +22,7 @@ mod states;
 mod stomps;
 #[cfg(test)]
 pub(crate) mod tests;
+pub(crate) mod variation;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

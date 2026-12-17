@@ -27,6 +27,59 @@ You can keep the YAML alone. Compilation derives the dependency manifest and val
 
 Use a single UTF-8 document up to 2 MiB. Duplicate keys, aliases, anchors, merge keys, additional documents and unknown fields are rejected. Use plain `true` and `false` for switches. Quote names that look like numbers or booleans. Regenerating a changed member rewrites formatting and drops comments. Store notes separately. Keep private settings and typed asset references in your own repository.
 
+### Make a variation
+
+`source vary` accepts a short YAML document containing only the changes you want. It checks an existing source, applies the whole set in memory, rebuilds every affected device file and produces a new standalone YAML rig. The original can be a single device, a combined definition or a collection preset selected with `--preset`. A collection produces a separate rig. Other users of its programs stay untouched.
+
+Start with `rigzen source yaml --example --out base.yaml`. Save this synthetic example as `changes.yaml`.
+
+```yaml
+format: rigzen.variation
+version: 1
+qc:
+  name: Late set
+  scenes:
+    E: Lead
+  blocks:
+    R1C2:
+      id: 46
+      controls:
+        GAIN: {E: 4.5}
+      bypass: {A: false}
+    R3C3:
+      id: 1181
+      controls:
+        BRIGHT: {E: true}
+h90:
+  a:
+    algorithm: Room
+    controls:
+      "Decay (s) [dcay]": 2.5
+  performance:
+    A.dcay.hot_switch: {normalized_end: 0.5}
+manual_h90:
+  a:
+    algorithm: Room
+    controls:
+      "Mix (%) [mmix]": 22.0
+```
+
+```sh
+rigzen source vary base.yaml changes.yaml --preview
+rigzen source vary base.yaml changes.yaml --out late.yaml
+rigzen source diff base.yaml late.yaml
+rigzen source capabilities late.yaml --compact
+```
+
+The preview shows the diff, changed candidate hashes and any remaining installation blockers. To pin the input, set the optional top-level `base_sha256` to the preview's value or the `definition_sha256` from `source check`. A change to that input then invalidates the variation. The new YAML has no dependency on the variation or base file. No command above opens a device.
+
+- Use the exact grid address, numeric `id` and control key from the base YAML. `qc.scenes` changes labels. A scene map changes only its listed letters. When the original value is shared, Rigzen copies it to all eight scenes first and requires a supported assignment encoder. A scalar can only change an existing shared value. A boolean bypass of `true` turns the block off.
+- A block can request `latch: H` to add a primary latching footswitch. The same request can explicitly choose latching for an existing single primary assignment whose mode was omitted. This creates a new choice and establishes nothing about the old behavior. A conflict, label, assigned expression, general MIDI, existing mode or grouped switch blocks the change.
+- The two H90 roles have separate `h90` and `manual_h90` sections. Each effect bank requires the registered `algorithm` name and the exact control keys from YAML. Use performance addresses and `assignment_edit_domains` from `source capabilities`. Endpoint values are normalized. Supported A Mix CC changes use 20 or 21. A supported mapping can have protected fields.
+- Unknown fields, wrong models, duplicate keys, file references, aliases, unsupported changes and variations that generate identical device files fail without writing an output. Use a single UTF-8 document of at most 128 KiB. The variation editor also protects expression-assigned controls and unsupported scene changes.
+
+In a read-only MCP source session call `inspect_rig` with `variation_yaml` set to the inline text for the same preview. Include `rig_yaml: true` for the resulting YAML instead. The source stays fixed at startup. No path or device operation is accepted in a variation.
+
 ### Combine standalone members
 
 `source compose` joins one QC member with one or two H90 members. Each input can be YAML or JSON. The following example combines files generated locally without a device.

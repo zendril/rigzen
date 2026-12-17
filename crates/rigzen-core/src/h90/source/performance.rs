@@ -39,16 +39,8 @@ fn update(value: &mut Scalar, new: f64) -> Result<()> {
     Ok(())
 }
 
-fn cc(value: u8) -> Result<u8> {
-    ensure!(
-        matches!(value, 20 | 21),
-        "only supported Mix CC numbers 20 and 21 are accepted"
-    );
-    Ok(value)
-}
-
 impl Algorithm {
-    fn mix(&self, side: char) -> Option<&'static Target> {
+    pub(super) fn mix(&self, side: char) -> Option<&'static Target> {
         BOOK.code(self.code)?
             .mappings
             .iter()
@@ -70,9 +62,10 @@ impl Algorithm {
         };
         let key = mapping.key;
         let m = self.assignments.iter().find(|m| m.kind == "midi_cc");
+        let editable = |m: &Mapping| m.cc.is_some_and(|v| mapping.editable_cc.contains(&v));
         let value = match m {
-            Some(m) if matches!(m.cc, Some(20 | 21)) && !edit_endpoints => json!({"cc":m.cc}),
-            Some(m) if matches!(m.cc, Some(20 | 21)) => {
+            Some(m) if editable(m) && !edit_endpoints => json!({"cc":m.cc}),
+            Some(m) if editable(m) => {
                 json!({"cc":m.cc,"start":m.start,"end":m.end})
             }
             None if edit_endpoints => Value::Null,
@@ -94,6 +87,15 @@ impl Algorithm {
         }
         ensure!(value.is_object(), "expected complete H90 mapping fields");
         let edit_endpoints = BOOK.code(self.code).is_some_and(|m| m.edit_endpoints);
+        let midi = self.mix(side);
+        let cc = |value: u8| -> Result<u8> {
+            let allowed = &midi.context("unsupported Mix mapping")?.editable_cc;
+            ensure!(
+                allowed.contains(&value),
+                "unsupported Mix CC, expected one of {allowed:?}"
+            );
+            Ok(value)
+        };
         let fields = self
             .assignments
             .iter_mut()

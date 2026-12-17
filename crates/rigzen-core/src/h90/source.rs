@@ -14,6 +14,7 @@ pub(crate) use example::room as example_room;
 mod performance;
 #[cfg(test)]
 pub(crate) mod tests;
+pub(crate) mod variation;
 
 type Settings = BTreeMap<String, Scalar>;
 pub(super) type Properties = BTreeMap<u32, Property>;
@@ -422,7 +423,7 @@ impl Definition {
         Ok(data)
     }
 
-    // Only called for validated, non-conflicting changes from schema 1.
+    // Callers validate requested changes against the control domain.
     // Quantize edited algorithm controls like the native file editor.
     pub(crate) fn set_controls(&mut self, changes: &BTreeMap<&str, f64>) -> Result<()> {
         for (&address, &value) in changes {

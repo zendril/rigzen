@@ -14,6 +14,7 @@ impl Definition {
         let permissions = self.performance_controls();
         let mut sides = BTreeMap::new();
         let mut assignments = 0;
+        let mut domains = BTreeMap::new();
         let mut controls = 0;
         for (letter, unit) in [('A', &self.a), ('B', &self.b)] {
             let Some(effect) = &unit.algorithm else {
@@ -27,6 +28,18 @@ impl Definition {
             let model = BOOK
                 .code(effect.code)
                 .context("unrecognized H90 algorithm")?;
+            if let Some(rule) = effect.mix(letter) {
+                let key = format!("{letter}.{}.midi_cc", rule.key);
+                if permissions.contains_key(&key) {
+                    let mut fields = json!({"cc":{"choices":rule.editable_cc}});
+                    if model.edit_endpoints {
+                        for name in ["start", "end"] {
+                            fields[name] = json!({"min":0,"max":1});
+                        }
+                    }
+                    domains.insert(key, fields);
+                }
+            }
             let mapped = effect
                 .assignments
                 .iter()
@@ -37,6 +50,13 @@ impl Definition {
                         .and_then(Value::as_object)
                         .map(|m| m.keys().cloned().collect::<Vec<_>>())
                         .unwrap_or_default();
+                    if !editable.is_empty() && assignment.kind != "midi_cc" {
+                        let fields = editable
+                            .iter()
+                            .map(|k| (k.clone(), json!({"min":0,"max":1})))
+                            .collect::<serde_json::Map<_, _>>();
+                        domains.insert(key.clone(), Value::Object(fields));
+                    }
                     let target = if assignment.kind == "hot_switch" {
                         assignment.hot_switch
                     } else if assignment.kind == "midi_cc" {
@@ -71,6 +91,7 @@ impl Definition {
         Ok(
             json!({"name":self.name,"sides":sides,"control_count":controls,
             "assignment_count":assignments,"optional_assignment_proposals":optional,
+            "assignment_edit_domains":domains,
             "program_properties":self.program.len(),"controller_targets":self.targets.iter().map(BTreeMap::len).sum::<usize>(),
             "routing":route,"source_routing_edit":permissions.contains_key("routing"),
             "supported_creation_routes":layout.create,"creation_encoder":can_create,

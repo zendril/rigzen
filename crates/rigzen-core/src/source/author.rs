@@ -34,7 +34,7 @@ struct Document {
     preserved_sha256: String,
 }
 
-fn options() -> Options {
+pub(super) fn options() -> Options {
     let mut b = Budget::default();
     b.max_documents = 1;
     b.max_depth = 32;

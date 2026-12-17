@@ -4,7 +4,7 @@ use super::{Definition, Expression, Observation, States, read_only};
 use anyhow::{Context, Result};
 use serde_json::Value;
 
-fn unassigned(e: &Expression) -> bool {
+pub(super) fn unassigned(e: &Expression) -> bool {
     e.expression.unwrap_or_default() == 0
         && e.expression_min.unwrap_or_default() == 0.
         && e.expression_max.unwrap_or(1.) == 1.

@@ -62,6 +62,32 @@ impl Session {
         self.source.yaml()
     }
 
+    /// A variation applies to the complete startup source. It can never
+    /// change the loaded collection or its other users.
+    pub fn variation_yaml(&self, changes: &[u8]) -> Result<String> {
+        self.source.vary(changes)?.yaml()
+    }
+
+    pub fn preview_variation(&self, changes: &[u8]) -> Result<Value> {
+        let new = self.source.vary(changes)?;
+        let yaml = new.yaml()?;
+        let before = super::RevisionSnapshot::source(self.source.json()?)?;
+        let after = super::RevisionSnapshot::source(yaml.as_bytes().to_vec())?;
+        let report = new.build()?.report;
+        let limits = new.capabilities(&report, true)?;
+        let qc = &limits["qc"];
+        Ok(json!({"format":"rigzen.variation-review","version":1,
+            "base_sha256":self.report["definition_sha256"],"variation_sha256":digest(changes),
+            "result_sha256":report["definition_sha256"], "yaml_sha256":digest(yaml.as_bytes()),
+            "diff":before.diff(&after)?,
+            "qc_working_build_blockers":qc["working_build_blockers"],
+            "qc_paired_install_blockers":qc["paired_install_blockers"],
+            "h90_creation_blockers":limits["h90"]["creation_blockers"],
+            "manual_h90_creation_blockers":limits["manual_h90"]["creation_blockers"],
+            "pairings_preserved":true,"dependencies_preserved":true,
+            "source_rebuilt":true,"offline_only":true,"device_write_allowed":false}))
+    }
+
     pub fn rig(&self) -> &Rig {
         &self.rig
     }

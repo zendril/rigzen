@@ -1,0 +1,265 @@
+//! Bounded, path-free YAML changes for a validated startup source. Only the
+//! device-specific typed editing APIs can mutate the new definition.
+use super::*;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Variation {
+    format: String,
+    version: u8,
+    base_sha256: Option<String>,
+    qc: Option<qc::source::variation::Changes>,
+    h90: Option<h90::source::variation::Changes>,
+    manual_h90: Option<h90::source::variation::Changes>,
+}
+
+fn non_null(v: &Value) -> bool {
+    match v {
+        Value::Object(values) => values.values().all(non_null),
+        Value::Array(values) => values.iter().all(non_null),
+        Value::Null => false,
+        _ => true,
+    }
+}
+
+impl Source {
+    pub(super) fn vary(&self, bytes: &[u8]) -> Result<Self> {
+        ensure!(bytes.len() <= 128 * 1024, "oversized variation");
+        let strict::Unique(data) =
+            serde_saphyr::from_str_with_options(std::str::from_utf8(bytes)?, author::options())
+                .context("invalid variation YAML")?;
+        ensure!(
+            non_null(&data),
+            "omit unused variation fields instead of null"
+        );
+        let v: Variation = serde_json::from_value(data).context("invalid variation")?;
+        ensure!(
+            v.format == "rigzen.variation" && v.version == 1,
+            "expected rigzen.variation version 1"
+        );
+        let base = self.build()?;
+        if let Some(hash) = v.base_sha256 {
+            ensure!(
+                base.report["definition_sha256"] == hash,
+                "variation requires a different source"
+            );
+        }
+        let mut q = self.qc.clone();
+        let mut primary = self.h90.clone();
+        let mut secondary = self.manual_h90.clone();
+        if let Some(items) = v.qc {
+            q.as_mut()
+                .context("variation requires a QC member")?
+                .vary(items)?;
+        }
+        if let Some(items) = v.h90 {
+            primary
+                .as_mut()
+                .context("variation requires a primary H90 member")?
+                .vary(items)?;
+        }
+        if let Some(items) = v.manual_h90 {
+            secondary
+                .as_mut()
+                .context("variation requires a manual H90 member")?
+                .vary(items)?;
+        }
+        let changed = Self::assemble(
+            q,
+            primary,
+            secondary,
+            self.pairings.as_ref().map(|p| p.on_preset_load),
+            self.pairings.as_ref().and_then(|p| p.manual),
+        )?;
+        let rebuilt = changed.build()?;
+        ensure!(
+            rebuilt.files != base.files,
+            "variation made no change to generated settings"
+        );
+        ensure!(
+            rebuilt.report["pairings"] == base.report["pairings"]
+                && rebuilt.report["dependencies"] == base.report["dependencies"],
+            "variation affected a pairing or dependency"
+        );
+        Ok(changed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EXAMPLE: &str = r#"format: rigzen.variation
+version: 1
+qc:
+  name: Late set
+  scenes:
+    E: Lead
+  blocks:
+    R1C2:
+      id: 46
+      controls:
+        GAIN: {E: 4.5}
+      bypass: {A: false}
+    R3C3:
+      id: 1181
+      controls:
+        BRIGHT: {E: true}
+h90:
+  a:
+    algorithm: Room
+    controls:
+      "Decay (s) [dcay]": 2.5
+  performance:
+    A.dcay.hot_switch: {normalized_end: 0.5}
+manual_h90:
+  a:
+    algorithm: Room
+    controls:
+      "Mix (%) [mmix]": 22.0
+"#;
+
+    #[test]
+    fn sparse_variation_carries_every_unmentioned_field_and_all_seven_other_scenes() -> Result<()> {
+        let base = Source::from_yaml(example_yaml()?.as_bytes())?;
+        let mut expected = serde_json::to_value(&base)?;
+        let changed = base.vary(EXAMPLE.as_bytes())?;
+        let compiled = Source::from_yaml(changed.yaml()?.as_bytes())?;
+        let actual = serde_json::to_value(&compiled)?;
+        let before =
+            &expected["qc"]["rows"][0]["cells"][1]["model"]["parameters"][0]["values"]["shared"];
+        assert!(before.is_number());
+        let mut values: BTreeMap<_, _> = ('A'..='H').map(|ch| (ch, before.clone())).collect();
+        values.insert('E', json!(4.5));
+        expected["qc"]["name"] = json!("Late set");
+        expected["qc"]["scenes"]["E"]["label"] = json!("Lead");
+        expected["qc"]["rows"][0]["cells"][1]["model"]["parameters"][0]["values"] =
+            json!({"scenes":values});
+        expected["qc"]["rows"][0]["cells"][1]["bypass"]["scenes"]["A"] = json!(false);
+        expected["qc"]["rows"][2]["cells"][2]["model"]["parameters"][1]["values"]["scenes"]["E"] =
+            json!(true);
+        expected["h90"]["a"]["algorithm"]["controls"]["dcay"] = json!(2.5);
+        expected["h90"]["a"]["algorithm"]["assignments"][0]["end"] = json!(0.5);
+        expected["manual_h90"]["a"]["algorithm"]["controls"]["mmix"] = json!(22.0);
+        expected["protected_sha256"] = actual["protected_sha256"].clone();
+        assert_eq!(actual, expected);
+        let preview = base.session(false)?.preview_variation(EXAMPLE.as_bytes())?;
+        assert_eq!(preview["diff"]["mapping_match"], true);
+        assert_eq!(preview["diff"]["candidate_contents_match"], false);
+        assert_eq!(
+            preview["result_sha256"],
+            compiled.build()?.report["definition_sha256"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn stale_incompatible_unknown_or_ambiguous_variations_fail_as_a_whole() -> Result<()> {
+        let base = Source::from_yaml(example_yaml()?.as_bytes())?;
+        for (a, b) in [
+            ("id: 46", "id: 45"),
+            ("id: 46", "id: 46, extra: false"),
+            ("GAIN:", "native [4]:"),
+            ("GAIN:", "gain:"),
+            ("E: 4.5", "E: 11"),
+            ("E: 4.5", "X: 4.5"),
+            ("E: 4.5", "E: 4.5, E: 8"),
+            ("E: true", "E: 1"),
+            ("BRIGHT: {E: true}", "BRIGHT: true"),
+            ("bypass: {A: false}", "bypass: false"),
+            ("R1C2:", "R4C9:"),
+            ("algorithm: Room", "algorithm: Spring"),
+            ("2.5", "100.0"),
+            ("2.5", "null"),
+            ("22.0", "101.0"),
+            ("22.0", "true"),
+            ("A.dcay.hot_switch", "A.diff.expression"),
+            ("version: 1", "version: 1\nbase_sha256: stale"),
+            ("name: Late set", "file: tone.yaml"),
+            ("name: Late set", "name: &n hi"),
+            ("name: Late set", "midi: {}"),
+            ("version: 1", "version: 2"),
+            ("normalized_end: 0.5", "normalized_end: 2"),
+        ] {
+            assert!(
+                base.vary(EXAMPLE.replace(a, b).as_bytes()).is_err(),
+                "accepted {b}"
+            );
+        }
+        let hash = base.build()?.report["definition_sha256"].clone();
+        let scoped = EXAMPLE.replace("version: 1", &format!("version: 1\nbase_sha256: {hash}"));
+        let next = base.vary(scoped.as_bytes())?;
+        assert!(next.vary(scoped.as_bytes()).is_err());
+        assert!(next.vary(EXAMPLE.as_bytes()).is_err());
+        assert!(
+            base.vary(format!("{EXAMPLE}---\nother: true").as_bytes())
+                .is_err()
+        );
+        assert!(base.vary(&vec![b' '; 128 * 1024 + 1]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn assignment_domain_and_editor_agree_without_enabling_an_unreviewed_cc() -> Result<()> {
+        for original in [Some(20), Some(31), None] {
+            let base = Source::assemble(
+                None,
+                Some(h90::source::example_room(false, original)),
+                None,
+                None,
+                None,
+            )?;
+            let info = base.h90.as_ref().unwrap().capabilities(true)?;
+            let choices = &info["assignment_edit_domains"]["A.mmix.midi_cc"]["cc"]["choices"];
+            let can_edit = original == Some(20);
+            assert_eq!(
+                *choices,
+                if can_edit {
+                    json!([20, 21])
+                } else {
+                    Value::Null
+                }
+            );
+            for value in [21, 22, 128] {
+                let edit = json!({"format":"rigzen.variation","version":1,"h90":{"performance":{"A.mmix.midi_cc":{"cc":value}}}});
+                assert_eq!(
+                    base.vary(serde_saphyr::to_string(&edit)?.as_bytes())
+                        .is_ok(),
+                    can_edit && value == 21
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn validates_both_native_sides_before_quantizing() -> Result<()> {
+        let program = h90::source::Definition::read(&h90::source::tests::effects(true))?;
+        let base = Source::assemble(None, Some(program), None, None, None)?;
+        let variation = r#"format: rigzen.variation
+version: 1
+h90:
+  a:
+    algorithm: Rotary
+    controls: {"Mod Rate [mrat]": 0.25}
+  b:
+    algorithm: Spring
+    controls: {"Spring Type [styp]": 1}
+  performance:
+    B.tspd.expression: {start: 0.75, end: 0.25}
+"#;
+        let next = base.vary(variation.as_bytes())?;
+        let y = serde_json::to_value(Source::from_yaml(next.yaml()?.as_bytes())?)?;
+        assert_eq!(y["h90"]["a"]["algorithm"]["controls"]["mrat"], 0.25);
+        assert_eq!(y["h90"]["b"]["algorithm"]["controls"]["styp"], 1.0);
+        assert_eq!(y["h90"]["b"]["algorithm"]["assignments"][1]["start"], 0.75);
+        for (a, b) in [
+            ("0.25", "0.2"),
+            ("styp]\": 1", "styp]\": 0.5"),
+            ("B.tspd", "A.tspd"),
+        ] {
+            assert!(base.vary(variation.replace(a, b).as_bytes()).is_err());
+        }
+        Ok(())
+    }
+}

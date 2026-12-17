@@ -33,6 +33,42 @@ pub struct YamlArgs {
 }
 
 #[derive(clap::Args)]
+pub struct VaryArgs {
+    /// A standalone source or collection index.
+    source: PathBuf,
+    /// A small rigzen.variation YAML file. No embedded files or device operations.
+    variation: PathBuf,
+    /// Use one complete preset from a collection.
+    #[arg(long)]
+    preset: Option<String>,
+    /// Show an offline diff and installation limits instead of producing YAML.
+    #[arg(long, conflicts_with = "out")]
+    preview: bool,
+    /// Create a new standalone YAML document exclusively. Defaults to stdout.
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+impl VaryArgs {
+    fn run(self) -> Result<()> {
+        let session = Selection {
+            source: self.source,
+            preset: self.preset,
+            manual: false,
+        }
+        .open()?;
+        let changes = read(&self.variation)?;
+        if self.preview {
+            return emit(
+                None,
+                &serde_json::to_vec_pretty(&session.preview_variation(&changes)?)?,
+            );
+        }
+        emit(self.out, session.variation_yaml(&changes)?.as_bytes())
+    }
+}
+
+#[derive(clap::Args)]
 pub struct ComposeArgs {
     /// Single-device QC source, YAML or JSON.
     #[arg(long)]
@@ -210,6 +246,8 @@ pub enum Action {
     Compile(Box<CompileArgs>),
     /// Combine standalone QC and H90 definitions into a new self-contained YAML rig.
     Compose(Box<ComposeArgs>),
+    /// Apply a small YAML variation to a validated source, preserving all unrelated settings.
+    Vary(Box<VaryArgs>),
     /// Convert an offline native export to a private, standalone JSON source.
     Draft(Box<DraftArgs>),
     /// Check a collection, or assemble one preset with its declared programs.
@@ -695,6 +733,7 @@ impl Action {
                 };
                 return emit(out, text.as_bytes());
             }
+            Self::Vary(args) => return args.run(),
             Self::Compose(args) => return args.run(),
             Self::Compile(args) => {
                 let CompileArgs {

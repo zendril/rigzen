@@ -521,6 +521,12 @@ fn source_mcp_rehearsal_matches_cli_after_startup_file_is_removed() {
     let cli = f.json(&["source", "install", "rehearse", "sound.json"]);
     let readiness = f.json(&["source", "install", "readiness", "sound.json"]);
     let compact = f.json(&["source", "capabilities", "sound.json", "--compact"]);
+    let variation = "format: rigzen.variation\nversion: 1\nqc:\n  name: Fresh\n";
+    fs::write(f.0.join("variation.yaml"), variation).unwrap();
+    let vary = ["source", "vary", "sound.json", "variation.yaml"];
+    let preview = f.json(&[&vary[..], &["--preview"]].concat());
+    let new = f.ok(&vary);
+    fs::remove_file(f.0.join("variation.yaml")).unwrap();
     assert_eq!(readiness["summary"]["qc_install_blocked"], 1);
     let mut child = Command::new(env!("CARGO_BIN_EXE_rigzen"))
         .current_dir(&f.0)
@@ -553,6 +559,35 @@ fn source_mcp_rehearsal_matches_cli_after_startup_file_is_removed() {
         writeln!(input,"{}",json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":arguments}})).unwrap();
         serde_json::from_str::<serde_json::Value>(&lines.next().unwrap().unwrap()).unwrap()["result"].clone()
     };
+    assert_eq!(
+        call(11, "inspect_rig", json!({"variation_yaml":variation}))["structuredContent"],
+        preview
+    );
+    let varied = call(
+        12,
+        "inspect_rig",
+        json!({"variation_yaml":variation,"rig_yaml":true}),
+    );
+    assert_eq!(
+        varied["structuredContent"]["yaml"].as_str().unwrap().trim(),
+        new.trim()
+    );
+    assert_eq!(
+        call(
+            13,
+            "inspect_rig",
+            json!({"variation_yaml":variation,"compact":true})
+        )["isError"],
+        true
+    );
+    assert_eq!(
+        call(
+            14,
+            "inspect_rig",
+            json!({"variation_yaml":"path: file.yaml"})
+        )["isError"],
+        true
+    );
     let proposal = call(3, "draft_recipe", json!({"move_stomp":[3,0]}));
     let recipe = &proposal["structuredContent"]["recipe"];
     assert_eq!(
