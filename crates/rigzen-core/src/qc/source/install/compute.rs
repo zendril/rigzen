@@ -37,7 +37,14 @@ pub(super) fn target_issues(d: &Definition, path: &Value) -> Vec<String> {
         for (j, cell) in row.cells.iter().enumerate() {
             if let Some(c) = cell
                 && !matches!(c.bypass, States::Shared(_))
-                && crate::qc::models::bypass(c.model.id).is_none()
+                && (crate::qc::models::bypass(c.model.id) != Some(c.model.parameters.len())
+                    || c.model.bypass_expression.len() > 1
+                    || !c.model.expression_bypass_info.is_empty()
+                    || !c
+                        .model
+                        .bypass_expression
+                        .iter()
+                        .all(super::super::states::unassigned))
             {
                 issues.push(format!("R{}C{}.unverified_scene_bypass", i + 1, j + 1));
             }

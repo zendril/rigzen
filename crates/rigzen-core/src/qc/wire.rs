@@ -4,6 +4,7 @@
 
 mod created;
 mod directory;
+mod latch;
 mod session;
 pub use created::CreatedGrid;
 pub use session::read_created;

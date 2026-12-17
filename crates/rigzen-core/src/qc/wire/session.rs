@@ -463,6 +463,15 @@ impl<T: Transport> Session<'_, T> {
         serial: &str,
         validate: impl FnOnce(u32, &[u8], &[u8]) -> Result<R>,
     ) -> Result<Stable<R>> {
+        self.stable_by(serial, validate, <[u8]>::eq)
+    }
+
+    fn stable_by<R>(
+        &mut self,
+        serial: &str,
+        validate: impl FnOnce(u32, &[u8], &[u8]) -> Result<R>,
+        same: fn(&[u8], &[u8]) -> bool,
+    ) -> Result<Stable<R>> {
         let before = self.selection()?;
         let position = before.0.index.context("missing position")?;
         let listing = self.directory(&before.0.folder)?;
@@ -471,7 +480,7 @@ impl<T: Transport> Session<'_, T> {
         let evidence = validate(position, &listing, &a.preset)?;
         self.confirm_selection(&before)?;
         let b: Grid = self.request(PRESET)?;
-        ensure!(a.preset == b.preset, "QC working preset changed");
+        ensure!(same(&a.preset, &b.preset), "QC working preset changed");
         ensure!(
             self.directory(&before.0.folder)? == listing,
             "QC directory changed"
@@ -526,14 +535,39 @@ impl<T: Transport> Session<'_, T> {
         position: u8,
         catalog: Vec<u8>,
     ) -> Result<super::VacantGrid> {
-        let sample = self.stable(serial, |selected, listing, _| {
-            ensure!(
-                selected == u32::from(position),
-                "QC is not on the requested vacant position"
-            );
-            directory::vacant(listing, position)?;
-            Ok(())
-        })?;
+        self.vacant_by(serial, start, position, catalog, <[u8]>::eq)
+    }
+
+    fn trial(
+        &mut self,
+        serial: &str,
+        start: u64,
+        position: u8,
+        catalog: Vec<u8>,
+    ) -> Result<super::VacantGrid> {
+        self.vacant_by(serial, start, position, catalog, super::latch::same)
+    }
+
+    fn vacant_by(
+        &mut self,
+        serial: &str,
+        start: u64,
+        position: u8,
+        catalog: Vec<u8>,
+        same: fn(&[u8], &[u8]) -> bool,
+    ) -> Result<super::VacantGrid> {
+        let sample = self.stable_by(
+            serial,
+            |selected, listing, _| {
+                ensure!(
+                    selected == u32::from(position),
+                    "QC is not on the requested vacant position"
+                );
+                directory::vacant(listing, position)?;
+                Ok(())
+            },
+            same,
+        )?;
         let state = super::vacant::Observation {
             device: crate::digest(&serde_json::to_vec(&("qc-device-v1", serial))?),
             observed_us: start,
@@ -550,7 +584,7 @@ impl<T: Transport> Session<'_, T> {
 pub fn read_vacant(transport: &mut impl Transport, position: u8) -> Result<super::VacantGrid> {
     connected(transport, |session, serial, start| {
         let catalog = session.catalog(serial)?;
-        session.vacant(serial, start, position, catalog)
+        session.trial(serial, start, position, catalog)
     })
 }
 

@@ -149,7 +149,14 @@ fn resolve_only_unambiguous_inheritance() {
 }
 
 pub(crate) fn example(blob: &str, omit_tempo: bool) -> Vec<u8> {
-    let d = Definition::read(&crate::qc::source::tests::install_grid("Voice")).unwrap();
+    example_for(
+        &crate::qc::source::tests::install_grid("Voice"),
+        blob,
+        omit_tempo,
+    )
+}
+pub(crate) fn example_for(grid: &[u8], blob: &str, omit_tempo: bool) -> Vec<u8> {
+    let d = Definition::read(grid).unwrap();
     let mut body = String::new();
     let mut seen = BTreeSet::new();
     d.visit_layout(|_, m, _| {
@@ -189,7 +196,12 @@ pub(crate) fn example(blob: &str, omit_tempo: bool) -> Vec<u8> {
                 attrs.insert("max", "1".into());
                 attrs.insert("steps", "2".into());
                 if c.unit == "selector" {
-                    attrs.insert("stepNames", "Normal,Split".into());
+                    let labels = if (m.id, i) == (46, 3) {
+                        "TS,BB"
+                    } else {
+                        "Normal,Split"
+                    };
+                    attrs.insert("stepNames", labels.into());
                     attrs.insert("defaultValue", "0".into());
                 }
             }

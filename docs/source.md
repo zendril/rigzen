@@ -114,9 +114,10 @@ rigzen source diff sound.yaml serial.yaml
 rigzen source install readiness serial.yaml
 ```
 
-Use `collection.json --preset KEY` in place of `sound.yaml` to start from a collection. Without `--out`, the command shows the complete preview. The new name must differ from both inputs. The result contains the requested settings, assignments, assets and program pairings. Only the ports, layout codes, recompile codes and placement firmware tags come from the second file. Review their old and new values under `placement`. Both inputs stay unchanged.
+Use `collection.json --preset KEY` in place of `sound.yaml` to start from a collection. Without `--out`, the command shows the complete preview. The new name must differ from both inputs. The result contains the requested settings, assignments, assets and program pairings. By default the ports, layout codes, recompile codes and placement firmware tags come from the second file. Review their old and new values under `placement`. Both inputs stay unchanged.
 
 - The sound must already have current modified and minimum firmware tags. The template must also have been created on the supported version, default to Scene A and contain no MIDI, stomps or scene-assigned controls. Unexpected split points, sidechains, global flags, model substitutions or missing blocks stop the operation.
+- If a model's explicit `notify` flag differs at a cell, the default rehearsal retains the source flag and reports the mismatch. Use `--use-placement-notify R1C3` only to accept that placement flag in the **new definition**. Repeat for other reviewed cells. Each must have the same model and two different explicit flags. Inspect both values under `placement.kept_placement_notify`. This option sends no flag change and makes no claim about its effect on the sound.
 - `placement.settings_rehearsal` runs the working-grid settings planner against the supplied template. A match excludes the title and MIDI, which have separate operations. `placement.models` lists protected differences. `checkpoint.remaining` shows any settings left after the supported changes.
 - A blocked rehearsal can still produce a standalone YAML for editing. No missing switch mode, selector, bypass assignment or control is filled with a template value just to pass. To study one static sound you can [extract a scene](#extract-a-single-qc-scene) first.
 

@@ -24,7 +24,7 @@ impl<T: Transport> Session<'_, T> {
             current.scene(),
             current.dirty(),
             current.target_data().0,
-            current.working_grid(),
+            |bytes| bytes == current.working_grid(),
         )
     }
     pub(super) fn guard_buffer(
@@ -34,7 +34,7 @@ impl<T: Transport> Session<'_, T> {
         scene: char,
         dirty: bool,
         directory: &[u8],
-        bytes: &[u8],
+        matches: impl FnOnce(&[u8]) -> bool,
     ) -> Result<Position> {
         let pointer = self.selection()?;
         ensure!(
@@ -52,7 +52,7 @@ impl<T: Transport> Session<'_, T> {
             "QC directory changed before send"
         );
         let grid: Grid = self.request(PRESET)?;
-        ensure!(grid.preset == bytes, "QC working grid changed before send");
+        ensure!(matches(&grid.preset), "QC working grid changed before send");
         self.confirm_selection(&pointer)?;
         Ok(pointer.0)
     }
@@ -87,14 +87,21 @@ pub fn build_working<T: Transport>(
 ) -> Result<serde_json::Value> {
     connected(transport, |session, serial, start| {
         let catalog = session.catalog(serial)?;
-        let before = session.vacant(serial, start, permit.position(), catalog.clone())?;
+        let before = session.trial(serial, start, permit.position(), catalog.clone())?;
         permit.begin(before)?;
         journal(WorkingStep::Before(permit.current()))?;
         for number in 1..=permit.count() {
             let mut step = || -> Result<()> {
                 journal(WorkingStep::Intent(number))?;
-                let pointer = session.working_guard(serial, permit.position(), permit.current())?;
                 let old = permit.current();
+                let pointer = session.guard_buffer(
+                    serial,
+                    permit.position(),
+                    old.scene(),
+                    old.dirty(),
+                    old.target_data().0,
+                    |bytes| crate::qc::wire::latch::same(old.working_grid(), bytes),
+                )?;
                 let next = permit.next_scene()?;
                 session.id += 1;
                 let (command, body) = permit.request(session.id)?;
@@ -103,8 +110,7 @@ pub fn build_working<T: Transport>(
                 // No timeout or delayed reply ever reissues the update.
                 std::thread::sleep(Duration::from_millis(90));
                 session.wait_for_working(&pointer, old.scene(), next, old.dirty())?;
-                let after =
-                    session.vacant(serial, now_us()?, permit.position(), catalog.clone())?;
+                let after = session.trial(serial, now_us()?, permit.position(), catalog.clone())?;
                 journal(WorkingStep::Readback(number, &after))?;
                 permit.accept(after)
             };

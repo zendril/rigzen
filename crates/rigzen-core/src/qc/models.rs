@@ -88,8 +88,14 @@ pub(crate) struct Control {
     /// range, live edit or scene assignment is inferred from this flag.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replay_shared_level: bool,
+    /// Exact shared native pitch. No quantization or pitch editor implied.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replay_shared_pitch: bool,
 }
 impl Control {
+    pub fn replay_shared(&self) -> bool {
+        self.replay_shared_level || self.replay_shared_pitch
+    }
     pub fn range(&self) -> Option<Range> {
         let Domain::Continuous {
             min,
@@ -127,6 +133,25 @@ impl Control {
                     )),
             "unsupported build control"
         );
+        if self.replay_shared_pitch {
+            ensure!(
+                cell && !self.build
+                    && self.condition.is_none()
+                    && matches!(
+                        self.domain,
+                        Domain::Native {
+                            reason: "unverified_quantization",
+                            empty_string: false,
+                            ..
+                        }
+                    )
+                    && fields.len() == 3
+                    && fields[0].name == "MIX"
+                    && fields[0].range().is_some()
+                    && matches!((i, self.name), (1, "PITCH COARSE") | (2, "PITCH FINE")),
+                "expected a protected pitch parameter"
+            );
+        }
         if self.replay_shared_level {
             ensure!(
                 cell && !self.build
@@ -145,8 +170,9 @@ impl Control {
                         .is_some_and(|c| matches!(c.domain, Domain::Mic))
                     && fields
                         .get(i + 1)
-                        .is_some_and(|c| c.name == "BALANCE" && c.range().is_some()),
-                "only a protected stereo cab mic level may replay its exact shared value"
+                        .is_some_and(|c| matches!(c.name, "BALANCE" | "PAN") && c.range().is_some())
+                    && matches!(i, 2 | 10),
+                "expected a protected cabinet mic level"
             );
         }
         match &self.domain {
@@ -275,7 +301,7 @@ impl Readback {
                 items.windows(2).all(|w| w[0] < w[1])
                     && items.iter().all(|&i| fields
                         .get(i)
-                        .is_some_and(|c| c.build || (shared && c.replay_shared_level))),
+                        .is_some_and(|c| c.build || (shared && c.replay_shared()))),
                 "unreviewed QC readback position"
             )
         }
@@ -371,6 +397,14 @@ impl Book {
                 );
             }
             for (i, c) in fields.iter().enumerate() {
+                ensure!(
+                    !c.replay_shared_level || matches!(m.layout, 12025 | 12079 | 32078),
+                    "unreviewed QC microphone layout"
+                );
+                ensure!(
+                    !c.replay_shared_pitch || m.layout == 18001,
+                    "unreviewed QC pitch layout"
+                );
                 c.validate(fields, i, m.role)
                     .with_context(|| format!("QC model {} field {i}", m.id))?;
             }
@@ -460,6 +494,7 @@ mod tests {
         reject(|v| v["layouts"][0]["controls"][0]["packet"] = json!("override"));
         reject(|v| v["models"][0]["readback"] = json!({"shared":[999]}));
         reject(|v| v["layouts"][0]["controls"][0]["replay_shared_level"] = json!(true));
+        reject(|v| v["layouts"][0]["controls"][1]["replay_shared_pitch"] = json!(true));
     }
 
     #[test]

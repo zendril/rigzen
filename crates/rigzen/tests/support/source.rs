@@ -1192,6 +1192,24 @@ fn paired_qc_targets_pin_raw_directory_keys_and_the_handshake_data() {
     ];
     let build = [&["qc-build"][..], &args[3..], &["--vacant", "later"]].concat();
     f.fail(&build, "expected a QC vacant-position observation");
+    let paired = [
+        &build[..],
+        &["--previous", "stopped", "--bypass-readback", "first"],
+    ]
+    .concat();
+    f.fail(&paired, "--bypass-check");
+    f.fail(
+        &[&build[..], &["--bypass-check", "second"]].concat(),
+        "--bypass-readback",
+    );
+    f.fail(
+        &[
+            &paired[..],
+            &["--bypass-check", "second", "--latch-check", "third"],
+        ]
+        .concat(),
+        "--latch-check",
+    );
     let study = [
         &["qc-study"][..],
         &build[1..],

@@ -102,6 +102,19 @@ impl StudyPlan {
 }
 
 impl WorkingPlan {
+    // Only an internally regenerated continuation can have this field.
+    // Counts in a supplied journal must never provide evidence on their own.
+    pub(super) fn prior_insertions(&self) -> Result<usize> {
+        let Some(prefix) = self.review().get("placement_continuation") else {
+            return Ok(0);
+        };
+        let n = prefix["verified_insertions"]
+            .as_u64()
+            .context("missing placement prefix")?;
+        ensure!((1..32).contains(&n), "invalid QC placement prefix");
+        Ok(n as usize)
+    }
+
     /// Recover reusable defaults from a model study or a completed
     /// insertion phase before any settings have been applied.
     pub fn inspect_models(
@@ -115,6 +128,7 @@ impl WorkingPlan {
             self.review()["build_id"] == id,
             "stale model placement review"
         );
+        let prior = self.prior_insertions()?;
         let count = self.steps.len();
         let inserts = self
             .steps
@@ -147,6 +161,12 @@ impl WorkingPlan {
         );
         compute::check_target(&observed)?;
         let controls = adapt::compare_defaults(source, &observed)?;
+        ensure!(
+            controls
+                .as_object()
+                .is_some_and(|cells| cells.len() == prior + inserts),
+            "QC defaults require a verified insertion for every model"
+        );
         let native = observed.encode()?;
         let defaults = crate::source::Source::draft(Some(&native), None, None, None, None)?;
         let defaults_yaml = defaults.yaml()?;
@@ -154,7 +174,8 @@ impl WorkingPlan {
             "build_id":id,"offline_only":true,"layout":trace["profile"],"journal_phase":run.plan.review["phase"],
             "receipt":receipt,"independent_grid_match":true,
             "independent_observation_sha256":fingerprint(&independent)?,
-            "unchanged_directory_records":256,"insertion_readbacks":inserts,
+            "unchanged_directory_records":256,"insertion_readbacks":prior+inserts,
+            "prior_insertion_readbacks":prior,"final_phase_insertion_readbacks":inserts,
             "defaults_definition_sha256":defaults.build()?.report["definition_sha256"],
             "study_layout_codes":observed.layout_codes,"source_layout_codes":source.layout_codes,
             "study_recompile_codes":observed.recompile_codes,"source_recompile_codes":source.recompile_codes,

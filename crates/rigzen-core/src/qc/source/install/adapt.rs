@@ -4,16 +4,31 @@
 //! permission to adopt a running working grid.
 use super::*;
 
-fn check_placement(source: &Definition, template: &Definition) -> Result<()> {
+fn check_models(d: &Definition, placement: bool) -> Result<()> {
+    let gaps = d.installation_layout_gaps();
+    ensure!(gaps.is_empty(), "unverified QC layout: {gaps:?}");
+    let mut unsupported = Vec::new();
+    d.visit_layout(|at, m, _| {
+        if m.sidechain_sink == Some(true)
+            || m.sidechain_source == Some(true)
+            || (placement && !start::simple(m))
+        {
+            unsupported.push(at);
+        }
+    });
+    ensure!(
+        unsupported.is_empty(),
+        "unsupported QC models at {unsupported:?}"
+    );
+    Ok(())
+}
+
+pub(super) fn check_template(template: &Definition, allow_parallel: bool) -> Result<()> {
     let profile = crate::firmware::COROS;
     let tags = &template.firmware;
     ensure!(
-        tags.created == profile
-            && tags.modified == profile
-            && tags.oldest_compatible == profile
-            && !crate::firmware::check_qc_tags(&json!(source.firmware))?
-            && source.firmware.oldest_compatible == profile,
-        "use a current QC definition and placement for the supported firmware"
+        tags.created == profile && tags.modified == profile && tags.oldest_compatible == profile,
+        "expected a QC placement for the supported firmware"
     );
     let s = &template.stomps;
     ensure!(
@@ -25,46 +40,21 @@ fn check_placement(source: &Definition, template: &Definition) -> Result<()> {
             && template.default_scene == 'A',
         "placement must have no MIDI or stomps and use default Scene A"
     );
-    ensure!(
-        source.midi.is_empty() || sole_pc(source).is_some(),
-        "unsupported QC MIDI settings"
-    );
-    ensure!(
-        source.side_chain_follow_exists == template.side_chain_follow_exists
-            && source.migration_flag == template.migration_flag,
-        "unmatched QC global flags"
-    );
-    for (which, d) in [("source", source), ("placement", template)] {
-        let gaps = d.installation_layout_gaps();
-        ensure!(gaps.is_empty(), "unverified {which} layout: {gaps:?}");
-        let mut unsupported = Vec::new();
-        d.visit_layout(|at, m, _| {
-            if m.sidechain_sink == Some(true)
-                || m.sidechain_source == Some(true)
-                || (which == "placement" && !start::simple(m))
-            {
-                unsupported.push(at);
-            }
-        });
-        ensure!(
-            unsupported.is_empty(),
-            "unsupported {which} models at {unsupported:?}"
-        );
-    }
+
+    check_models(template, true)?;
     let path = paths::audit(template);
     ensure!(
         path["status"] == "traced"
-            && (path["profile"] == "single_row" || path["profile"] == "linked_serial"),
-        "expected a traced single row or linked serial placement"
+            && (path["profile"] == "single_row"
+                || path["profile"] == "linked_serial"
+                || (allow_parallel && path["profile"] == "linked_parallel")),
+        "unsupported QC placement route"
     );
     let mut count = 0;
-    for (i, (a, b)) in source.rows.iter().zip(&template.rows).enumerate() {
+    for (i, b) in template.rows.iter().enumerate() {
         ensure!(
-            a.split_points == b.split_points
-                && a.split_bypass == b.split_bypass
-                && a.mix_bypass == b.mix_bypass
-                && b.mix_bypass.iter().chain(&b.split_bypass).all(|v| !v),
-            "split or mix differs on row {}",
+            b.mix_bypass.iter().chain(&b.split_bypass).all(|v| !v),
+            "bypassed split or mix on row {}",
             i + 1
         );
         for (j, cell) in b.cells.iter().enumerate() {
@@ -89,10 +79,41 @@ fn check_placement(source: &Definition, template: &Definition) -> Result<()> {
     Ok(())
 }
 
+fn check_placement(source: &Definition, template: &Definition) -> Result<()> {
+    check_template(template, false)?;
+    check_models(source, false)?;
+    ensure!(
+        !crate::firmware::check_qc_tags(&json!(source.firmware))?
+            && source.firmware.oldest_compatible == crate::firmware::COROS,
+        "use a current QC definition for the supported firmware"
+    );
+    ensure!(
+        source.midi.is_empty() || sole_pc(source).is_some(),
+        "unsupported QC MIDI settings"
+    );
+    ensure!(
+        source.side_chain_follow_exists == template.side_chain_follow_exists
+            && source.migration_flag == template.migration_flag,
+        "unmatched QC global flags"
+    );
+
+    for (i, (a, b)) in source.rows.iter().zip(&template.rows).enumerate() {
+        ensure!(
+            a.split_points == b.split_points
+                && a.split_bypass == b.split_bypass
+                && a.mix_bypass == b.mix_bypass,
+            "split or mix differs on row {}",
+            i + 1
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn adapt(
     source: &Definition,
     template: &Definition,
     name: &str,
+    keep_notify: &[String],
 ) -> Result<(Definition, Value)> {
     check_placement(source, template)?;
     ensure!(
@@ -120,6 +141,30 @@ pub(crate) fn adapt(
         "QC placement mismatch: {}",
         Value::Array(layout)
     );
+    let mut notify = BTreeMap::new();
+    for at in keep_notify {
+        let (r, c) = super::super::grid_address(at)?;
+        let model = &mut target.rows[r].cells[c]
+            .as_mut()
+            .context("empty notify target")?
+            .model;
+        let other = &template.rows[r].cells[c]
+            .as_ref()
+            .context("empty placement target")?
+            .model;
+        ensure!(
+            model.id == other.id
+                && model.notify.is_some()
+                && other.notify.is_some()
+                && model.notify != other.notify,
+            "expected different explicit notify flags at {at}"
+        );
+        notify.insert(
+            at,
+            json!({"model":model.id,"original":model.notify,"placement":other.notify}),
+        );
+        model.notify = other.notify;
+    }
     let path = paths::audit(&target);
     ensure!(
         path["status"] == "traced",
@@ -143,7 +188,7 @@ pub(crate) fn adapt(
         "recompile_codes":d.recompile_codes})
     };
     let review = json!({"template_profile":path["profile"],"original_ports":old_path["ports_by_row"],
-        "ports":path["ports_by_row"],"original_route_status":old_path["status"],
+        "ports":path["ports_by_row"],"kept_placement_notify":notify,"original_route_status":old_path["status"],
         "original_placement":metadata(source),"new_placement":metadata(&target),
         "working_build_blockers":issues,"stomp_blockers":stomp::blockers(&target),
         "settings_rehearsal":rehearsal,"models":models,"simulated":true,
@@ -163,6 +208,50 @@ fn rehearse(target: &Definition, template: &Definition) -> Result<Vec<action::Ac
     Ok(steps)
 }
 
+pub(super) fn compare_cell(
+    target: &super::super::Cell,
+    cell: &super::super::Cell,
+    view: &Value,
+) -> Result<Value> {
+    let expected = target.model.encode()?;
+    let found = cell.model.encode()?;
+    ensure!(
+        expected.hash == found.hash && expected.params.len() == found.params.len(),
+        "study model or control count changed"
+    );
+    let mut defaults = Vec::new();
+    let mut writable = Vec::new();
+    let mut blocked = Vec::new();
+    for (i, (a, b)) in expected.params.iter().zip(&found.params).enumerate() {
+        let control = &view["controls"][i];
+        let expression = a.expression != b.expression
+            || a.expression_min != b.expression_min
+            || a.expression_max != b.expression_max;
+        if a.encode_to_vec() == b.encode_to_vec() {
+            defaults.push(i);
+        } else if expression || control["build"] == "match_default" || control["build"].is_null() {
+            blocked.push(
+                json!({"index":i,"key":control["key"],"expression_changed":expression,
+                        "reason":control["reason"]}),
+            );
+        } else {
+            writable.push(i);
+        }
+    }
+    let bypass_meta = expected.bypass_expression == found.bypass_expression
+        && expected.expression_bypass_info == found.expression_bypass_info;
+
+    let fields_match = expected.notify_flag == found.notify_flag
+        && expected.sidechain_source_flag == found.sidechain_source_flag
+        && expected.sidechain_sink_flag == found.sidechain_sink_flag;
+    Ok(json!({"model":expected.hash,"matching_parameters":defaults,
+                "parameters_with_encoder":writable,"protected_mismatches":blocked,
+                "bypass_metadata_match":bypass_meta,"model_flags_match":fields_match,
+                "bypass_matches":json!(target.bypass)==json!(cell.bypass),
+                "bypass_encoder":view["bypass"]["build"],"source_bypass":target.bypass,
+                "observed_bypass":cell.bypass}))
+}
+
 pub(super) fn compare_defaults(source: &Definition, observed: &Definition) -> Result<Value> {
     let details = capabilities(source, false, false)?;
     let mut models = BTreeMap::new();
@@ -174,46 +263,8 @@ pub(super) fn compare_defaults(source: &Definition, observed: &Definition) -> Re
             };
             let at = format!("R{}C{}", r + 1, c + 1);
             let cell = placed.as_ref().context("missing inserted model")?;
-            let expected = target.model.encode()?;
-            let found = cell.model.encode()?;
-            ensure!(
-                expected.hash == found.hash && expected.params.len() == found.params.len(),
-                "study model or control count changed"
-            );
-            let view = &details["models"][&at];
-            let mut defaults = Vec::new();
-            let mut writable = Vec::new();
-            let mut blocked = Vec::new();
-            for (i, (a, b)) in expected.params.iter().zip(&found.params).enumerate() {
-                let control = &view["controls"][i];
-                let expression = a.expression != b.expression
-                    || a.expression_min != b.expression_min
-                    || a.expression_max != b.expression_max;
-                if a.encode_to_vec() == b.encode_to_vec() {
-                    defaults.push(i);
-                } else if expression
-                    || control["build"] == "match_default"
-                    || control["build"].is_null()
-                {
-                    blocked.push(
-                        json!({"index":i,"key":control["key"],"expression_changed":expression,
-                        "reason":control["reason"]}),
-                    );
-                } else {
-                    writable.push(i);
-                }
-            }
-            let bypass_meta = expected.bypass_expression == found.bypass_expression
-                && expected.expression_bypass_info == found.expression_bypass_info;
-            models.insert(
-                at,
-                json!({"model":expected.hash,"matching_parameters":defaults,
-                "parameters_with_encoder":writable,"protected_mismatches":blocked,
-                "bypass_metadata_match":bypass_meta,
-                "bypass_matches":json!(target.bypass)==json!(cell.bypass),
-                "bypass_encoder":view["bypass"]["build"],"source_bypass":target.bypass,
-                "observed_bypass":cell.bypass}),
-            );
+            let change = compare_cell(target, cell, &details["models"][&at])?;
+            models.insert(at, change);
         }
     }
     Ok(json!(models))
@@ -254,6 +305,61 @@ mod tests {
         d.layout_codes = [7, 11];
         d.recompile_codes = [5, 9];
         Ok((d, layout))
+    }
+
+    #[test]
+    fn defaults_compare_cells_across_positions_and_reject_conflicting_examples() -> Result<()> {
+        let (mut target, layout) = pair()?;
+        let mut moved = layout.clone();
+        moved.name = "Another placement".into();
+        moved.rows[0].cells.swap(1, 6);
+        moved.rows[2].cells[7] = None;
+        let mut bank = Defaults::default();
+        bank.insert(&moved, "first")?;
+        let one = bank.report([("lead", &target)])?;
+        let q = &one["presets"]["lead"];
+        assert_eq!(q["total_cells"], 3);
+        assert_eq!(q["compared_cells"], 2);
+        assert_eq!(q["cells"]["R1C2"]["status"], "compared");
+        assert_eq!(q["cells"]["R3C8"]["status"], "missing");
+        assert_eq!(one["models"]["46"][0]["origins"][0]["address"], "R1C7");
+        assert_eq!(one["missing_models"], json!([16005]));
+        assert!(bank.insert(&moved, "first").is_err());
+        assert!(bank.insert(&target, "invalid").is_err());
+        bank.insert(&layout, "second")?;
+        let complete = bank.report([("lead", &target)])?;
+        assert_eq!(complete["models_with_consistent_examples"], 3);
+        assert_eq!(
+            complete["models"]["46"][0]["origins"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        target.rows[2].cells[2].as_mut().unwrap().bypass =
+            States::Scenes(SCENES.into_iter().map(|s| (s, s == 'E')).collect());
+        moved.rows[0].cells[6].as_mut().unwrap().bypass = States::Shared(true);
+        bank.insert(&moved, "third")?;
+        let conflict = bank.report([("lead", &target), ("other", &layout)])?;
+        assert_eq!(conflict["conflicting_models"], json!([46]));
+        assert_eq!(conflict["models_with_consistent_examples"], 2);
+        for key in ["lead", "other"] {
+            let mismatch = &conflict["presets"][key]["cells"]["R1C2"];
+            assert_eq!(mismatch["status"], "conflicting_examples");
+            assert!(mismatch.get("parameters_with_encoder").is_none());
+        }
+        assert_eq!(
+            conflict["presets"]["lead"]["cells"]["R3C3"]["bypass_writer_missing"],
+            true
+        );
+        assert_eq!(
+            conflict["presets"]["lead"]["blocked_cells"],
+            json!(["R3C3"])
+        );
+        assert_eq!(conflict["presets"]["other"]["blocked_cells"], json!([]));
+        assert_eq!(conflict["device_write_allowed"], false);
+        assert_eq!(conflict["examples_authenticated"], false);
+        Ok(())
     }
 
     #[test]
@@ -310,11 +416,43 @@ mod tests {
     }
 
     #[test]
+    fn adapt_notify_is_opt_in_at_an_exact_occupied_cell_and_never_sends_a_flag() -> Result<()> {
+        let (base, mut layout) = pair()?;
+        layout.rows[0].cells[1].as_mut().unwrap().model.notify = Some(true);
+        let (preserved, blocked) = adapt(&base, &layout, "Default", &[])?;
+        assert_eq!(
+            preserved.rows[0].cells[1].as_ref().unwrap().model.notify,
+            Some(false)
+        );
+        assert_eq!(blocked["settings_rehearsal"]["status"], "blocked");
+        for at in [
+            vec!["R1C1".into()],
+            vec!["R3C3".into()],
+            vec!["R1C2".into(), "R1C2".into()],
+        ] {
+            assert!(adapt(&base, &layout, "Bad", &at).is_err());
+        }
+        let (mut changed, ready) = adapt(&base, &layout, "Explicit", &["R1C2".into()])?;
+        assert_eq!(
+            ready["settings_rehearsal"]["status"],
+            "matched_except_name_and_midi"
+        );
+        assert_eq!(
+            ready["kept_placement_notify"]["R1C2"],
+            json!({"model":46,"original":false,"placement":true})
+        );
+        let (expected, _) = adapt(&base, &layout, "Explicit", &[])?;
+        changed.rows[0].cells[1].as_mut().unwrap().model.notify = Some(false);
+        assert_eq!(changed.encode()?, expected.encode()?);
+        Ok(())
+    }
+
+    #[test]
     fn adapt_blocks_a_mismatched_placement_and_reports_missing_writers_without_substitution()
     -> Result<()> {
         let (mut d, layout) = pair()?;
         for name in ["", d.name.as_str(), layout.name.as_str()] {
-            assert!(adapt(&d, &layout, name).is_err());
+            assert!(adapt(&d, &layout, name, &[]).is_err());
         }
         for which in [
             "cell",
@@ -347,12 +485,12 @@ mod tests {
                 }
                 _ => unreachable!(),
             }
-            assert!(adapt(&d, &t, "Test").is_err(), "{which}");
+            assert!(adapt(&d, &t, "Test", &[]).is_err(), "{which}");
         }
         d.rows[2].cells[2].as_mut().unwrap().bypass =
             States::Scenes(SCENES.into_iter().map(|c| (c, c == 'G')).collect());
         d.stomps.momentary.clear();
-        let (derived, info) = adapt(&d, &layout, "Separate")?;
+        let (derived, info) = adapt(&d, &layout, "Separate", &[])?;
         let issues = &info["working_build_blockers"];
         assert!(
             issues

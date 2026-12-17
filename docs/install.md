@@ -66,7 +66,7 @@ These queries run offline. The first lists reviewed models, algorithms and H90 s
 
 - A QC continuous domain supplies its units and reversible display conversion. Step counts describe the display. They do not round settings. A native domain records the reason a conversion is unavailable. A symbolic skew or bound never supplies a guessed number.
 - `build` marks a supported sparse control in an otherwise eligible construction. Selectors and microphones still need observed matching defaults. `live_edit` describes the separate reviewed parameter editor. `source_edit` describes shared and scene switch revisions. A missing grant leaves the operation disabled. Installation still requires the complete source, firmware, routing, identities and target checks.
-- `replay_shared_level` permits exact reproduction of an existing protected stereo cab mic level as a normalized float. Both source and observation must be shared. The displayed dB range remains unresolved. There is no knob editor or scene assignment for this field.
+- `replay_shared_level` covers specific mono and stereo cabinet microphone levels. `replay_shared_pitch` covers two protected pitch controls on the reviewed pitch model. Both reproduce the stored normalized float exactly. Source and observation must be shared, with no expression or other assignment. These flags confer no display conversion, knob editor or scene assignment.
 - With a verified H90 target capture, `target.effects` lists catalog names, observed classes and the number of non-INIT saved positions using each effect on A or B. Aliased positions count separately. A focused query is case-insensitive. Compare `target.found` with `h90.registered`. A `catalog_only` effect supplies no inferred ranges, version, code or creation support. `unmatched_saved_sides` counts references absent from the catalog. No program names, user slots or target identifiers are included.
 - With a verified QC target capture, the list reports names and counts after resolving inheritance. Focus on one model to compare its ordered declarations, symbolic tokens and defaults. `unreviewed` fields have no trusted conversion. `protected` fields retain native settings. `conflict` needs review. A declaration check cannot establish factory readback, a license, installed assets or audio behavior.
 
@@ -95,7 +95,7 @@ Use `--compact` for the per-position counts, declared MIDI, QC path, footswitche
 | Field | How to use it |
 | --- | --- |
 | `source_edit` | Can the existing value be changed in the [complete YAML](source.md#author-a-complete-rig-in-yaml) without changing its scope? Follow the named units, firmware and domain restrictions. |
-| QC `build` | `sparse` is a typed setting. `exact_shared_normalized` can reproduce a protected level. `match_default` needs the observed value to agree already. An existing expression, assignment or matching selector can impose additional restrictions. |
+| QC `build` | `sparse` is a typed setting. `exact_shared_normalized` can reproduce a protected level or pitch value. `match_default` needs the observed value to agree already. An existing expression, assignment or matching selector can impose additional restrictions. |
 | QC `live_parameter_editor` | Separate permission for the narrowly supported working-grid parameter editor. An encoder alone never approves a live operation. |
 | QC `working_build_blockers` and `paired_install_blockers` | The first checks the working construction layout. The second includes the on-load role and Program Change required by the paired installer. An empty MIDI table and an active PC 0 are distinct. |
 | H90 `variation_assignment_forms` | Each address lists the complete field combinations accepted in a [variation](source.md#vary-a-room-assignment). Omitted addresses have no variation editor. |
@@ -121,6 +121,20 @@ Start with `qc.with_source_blockers` and `qc.without_source_blockers`. The first
 - `h90.slots_by_layout` groups programs by both sides and route. Each program counts once even if several presets share it. Compare `assignments_with_editable_fields` for performance proposals and `assignments_with_variations` for variations. Both count existing mappings only. An assignment can be preserved without exposing any editable fields.
 
 No source blocker means the reported source checks passed. A verified starting grid, target inventory, licenses, compatible assets, physical verification and a safe destination are still separate checks. For more detail use `--compact` or the complete view in place of `--summary`. Only the CLI can summarize an entire collection. A read-only MCP session stays on its selected rig.
+
+## Compare QC blocks with observed defaults
+
+Supply complete QC placements from [verified insertion journals](qc-usb.md#recover-model-defaults-from-an-earlier-build). Use up to 32 distinct files totaling at most 64 MiB. The CLI works offline with individual definitions and collections.
+
+```sh
+rigzen source compare-defaults sound.yaml --defaults first.yaml
+rigzen source compare-defaults collection.json --preset lead --defaults first.yaml --defaults second.yaml
+rigzen source compare-defaults collection.json --collection --defaults first.yaml --defaults second.yaml
+```
+
+Each model has to agree across all its examples after native encoding. Two different examples give `conflicting_examples` at every use of the model. No example gives `missing`. Neither case falls back to another model. Definition digests and cell addresses identify each example.
+
+Read `missing_models` and `conflicting_models` first. Under `presets`, check `blocked_cells` for unresolved differences in otherwise comparable blocks. Inspect the protected values, bypass, model flags and parameters with encoders separately. The counts describe grid cells only. A consistent example cannot authenticate factory defaults, validate a layout, resolve a footswitch mode or grant a write. Review `source_build_blockers` and `stomp_blockers` even with complete model coverage. To rehearse the whole settings phase, [adapt a copy](source.md#adapt-a-qc-source-to-another-placement) to a matching placement.
 
 ## Check creation coverage
 

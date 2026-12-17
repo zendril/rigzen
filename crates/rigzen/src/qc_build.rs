@@ -32,8 +32,20 @@ struct History {
     latch_check: Option<PathBuf>,
 }
 
+#[derive(Args, Default)]
+struct BypassEvidence {
+    /// First independent observation after a final unconfirmed Scene A bypass intent.
+    #[arg(long,requires_all=["previous","bypass_check"], conflicts_with="latch_check")]
+    bypass_readback: Option<PathBuf>,
+    /// Second, later matching observation. Neither read can replace an earlier step.
+    #[arg(long, requires = "bypass_readback")]
+    bypass_check: Option<PathBuf>,
+}
+
 #[derive(Args)]
 pub struct Build {
+    #[command(flatten)]
+    bypass: BypassEvidence,
     #[command(flatten)]
     history: History,
     /// Apply only this reviewed phase to the matching unsaved grid.
@@ -61,6 +73,10 @@ pub struct Build {
 
 impl History {
     fn complete(self) -> Result<WorkingPlan> {
+        self.with_bypass(BypassEvidence::default())
+    }
+    fn with_bypass(self, bypass: BypassEvidence) -> Result<WorkingPlan> {
+        let mut interrupted = bypass.bypass_readback.zip(bypass.bypass_check);
         let initial = archive::checked(&self.vacant)?.vacant()?;
         let mut plan = self.inputs.plan()?.working(initial)?;
         let mut check = self.placement_check;
@@ -69,14 +85,26 @@ impl History {
             if plan.review()["phase"] == "models"
                 && let Some(path) = check.take()
             {
-                let seen = observed_count(&dir)?;
+                let seen = observed_count(&dir, false)?;
                 let record = archive::member(&dir, "build.json")?;
                 let fresh = archive::checked(&path)?.vacant()?;
                 plan = plan.continue_placement(&record, seen, |i| observation(&dir, i), fresh)?;
             } else if plan.review()["phase"] == "settings"
+                && let Some((after, check)) = interrupted.take()
+            {
+                let attempted = observed_count(&dir, true)?;
+                let record = archive::member(&dir, "build.json")?;
+                plan = plan.continue_bypass(
+                    &record,
+                    attempted,
+                    |i| observation(&dir, i),
+                    archive::checked(&after)?.vacant()?,
+                    archive::checked(&check)?.vacant()?,
+                )?;
+            } else if plan.review()["phase"] == "settings"
                 && let Some(path) = latch.take()
             {
-                let seen = observed_count(&dir)?;
+                let seen = observed_count(&dir, false)?;
                 let record = archive::member(&dir, "build.json")?;
                 let fresh = archive::checked(&path)?.vacant()?;
                 plan =
@@ -85,6 +113,10 @@ impl History {
                 plan = replay(plan, &dir)?;
             }
         }
+        ensure!(
+            interrupted.is_none(),
+            "no matching settings phase for the bypass evidence"
+        );
         ensure!(
             check.is_none(),
             "no matching prior model phase for the independent check"
@@ -102,7 +134,7 @@ fn replay(plan: WorkingPlan, dir: &Path) -> Result<WorkingPlan> {
     plan.replay(&record, |n| observation(dir, n))
 }
 
-fn observed_count(dir: &Path) -> Result<usize> {
+fn observed_count(dir: &Path, final_intent: bool) -> Result<usize> {
     use std::{collections::BTreeSet, fs};
     let members = |path: &Path| -> Result<BTreeSet<String>> {
         ensure!(
@@ -135,14 +167,54 @@ fn observed_count(dir: &Path) -> Result<usize> {
     let count = items.len();
     for i in 1..=count {
         let name = format!("step-{i:03}");
+        let step = dir.join(&name);
+        let mut expected = BTreeSet::from(["intent.json".to_owned()]);
+        if !final_intent || i != count {
+            expected.insert("after".to_owned());
+        }
         ensure!(
             items.remove(&name)
-                && members(&dir.join(name))?
-                    == BTreeSet::from(["intent.json".to_string(), "after".to_string()]),
+                && members(&step)? == expected
+                && archive::member(&step, "intent.json")? == crate::DELIVERY_INTENT,
             "journal has missing readback, unconfirmed intent or unexpected files"
         );
     }
     Ok(count)
+}
+
+#[test]
+fn interrupted_journal_accepts_only_the_expected_last_intent() -> Result<()> {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!(
+        "rigzen-phase-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    fs::create_dir(&dir)?;
+    fs::create_dir(dir.join("before"))?;
+    fs::write(dir.join("build.json"), b"{}")?;
+    let step = |i| dir.join(format!("step-{i:03}"));
+    let append = |i| -> Result<()> {
+        fs::create_dir(step(i))?;
+        fs::write(step(i).join("intent.json"), crate::DELIVERY_INTENT)?;
+        Ok(())
+    };
+    append(1)?;
+    fs::create_dir(step(1).join("after"))?;
+    assert_eq!(observed_count(&dir, false)?, 1);
+    assert!(observed_count(&dir, true).is_err());
+    append(2)?;
+    assert_eq!(observed_count(&dir, true)?, 2);
+    assert!(observed_count(&dir, false).is_err());
+    fs::write(step(2).join("intent.json"), b"{}")?;
+    assert!(observed_count(&dir, true).is_err());
+    fs::write(step(2).join("intent.json"), crate::DELIVERY_INTENT)?;
+    append(3)?;
+    assert!(observed_count(&dir, true).is_err());
+    fs::remove_dir_all(dir)?;
+    Ok(())
 }
 
 fn observation(dir: &Path, n: usize) -> Result<rigzen_core::qc::wire::VacantGrid> {
@@ -227,7 +299,7 @@ impl OnLoad {
 
 impl Build {
     pub fn run(self) -> Result<()> {
-        let plan = self.history.complete()?;
+        let plan = self.history.with_bypass(self.bypass)?;
         let result = if let Some(dir) = self.inspect_models {
             let independent =
                 archive::checked(&self.independent.context("missing independent read")?)?

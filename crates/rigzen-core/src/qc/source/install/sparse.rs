@@ -139,12 +139,12 @@ impl Update {
     }
 }
 
-// A native cab level can be reproduced without inferring a dB conversion.
+// Exact native values need no dB conversion or pitch quantization.
 // It stays protected by the source checksum. Only a shared float may cross
 // this boundary, never a selector, mode change or arbitrary raw write.
-pub(super) fn shared_level(op: &Operation) -> bool {
+pub(super) fn exact_shared(op: &Operation) -> bool {
     matches!(op,Operation::Value { at:Address::Cell{..}, model,index,scene:None,.. }
-        if models::control(*model,*index).is_some_and(|c|c.replay_shared_level))
+        if models::control(*model,*index).is_some_and(|c|c.replay_shared()))
 }
 
 pub(super) fn one(id: u64, op: &Operation) -> Result<Vec<u8>> {
@@ -162,7 +162,7 @@ pub(super) fn one(id: u64, op: &Operation) -> Result<Vec<u8>> {
     }
     if let Operation::Parameter { model, index, .. } | Operation::Value { model, index, .. } = op {
         ensure!(
-            models::control(*model, *index).is_some_and(|c| c.build) || shared_level(op),
+            models::control(*model, *index).is_some_and(|c| c.build) || exact_shared(op),
             "QC field requires an observed default"
         );
     }
@@ -183,7 +183,7 @@ pub(super) fn one(id: u64, op: &Operation) -> Result<Vec<u8>> {
             index,
             value,
             ..
-        } if support(*at, *model, *index) || shared_level(op) => {
+        } if support(*at, *model, *index) || exact_shared(op) => {
             (*at, *index, Action::Set(value.clone()))
         }
         Operation::AssignBypass {
@@ -371,8 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn protected_cab_levels_round_trip_exactly_without_any_display_or_assignment_edit() -> Result<()>
-    {
+    fn protected_shared_values_round_trip_without_display_or_assignment_edits() -> Result<()> {
         let at = Address::Cell { row: 1, column: 6 };
         let op = |model, index, scene, n| Operation::Value {
             at,
@@ -381,36 +380,55 @@ mod tests {
             scene,
             value: ParamValue::from_float(n),
         };
-        for index in [2, 10] {
-            for n in [0.0, 0.1875, 0.5, 1.] {
-                let data = one(9, &op(32078, index, None, n))?;
-                let Action::Set(value) = Update::unpack(&data, 9, at, index)? else {
-                    panic!("expected normalized value")
-                };
-                assert_eq!(value.normalized()?.to_bits(), n.to_bits());
-                assert!(Update::unpack(&data, 9, at, index + 1).is_err());
+        for (model, indexes) in [
+            (12025, [2, 10]),
+            (12033, [2, 10]),
+            (12036, [2, 10]),
+            (12079, [2, 10]),
+            (12081, [2, 10]),
+            (32078, [2, 10]),
+            (18001, [1, 2]),
+        ] {
+            for index in indexes {
+                for n in [0.0, 0.1875, 0.5, 0.638_726_3, 1.] {
+                    let data = one(9, &op(model, index, None, n))?;
+                    let Action::Set(value) = Update::unpack(&data, 9, at, index)? else {
+                        panic!("expected normalized value")
+                    };
+                    assert_eq!(value.normalized()?.to_bits(), n.to_bits());
+                    assert!(Update::unpack(&data, 9, at, index + 1).is_err());
+                }
+                for value in [f32::NAN, -0.1, 1.01] {
+                    assert!(one(9, &op(model, index, None, value)).is_err());
+                }
+                assert!(one(9, &op(model, index, Some('B'), 0.5)).is_err());
+                assert!(!support(at, model, index));
+                assert!(
+                    one(
+                        9,
+                        &Operation::Parameter {
+                            at,
+                            model,
+                            index,
+                            scene_assigned: true,
+                            expression: super::super::super::plain_expression()
+                        }
+                    )
+                    .is_err()
+                );
             }
-            for value in [f32::NAN, -0.1, 1.01] {
-                assert!(one(9, &op(32078, index, None, value)).is_err());
-            }
-            assert!(one(9, &op(32078, index, Some('B'), 0.5)).is_err());
-            assert!(one(9, &op(12079, index, None, 0.5)).is_err());
-            assert!(one(9, &op(32078, index - 1, None, 0.5)).is_err());
-            assert!(
-                one(
-                    9,
-                    &Operation::Parameter {
-                        at,
-                        model: 32078,
-                        index,
-                        scene_assigned: true,
-                        expression: super::super::super::plain_expression()
-                    }
-                )
-                .is_err()
-            );
         }
-        assert!(one(9, &op(32078, 19, None, 0.5)).is_err());
+        for (model, index) in [
+            (32078, 19),
+            (12079, 1),
+            (12025, 9),
+            (18001, 3),
+            (24003, 5),
+            (24003, 7),
+            (6012, 23),
+        ] {
+            assert!(one(9, &op(model, index, None, 0.5)).is_err());
+        }
         Ok(())
     }
 
@@ -477,38 +495,44 @@ mod tests {
     }
 
     #[test]
-    fn only_a_complete_pedal_table_can_use_the_trailing_bypass_index() -> Result<()> {
+    fn bypass_assignments_require_the_whole_native_table_per_model() -> Result<()> {
         let at = Address::Cell { row: 1, column: 0 };
-        let packet = |n: usize| {
-            let mut steps = (0..n)
-                .map(|index| Operation::Parameter {
+        for entry in models::registry()["models"].as_array().unwrap() {
+            let model = entry["model"]["id"].as_u64().unwrap() as u32;
+            let Some(width) = models::bypass(model) else {
+                continue;
+            };
+            let packet = |n: usize| {
+                let mut steps = (0..n)
+                    .map(|index| Operation::Parameter {
+                        at,
+                        model,
+                        index,
+                        scene_assigned: false,
+                        expression: super::super::super::plain_expression(),
+                    })
+                    .collect::<Vec<_>>();
+                steps.push(Operation::AssignBypass {
                     at,
-                    model: 46,
-                    index,
-                    scene_assigned: false,
-                    expression: super::super::super::plain_expression(),
-                })
-                .collect::<Vec<_>>();
-            steps.push(Operation::AssignBypass {
-                at,
-                model: 46,
-                scene_assigned: true,
-            });
-            steps
-        };
-        let mut last = vec![];
-        let report = receive(&mut packet(5), |bytes| {
-            last = bytes.to_vec();
-            wire::check_grid_report(bytes)
-        })?;
-        assert_eq!(report["additional_bypass_assignment_hid_roundtrips"], 1);
-        assert!(matches!(
-            Update::unpack(&last, super::super::request_id(5), at, 5)?,
-            Action::Assign(true)
-        ));
-        assert!(Update::unpack(&last, super::super::request_id(5), at, 4).is_err());
-        for n in [0, 4, 6] {
-            assert!(exercise(&mut packet(n)).is_err());
+                    model,
+                    scene_assigned: true,
+                });
+                steps
+            };
+            let mut last = vec![];
+            let report = receive(&mut packet(width), |bytes| {
+                last = bytes.to_vec();
+                wire::check_grid_report(bytes)
+            })?;
+            assert_eq!(report["additional_bypass_assignment_hid_roundtrips"], 1);
+            assert!(matches!(
+                Update::unpack(&last, super::super::request_id(width), at, width)?,
+                Action::Assign(true)
+            ));
+            assert!(Update::unpack(&last, super::super::request_id(width), at, width - 1).is_err());
+            for n in [0, width - 1, width + 1] {
+                assert!(exercise(&mut packet(n)).is_err());
+            }
         }
         Ok(())
     }

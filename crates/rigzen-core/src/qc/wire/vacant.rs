@@ -116,6 +116,14 @@ impl VacantGrid {
         Ok(())
     }
 
+    pub(in crate::qc) fn same_trial(&self, other: &Self) -> bool {
+        super::latch::same(&self.preset, &other.preset)
+    }
+
+    pub(in crate::qc) fn matches_trial_bytes(&self, expected: &[u8]) -> bool {
+        super::latch::same(&self.preset, expected)
+    }
+
     pub fn working_grid(&self) -> &[u8] {
         &self.preset
     }

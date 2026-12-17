@@ -116,7 +116,7 @@ A completed model phase in an ordinary `qc-build` run also provides evidence. Us
 rigzen qc-build sound.yaml --name "Bench" --before first --check second --position 47 --vacant run/after --inspect-models models --build-id ID --independent settings/before --defaults-out defaults.yaml
 ```
 
-Both verification commands run offline and check every request against its readback. The report separates matching parameters, differences with encoders and mismatched protected values at each block. It also records source and observed layout codes, recompile flags, firmware provenance and bypass differences. The optional new YAML contains the **observed initial settings** and test layout. It excludes later changes and source MIDI. Treat it as a new, independent starting point for authoring. Only normal installation checks can authorize any subsequent build.
+Both verification commands run offline and check every request against its readback. The report separates matching parameters, differences with encoders and mismatched protected values at each block. It also records source and observed layout codes, recompile flags, firmware provenance and bypass differences. For an interrupted and later completed placement, `insertion_readbacks` counts both the verified prefix and the remaining insertions. Check `prior_insertion_readbacks` and `final_phase_insertion_readbacks` for the separate counts. The optional new YAML contains the **observed initial settings** and test layout. It excludes later changes and source MIDI. Treat it as a new, independent starting point for authoring. Use [compare-defaults](install.md#compare-qc-blocks-with-observed-defaults) to check multiple observations across a collection. Only normal installation checks can authorize any subsequent build.
 
 ## Build an unsaved QC grid
 
@@ -135,7 +135,7 @@ rigzen qc-build trial/collection.json --preset trial --before first --check seco
 Review `phase`, `destination`, `catalog_evidence`, `changes`, `planned_midi` and `build_id`. Row, column and parameter addresses in the request list start at zero. Only the next nonempty phase is offered. A phase is one of the following.
 
 - **routing** establishes supported ports and split points. A linked path connects the downstream row first.
-- **models** inserts one model at a time into an empty cell. The device provides the defaults. After each insertion Rigzen checks the model identity, native layout, protected settings and every unrelated field. It checks the resulting layout codes before applying settings. A protected shared stereo cab level flagged for [exact replay](install.md#look-up-models-and-controls) is compared in native units. Selectors, including microphones, must agree with the observed defaults. The builder cannot change them.
+- **models** inserts one model at a time into an empty cell. The device provides the defaults. After each insertion Rigzen checks the model identity, native layout, protected settings and every unrelated field. It checks the resulting layout codes before applying settings. Protected shared cabinet levels and pitch parameters flagged for [exact replay](install.md#look-up-models-and-controls) are compared in native units. Selectors, including microphones, must agree with the observed defaults. The builder cannot change them.
 - **settings** applies only required changes to supported values, primary footswitch assignments, scene and bypass assignments, labels and colors. When writing scene data, Rigzen checks the current scene and visits the remaining scenes, ending on A.
 - **inspect** has no executable requests. Review any outstanding differences, including the name and on-load MIDI. An empty change list cannot certify a complete preset. For a single pending load role, see [the separate on-load command](#configure-one-preset-load-program-change).
 
@@ -150,7 +150,9 @@ rigzen qc-build trial/collection.json --preset trial --before first --check seco
 
 The second command replays the recorded observations offline and previews the next phase. Append another `--previous` for each completed run in order. Use the new phase ID and a new output folder for any further authorized work. The CLI regenerates requests from the source. It never imports the command list or staged preset file. Use the last `step-NNN/after` folder with [`--inspect-working`](install.md#stage-one-qc-preset) to see the full differences.
 
-Each exclusive session starts with a new check of the hardware, directory, catalog, scene, dirty flag and exact working bytes. After writing the private preflight and each intent, Rigzen rechecks the current selection and grid immediately before sending one update. It checks the complete directory and two fresh grid reads after each update. The original directory must remain unchanged.
+Each exclusive session starts with a new check of the hardware, directory, catalog, scene, dirty flag and working bytes. After writing the private preflight and each intent, Rigzen rechecks the current selection and grid immediately before sending one update. It checks the complete directory and two fresh grid reads after each update. The original directory must remain unchanged.
+
+On an unnamed working grid, the QC can return the same explicit latch entries in a different order. Trial reads and construction checks allow only a permutation of one contiguous map of distinct, explicitly false modes. Every key must have a corresponding primary assignment on a distinct cell. Custom labels, partial maps, duplicate keys, changes in the assignment list, unrecognized encodings and changes anywhere else cannot use this exception. Each archive keeps its actual bytes and digest. Save, discard and named-grid checks still require exact working bytes.
 
 **Stop on any error.** The grid may be partially edited or on another scene. Keep the evidence and inspect the actual selection before doing anything else. An intent is not proof of delivery. Rigzen never retries automatically, restores an older buffer, switches presets, sends a preset MIDI table, names the working grid or saves it. An interrupted phase cannot be replayed as a completed one. Switching away may discard unsaved work.
 
@@ -168,7 +170,19 @@ Rigzen regenerates the entire original plan, checks each observation in sequence
 
 ### Check an interrupted footswitch assignment
 
-For an older preview ending with a single primary assignment and a separate latch command, stop if the first readback already contains both. Do not send the latch again. When all prior updates have matching readbacks, the latch was never attempted, and an independent vacant-position read confirms the exact grid, include the original settings folder in `--previous` and supply that fresh read as `--latch-check`. Retain the placement evidence if used. Rigzen must reconstruct the entire earlier review, match all changes and prove that no settings remain. This check can only return an inspection, with MIDI and save reviewed separately. Other incomplete settings journals remain blocked.
+For an older preview ending with a single primary assignment and a separate latch command, stop if the first readback already contains both. Do not send the latch again. When all prior updates have matching readbacks, the latch was never attempted, and an independent vacant-position read confirms the exact grid, include the original settings folder in `--previous` and supply that fresh read as `--latch-check`. Retain the placement evidence if used. Rigzen must reconstruct the entire earlier review, match all changes and prove that no settings remain. This check can only return an inspection, with MIDI and save reviewed separately.
+
+### Reconcile an interrupted Scene A bypass
+
+If the last intent was a Scene A block bypass value and its readback could not complete, retain the original journal unchanged. Take two later, separately verified [vacant-position reads](#experimental-usb-read) while still on that unsaved grid. Use the original build arguments and list all previous phases in order, including the interrupted settings journal.
+
+```sh
+rigzen qc-build sound.yaml --before first --check second --position 47 --vacant run/after --previous routing --previous models --previous interrupted-settings --bypass-readback later --bypass-check confirmation
+```
+
+This offline review requires every earlier intent and readback, a final intent with no readback, no later attempt, and exactly the expected change to one bypass flag. Both independent reads must agree, including the unchanged directory and compatible catalog. A missing change, a second change or any other interrupted command blocks this path. A match establishes the resulting state. It cannot prove what delivered the change.
+
+Check `bypass_continuation`, `next_original_step` and the new ID. Rigzen regenerates the remaining settings and requires the exact unattempted sequence. It cannot resend the interrupted operation. Only a separate approved execution with muted monitoring, a new output folder and a matching exclusive preflight can apply the remainder. Keep both evidence arguments and append the completed remainder with `--previous` for inspection. This recovery path cannot authorize a save or MIDI write.
 
 ## Configure one preset-load Program Change
 

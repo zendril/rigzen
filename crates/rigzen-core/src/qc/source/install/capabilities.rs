@@ -58,7 +58,7 @@ pub(crate) fn capabilities(d: &Definition, paired: bool, compact: bool) -> Resul
                 let ok = sparse::one(1, &op).is_ok();
                 let bits = encoded.entry((owner(*at), *index)).or_insert((true, false));
                 bits.0 &= ok;
-                bits.1 |= sparse::shared_level(&op);
+                bits.1 |= sparse::exact_shared(&op);
             }
             Operation::AssignBypass {
                 at,

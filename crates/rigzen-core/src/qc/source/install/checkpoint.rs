@@ -117,9 +117,16 @@ pub(super) fn apply(p: &mut Preset, op: &Operation) -> Result<bool> {
             index,
             value,
             ..
-        } if sparse::shared_level(op) => {
+        } if sparse::exact_shared(op) => {
             value.normalized()?;
             let observed = param(p, *at, *model, *index)?;
+            let plain = super::plain_expression();
+            ensure!(
+                observed.expression == plain.expression
+                    && observed.expression_min == plain.expression_min
+                    && observed.expression_max == plain.expression_max,
+                "expression-bound native QC value"
+            );
             for v in &observed.param_values {
                 v.normalized()?;
             }
@@ -139,7 +146,35 @@ pub(super) fn apply(p: &mut Preset, op: &Operation) -> Result<bool> {
             model,
             scene_assigned: true,
         } if crate::qc::models::bypass(*model).is_some() => {
+            let b = receiver::block(p, *at, *model)?;
+            ensure!(
+                crate::qc::models::bypass(*model) == Some(b.params.len())
+                    && b.bypass_expression.len() <= 1
+                    && b.bypass_expression
+                        .iter()
+                        .all(super::super::states::unassigned)
+                    && b.expression_bypass_info.is_empty(),
+                "QC scene bypass address or expression binding changed"
+            );
+            let tail = b.params.last().context("missing QC parameter trailer")?;
+            let plain = super::plain_expression();
+            ensure!(
+                !tail.scene_mode
+                    && tail.expression == plain.expression
+                    && tail.expression_min == plain.expression_min
+                    && tail.expression_max == plain.expression_max
+                    && tail.param_values.len() == 8
+                    && tail
+                        .param_values
+                        .iter()
+                        .all(|v| v.normalized().ok() == Some(0.)),
+                "invalid QC parameter trailer before bypass assignment"
+            );
             let mask = receiver::bypass(p, *at, *model)?;
+            ensure!(
+                mask.scene_mode.is_some() && mask.scenes.len() == 8,
+                "missing QC bypass assignment"
+            );
             Ok(mask.scene_mode.replace(true) != Some(true))
         }
         Operation::Bypass {
@@ -250,6 +285,47 @@ mod tests {
     use super::*;
     use crate::qc::source::States;
     use crate::qc::source::tests::{install_grid, neutral_grid};
+
+    #[test]
+    fn bad_observed_bypass_layout_or_expression_cannot_enable_assignment() -> Result<()> {
+        let data = crate::qc::source::example_preset()?.encode()?;
+        let op = Operation::AssignBypass {
+            at: Address::Cell { row: 0, column: 1 },
+            model: 46,
+            scene_assigned: true,
+        };
+        for kind in ["missing", "expression", "trailer", "switch", "width", "ok"] {
+            let mut p = Preset::decode(data.as_slice())?;
+            p.bypass[0].columns[1].scene_mode = Some(false);
+            p.bypass[0].columns[1].scenes = super::super::flags(&[false; 8]);
+            let b = &mut p.chains[0].models[1];
+            match kind {
+                "missing" => p.bypass[0].columns[1].scene_mode = None,
+                "expression" => {
+                    let mut x = super::super::plain_expression();
+                    x.expression = Some(1);
+                    b.bypass_expression.push(x);
+                }
+                "trailer" => b.params[4].param_values[6] = ParamValue::from_float(0.1),
+                "switch" => b.params[4].scene_mode = true,
+                "width" => {
+                    b.params.pop();
+                }
+                "ok" => {}
+                _ => unreachable!(),
+            }
+            let before = p.encode_to_vec();
+            if kind == "ok" {
+                assert!(apply(&mut p, &op)?);
+                assert_eq!(p.bypass[0].columns[1].scene_mode, Some(true));
+                assert!(!apply(&mut p, &op)?);
+            } else {
+                assert!(apply(&mut p, &op).is_err(), "{kind}");
+                assert_eq!(before, p.encode_to_vec());
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn replay_changes_only_transported_fields_on_an_independent_layout() -> Result<()> {

@@ -3,6 +3,7 @@
 use super::{action::Action, *};
 use crate::{capture::Qc, digest, qc::wire::VacantGrid};
 
+mod bypass;
 mod save;
 mod study;
 pub use save::{LeavePermit, SavePermit, SavePlan};
@@ -25,7 +26,7 @@ impl Evidence {
             fresh.observed_us() > last.observed_us()
                 && fresh.scene() == last.scene()
                 && fresh.dirty() == last.dirty()
-                && fresh.working_grid() == last.working_grid()
+                && fresh.same_trial(last)
                 && fresh.target_data().0 == last.target_data().0,
             "QC selected grid, scene or directory changed since review"
         );
@@ -243,6 +244,7 @@ impl WorkingPlan {
         let suffix = serde_json::to_value(&self.steps[count..])?;
         let mut run = self.checked_steps(record, count, read)?;
         let original = run.plan.review["build_id"].clone();
+        let prechecked = run.plan.prior_insertions()?;
         let anchor = fingerprint(run.current())?;
         run.plan.evidence.confirm_same(&fresh)?;
         run.plan.evidence.current = fresh;
@@ -252,7 +254,7 @@ impl WorkingPlan {
             "remaining QC model placements changed"
         );
         next.review["placement_continuation"] = json!({"original_build_id":original,
-            "last_observation_sha256":anchor,"verified_insertions":count,
+            "last_observation_sha256":anchor,"verified_insertions":prechecked+count,
             "independent_grid_match":true,"retry_permitted":false});
         next.review
             .as_object_mut()

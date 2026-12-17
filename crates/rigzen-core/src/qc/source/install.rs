@@ -18,6 +18,8 @@ pub(crate) use adapt::adapt;
 mod capabilities;
 pub(crate) use capabilities::capabilities;
 mod compute;
+mod defaults;
+pub(crate) use defaults::Defaults;
 mod on_load;
 mod working;
 pub use working::{

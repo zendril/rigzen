@@ -192,6 +192,36 @@ fn placement_continuation_rechecks_every_insert_and_independent_buffer_and_never
         json!([original.review()["changes"][1]])
     );
     let remaining = next.record()?;
+    let ident = next.review()["build_id"].as_str().unwrap();
+    let last = |n| {
+        if n == 0 {
+            sample(9, 2)
+        } else {
+            observation(10, true, both()?, 0)
+        }
+    };
+    let result = continue_with(1, sample(8, 2)?)?.inspect_models(
+        ident,
+        &remaining,
+        last,
+        observation(11, true, both()?, 0)?,
+    )?;
+    assert_eq!(result.report["insertion_readbacks"], 2);
+    assert_eq!(result.report["prior_insertion_readbacks"], 1);
+    assert_eq!(result.report["final_phase_insertion_readbacks"], 1);
+    assert_eq!(result.report["models"].as_object().unwrap().len(), 2);
+    let mut forged: serde_json::Value = serde_json::from_slice(&remaining)?;
+    forged["placement_continuation"]["verified_insertions"] = json!(2);
+    assert!(
+        continue_with(1, sample(8, 2)?)?
+            .inspect_models(
+                ident,
+                &serde_json::to_vec_pretty(&forged)?,
+                last,
+                observation(11, true, both()?, 0)?
+            )
+            .is_err()
+    );
     let done = next.replay(&remaining, |n| {
         if n == 0 {
             sample(9, 2)
@@ -245,6 +275,118 @@ fn earlier_two_step_latch_journal_needs_exact_assignment_and_an_independent_matc
     let accepted = verify(&record, 1, observation(10, true, assigned()?, 0)?)?;
     assert_eq!(accepted.review()["phase"], "inspect");
     assert_eq!(accepted.review()["request_count"], 0);
+    Ok(())
+}
+
+#[test]
+fn scene_bypass_interruption_needs_the_exact_final_change_and_an_unattempted_suffix() -> Result<()>
+{
+    let grid = |step: usize| -> Result<Preset> {
+        let mut p = buffer(step.min(2) as u8)?;
+        if step >= 2 {
+            let pedal = &mut p.chains[0].models[0];
+            pedal.hash = 46;
+            pedal.params.truncate(5);
+            let bypass = &mut p.bypass[0].columns[0];
+            bypass.scene_mode = Some(step >= 3);
+            bypass.scenes[0].bypass = step >= 4;
+            bypass.scenes[1].bypass = step >= 5;
+        }
+        Ok(p)
+    };
+    let mut target = grid(5)?;
+    target.name = "Switch".into();
+    let source = Source::draft(Some(&target.encode_to_vec()), None, None, None, None)?;
+    let catalog =
+        qc::source::repository::tests::example_for(&target.encode_to_vec(), "synthetic", false);
+    let capture = |t| -> Result<_> {
+        let dir = listing();
+        let (entries, binding) = Directory::read_listing(&dir, 0, "Prior", device(), t)?;
+        let data = prior()?.encode_to_vec();
+        let mut q = qc::parse_binary(&data)?;
+        q.firmware = Some(firmware::COROS.into());
+        q.active_scene = Some('A');
+        let meta = serde_json::to_vec(&json!({"source":"live_working_grid","qc":q,
+            "session":{"device":"Quad Cortex","firmware":firmware::COROS,"position":0,
+            "active_scene":0,"dirty":false,"directory":entries,"binding":binding}}))?;
+        Qc::decode(digest(&meta), &meta, &data)?.with_target(&dir, &catalog)
+    };
+    let at = |observed_us: u64, n: usize, active_scene: u8| -> Result<_> {
+        VacantGrid::new(
+            Observation {
+                device: device(),
+                observed_us,
+                position: 7,
+                active_scene,
+                dirty: n > 0,
+            },
+            grid(n)?.encode_to_vec(),
+            listing(),
+            catalog.clone(),
+        )
+    };
+    let plan = || -> Result<_> {
+        let start = Installer::source(&source, &Default::default(), None)?.qc_plan(
+            capture(1)?,
+            capture(2)?,
+            7,
+            None,
+        )?;
+        assert_eq!(
+            start.report()["can_stage"],
+            true,
+            "{}",
+            start.report()["preflight"]
+        );
+        let mut p = start.working(at(3, 0, 0)?)?;
+        for i in 0..2 {
+            let record = p.record()?;
+            p = p.replay(&record, |n| at((4 + 2 * i + n) as u64, i + n, 0))?;
+        }
+        Ok(p)
+    };
+    let read = |n| at(8 + n as u64, 2 + n, 0);
+    let phase = plan()?;
+    let record = phase.record()?;
+    let id = phase.review()["build_id"].as_str().unwrap().to_owned();
+    let changes = phase.review()["changes"].as_array().unwrap();
+    assert_eq!(changes[0]["change"]["op"], "assign_bypass");
+    assert_eq!(changes[1]["change"]["op"], "bypass");
+    let suffix = json!(&changes[2..]);
+    for (count, applied, recheck, scene) in [
+        (1, 3, 3, 0),
+        (2, 3, 3, 0),
+        (2, 5, 5, 0),
+        (2, 4, 3, 0),
+        (2, 4, 4, 1),
+        (3, 4, 4, 0),
+    ] {
+        assert!(
+            plan()?
+                .continue_bypass(
+                    &record,
+                    count,
+                    read,
+                    at(10, applied, scene)?,
+                    at(11, recheck, 0)?
+                )
+                .is_err()
+        );
+    }
+    assert!(
+        plan()?
+            .continue_bypass(&record, 2, read, at(10, 4, 0)?, at(10, 4, 0)?)
+            .is_err()
+    );
+    let resumed = phase.continue_bypass(&record, 2, read, at(10, 4, 0)?, at(11, 4, 0)?)?;
+    assert_eq!(resumed.review()["changes"], suffix);
+    assert_ne!(resumed.review()["build_id"], id);
+    let scenes = [0, 1, 1, 2, 3, 4, 5, 6, 7, 0];
+    let record = resumed.record()?;
+    let done = resumed.replay(&record, |n| {
+        at(12 + n as u64, if n < 2 { 4 } else { 5 }, scenes[n])
+    })?;
+    assert_eq!(done.review()["phase"], "inspect");
     Ok(())
 }
 

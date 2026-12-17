@@ -115,6 +115,41 @@ impl ArrangeArgs {
 }
 
 #[derive(clap::Args)]
+pub struct CompareDefaultsArgs {
+    /// A standalone source or collection index.
+    source: PathBuf,
+    /// Compare the grid models across every preset in a collection.
+    #[arg(long, conflicts_with = "preset")]
+    collection: bool,
+    /// Compare one preset from a collection.
+    #[arg(long)]
+    preset: Option<String>,
+    /// QC-only placement YAML or JSON. Repeat for more examples.
+    #[arg(long, required = true)]
+    defaults: Vec<PathBuf>,
+}
+
+impl CompareDefaultsArgs {
+    fn run(self) -> Result<()> {
+        let examples = self.defaults.iter().map(|p| read(p));
+        let report = if self.collection {
+            let index = IndexFiles::open(&self.source)?;
+            resolve_collection(&index.bytes, None, |file| index.member(file))?
+                .compare_defaults(examples)?
+        } else {
+            Selection {
+                source: self.source,
+                preset: self.preset,
+                manual: false,
+            }
+            .open()?
+            .compare_defaults(examples)?
+        };
+        emit(None, &serde_json::to_vec_pretty(&report)?)
+    }
+}
+
+#[derive(clap::Args)]
 pub struct AdaptQcArgs {
     /// A standalone source or collection index.
     source: PathBuf,
@@ -126,6 +161,9 @@ pub struct AdaptQcArgs {
     /// Distinct name of the derived preset.
     #[arg(long)]
     name: String,
+    /// Keep the placement's explicit notify flag at this cell (e.g. R1C2). Repeat per difference.
+    #[arg(long, value_name = "CELL")]
+    use_placement_notify: Vec<String>,
     /// Exclusively create the derived YAML. Omit to see the offline review.
     #[arg(long)]
     out: Option<PathBuf>,
@@ -139,7 +177,11 @@ impl AdaptQcArgs {
             manual: false,
         }
         .open()?;
-        let review = session.adapt_qc(&read(&self.placement)?, &self.name)?;
+        let review = session.adapt_qc_with_notify(
+            &read(&self.placement)?,
+            &self.name,
+            &self.use_placement_notify,
+        )?;
         if self.out.is_some() {
             return emit(self.out, review.yaml.as_bytes());
         }
@@ -368,6 +410,8 @@ pub enum Action {
     Vary(Box<VaryArgs>),
     /// Create a separate QC source on a matching single or linked serial placement.
     AdaptQc(Box<AdaptQcArgs>),
+    /// Compare model controls with one or more independent QC placements offline.
+    CompareDefaults(Box<CompareDefaultsArgs>),
     /// Reuse complete QC blocks in one collection and check the resulting placement.
     Arrange(Box<ArrangeArgs>),
     /// Add a standalone rig or program to a new collection. Keep existing members unchanged.
@@ -865,6 +909,7 @@ impl Action {
             Self::Add(args) => return args.run(),
             Self::Vary(args) => return args.run(),
             Self::AdaptQc(args) => return args.run(),
+            Self::CompareDefaults(args) => return args.run(),
             Self::Compose(args) => return args.run(),
             Self::Compile(args) => {
                 let CompileArgs {

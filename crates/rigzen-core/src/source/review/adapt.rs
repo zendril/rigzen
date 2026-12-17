@@ -13,6 +13,15 @@ pub struct Adaptation {
 
 impl Session {
     pub fn adapt_qc(&self, layout: &[u8], name: &str) -> Result<Adaptation> {
+        self.adapt_qc_with_notify(layout, name, &[])
+    }
+
+    pub fn adapt_qc_with_notify(
+        &self,
+        layout: &[u8],
+        name: &str,
+        keep_notify: &[String],
+    ) -> Result<Adaptation> {
         let base = &self.source;
         let original = base.qc.as_ref().context("expected a QC source")?;
         let template = Source::parse(layout)?;
@@ -26,7 +35,7 @@ impl Session {
         );
         let prior = base.build()?;
         let layout_check = template.build()?;
-        let (q, placement_review) = install::adapt(original, placement, name)?;
+        let (q, placement_review) = install::adapt(original, placement, name, keep_notify)?;
         let projection = install::checkpoint(&q, &placement.encode()?)?;
         let mut baseline = projection.report;
         if let Some(projected) = projection.projected {

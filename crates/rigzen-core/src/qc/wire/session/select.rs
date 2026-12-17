@@ -169,7 +169,7 @@ pub fn leave_created<T: Transport>(
             'A',
             false,
             before.target_data().0,
-            before.working_grid(),
+            |bytes| bytes == before.working_grid(),
         )?;
         session.change_position(
             &pointer.folder,

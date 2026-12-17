@@ -55,7 +55,8 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 - [x] [Extract one scene](source.md#extract-a-single-qc-scene) as a separate YAML source with shared settings. Check all eight choices against native values, preserve the selected label, color, bypass and active PC zero, and block ambiguous pairings.
 - [x] Exercise all sixteen positions in a linked serial study with simulated USB. Check each sparse request, a late interrupted write, changed routing, independent readback and the complete defaults export.
 - [x] [Adapt a sound to a matching QC placement](source.md#adapt-a-qc-source-to-another-placement) as a new offline source. Check every address, preserve assignments and H90 roles and list blocked settings. A rehearsal with independently recovered Windows defaults reproduced all 21 recorded changes in order.
-- [ ] Verify a linked serial model study and the resulting defaults on a physical target. Keep this operation distinct from recreating the original routing and assignments.
+- [x] Verify a linked serial model study on Windows. Two routing operations and thirteen insertions matched fresh reads. An independent capture confirmed the exported placement and unchanged directory. This study used its own routing and omitted the source settings.
+- [x] [Compare models across a collection](install.md#compare-qc-blocks-with-observed-defaults) with independent placement definitions. Check matching, missing and conflicting examples, protected settings, bypass and model flags. Keep explicit per-cell placement flag choices in separate derivatives.
 
 ### Remaining coverage work
 
