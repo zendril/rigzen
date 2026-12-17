@@ -217,6 +217,11 @@ impl Playlist {
             .profile
             .as_ref()
             .context("supply a complete H90 target capture")?;
+        let names = profile
+            .algorithms
+            .iter()
+            .map(|a| (a.reference.as_str(), a.name.as_str()))
+            .collect();
         let mut counts = BTreeMap::<&str, [usize; 2]>::new();
         for entry in self.entries.values().filter(|e| !e.blank) {
             for (side, reference) in entry.ids.references.iter().enumerate() {
@@ -253,6 +258,7 @@ impl Playlist {
         Ok(json!({"kind":"h90_effect_catalog","firmware":firmware::H90,
             "effect_entries":profile.algorithms.len(),"registered_algorithms":registered,
             "catalog_only":profile.algorithms.len()-profile.references.len(),
+            "saved_programs":self.saved_layouts(&names,query),
             "saved_positions_checked":self.entries.len(),"unmatched_saved_sides":counts.values().flatten().sum::<usize>(),
             "query":query,"found":!rows.is_empty(),"effects":rows,"freshness_proven":false,
             "control_values_inferred":false,"device_write_allowed":false}))

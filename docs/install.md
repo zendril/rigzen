@@ -70,6 +70,18 @@ These queries run offline. The first lists reviewed models, algorithms and H90 s
 - With a verified H90 target capture, `target.effects` lists catalog names, observed classes and the number of non-INIT saved positions using each effect on A or B. Aliased positions count separately. A focused query is case-insensitive. Compare `target.found` with `h90.registered`. A `catalog_only` effect supplies no inferred ranges, version, code or creation support. `unmatched_saved_sides` counts references absent from the catalog. No program names, user slots or target identifiers are included.
 - With a verified QC target capture, the list reports names and counts after resolving inheritance. Focus on one model to compare its ordered declarations, symbolic tokens and defaults. `unreviewed` fields have no trusted conversion. `protected` fields retain native settings. `conflict` needs review. A declaration check cannot establish factory readback, a license, installed assets or audio behavior.
 
+### Check saved H90 programs against the registry
+
+With `models --capture h90-target`, inspect `target.saved_programs`. Rigzen joins the saved references to the target catalog. It attempts to reconstruct each eligible definition, encode it with offline identities, decode the result and verify the complete definition. Use `--h90 Spring` to select layouts that reference Spring on either side. The catalog totals and unmatched side count still describe the full target.
+
+- `non_init_positions` counts positions outside the recognized empty template. `distinct_programs` counts each saved identity once. `alias_positions` counts the remaining references to those programs.
+- `layouts` groups the results by the catalog names on A and B and the observed routing. An unresolved name or route is null. A group can include several versions or different sets of assignments. `rebuilt` counts distinct successful reconstructions. `rebuilt_controls` and `rebuilt_assignments` count only the settings in those reconstructions.
+- `rebuild_blockers` gives the first blocker for each failed reconstruction. For instance, a catalog entry can lack a registered algorithm, a known pair can have an unresolved assignment, or a saved file can have an unknown structure. The sum of these counts plus `rebuilt` equals `distinct_programs` in that group.
+- `with_creation_encoder` counts rebuilt programs with a supported import layout and route. A parallel program can rebuild offline while lacking that encoder. All destination, firmware and device checks still apply.
+- `captured_working_match` concerns only the selected program at capture time. True means the supported working controls and performance checks matched. False means that comparison was incomplete or failed. Null means the group had no active observation. This cannot establish a recall, every working field, the present pedal state or an audible match.
+
+### Model queries through MCP
+
 For read-only MCP, use `inspect_rig` with `{"models":true}`, `{"qc_model":46}` or `{"h90_model":"Spring"}`. Use one query at a time. Target paths are only accepted on the CLI.
 
 ### Extending model support
