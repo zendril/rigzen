@@ -60,6 +60,24 @@ impl Parameter {
 }
 
 impl Repository {
+    /// Preflight standalone tones with the same per-model checks as an
+    /// authorized installation, even if hardware will never be opened.
+    pub(crate) fn tone_dependencies(&self, models: &BTreeSet<u32>) -> Result<Vec<u32>> {
+        let mut dependencies = vec![];
+        for key in models {
+            let view = self.discover(Some(*key))?;
+            let model = &view["models"][0];
+            ensure!(
+                model["id"] == *key && model["status"] == "checked_declarations",
+                "QC catalog lacks the reviewed model or control declarations for {key}"
+            );
+            if model["has_plugin_dependency"] == true {
+                dependencies.push(*key);
+            }
+        }
+        Ok(dependencies)
+    }
+
     pub(crate) fn discover(&self, query: Option<u32>) -> Result<Value> {
         let index = self
             .index

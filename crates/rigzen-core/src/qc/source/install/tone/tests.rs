@@ -113,6 +113,77 @@ fn every_advertised_cell_has_a_valid_empty_override_shape() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn conditional_controls_use_named_switches_and_never_write_a_hidden_value() -> Result<()> {
+    for (id, gate, key, next) in [
+        (6012, "SYNC L", "DELAY TIME L (ms)", 360.),
+        (6012, "SYNC R", "DELAY TIME R (ms)", 510.),
+        (7024, "SYNC", "RATE (%)", 17.),
+    ] {
+        let fields = discover(Some(id), None)?;
+        let spec = fields["models"][0]["controls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["key"] == key)
+            .unwrap();
+        assert_eq!(spec["requires"]["control"], gate);
+        assert_eq!(spec["requires"]["value"], false);
+        assert_eq!(spec["scenes"], false);
+        let doc =
+            json!({"format":"rigzen.tone","version":1,"name":"Mode","blocks":{"R1C3":{"id":id}}});
+        let bare = Tone::parse(&serde_json::to_vec(&doc)?)?;
+        let sync = bare.revise("R1C3", gate, None, json!(true))?;
+        let free = bare.revise("R1C3", key, None, json!(next))?;
+        let normalized = serde_json::to_value(Tone::parse(free.yaml()?.as_bytes())?)?;
+        assert_eq!(normalized["blocks"]["R1C3"]["controls"][gate], false);
+        assert!(sync.revise("R1C3", key, None, json!(next)).is_err());
+        assert!(bare.revise("R1C3", key, Some('B'), json!(next)).is_err());
+        let mut qc = Simulation::default();
+        qc.apply(&sync, None)?;
+        let active = qc.apply(&free, None)?;
+        assert_eq!(active["request_count"], 2);
+        assert_eq!(active["changes"][0]["control"], gate);
+        assert_eq!(active["changes"][1]["control"], key);
+        assert_eq!(qc.apply(&free, None)?["request_count"], 0);
+        let revised = free.revise("R1C3", key, None, json!(next + 1.))?;
+        assert_eq!(qc.apply(&revised, None)?["request_count"], 1);
+        let reset = qc.apply(&sync, None)?;
+        assert_eq!(reset["request_count"], 2);
+        assert_eq!(reset["changes"][0]["control"], key);
+        assert_eq!(reset["changes"][1]["control"], gate);
+
+        let defaults = simulation::placement(&bare)?;
+        let mut manual = free.resolve(&defaults)?;
+        let mode = sync.resolve(&defaults)?;
+        for (n, p) in manual.rows[0].cells[2]
+            .as_mut()
+            .unwrap()
+            .model
+            .parameters
+            .iter_mut()
+            .enumerate()
+        {
+            if setting_key(id, n) == gate {
+                p.values = mode.rows[0].cells[2].as_ref().unwrap().model.parameters[n]
+                    .values
+                    .clone();
+            }
+        }
+        let held = free.diff(Some(&free), &defaults, &manual)?;
+        assert!(held.steps.is_empty());
+        assert!(held.save_ready().is_err());
+        let conflict = revised.diff(Some(&free), &defaults, &manual)?;
+        assert!(conflict.steps.is_empty());
+        assert_eq!(
+            conflict.report["conflicts"][0]["reason"],
+            "required_mode_changed"
+        );
+        assert!(conflict.ready().is_err());
+    }
+    Ok(())
+}
+
 // Treat discovery as a contract. An assistant should be able to build
 // and revise a tone using only advertised roles, keys, ranges and scopes.
 #[test]
@@ -139,6 +210,13 @@ fn discovery_is_sufficient_to_author_shared_and_scene_values() -> Result<()> {
                     };
                     controls[c["key"].as_str().unwrap()] =
                         if scope == "scenes" { json!({"C":v}) } else { v };
+                }
+            }
+            for c in row["controls"].as_array().unwrap() {
+                if c[scope] == true
+                    && let Some(key) = c["requires"]["control"].as_str()
+                {
+                    controls[key] = c["requires"]["value"].clone();
                 }
             }
             let mut doc = json!({"format":"rigzen.tone","version":1,"name":"Open","blocks":{"R1C1":{"id":16005}}});

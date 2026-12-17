@@ -66,21 +66,7 @@ impl Tone {
         self.require_device_controls()?;
         let prior = before.clean_local_position()?.0;
         let alternate = save::qc_alternate(&before).ok();
-        let mut ids: BTreeSet<_> = self.grid().into_values().collect();
-        ids.extend([
-            models::lane(models::Role::Input),
-            models::lane(models::Role::Output),
-        ]);
-        if self.split().is_some() {
-            ids.extend(
-                [
-                    models::Role::Splitter,
-                    models::Role::CombinedSplitter,
-                    models::Role::Mixer,
-                ]
-                .map(models::lane),
-            );
-        }
+        let ids = self.required_models();
         let (selection, plugins) =
             before.tone_destination(check, position, self.name(), &self.id()?, &ids)?;
         let mut review = json!({"format":"rigzen.tone.start","version":1,"firmware":models::BOOK.firmware,

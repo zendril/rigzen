@@ -120,19 +120,7 @@ impl Qc {
         models: &std::collections::BTreeSet<u32>,
     ) -> Result<Vec<u32>> {
         let target = self.target.as_ref().context("missing tone target")?;
-        let mut dependencies = vec![];
-        for key in models {
-            let view = target.catalog.discover(Some(*key))?;
-            let model = &view["models"][0];
-            ensure!(
-                model["id"] == *key && model["status"] == "checked_declarations",
-                "QC catalog lacks the reviewed model or control declarations for {key}"
-            );
-            if model["has_plugin_dependency"] == true {
-                dependencies.push(*key);
-            }
-        }
-        Ok(dependencies)
+        target.catalog.tone_dependencies(models)
     }
 
     /// Same clean selection, full directory, catalog and native filename

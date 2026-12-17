@@ -303,6 +303,7 @@ impl Tone {
             prior.require_continuation(self)?;
             let old = prior.resolve(defaults)?;
             merge.reconcile(&old, actual, &mut goal)?;
+            conditions::conflicts(self, prior, &goal, &mut merge.conflicts)?;
         } else {
             ensure!(
                 actual.encode()? == defaults.encode()?,

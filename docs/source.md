@@ -37,10 +37,25 @@ blocks:
 ```
 
 - Use `tone models ID` for exact control keys, units, valid domains and shared or scene permissions. The optional `model` string must agree with the ID. The model list reflects Rigzen support. Available licenses and DSP headroom still depend on the target.
-- Supply `--capture FOLDER` to `tone models`, `tone check` or `tone mcp` for declarations from a previously verified target archive. Declared defaults are advisory. Omitted values inherit the observed insertions on a real QC. A simulation uses synthetic defaults and cannot certify real settings or audio.
+- Supply `--capture FOLDER` to `tone models`, `tone check` or `tone mcp` for declarations from a previously verified target archive. With a catalog, validation checks every required block, lane and routing model for compatible declarations. The result includes plugin dependencies. Declared defaults are advisory. Omitted values inherit the observed insertions on a real QC, except for explicit control dependencies. A simulation uses synthetic defaults and cannot certify real settings or audio.
 - Place blocks left to right on row 1, columns 1–8. Adding row 3 continues the serial path there. Use `lanes` with `R1.input` and `R1.output` or `R3.output` for supported lane controls. For two branches, add a [parallel section](#mix-two-parallel-paths). External MIDI stays outside this format.
 - A number or boolean applies to a shared setting. A map such as `{"LEVEL (dB)": {A: -2, B: 1}}` assigns scenes. Unspecified scenes inherit the original insertion value. Use `bypass` at block level and check the model's scene permission. Optional `latch` binds an available primary footswitch during construction. Top-level `scenes: {A: Clean, B: Lift}` sets labels. The default and final active scene is A.
 - `tone check sound.yaml --yaml` also renders JSON as standalone YAML. Validation rejects unknown fields, duplicate keys, values outside the declared ranges, unsupported scopes and hidden native payloads.
+
+### Set delay time or chorus rate
+
+Use `tone models 6012` or `tone models 7024` for exact units. A control with `requires` needs a specific shared switch value. Setting a free-running time or rate includes that value in the normalized YAML. You can also write the switch explicitly.
+
+```yaml
+format: rigzen.tone
+version: 1
+name: Timing
+blocks:
+  R1C2: {id: 7024, controls: {"RATE (%)": 20}}
+  R1C4: {id: 6012, controls: {"DELAY TIME L (ms)": 310, "DELAY TIME R (ms)": 470}}
+```
+
+The chorus uses `SYNC: false`. Delay uses `SYNC L: false` and `SYNC R: false` independently. A contradicting switch or scene assignment is rejected. To return to synchronization, remove the corresponding time or rate override and set its switch to `true`. Rigzen preserves the stored note subdivision. If the user has manually enabled sync, a new time request stops for review. The tone workflow and ordering have been checked offline.
 
 ### Mix two parallel paths
 

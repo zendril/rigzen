@@ -270,6 +270,30 @@ impl Definition {
     }
 
     pub(crate) fn vary(&mut self, change: Changes) -> Result<()> {
+        self.apply_changes(change, BTreeSet::new())
+    }
+
+    // Do not change the editable fields or checksums of complete sources.
+    // Only a parsed standalone tone can request these extra shared modes.
+    pub(super) fn vary_tone(&mut self, change: Changes) -> Result<()> {
+        let mut extra = BTreeSet::new();
+        self.visit_layout(|at, m, role| {
+            if role.is_some() {
+                return;
+            }
+            for p in &m.parameters {
+                if models::control(m.id, p.index).is_some_and(|c| c.tone_gate)
+                    && p.expression.is_none()
+                    && matches!(p.values, States::Shared(_))
+                {
+                    extra.insert(format!("{at}.param[{}]", p.index));
+                }
+            }
+        });
+        self.apply_changes(change, extra)
+    }
+
+    fn apply_changes(&mut self, change: Changes, mut editable: BTreeSet<String>) -> Result<()> {
         ensure!(
             change.name.is_some()
                 || !change.scenes.is_empty()
@@ -307,7 +331,6 @@ impl Definition {
                 .context("unknown QC scene")?
                 .label = label;
         }
-        let mut editable = BTreeSet::new();
         self.visit_states(|k, _, _, _, _| {
             editable.insert(k.to_owned());
             Ok(())

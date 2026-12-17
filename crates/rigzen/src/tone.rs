@@ -52,7 +52,7 @@ pub enum Action {
         /// Optional private rigzen.mics YAML or JSON for cabinet-specific lookup.
         #[arg(long)]
         mic_map: Option<PathBuf>,
-        /// Optional previously verified target catalog for candidate levels.
+        /// Check all required QC model and control declarations in a verified target archive.
         #[arg(long)]
         capture: Option<PathBuf>,
     },
@@ -303,14 +303,12 @@ impl Action {
                     t.check()?
                 } else {
                     let t = Tone::parse_with_mics(&bytes, &microphones(mic_map.as_deref())?)?;
-                    if let Some(target) = catalog(capture)? {
-                        t.check_catalog(&target)?;
-                    }
+                    let checked = t.check_against(catalog(capture)?.as_deref())?;
                     if yaml {
                         print!("{}", t.yaml()?);
                         return Ok(());
                     }
-                    t.check()?
+                    checked
                 }
             }
             Self::Preview(args) => args.run(Task::Preview)?,

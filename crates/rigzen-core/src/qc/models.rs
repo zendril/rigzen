@@ -84,6 +84,10 @@ pub(crate) struct Control {
     pub alias: Option<[&'static str; 2]>,
     #[serde(default)]
     pub build: bool,
+    /// A shared mode switch in a standalone tone. The protected checksum
+    /// of older complete sources must not change when this is enabled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tone_gate: bool,
     /// Exact normalized mic level in a protected source. No displayed
     /// range, live edit or scene assignment is inferred from this flag.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -133,6 +137,25 @@ impl Control {
                     )),
             "unsupported build control"
         );
+        if self.tone_gate {
+            ensure!(
+                cell && self.build
+                    && self.condition.is_none()
+                    && matches!(
+                        self.domain,
+                        Domain::Switch {
+                            source_edit: None,
+                            ..
+                        }
+                    )
+                    && fields.iter().any(|p| p.build
+                        && p.range().is_some()
+                        && p.condition
+                            .as_ref()
+                            .is_some_and(|rule| rule.control == i && rule.step.is_none())),
+                "a tone gate must control a supported numeric field"
+            );
+        }
         if self.replay_shared_pitch {
             ensure!(
                 cell && !self.build
@@ -258,6 +281,12 @@ impl Control {
                 trigger.condition.is_none(),
                 "nested QC conditions are unsupported"
             );
+            if self.build {
+                ensure!(
+                    cell && self.range().is_some() && trigger.tone_gate && c.step.is_none(),
+                    "conditional editing needs a reviewed shared switch"
+                );
+            }
             match (&trigger.domain, c.step) {
                 (Domain::Switch { .. }, None) => {}
                 (Domain::Selector { choices, .. }, Some(n)) if n < choices.len() => {}

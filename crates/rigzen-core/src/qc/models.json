@@ -148,12 +148,12 @@
     ]},
     {"id":6012,"controls":[
       {"name":"MIX","domain":{"kind":"continuous","max":100,"min":0,"skew":1,"steps":1001,"unit":"%"},"build":true},
-      {"name":"SYNC L","domain":{"kind":"switch"},"build":true},
+      {"name":"SYNC L","domain":{"kind":"switch"},"build":true,"tone_gate":true},
       {"name":"SYNC NOTE L","domain":{"kind":"selector","choices":["1/64T","1/64","1/32T","1/64D","1/32","1/16T","1/32D","1/16","1/8T","1/16D","1/8","1/4T","1/8D","1/4","1/2T","1/4D","1/2","1/1T","1/2D","1/1","1/1D"]},"condition":{"control":1,"key":"toggleOn","step":null}},
       {"name":"DELAY TIME L","domain":{"kind":"continuous","max":6000,"min":7,"skew":0.6,"steps":1001,"unit":"ms"},"condition":{"control":1,"key":"toggleOff","step":null},"build":true},
       {"name":"FEEDBACK L","domain":{"kind":"continuous","max":100,"min":0,"skew":1,"steps":1001,"unit":"%"},"build":true},
       {"name":"X-FEEDBACK","domain":{"kind":"continuous","max":100,"min":0,"skew":1,"steps":101,"unit":"%"},"build":true},
-      {"name":"SYNC R","domain":{"kind":"switch"},"build":true},
+      {"name":"SYNC R","domain":{"kind":"switch"},"build":true,"tone_gate":true},
       {"name":"SYNC NOTE R","domain":{"kind":"selector","choices":["1/64T","1/64","1/32T","1/64D","1/32","1/16T","1/32D","1/16","1/8T","1/16D","1/8","1/4T","1/8D","1/4","1/2T","1/4D","1/2","1/1T","1/2D","1/1","1/1D"]},"condition":{"control":6,"key":"toggleOn","step":null}},
       {"name":"DELAY TIME R","domain":{"kind":"continuous","max":6000,"min":7,"skew":0.6,"steps":1001,"unit":"ms"},"condition":{"control":6,"key":"toggleOff","step":null},"build":true},
       {"name":"FEEDBACK R","domain":{"kind":"continuous","max":100,"min":0,"skew":1,"steps":1001,"unit":"%"},"build":true},
@@ -176,7 +176,7 @@
     {"id":7024,"controls":[
       {"name":"MIX","domain":{"kind":"continuous","max":100,"min":0,"skew":1,"unit":"%"},"build":true},
       {"name":"RATE","domain":{"kind":"continuous","max":100,"min":0,"skew":1,"unit":"%"},"condition":{"control":2,"key":"toggleOff","step":null},"build":true},
-      {"name":"SYNC","domain":{"kind":"switch"},"build":true},
+      {"name":"SYNC","domain":{"kind":"switch"},"build":true,"tone_gate":true},
       {"name":"SYNC NOTE","domain":{"kind":"selector","choices":["1/16","1/8T","1/16D","1/8","1/4T","1/8D","1/4","1/2T","1/4D","1/2","1/1T","1/2D","1/1","1/1D"],"base":7},"condition":{"control":2,"key":"toggleOn","step":null}},
       {"name":"DEPTH","domain":{"kind":"continuous","max":100,"min":0,"skew":1,"unit":"%"},"build":true},
       {"name":"TYPE","domain":{"kind":"selector","choices":["CE2-C","CE1-C","CE1-V"]}},

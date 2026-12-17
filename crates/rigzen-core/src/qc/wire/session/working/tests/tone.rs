@@ -488,6 +488,18 @@ blocks:
   R4C5: {id: 1181}
 "#,
     )?;
+    let check = tone.check_against(Some(&working_catalog()))?;
+    assert_eq!(check["target_catalog"]["status"], "checked_declarations");
+    assert_eq!(check["target_catalog"]["licenses_confirmed"], false);
+    assert_eq!(check["device_access"], false);
+    let missing = crate::qc::source::repository::tests::example("abc", false);
+    assert!(initial()?.check_against(Some(&missing)).is_ok());
+    assert!(
+        tone.check_against(Some(&missing))
+            .unwrap_err()
+            .to_string()
+            .contains("10004")
+    );
     let make = |blank: Preset| -> Result<_> {
         let start = tone.start(alternate(1, false)?, alternate(2, false)?, 7)?;
         assert_eq!(start.review()["routing"], "linked_parallel");

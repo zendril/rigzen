@@ -240,7 +240,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Discover QC models, serial and parallel routing without a preset. Supply id for exact YAML keys, domains, permissions and catalog defaults when available. Use 11000 for R3.mixer.",
+        description = "Discover QC models, dependent switches, serial and parallel routing without a preset. Supply id for exact YAML keys, domains, permissions and catalog defaults when available. Use 11000 for R3.mixer.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -269,10 +269,7 @@ impl Server {
     fn tone_check(&self, Parameters(doc): Parameters<Sound>) -> Response {
         Ok(reply(
             Tone::parse_with_mics(doc.definition.as_bytes(), &self.mics).and_then(|t| {
-                if let Some(c) = &self.catalog {
-                    t.check_catalog(c)?;
-                }
-                let mut report = t.check()?;
+                let mut report = t.check_against(self.catalog.as_deref())?;
                 report["yaml"] = t.yaml()?.into();
                 Ok(report)
             }),
@@ -291,8 +288,8 @@ impl Server {
         Ok(self.update(|s| {
             s.pending = None;
             let t = Tone::parse_with_mics(doc.definition.as_bytes(), &self.mics)?;
-            if let Some(c) = &self.catalog {
-                t.check_catalog(c)?;
+            if self.catalog.is_some() {
+                t.check_against(self.catalog.as_deref())?;
             }
             s.stage(t)
         }))
@@ -312,8 +309,8 @@ impl Server {
             let t = s
                 .current()?
                 .revise(&edit.at, &edit.control, edit.scene, edit.value)?;
-            if let Some(c) = &self.catalog {
-                t.check_catalog(c)?;
+            if self.catalog.is_some() {
+                t.check_against(self.catalog.as_deref())?;
             }
             s.stage(t)
         }))

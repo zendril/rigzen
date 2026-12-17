@@ -10,6 +10,7 @@ use crate::qc::{
 
 mod additions;
 pub(super) use additions::Additions;
+mod conditions;
 mod level;
 mod mics;
 pub use mics::MicMap;
@@ -77,7 +78,12 @@ struct Document {
 }
 
 fn supports(c: &models::Control, scene: bool) -> bool {
-    c.build && c.condition.is_none() && (c.range().is_some() || c.switch_edit(scene))
+    c.build
+        && if c.condition.is_some() {
+            !scene && conditions::requirement(c).is_some()
+        } else {
+            c.range().is_some() || c.switch_edit(scene) || (c.tone_gate && !scene)
+        }
 }
 
 // Prefer short musical numbers in previews, but only when re-entering
@@ -194,6 +200,9 @@ pub fn discover_with_mics(
                     }
                     if let Some(condition) = &c.condition {
                         v["condition"] = json!(condition);
+                        if let Some((index,value))=conditions::requirement(c) {
+                            v["requires"]=json!({"control":setting_key(id,index),"value":value,"scope":"shared","included_in_yaml":true});
+                        }
                     }
                     if let Some(t) = found {
                         v["catalog_default"] = t["controls"][i]["default"].clone();
@@ -218,7 +227,7 @@ pub fn discover_with_mics(
         "add_blocks":{"method":"resubmit the complete definition","preserves":"existing models, positions and assignments","requires":"unchanged routing, vacant cells and no new latch bindings","device":"separate approval of this preview, or operator-enabled insertions in a muted MCP session","defaults":"read after insertion before planning overrides"},
         "microphones":"Inspect the cabinet ID. Use working_level for supported shared dB edits. Use offline.key for estimates in simulation. Selector choices are dependencies only.",
         "save":"separate review for one new QC preset with recall"},
-        "defaults":"Omitted controls inherit the settings observed immediately after insertion. Catalog declarations are advisory.",
+        "defaults":"Omitted controls inherit observed insertion values, except switches required by explicit controls. Required switch values are shown in the normalized YAML. Catalog declarations are advisory.",
         "catalog_supplied":target.is_some(),"device_access":false,"h90_required":false}),
     )
 }
@@ -330,6 +339,7 @@ impl Tone {
                 m.name
             );
             mics.bind(at, b)?;
+            conditions::bind(at, b)?;
             verify_controls(at, b.id, &b.controls)?;
         }
         ensure!(
@@ -533,6 +543,40 @@ impl Tone {
         values
     }
 
+    pub(super) fn required_models(&self) -> BTreeSet<u32> {
+        let mut ids: BTreeSet<_> = self.grid().into_values().collect();
+        ids.extend([
+            models::lane(models::Role::Input),
+            models::lane(models::Role::Output),
+        ]);
+        if self.split().is_some() {
+            ids.extend(
+                [
+                    models::Role::Splitter,
+                    models::Role::CombinedSplitter,
+                    models::Role::Mixer,
+                ]
+                .map(models::lane),
+            );
+        }
+        ids
+    }
+
+    /// Even a matching catalog cannot establish license entitlement, DSP
+    /// resources or the actual values returned after a fresh insertion.
+    pub fn check_against(&self, catalog: Option<&[u8]>) -> Result<Value> {
+        let mut data = self.check()?;
+        if let Some(bytes) = catalog {
+            let ids = self.required_models();
+            let plugins =
+                crate::qc::source::repository::Repository::read(bytes).tone_dependencies(&ids)?;
+            self.check_catalog(bytes)?;
+            data["target_catalog"] = json!({"status":"checked_declarations","models":ids,
+                "plugin_dependencies":plugins,"licenses_confirmed":false,"dsp_capacity_confirmed":false});
+        }
+        Ok(data)
+    }
+
     pub fn check(&self) -> Result<Value> {
         let mut signal = Vec::new();
         for (at, b) in &self.0.blocks {
@@ -602,7 +646,7 @@ impl Tone {
             "name":self.0.name,"blocks":blocks,"lanes":lanes,"scenes":self.0.scenes
         }))?;
         let mut result = placement.clone();
-        result.vary(variation)?;
+        result.vary_tone(variation)?;
         self.project_levels(&mut result)?;
         compute::check_target(&result)?;
         // All further comparisons use the exact native quantization.
@@ -647,6 +691,7 @@ fn settings(goal: &Definition, base: &Definition) -> Result<Vec<Action>> {
             change: Operation::SelectScene { scene: 'A' },
         });
     }
+    conditions::order(&mut result, base, goal)?;
     let mut scene = 'A';
     for op in &result {
         op.request(u64::MAX, scene)?;
