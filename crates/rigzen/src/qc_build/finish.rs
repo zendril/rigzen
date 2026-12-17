@@ -161,6 +161,17 @@ pub(super) fn complete(
     run_finish(plan, Some(saved), dir, execute, review, recovered, active)
 }
 
+/// A separate explicit save review, bound to the final definition and
+/// selection. A tone can never fall through to a paired installer.
+pub(crate) fn finish_tone(plan: &SavePlan, id: &str, dir: &Path, execute: bool) -> Result<Value> {
+    plan.authorize(id)?;
+    ensure!(
+        plan.review()["qc_only_recall"] == true && plan.review()["reads_h90"] == false,
+        "expected a reviewed QC-only save and recall"
+    );
+    run_finish(plan, None, dir, execute, plan.review().clone(), None, None)
+}
+
 fn run_finish(
     plan: &SavePlan,
     saved: Option<&Playlist>,
@@ -328,7 +339,18 @@ impl Run<'_> {
             "offline_only":!self.live,"creation":creation,"recall_only":recovery_only,"automatic_retry":false,
             "direct_program_change":false,"h90_written":false,"round_trip_checked":false,
             "independent_saved_bytes_verified":false,"audio_verified":false});
-        if let Some(playlist) = saved {
+        if self.plan.review()["qc_only_recall"] == true {
+            ensure!(
+                saved.is_none(),
+                "unexpected H90 evidence in a QC-only tone session"
+            );
+            let away = self.leave(&after).context("QC-only switch away")?;
+            let back = self
+                .return_to_preset(&after, &away)
+                .context("QC-only return")?;
+            report["qc"] = self.plan.verify_recall(&after, &away, &back)?;
+            report["round_trip_checked"] = true.into();
+        } else if let Some(playlist) = saved {
             let away = self.leave(&after).context("QC switch away")?;
             let other = self
                 .h90("h90-away", playlist, Some(false))

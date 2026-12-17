@@ -1,0 +1,310 @@
+//! Independent synthetic readbacks through the same permits as the Windows
+//! transport. No program, catalog or setting is loaded from a private rig.
+use super::*;
+use crate::{
+    qc::wire::{CreatedGrid, WorkingPermit},
+    tone::{Session, Start, Tone},
+};
+
+fn initial() -> Result<Tone> {
+    Tone::parse(b"format: rigzen.tone\nversion: 1\nname: Stage\nblocks:\n  R1C1: {id: 1181, controls: {VOLUME: 3.25}}\n")
+}
+fn alternate(t: u64, pc_zero: bool) -> Result<Qc> {
+    let mut p = prior()?;
+    p.midi_messages[0] = if pc_zero { pc(0) } else { Default::default() };
+    make_capture(t, listing(), 0, "Prior", p.encode_to_vec())
+}
+fn start(pc_zero: bool) -> Result<Start> {
+    initial()?.start(alternate(1, pc_zero)?, alternate(2, pc_zero)?, 7)
+}
+fn build_id(report: &serde_json::Value) -> String {
+    report["build_id"].as_str().unwrap().to_owned()
+}
+
+fn exercise(
+    mut permit: WorkingPermit,
+    mut observe: impl FnMut(usize) -> Result<VacantGrid>,
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    let record = permit.record()?;
+    permit.begin(observe(0)?)?;
+    for n in 1..=permit.count() {
+        let (command, body) = permit.request(n as u64)?;
+        assert_eq!(command, crate::qc::wire::GRID);
+        assert!(body.len() < 128);
+        permit.accept(observe(n)?)?;
+    }
+    Ok((
+        record,
+        serde_json::to_vec_pretty(&permit.completed_report()?)?,
+    ))
+}
+
+fn placed(pc_zero: bool) -> Result<Session> {
+    let make = || -> Result<_> {
+        let s = start(pc_zero)?;
+        let id = s.review()["start_id"].as_str().unwrap().to_owned();
+        s.placement(&id, alternate(3, pc_zero)?, sample(4, 0)?)
+    };
+    let plan = make()?;
+    assert_eq!(plan.review()["request_count"], 2);
+    let observe = |n: usize| sample(5 + n as u64, n as u8);
+    let id = build_id(plan.review());
+    let (record, receipt) = exercise(plan.authorize(&id)?, observe)?;
+    make()?.verify(&record, &receipt, observe, sample(8, 2)?)
+}
+
+fn changed(n: usize) -> Result<Preset> {
+    let mut p = buffer(2)?;
+    for (i, value) in [(0, 0.25), (2, 0.5), (3, 0.75), (1, 1.0)]
+        .into_iter()
+        .take(n)
+    {
+        p.chains[0].models[0].params[i].param_values = vec![ParamValue::from_float(value); 8];
+    }
+    Ok(p)
+}
+fn requested(n: usize) -> Result<Tone> {
+    let mut t = initial()?;
+    for (key, v) in [
+        ("BASS", json!(5.5)),
+        ("TREBLE", json!(7.75)),
+        ("BRIGHT", json!(true)),
+    ]
+    .into_iter()
+    .take(n.saturating_sub(1))
+    {
+        t = t.revise("R1C1", key, None, v)?;
+    }
+    Ok(t)
+}
+fn turn(s: Session, n: usize) -> Result<crate::tone::Update> {
+    if n == 1 {
+        s.initial()
+    } else {
+        s.preview(
+            &requested(n)?,
+            observation(n as u64 * 10, true, changed(n - 1)?, 0)?,
+        )
+    }
+}
+
+fn edited(pc_zero: bool, count: usize) -> Result<Session> {
+    let mut primary = placed(pc_zero)?;
+    let mut history = Vec::<(Vec<u8>, Vec<u8>)>::new();
+    for n in 1..=count {
+        let update = turn(primary, n)?;
+        assert_eq!(update.review()["request_count"], 1);
+        let id = build_id(update.review());
+        let read =
+            |i: usize| observation(n as u64 * 10 + 1 + i as u64, true, changed(n - 1 + i)?, 0);
+        history.push(exercise(update.authorize(&id)?, read)?);
+        // Reopen from the initial readbacks, never from a claimed receipt.
+        primary = placed(pc_zero)?;
+        for (i, (record, receipt)) in history.iter().enumerate() {
+            let k = i + 1;
+            let t = k as u64 * 10;
+            primary = turn(primary, k)?.verify(
+                Some((record, receipt)),
+                |j| observation(t + 1 + j as u64, true, changed(k - 1 + j)?, 0),
+                observation(t + 3, true, changed(k)?, 0)?,
+            )?;
+        }
+    }
+    Ok(primary)
+}
+
+#[test]
+fn placement_and_revisions_reuse_one_guarded_grid_then_create_and_recall() -> Result<()> {
+    let session = edited(false, 4)?;
+    assert_eq!(session.position(), 7);
+    assert_eq!(
+        session.status()?["insertion_defaults"]["R1C1"]["controls"]["VOLUME"],
+        1.
+    );
+    assert_eq!(
+        session.status()?["working"]["R1C1"]["controls"]["VOLUME"],
+        3.25
+    );
+    let final_tone = requested(4)?;
+    let noop = session.preview(&final_tone, observation(44, true, changed(4)?, 0)?)?;
+    assert_eq!(noop.review()["request_count"], 0);
+    let session = noop.verify(
+        None,
+        |_| unreachable!(),
+        observation(45, true, changed(4)?, 0)?,
+    )?;
+    let save = session.save_plan(&final_tone)?;
+    let review = save.review();
+    assert_eq!(review["reads_h90"], false);
+    assert_eq!(review["create_count"], 1);
+    assert_eq!(review["selection_count"], 2);
+    assert!(save.expected_program(true).is_err());
+    let id = review["save_id"].as_str().unwrap();
+    assert!(save.authorize(&build_id_for_start()?).is_err());
+    assert!(
+        save.verify_tone_before_save(id, &observation(46, true, changed(3)?, 0)?)
+            .is_err()
+    );
+    save.verify_tone_before_save(id, &observation(47, true, changed(4)?, 0)?)?;
+    let permit = save.authorize(id)?;
+    let created = |time: u64| -> Result<CreatedGrid> {
+        Ok(CreatedGrid {
+            state: Observation {
+                device: device(),
+                observed_us: time,
+                position: 7,
+                active_scene: 0,
+                dirty: false,
+            },
+            preset: changed(4)?.encode_to_vec(),
+            listing: saved_listing(Fault::None),
+            catalog: example("abc", false),
+        })
+    };
+    let after = created(51)?;
+    assert!(
+        permit
+            .verify(&observation(50, true, changed(3)?, 0)?, &after)
+            .is_err()
+    );
+    permit.verify(&observation(50, true, changed(4)?, 0)?, &after)?;
+    let away = |time| -> Result<Qc> {
+        let mut p = prior()?;
+        p.midi_messages[0] = Default::default();
+        make_capture(
+            time,
+            saved_listing(Fault::None),
+            0,
+            "Prior",
+            p.encode_to_vec(),
+        )
+    };
+    let back = |n| -> Result<Qc> {
+        let mut p = changed(n)?;
+        p.name = "Stage".into();
+        make_capture(
+            59,
+            saved_listing(Fault::None),
+            7,
+            "Stage",
+            p.encode_to_vec(),
+        )
+    };
+    permit.leave(&after)?.verify(&created(52)?, &away(53)?)?;
+    let selection = permit.return_selection(&after, &away(53)?, away(54)?)?;
+    selection.verify_named(&away(55)?, &back(4)?)?;
+    assert!(save.verify_recall(&after, &away(53)?, &back(3)?).is_err());
+    assert_eq!(
+        save.verify_recall(&after, &away(53)?, &back(4)?)?["persisted_across_recall"],
+        true
+    );
+    Ok(())
+}
+
+fn build_id_for_start() -> Result<String> {
+    Ok(start(false)?.review()["start_id"]
+        .as_str()
+        .unwrap()
+        .to_owned())
+}
+
+#[test]
+fn a_manual_setting_can_be_kept_and_adopted_without_writing_it_back() -> Result<()> {
+    // The observed BASS move is the only difference from revision one.
+    let observe = |time| observation(time, true, changed(2)?, 0);
+    let pending = || -> Result<Session> {
+        let turn = edited(false, 1)?.preview(&initial()?, observe(14)?)?;
+        assert_eq!(turn.review()["working_changed_since_last_revision"], true);
+        assert_eq!(turn.review()["request_count"], 0);
+        turn.verify(None, |_| unreachable!(), observe(15)?)
+    };
+    let s = pending()?;
+    let info = s.status()?;
+    assert_eq!(info["pending_manual_changes"][0]["control"], "R1C1.BASS");
+    assert_eq!(info["working"]["R1C1"]["controls"]["BASS"], 5.5);
+    assert!(s.save_plan(&initial()?).is_err());
+
+    let different = initial()?.revise("R1C1", "BASS", None, json!(6.0))?;
+    let competing = pending()?.preview(&different, observe(16)?)?;
+    assert_eq!(competing.review()["can_apply"], false);
+    assert!(
+        competing
+            .verify(None, |_| unreachable!(), observe(17)?)
+            .is_err()
+    );
+
+    let accepted = requested(2)?;
+    let adopt = pending()?.preview(&accepted, observe(16)?)?;
+    assert_eq!(adopt.review()["request_count"], 0);
+    let adopted = adopt.verify(None, |_| unreachable!(), observe(17)?)?;
+    assert_eq!(adopted.status()?["pending_manual_changes"], json!([]));
+    adopted.save_plan(&accepted)?;
+    Ok(())
+}
+
+#[test]
+fn assistant_preview_requires_the_exact_working_state_but_allows_a_fresh_read() -> Result<()> {
+    let proposed = requested(2)?;
+    let check = |when, p| edited(false, 1)?.preview(&proposed, observation(when, true, p, 0)?);
+    let first = check(14, changed(1)?)?;
+    let id = first.review()["preview_id"].as_str().unwrap();
+    let later = check(15, changed(1)?)?;
+    later.require_preview(id)?;
+    assert_ne!(first.review()["build_id"], later.review()["build_id"]);
+    let mut manual = changed(1)?;
+    manual.chains[0].models[0].params[3].param_values = vec![ParamValue::from_float(0.75); 8];
+    let moved = check(16, manual)?;
+    assert!(moved.require_preview(id).is_err());
+    assert_eq!(moved.review()["can_apply"], true);
+    assert_eq!(
+        moved.review()["pending_manual_changes"][0]["control"],
+        "R1C1.TREBLE"
+    );
+    assert!(
+        edited(false, 2)?
+            .preview(&requested(3)?, observation(24, true, changed(2)?, 0)?)?
+            .require_preview(id)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn cannot_reuse_a_start_or_reset_pending_work_and_pc_zero_is_not_silent() -> Result<()> {
+    assert!(start(false)?.selection("stale").is_err());
+    let id = build_id_for_start()?;
+    assert!(
+        start(false)?
+            .placement(&id, alternate(3, false)?, sample(4, 2)?)
+            .is_err()
+    );
+    assert!(
+        start(true)?
+            .placement(&id, alternate(3, true)?, sample(4, 0)?)
+            .is_err()
+    );
+    assert_eq!(start(true)?.review()["qc_only_recall_available"], false);
+    assert!(edited(true, 1)?.save_plan(&initial()?).is_err());
+    assert!(
+        edited(false, 1)?
+            .preview(&requested(2)?, observation(14, true, changed(1)?, 1)?)
+            .is_err()
+    );
+    let mut altered = changed(1)?;
+    altered.midi_messages[0] = pc(0);
+    assert!(
+        edited(false, 1)?
+            .preview(&initial()?, observation(14, true, altered, 0)?)
+            .is_err()
+    );
+    let update = turn(edited(false, 1)?, 2)?;
+    let id = build_id(update.review());
+    let mut permit = update.authorize(&id)?;
+    permit.begin(observation(21, true, changed(1)?, 0)?)?;
+    assert!(
+        permit
+            .accept(observation(22, true, changed(3)?, 0)?)
+            .is_err()
+    );
+    Ok(())
+}

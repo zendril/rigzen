@@ -1,0 +1,327 @@
+//! Deterministic OFFLINE receiver. Private hardware code cannot construct
+//! a permit from this simulation. Its values are synthetic, never factory
+//! defaults. Exercise the same numeric conversion, diff and request encoders.
+use super::*;
+use crate::qc::source::{Firmware, Midi, Row, Scene, Stomps};
+
+fn model(id: u32) -> Result<Model> {
+    let n = if id == models::BOOK.tempo.id {
+        models::BOOK.tempo.fields
+    } else {
+        models::fields(id).context("unknown simulated model")?.len() + 1
+    };
+    let mut params = Vec::new();
+    for index in 0..n {
+        let value = match models::control(id, index).map(|c| &c.domain) {
+            Some(Domain::Mic) => json!({"string_value":"Simulated mic"}),
+            Some(Domain::Native {
+                empty_string: true, ..
+            }) => json!({"string_value":""}),
+            Some(Domain::Continuous { .. }) => json!({"float_value":0.5}),
+            _ => json!({"float_value":0.0}),
+        };
+        let value: ParamValue = serde_json::from_value(value)?;
+        params.push(preset::Param {
+            expression: Some(0),
+            expression_min: Some(0.),
+            expression_max: Some(1.),
+            param_values: vec![value; 8],
+            ..Default::default()
+        });
+    }
+    Model::read(preset::Block {
+        hash: id,
+        params,
+        notify_flag: Some(false),
+        sidechain_sink_flag: Some(false),
+        sidechain_source_flag: Some(false),
+        ..Default::default()
+    })
+}
+
+fn blank(name: &str) -> Result<Definition> {
+    let lane = Row {
+        input_port: 0,
+        output_port: 0,
+        cells: Default::default(),
+        split_points: vec![],
+        input: model(models::lane(Role::Input))?,
+        output: model(models::lane(Role::Output))?,
+        splitter: None,
+        combined_splitter: None,
+        mixer: None,
+        split_bypass: vec![],
+        mix_bypass: vec![],
+    };
+    let mut rows = std::array::from_fn(|_| lane.clone());
+    for r in [0, 2] {
+        rows[r].split_points.push(Split { split: -1, mix: -1 });
+    }
+    let fw = models::BOOK.firmware;
+    Ok(Definition {
+        name: name.to_owned(),
+        default_scene: 'A',
+        scenes: SCENES
+            .into_iter()
+            .map(|s| {
+                (
+                    s,
+                    Scene {
+                        label: s.to_string(),
+                        color: 0,
+                    },
+                )
+            })
+            .collect(),
+        volume: 0.5,
+        pan: 0.5,
+        tempo: Some(100),
+        scene_tempo: vec![100; 8],
+        rows,
+        midi: Midi {
+            on_load: BTreeMap::new(),
+            general: BTreeMap::new(),
+            general_v2: BTreeMap::new(),
+        },
+        stomps: Stomps {
+            assignments: vec![],
+            labels: BTreeMap::new(),
+            single_labels: BTreeMap::new(),
+            momentary: BTreeMap::new(),
+        },
+        tempo_program: model(models::BOOK.tempo.id)?,
+        layout_codes: [1, 1],
+        recompile_codes: [0, 0],
+        side_chain_follow_exists: false,
+        migration_flag: false,
+        firmware: Firmware {
+            created: fw.into(),
+            modified: fw.into(),
+            oldest_compatible: fw.into(),
+        },
+    })
+}
+
+pub(super) fn placement(tone: &Tone) -> Result<Definition> {
+    let neutral = blank(tone.name())?;
+    let mut d = neutral.clone();
+    for (at, id) in tone.grid() {
+        let (r, c) = grid_address(&at)?;
+        d.rows[r].cells[c] = Some(Cell {
+            model: model(id)?,
+            bypass: States::Shared(false),
+        });
+    }
+    tone.layout().fixture(&d, &neutral)
+}
+
+fn place(tone: &Tone, goal: &Definition) -> Result<(Definition, Vec<Value>)> {
+    let mut grid = blank(tone.name())?;
+    let (routes, models) = compute::topology(goal, &grid)?;
+    let mut steps = Vec::new();
+    for action in routes.into_iter().chain(models) {
+        action.request(request_id(steps.len()), 'A')?;
+        let before = grid.encode()?;
+        match action {
+            Action::Ports { row, input, output } => {
+                let lane = &mut grid.rows[usize::from(row)];
+                lane.input_port = input;
+                lane.output_port = output;
+            }
+            Action::Insert {
+                row,
+                column,
+                model: id,
+            } => {
+                let cell = &mut grid.rows[usize::from(row)].cells[usize::from(column)];
+                ensure!(
+                    cell.is_none(),
+                    "simulated insertion would overwrite a block"
+                );
+                *cell = Some(Cell {
+                    model: model(id)?,
+                    bypass: States::Shared(false),
+                });
+            }
+            _ => anyhow::bail!("unexpected simulated placement operation"),
+        }
+        action.compare(&before, &grid.encode()?, goal)?;
+        steps.push(serde_json::to_value(&action)?);
+    }
+    ensure!(
+        grid.encode()? == goal.encode()?,
+        "simulated placement mismatch"
+    );
+    Ok((Definition::read(&grid.encode()?)?, steps))
+}
+
+fn receive(actual: &Definition, delta: &reconcile::Delta) -> Result<Vec<u8>> {
+    delta.ready()?;
+    let mut p = preset::Preset::decode(actual.encode()?.as_slice())?;
+    let mut scene = 'A';
+    for (i, op) in delta.steps.iter().enumerate() {
+        op.request(request_id(i), scene)?;
+        let before = p.encode_to_vec();
+        match op {
+            Action::Setting {
+                change: Operation::SelectScene { scene: s },
+            } => scene = *s,
+            Action::Setting { change } => ensure!(
+                checkpoint::apply(&mut p, change)?,
+                "redundant or unsupported tone edit"
+            ),
+            _ => anyhow::bail!("incremental settings cannot change the signal chain"),
+        }
+        op.compare(&before, &p.encode_to_vec(), &delta.goal)?;
+    }
+    let readback = p.encode_to_vec();
+    ensure!(
+        scene == 'A' && readback == delta.goal.encode()?,
+        "working readback differs from the expected projection"
+    );
+    Ok(readback)
+}
+
+struct State {
+    definition: Tone,
+    working: Vec<u8>,
+    revision: u32,
+    saved: bool,
+}
+
+#[derive(Default)]
+pub struct Simulation(Option<State>);
+
+impl Simulation {
+    pub fn current(&self) -> Result<&Tone> {
+        Ok(&self.0.as_ref().context("apply a tone first")?.definition)
+    }
+
+    pub fn preview(&self, tone: &Tone) -> Result<Value> {
+        Ok(self.plan(tone)?.0)
+    }
+
+    fn plan(&self, tone: &Tone) -> Result<(Value, Vec<u8>)> {
+        let defaults = placement(tone)?;
+        let (actual, structure) = match &self.0 {
+            Some(s) => {
+                ensure!(!s.saved, "this tone simulation was saved and closed");
+                s.definition.require_continuation(tone)?;
+                (Definition::read(&s.working)?, vec![])
+            }
+            None => place(tone, &defaults)?,
+        };
+        let previous = self.0.as_ref().map(|s| &s.definition);
+        let delta = tone.diff(previous, &defaults, &actual)?;
+        let next = if delta.report["can_apply"] == true {
+            receive(&actual, &delta)?
+        } else {
+            actual.encode()?
+        };
+        let mut summary = delta.report;
+        summary["format"] = json!("rigzen.tone.preview");
+        summary["mode"] = json!("simulation");
+        summary["defaults"] = json!("synthetic");
+        summary["device_access"] = json!(false);
+        summary["revision"] = json!(self.0.as_ref().map_or(0, |s| s.revision));
+        summary["placement"] = json!(structure);
+        summary["request_count"] = json!(structure.len() + delta.steps.len());
+        summary["insertions"] = json!(
+            structure
+                .iter()
+                .filter(|v| v["operation"] == "insert")
+                .count()
+        );
+        summary["working_sha256"] = json!(digest(&actual.encode()?));
+        summary["projected_sha256"] = json!(digest(&next));
+        summary["preview_id"] = json!(digest(&serde_json::to_vec(&summary)?));
+        Ok((summary, next))
+    }
+
+    pub fn apply(&mut self, tone: &Tone, expected: Option<&str>) -> Result<Value> {
+        let (mut report, working) = self.plan(tone)?;
+        ensure!(
+            expected.is_none_or(|id| report["preview_id"] == id),
+            "stale tone preview"
+        );
+        ensure!(
+            report["can_apply"] == true,
+            "working conflict: {}",
+            report["conflicts"]
+        );
+        let revision = match &self.0 {
+            None => 1,
+            Some(s) if working == s.working && s.definition.id()? == tone.id()? => s.revision,
+            Some(s) => s
+                .revision
+                .checked_add(1)
+                .context("too many tone revisions")?,
+        };
+        report["format"] = json!("rigzen.tone.applied");
+        report["revision"] = json!(revision);
+        report["unchanged_outside_plan"] = json!(true);
+        report["saved"] = json!(false);
+        report["working_sha256"] = json!(digest(&working));
+        self.0 = Some(State {
+            definition: tone.clone(),
+            working,
+            revision,
+            saved: false,
+        });
+        Ok(report)
+    }
+
+    pub fn save(&mut self, tone: &Tone) -> Result<Value> {
+        let s = self.0.as_mut().context("apply a tone before saving")?;
+        ensure!(
+            !s.saved && s.definition.id()? == tone.id()?,
+            "apply this exact definition first, and save only once"
+        );
+        let actual = Definition::read(&s.working)?;
+        tone.diff(Some(&s.definition), &placement(tone)?, &actual)?
+            .save_ready()?;
+        let mut setlist = Setlist::default();
+        setlist.install(0, &actual)?;
+        let recalled = setlist.recall(0)?;
+        ensure!(
+            recalled == s.working && Definition::read(&recalled)?.encode()? == s.working,
+            "simulation recall mismatch"
+        );
+        s.saved = true;
+        Ok(
+            json!({"format":"rigzen.tone.saved","mode":"simulation","revision":s.revision,
+            "definition_id":tone.id()?,"name":tone.name(),"working_sha256":digest(&recalled),
+            "simulated_creates":1,"simulated_recall_matches":true,"saved_on_device":false,
+            "device_access":false,"h90_required":false}),
+        )
+    }
+
+    /// Small CLI journal. A simulated file has no path into USB execution.
+    pub fn snapshot(&self) -> Result<Value> {
+        let Some(s) = &self.0 else {
+            return Ok(json!({"mode":"simulation","revision":0}));
+        };
+        Ok(
+            json!({"mode":"simulation","revision":s.revision,"saved":s.saved,
+            "definition":s.definition,"working_sha256":digest(&s.working)}),
+        )
+    }
+
+    pub fn restore(doc: &Value) -> Result<Self> {
+        let tone = Tone::parse(&serde_json::to_vec(&doc["definition"])?)?;
+        let working = tone.resolve(&placement(&tone)?)?.encode()?;
+        let revision = serde_json::from_value::<u32>(doc["revision"].clone())?;
+        let saved = doc["saved"].as_bool().context("missing simulation state")?;
+        let result = Self(Some(State {
+            definition: tone,
+            working,
+            revision,
+            saved,
+        }));
+        ensure!(
+            revision > 0 && result.snapshot()? == *doc,
+            "simulation checkpoint does not match its tone"
+        );
+        Ok(result)
+    }
+}

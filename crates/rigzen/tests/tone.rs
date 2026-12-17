@@ -1,0 +1,246 @@
+//! The same musical requests through a real stdio client and an independent
+//! local CLI session. Both are offline and share no state.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    path::Path,
+    process::{Command, Stdio},
+};
+
+fn app() -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rigzen"));
+    cmd.arg("tone");
+    cmd
+}
+fn cli(dir: &Path, args: &[&str]) -> Value {
+    let out = app().current_dir(dir).args(args).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
+    let work = std::env::temp_dir().join(format!("rigzen-tone-{}", std::process::id()));
+    fs::create_dir(&work).unwrap();
+    let mut child = app()
+        .arg("mcp")
+        .current_dir(&work)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut id = 0;
+    let mut send = |method: &str, params: Value| {
+        id += 1;
+        let mut msg = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
+        if method.starts_with("notifications/") {
+            msg.as_object_mut().unwrap().remove("id");
+        }
+        writeln!(stdin, "{msg}").unwrap();
+        if msg.get("id").is_none() {
+            return Value::Null;
+        }
+        let response: Value =
+            serde_json::from_str(&lines.next().expect("MCP closed").unwrap()).unwrap();
+        assert_eq!(response["id"], id);
+        assert!(response.get("error").is_none(), "{response}");
+        response["result"].clone()
+    };
+    let hello = send(
+        "initialize",
+        json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}),
+    );
+    assert_eq!(hello["serverInfo"]["name"], "rigzen-tone");
+    send("notifications/initialized", json!({}));
+    let listing = send("tools/list", json!({}));
+    for t in listing["tools"].as_array().unwrap() {
+        assert_eq!(t["annotations"]["openWorldHint"], false);
+        for key in [
+            "capture", "path", "device", "session", "execute", "position",
+        ] {
+            assert!(t["inputSchema"]["properties"].get(key).is_none());
+        }
+    }
+    let mut call = |name: &str, args: Value| {
+        let result = send("tools/call", json!({"name":name,"arguments":args}));
+        result["structuredContent"].clone()
+    };
+    let models = call("tone_models", json!({"id":1183}));
+    assert_eq!(models, cli(&work, &["models", "1183"]));
+    let mut yaml="format: rigzen.tone\nversion: 1\nname: Quiet Lights\nblocks:\n  R1C2: {id: 1183, controls: {GAIN: 2.5, TREBLE: 4}}\n  R1C4: {id: 12081}\n  R1C5: {id: 8012, controls: {\"MIX (%)\": 14}}\n".to_owned();
+    let check = call("tone_check", json!({"definition":yaml}));
+    assert_eq!(check["valid"], true, "{check}");
+    assert!(fs::read_dir(&work).unwrap().next().is_none());
+    let source = work.join("sound.yaml");
+    let file = "sound.yaml";
+    let apply = ["apply", file, "--simulate", "--session", "work"];
+    let mut last = Value::Null;
+    for (n, (at, key, v)) in [
+        ("", "", 0.),
+        ("R1C2", "GAIN", 3.5),
+        ("R1C2", "TREBLE", 3.25),
+        ("R1C5", "MIX (%)", 18.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut preview = if n == 0 {
+            call("tone_preview", json!({"definition":yaml}))
+        } else {
+            call("tone_adjust", json!({"at":at,"control":key,"value":v}))
+        };
+        assert!(preview.get("error").is_none(), "{preview}");
+        yaml = preview
+            .as_object_mut()
+            .unwrap()
+            .remove("yaml")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned();
+        fs::write(&source, &yaml).unwrap();
+        assert_eq!(cli(&work, &["preview", file, "--session", "work"]), preview);
+        let active = call("tone_apply", json!({"preview_id":preview["preview_id"]}));
+        assert_eq!(cli(&work, &apply), active);
+        assert_eq!(active["revision"], n + 1);
+        if n > 0 {
+            assert_eq!(active["insertions"], 0);
+            assert_eq!(active["request_count"], 1);
+            assert_eq!(active["changes"][0]["control"], key);
+        }
+        assert!(
+            call("tone_apply", json!({"preview_id":preview["preview_id"]}))
+                .get("error")
+                .is_some()
+        );
+        last = active;
+    }
+    let unchanged = cli(&work, &apply);
+    assert_eq!(unchanged["request_count"], 0);
+    assert_eq!(unchanged["revision"], 4);
+    assert_eq!(call("tone_status", json!({}))["yaml"], yaml);
+    assert!(
+        call("tone_save", json!({"definition_id":"old"}))
+            .get("error")
+            .is_some()
+    );
+    let mut saved = call("tone_save", json!({"definition_id":last["definition_id"]}));
+    assert_eq!(saved["simulated_recall_matches"], true);
+    assert_eq!(saved["yaml"], yaml);
+    saved.as_object_mut().unwrap().remove("yaml");
+    assert_eq!(
+        saved,
+        cli(&work, &["save", file, "--session", "work", "--simulate"])
+    );
+    assert!(
+        !app()
+            .current_dir(&work)
+            .args(apply)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(fs::read_to_string(source).unwrap(), yaml);
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    fs::remove_dir_all(work).unwrap();
+}
+
+#[test]
+fn status_rejects_a_concurrent_or_interrupted_session_even_with_a_claimed_success() {
+    let work = std::env::temp_dir().join(format!("rigzen-interrupted-{}", std::process::id()));
+    fs::create_dir(&work).unwrap();
+    let lock = work.join("session.lock");
+    fs::write(&lock, []).unwrap();
+    fs::write(
+        work.join("tone-start.json"),
+        br#"{"position":9,"start_id":"synthetic"}"#,
+    )
+    .unwrap();
+    let revision = work.join("revision-000001");
+    fs::create_dir(&revision).unwrap();
+    fs::write(
+        revision.join("update.json"),
+        br#"{"saved":true,"can_apply":true}"#,
+    )
+    .unwrap();
+    let status = || {
+        app()
+            .args(["status", "--session"])
+            .arg(&work)
+            .output()
+            .unwrap()
+    };
+    let held = fs::File::open(lock).unwrap();
+    held.try_lock().unwrap();
+    let busy = status();
+    assert!(!busy.status.success());
+    assert!(String::from_utf8_lossy(&busy.stderr).contains("another process"));
+    drop(held);
+    let interrupted = status();
+    assert!(!interrupted.status.success());
+    let report: Value = serde_json::from_slice(&interrupted.stdout).unwrap();
+    assert_eq!(report["format"], "rigzen.tone.interrupted");
+    assert_eq!(report["phase"], "revision-000001");
+    assert_eq!(report["saved"], Value::Null);
+    assert_eq!(report["last_verified"], Value::Null);
+    assert_eq!(report["can_apply"], false);
+    assert_eq!(report["device_access"], false);
+    assert_eq!(fs::read_dir(&revision).unwrap().count(), 1);
+    fs::remove_dir_all(work).unwrap();
+}
+
+#[test]
+fn state_changing_commands_require_a_mode_and_reject_mixed_authority() {
+    for args in [
+        &[
+            "apply",
+            "missing.yaml",
+            "--simulate",
+            "--device",
+            "--session",
+            "x",
+        ][..],
+        &[
+            "apply",
+            "missing.yaml",
+            "--muted",
+            "--simulate",
+            "--session",
+            "x",
+        ],
+        &["mcp", "--device"],
+        &["mcp", "--session", "x"],
+        &["mcp", "--device", "--session", "x", "--muted"],
+        &["mcp", "--device", "--session", "x", "--approve", "x"],
+        &[
+            "mcp",
+            "--device",
+            "--session",
+            "x",
+            "--muted",
+            "--approve",
+            "x",
+            "--capture",
+            "x",
+        ],
+        &["preview", "missing.yaml", "--position", "0"],
+        &["save", "missing.yaml", "--device"],
+    ] {
+        let out = app().args(args).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{args:?} {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

@@ -11,6 +11,7 @@ pub use add::Addition;
 mod arrange;
 pub use arrange::{Arrangement, arrange};
 mod author;
+pub(crate) use author::change_document;
 mod capabilities;
 mod collection;
 mod compare;

@@ -22,7 +22,7 @@ pub enum StudyLayout {
 }
 
 impl StudyLayout {
-    fn ports(self) -> Ports {
+    pub(super) fn ports(self) -> Ports {
         match self {
             Self::SingleRow => SINGLE,
             Self::LinkedSerial => LINKED,

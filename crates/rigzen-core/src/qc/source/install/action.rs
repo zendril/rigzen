@@ -66,6 +66,24 @@ impl Action {
     }
 
     pub(super) fn compare(&self, old: &[u8], new: &[u8], target: &Definition) -> Result<()> {
+        self.compare_inner(old, new, Some(target))
+    }
+
+    /// Initial tone placement has IDs and ports only. There is no complete
+    /// target grid until the device has returned every inserted model.
+    pub(super) fn compare_placement(&self, old: &[u8], new: &[u8], approved: &Value) -> Result<()> {
+        match self {
+            Self::Ports { .. } => {}
+            Self::Insert { row, column, model } => ensure!(
+                approved[format!("R{}C{}", row + 1, column + 1)] == *model,
+                "unapproved tone insertion"
+            ),
+            _ => anyhow::bail!("tone placement cannot edit settings"),
+        }
+        self.compare_inner(old, new, None)
+    }
+
+    fn compare_inner(&self, old: &[u8], new: &[u8], target: Option<&Definition>) -> Result<()> {
         // The portable projection intentionally omits personal fields.
         // Check them independently, including explicit zero-length values.
         ensure!(
@@ -81,7 +99,7 @@ impl Action {
         match self {
             Self::OnLoad { message } => {
                 ensure!(
-                    target.midi.on_load.get(&0) == Some(message)
+                    target.is_some_and(|s| s.midi.on_load.get(&0) == Some(message))
                         && on_load::expected(old, *message)? == new,
                     "QC MIDI readback differs from the reviewed single-entry change"
                 );
@@ -114,10 +132,12 @@ impl Action {
                     cell.model.id == *model && matches!(cell.bypass, States::Shared(_)),
                     "wrong QC model or preassigned bypass"
                 );
-                let expected = target.rows[r].cells[c]
-                    .as_ref()
-                    .context("missing planned QC cell")?;
-                ensure!(expected.model.id == *model, "QC source model changed");
+                if let Some(target) = target {
+                    let expected = target.rows[r].cells[c]
+                        .as_ref()
+                        .context("missing planned QC cell")?;
+                    ensure!(expected.model.id == *model, "QC source model changed");
+                }
                 // Copy only into the local comparison, never into a device
                 // payload. Every inserted default comes from the QC.
                 p.chains[r].models[c] =
@@ -147,7 +167,7 @@ impl Action {
     }
 }
 
-fn identity(data: &[u8]) -> Result<Vec<(u32, prost::encoding::WireType, &[u8])>> {
+pub(super) fn identity(data: &[u8]) -> Result<Vec<(u32, prost::encoding::WireType, &[u8])>> {
     Ok(edit::fields(data, 0..data.len())?
         .into_iter()
         .filter(|f| matches!(f.tag, 2 | 3 | 4 | 8 | 9 | 12 | 25 | 26))

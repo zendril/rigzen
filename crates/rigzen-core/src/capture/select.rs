@@ -115,6 +115,44 @@ fn destination(q: &Qc, position: u8, expected_name: Option<&str>) -> Result<()> 
 }
 
 impl Qc {
+    /// Same clean selection, full directory, catalog and native filename
+    /// checks as installation, before any insertion defaults exist.
+    pub(crate) fn tone_destination(
+        self,
+        check: Self,
+        destination: u8,
+        name: &str,
+        id: &str,
+        models: &std::collections::BTreeSet<u32>,
+    ) -> Result<(SelectionPlan, Value)> {
+        let plan = self.plan_selection(check, destination, None)?;
+        let anchor = &plan.check;
+        anchor.clean_local_position()?;
+        let target = anchor.target.as_ref().context("missing tone target")?;
+        crate::qc::wire::check_keys(&target.listing, name)?;
+        ensure!(!super::unsafe_native_name(name), "unsafe QC filename");
+        let mut dependencies = vec![];
+        for key in models {
+            let view = target.catalog.discover(Some(*key))?;
+            let model = &view["models"][0];
+            ensure!(
+                model["id"] == *key && model["status"] == "checked_declarations",
+                "QC catalog lacks the reviewed model or control declarations for {key}"
+            );
+            if model["has_plugin_dependency"] == true {
+                dependencies.push(*key);
+            }
+        }
+        let qc = crate::Rig::from_captures(vec![self], None, None)?;
+        let guard = qc.destination_check(anchor, destination.into(), name, id)?;
+        ensure!(
+            guard.blockers.is_empty(),
+            "QC tone start blocked: {:?}",
+            guard.blockers
+        );
+        Ok((plan, json!(dependencies)))
+    }
+
     // Apply exactly the same blank-slot and baseline rules as selection,
     // without minting a selection ID or assuming factory grid contents.
     pub(crate) fn survey_positions(&self, check: &Qc) -> Result<Value> {

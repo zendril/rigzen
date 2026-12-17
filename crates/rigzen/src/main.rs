@@ -12,9 +12,16 @@ mod rig_audit;
 mod rig_install;
 mod stage;
 mod survey;
+mod tone;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod live {
     use super::*;
+    pub(crate) fn observe_tone(_: u8) -> Result<rigzen_core::qc::wire::VacantGrid> {
+        anyhow::bail!("live QC tones require Windows")
+    }
+    pub(crate) fn save_vacant(_: &rigzen_core::qc::wire::VacantGrid, _: &Path) -> Result<()> {
+        anyhow::bail!("live QC tones require Windows")
+    }
     pub fn save(_: &rigzen_core::qc::wire::SavePermit<'_>, _: &Path) -> Result<serde_json::Value> {
         anyhow::bail!("live QC creation requires Windows or macOS")
     }
@@ -113,6 +120,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Author, validate and iterate on one QC sound from YAML or JSON.
+    #[command(subcommand)]
+    Tone(Box<tone::Action>),
     /// Draft, check or build independent offline source definitions.
     #[command(subcommand)]
     Source(Box<source::Action>),
@@ -738,6 +748,7 @@ fn main() -> Result<()> {
 fn dispatch(command: Command) -> Result<()> {
     match command {
         Command::Source(action) => action.run()?,
+        Command::Tone(action) => action.run()?,
         Command::Models { qc, h90, capture } => {
             let target = capture.as_deref().map(archive::checked).transpose()?;
             let report = match target {

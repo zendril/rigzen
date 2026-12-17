@@ -1,8 +1,24 @@
 # Rigzen
 
-Use one executable to inspect a Quad Cortex preset, trace its possible Eventide H90 program changes, and preview tone edits from a terminal or an AI assistant.
+Describe a sound to an AI assistant. Rigzen gives it a catalog of Quad Cortex models and controls, validates a standalone YAML or JSON definition and turns revisions into targeted changes on one working grid. Keep the definition in your private sound library. The QC workflow needs no H90, device export or preset-specific code.
 
-**Development preview.** Offline analysis and local editing work on Windows, macOS and Linux. The [feature and validation overview](docs/roadmap.md#what-works-today) distinguishes the development branch from the public prerelease.
+**Development preview.** [Create a sound and iterate](docs/source.md#create-and-iterate-on-a-qc-tone) with the development executable. The new workflow has passed offline simulation. Its first complete hardware session and listening comparison are pending. The [feature overview](docs/roadmap.md#what-works-today) distinguishes the development branch from the public prerelease.
+
+## Create a sound without a device
+
+Build the development branch with `cargo build --locked --release` and put `target/release/rigzen` or `target\release\rigzen.exe` on your PATH. Try asking for a warm clean sound with a short plate and a final level control.
+
+```sh
+rigzen tone models
+rigzen tone models 1139
+rigzen tone example --out sound.yaml
+rigzen tone check sound.yaml
+rigzen tone apply sound.yaml --simulate --session rehearsal
+```
+
+Ask for more drive, edit `GAIN` in the same file, then run the last command again. Rigzen shows the previous and requested values. An unchanged file produces zero writes. Use `rigzen tone mcp` for an offline AI session with no startup preset. [Editing an authorized QC session and saving](docs/source.md#work-on-one-authorized-qc-grid) are separate decisions.
+
+## Existing presets and paired rigs
 
 On Windows, Rigzen has built, saved and recalled a supported dual-amp preset on a full-size Quad Cortex running CorOS 4.1.0 and verified the resulting H90 selection. Separate unsaved single-row trials verified a stereo cab and latching footswitch, then a different amp, mono cab, graphic EQ and VCA compressor. It has [created, recalled and checked H90 programs](docs/h90.md#reviewed-effect-layouts) in three series layouts on firmware 1.13.3.91. The [model registries](docs/install.md#extending-model-support) describe which settings each operation supports.
 
@@ -135,6 +151,8 @@ The [recipe guide](docs/recipes.md) covers three-way previews and creating new H
 
 ## Use an AI assistant
 
+For new sounds, launch [`rigzen tone mcp`](docs/source.md#use-a-tone-assistant) over stdio. The following instructions configure the existing read-only analysis server for captures, sources and demo inputs.
+
 Run Rigzen from its permanent location and generate the settings for a local stdio server. Use the first command for clients with a JSON `mcpServers` section or the second for a TOML `mcp_servers` table.
 
 ```sh
@@ -160,7 +178,7 @@ Try asking “Compare A and B. Draft a change to the final Gain on B only, targe
 
 ## Experimental live inspection
 
-**Hardware access requires `devices`, `read`, `monitor`, `rig-survey --read`, `rig-install --execute`, `qc-select --execute`, `qc-discard --execute`, `qc-build --execute`, `qc-trial --execute`, `qc-study --execute`, `qc-ports --execute`, `qc-on-load --execute`, `qc-finish --execute`, `qc-install --execute`, `qc-copy --execute`, `qc-edit --execute`, `h90-create --execute`, `h90-select --execute`, `h90-install --execute` or `rig-observe --observe`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
+**Hardware access requires [explicit `tone` device mode](docs/source.md#work-on-one-authorized-qc-grid), `devices`, `read`, `monitor`, `rig-survey --read`, `rig-install --execute`, `qc-select --execute`, `qc-discard --execute`, `qc-build --execute`, `qc-trial --execute`, `qc-study --execute`, `qc-ports --execute`, `qc-on-load --execute`, `qc-finish --execute`, `qc-install --execute`, `qc-copy --execute`, `qc-edit --execute`, `h90-create --execute`, `h90-select --execute`, `h90-install --execute` or `rig-observe --observe`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
 
 ```sh
 rigzen devices
@@ -180,7 +198,7 @@ In 0.2.0-dev.6 development builds, [compare three working captures](docs/qc-usb.
 
 ## Native QC copy
 
-**Experimental in 0.2.0-dev.8.** [Review a native copy](docs/qc-usb.md#native-copy-to-an-empty-position) with two verified captures. The standalone CLI previews by default. Execution requires the reviewed copy ID, a new backup directory and an explicit flag. It can permanently create a preset and select it, including any associated MIDI behavior. The command saves the clean working grid as observed. It cannot install a staged file. The MCP server has no hardware access.
+**Experimental in 0.2.0-dev.8.** [Review a native copy](docs/qc-usb.md#native-copy-to-an-empty-position) with two verified captures. The standalone CLI previews by default. Execution requires the reviewed copy ID, a new backup directory and an explicit flag. It can permanently create a preset and select it, including any associated MIDI behavior. The command saves the clean working grid as observed. It cannot install a staged file. The read-only analysis server has no hardware access.
 
 ## Try unsaved QC changes
 

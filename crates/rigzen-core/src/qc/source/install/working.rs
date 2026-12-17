@@ -7,6 +7,7 @@ mod bypass;
 mod ports;
 mod save;
 mod study;
+pub(super) mod tone_session;
 mod trial;
 pub(super) use ports::rehearse_stored_ports;
 pub(crate) use ports::retain_stored_ports;
@@ -50,6 +51,7 @@ impl Evidence {
 enum Purpose {
     Construction,
     Models(StudyLayout),
+    TonePlacement,
     Ports,
 }
 pub struct WorkingPlan {
@@ -451,9 +453,17 @@ impl WorkingPermit {
             "QC dirty flag or active scene differs after working update"
         );
         let source = &self.plan.evidence.source;
-        step.compare(old.working_grid(), observation.working_grid(), source)?;
+        if matches!(self.plan.purpose, Purpose::TonePlacement) {
+            step.compare_placement(
+                old.working_grid(),
+                observation.working_grid(),
+                &self.plan.review["grid"],
+            )?;
+        } else {
+            step.compare(old.working_grid(), observation.working_grid(), source)?;
+        }
         match self.plan.purpose {
-            Purpose::Models(_) => {
+            Purpose::Models(_) | Purpose::TonePlacement => {
                 study::check_step(&self.plan.evidence.baseline, step, &observation)?
             }
             Purpose::Ports => ensure!(

@@ -1,0 +1,386 @@
+//! One guarded QC-only editing session. All construction defaults come
+//! from the device. Keep the physical proof separate from the editable
+//! document, and never permit a session to select another slot on revision.
+use super::super::tone::Tone;
+use super::*;
+use crate::{
+    capture::{SelectionPermit, SelectionPlan},
+    qc::models,
+};
+
+pub struct Start {
+    review: Value,
+    selection: SelectionPlan,
+    tone: Tone,
+    position: u8,
+}
+
+pub struct Placement {
+    plan: WorkingPlan,
+    tone: Tone,
+}
+
+/// Never deserialized. Rebuild only from verified physical observations.
+pub struct Session {
+    defaults: Definition,
+    tone: Tone,
+    revision: u32,
+    evidence: Evidence,
+}
+
+pub struct Update {
+    plan: WorkingPlan,
+    defaults: Definition,
+    tone: Tone,
+    revision: u32,
+}
+
+fn checked_phase(
+    plan: WorkingPlan,
+    record: &[u8],
+    receipt: &[u8],
+    read: impl FnMut(usize) -> Result<VacantGrid>,
+) -> Result<Evidence> {
+    let n = plan.steps.len();
+    let permit = plan.checked_steps(record, n, read)?;
+    ensure!(
+        serde_json::to_vec_pretty(&permit.completed_report()?)? == receipt,
+        "tone receipt differs from the verified observations"
+    );
+    Ok(permit.plan.evidence)
+}
+
+fn approved(review: &Value, id: &str) -> Result<()> {
+    ensure!(
+        review["start_id"] == id,
+        "stale tone start. Review the definition, target and selection"
+    );
+    Ok(())
+}
+
+impl Tone {
+    pub fn start(&self, before: Qc, check: Qc, position: u8) -> Result<Start> {
+        let prior = before.clean_local_position()?.0;
+        let alternate = save::qc_alternate(&before).ok();
+        let mut ids: BTreeSet<_> = self.grid().into_values().collect();
+        ids.extend([
+            models::lane(models::Role::Input),
+            models::lane(models::Role::Output),
+        ]);
+        let (selection, plugins) =
+            before.tone_destination(check, position, self.name(), &self.id()?, &ids)?;
+        let mut review = json!({"format":"rigzen.tone.start","version":1,"firmware":models::BOOK.firmware,
+            "definition_id":self.id()?,"name":self.name(),"selection":selection,"from":prior,
+            "position":position,"grid":self.grid(),"routing":self.layout(),"requested":self,
+            "plugin_dependencies":plugins,"licenses_confirmed":false,"reads_h90":false,
+            "qc_only_recall_available":alternate.is_some(),"max_preset_switches":1,
+            "session_scope":"one blank, then settings only on its unnamed working grid",
+            "saves":0,"discard":false,"midi_writes":false,"requires_muted_monitoring":true});
+        review["start_id"] = digest(&serde_json::to_vec(&review)?).into();
+        Ok(Start {
+            review,
+            selection,
+            tone: self.clone(),
+            position,
+        })
+    }
+}
+
+impl Start {
+    pub fn review(&self) -> &Value {
+        &self.review
+    }
+    pub fn selection(self, id: &str) -> Result<SelectionPermit> {
+        approved(&self.review, id)?;
+        Ok(self.selection.into_reviewed())
+    }
+
+    pub fn placement(self, id: &str, source: Qc, blank: VacantGrid) -> Result<Placement> {
+        approved(&self.review, id)?;
+        let p = self.selection.into_reviewed();
+        let checked = p.verify_vacant(&source, &blank)?;
+        ensure!(
+            checked["observed"]["structural_checks_passed"] == true
+                && blank.working_title()?.is_empty(),
+            "the selected QC is not a verified unnamed, clean blank on Scene A"
+        );
+        crate::qc::wire::check_keys(blank.target_data().0, self.tone.name())?;
+        let mut routed = start::decode_working(blank.working_grid())?;
+        let base = routed.clone();
+        for (r, (input, output)) in self.tone.layout().ports().into_iter().enumerate() {
+            routed.rows[r].input_port = input;
+            routed.rows[r].output_port = output;
+        }
+        let (mut steps, existing) = compute::topology(&routed, &base)?;
+        ensure!(existing.is_empty(), "unexpected model in starting grid");
+        for (at, model) in self.tone.grid() {
+            let (row, column) = crate::qc::source::grid_address(&at)?;
+            steps.push(Action::Insert {
+                row: row as u8,
+                column: column as u8,
+                model,
+            });
+        }
+        for step in &steps {
+            ensure!(
+                matches!(
+                    step,
+                    Action::Ports { row: 0 | 2, .. } | Action::Insert { row: 0 | 2, .. }
+                ),
+                "invalid tone placement"
+            );
+            step.request(u64::MAX, 'A')?;
+        }
+        let mut review = json!({"format":"rigzen.tone.placement","version":1,"phase":"placement",
+            "start_id":id,"grid":self.tone.grid(),"destination":self.position,
+            "initial_observation_sha256":fingerprint(&blank)?,"request_count":steps.len(),
+            "changes":steps,"working_only":true,"includes_save":false});
+        review["build_id"] = digest(&serde_json::to_vec(&review)?).into();
+        let install =
+            json!({"plan_id":id,"firmware":models::BOOK.firmware,"source_sha256":self.tone.id()?});
+        let evidence = Evidence {
+            source: routed,
+            stored: None,
+            baseline: source,
+            position: self.position,
+            install,
+            saved: None,
+            current: blank,
+        };
+        let plan = WorkingPlan {
+            purpose: Purpose::TonePlacement,
+            evidence,
+            steps,
+            review,
+        };
+        Ok(Placement {
+            tone: self.tone,
+            plan,
+        })
+    }
+}
+
+impl Placement {
+    pub fn review(&self) -> &Value {
+        self.plan.review()
+    }
+    pub fn authorize(self, id: &str) -> Result<WorkingPermit> {
+        self.plan.authorize(id)
+    }
+
+    /// Check every port/insert step and a separate final reading. The
+    /// returned session contains observed defaults for this placement only.
+    pub fn verify(
+        self,
+        record: &[u8],
+        receipt: &[u8],
+        read: impl FnMut(usize) -> Result<VacantGrid>,
+        independent: VacantGrid,
+    ) -> Result<Session> {
+        let mut e = checked_phase(self.plan, record, receipt, read)?;
+        e.confirm_same(&independent)?;
+        let defaults = start::decode_working(independent.working_grid())?;
+        let goal = self.tone.resolve(&defaults)?;
+        let catalog = e
+            .baseline
+            .catalog_requirements(&goal)
+            .context("missing tone catalog")?;
+        ensure!(
+            catalog.get("required_selector_changes").is_none()
+                && catalog["controls"]["issues"] == json!({}),
+            "unresolved catalog control or selector"
+        );
+        e.install["preflight"] = json!({"target_evidence":{"source_models":catalog}});
+        WorkingPlan::check_models(&goal, &e.install)?;
+        e.source = goal;
+        e.current = independent;
+        Ok(Session {
+            defaults,
+            tone: self.tone,
+            revision: 0,
+            evidence: e,
+        })
+    }
+}
+
+impl Session {
+    pub fn position(&self) -> u8 {
+        self.evidence.position
+    }
+
+    pub fn status(&self) -> Result<Value> {
+        let e = &self.evidence;
+        let current = start::decode_working(e.current.working_grid())?;
+        let pending = if self.revision > 0 {
+            self.preview_cached(&self.tone)?["pending_manual_changes"].clone()
+        } else {
+            json!([])
+        };
+        Ok(
+            json!({"format":"rigzen.tone.session","pending_manual_changes":pending,"version":1,"mode":"qc","start_id":e.install["plan_id"],
+            "revision":self.revision,"position":e.position,"definition_id":self.tone.id()?,
+            "definition":self.tone,"working_sha256":digest(e.current.working_grid()),
+            "observation_sha256":fingerprint(&e.current)?,"active_scene":e.current.scene(),
+            "saved":false,"insertion_defaults":self.tone.values(&self.defaults),
+            "working":self.tone.values(&current),"h90_required":false}),
+        )
+    }
+
+    pub fn preview_cached(&self, tone: &Tone) -> Result<Value> {
+        ensure!(self.revision > 0, "initial settings are still pending");
+        let current = start::decode_working(self.evidence.current.working_grid())?;
+        let mut report = tone
+            .diff(Some(&self.tone), &self.defaults, &current)?
+            .report;
+        report["mode"] = json!("last_verified_qc");
+        report["position"] = json!(self.position());
+        report["device_access"] = false.into();
+        Ok(report)
+    }
+
+    pub fn initial(self) -> Result<Update> {
+        ensure!(self.revision == 0, "initial settings already verified");
+        let tone = self.tone.clone();
+        self.plan(&tone, false)
+    }
+
+    pub fn preview(mut self, tone: &Tone, observed: VacantGrid) -> Result<Update> {
+        ensure!(self.revision > 0, "verify the initial tone first");
+        self.tone.require_continuation(tone)?;
+        let e = &mut self.evidence;
+        e.baseline.check_vacant(&observed, e.position)?;
+        ensure!(
+            observed.observed_us() > e.current.observed_us()
+                && observed.scene() == 'A'
+                && observed.dirty()
+                && observed.working_title()?.is_empty()
+                && action::identity(e.current.working_grid())?
+                    == action::identity(observed.working_grid())?,
+            "QC working identity, order, Scene A, title or unsaved state changed"
+        );
+        let changed = !e.current.same_trial(&observed);
+        e.current = observed;
+        self.plan(tone, changed)
+    }
+
+    fn plan(self, tone: &Tone, changed: bool) -> Result<Update> {
+        let mut e = self.evidence;
+        let current = start::decode_working(e.current.working_grid())?;
+        let prior = (self.revision > 0).then_some(&self.tone);
+        let delta = tone.diff(prior, &self.defaults, &current)?;
+        WorkingPlan::check_models(&delta.goal, &e.install)?;
+        let mut review = delta.report;
+        let n = delta.steps.len();
+        ensure!(n <= 998, "tone update exceeds journal capacity");
+        let rev = self
+            .revision
+            .checked_add(1)
+            .context("too many tone updates")?;
+        review["format"] = json!("rigzen.tone.update");
+        review["mode"] = json!("qc");
+        review["working_changed_since_last_revision"] = changed.into();
+        review["phase"] = json!(if n == 0 { "inspect" } else { "settings" });
+        review["revision"] = json!(rev);
+        review["destination"] = json!(e.position);
+        review["start_id"] = e.install["plan_id"].clone();
+        review["previous_definition_id"] = json!(self.tone.id()?);
+        // The preview survives a later read of exactly the same grid. The
+        // write permit below additionally binds the new observation time.
+        review["before_sha256"] = digest(e.current.working_grid()).into();
+        review["preview_id"] = digest(&serde_json::to_vec(&review)?).into();
+        review["initial_observation_sha256"] = json!(fingerprint(&e.current)?);
+        review["build_id"] = digest(&serde_json::to_vec(&review)?).into();
+        e.install["source_sha256"] = json!(tone.id()?);
+        e.source = delta.goal;
+        let plan = WorkingPlan {
+            purpose: Purpose::Construction,
+            evidence: e,
+            review,
+            steps: delta.steps,
+        };
+        Ok(Update {
+            plan,
+            defaults: self.defaults,
+            tone: tone.clone(),
+            revision: rev,
+        })
+    }
+
+    pub fn save_plan(self, tone: &Tone) -> Result<SavePlan> {
+        ensure!(
+            self.revision > 0 && self.tone.id()? == tone.id()?,
+            "apply and verify this exact definition before saving"
+        );
+        let e = self.evidence;
+        let actual = start::decode_working(e.current.working_grid())?;
+        tone.diff(Some(&self.tone), &self.defaults, &actual)?
+            .save_ready()?;
+        let plan = WorkingPlan::preview(e)?;
+        plan.save_qc_only()
+    }
+}
+
+impl Update {
+    pub fn require_preview(&self, id: &str) -> Result<()> {
+        ensure!(
+            self.review()["preview_id"] == id && self.review()["can_apply"] == true,
+            "stale or conflicted tone preview. Check the current settings again"
+        );
+        Ok(())
+    }
+
+    pub fn observed(&self) -> &VacantGrid {
+        &self.plan.evidence.current
+    }
+    pub fn review(&self) -> &Value {
+        self.plan.review()
+    }
+    pub fn authorize(self, id: &str) -> Result<WorkingPermit> {
+        ensure!(
+            self.plan.review["can_apply"] == true,
+            "resolve the manual control conflict before applying"
+        );
+        self.plan.authorize(id)
+    }
+
+    /// No-op and adoption revisions have no intent or write journal.
+    /// A distinct observation must still confirm the complete result.
+    pub fn verify(
+        self,
+        record: Option<(&[u8], &[u8])>,
+        read: impl FnMut(usize) -> Result<VacantGrid>,
+        independent: VacantGrid,
+    ) -> Result<Session> {
+        ensure!(
+            self.plan.review["can_apply"] == true,
+            "unresolved tone conflict"
+        );
+        let mut e = if self.plan.steps.is_empty() {
+            ensure!(
+                record.is_none(),
+                "unexpected write journal for unchanged tone"
+            );
+            self.plan.evidence
+        } else {
+            let (intent, receipt) = record.context("missing tone update journal")?;
+            checked_phase(self.plan, intent, receipt, read)?
+        };
+        e.confirm_same(&independent)?;
+        let mut actual = start::decode_working(independent.working_grid())?;
+        actual.name.clone_from(&e.source.name);
+        ensure!(
+            independent.scene() == 'A'
+                && independent.dirty()
+                && independent.working_title()?.is_empty()
+                && actual.encode()? == e.source.encode()?,
+            "tone readback differs from the full projected grid"
+        );
+        e.current = independent;
+        Ok(Session {
+            defaults: self.defaults,
+            tone: self.tone,
+            revision: self.revision,
+            evidence: e,
+        })
+    }
+}

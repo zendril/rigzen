@@ -433,6 +433,9 @@ pub(crate) static BOOK: LazyLock<Registry> = LazyLock::new(|| {
     b.validate().expect("invalid QC registry")
 });
 
+pub(crate) fn all() -> impl Iterator<Item = &'static Model> {
+    BOOK.models.values()
+}
 pub(crate) fn model(id: u32) -> Option<&'static Model> {
     BOOK.models.get(&id)
 }

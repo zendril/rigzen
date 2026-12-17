@@ -6,6 +6,112 @@ A [schema 1 recipe](recipes.md) describes selected changes against a baseline. A
 
 To check an existing source or a collection without any original exports, start with the [firmware review and installation rehearsal](install.md). This includes a separate path for checking destination inventories from verified archives. The files from `source build` remain inspection outputs.
 
+## Create and iterate on a QC tone
+
+For a new sound, start with `rigzen.tone` version 1. One small YAML or JSON file holds the intent. The AI interprets the musical request. Rigzen discovers capabilities, validates the definition, computes the changes and checks their results. No original preset, H90, hardware address or recorded session belongs in the file.
+
+### Write the first definition
+
+For example, ask for “a warm clean amp, a little short plate reverb and a final level control.” Use the development executable.
+
+```sh
+rigzen tone models
+rigzen tone models 1139
+rigzen tone example --out sound.yaml
+rigzen tone check sound.yaml
+rigzen tone preview sound.yaml
+rigzen tone apply sound.yaml --simulate --session rehearsal
+```
+
+`tone example` writes a complete synthetic starting sound to a new file. A smaller definition is also valid.
+
+```yaml
+format: rigzen.tone
+version: 1
+name: Warm Clean
+blocks:
+  R1C2: {id: 1139, controls: {GAIN: 3.2, TREBLE: 5.2, "OUTPUT (dB)": -9}}
+  R1C3: {id: 12033}
+  R1C5: {id: 8012, controls: {"MIX (%)": 12, "DECAY (%)": 28}}
+  R1C7: {id: 16005, controls: {"LEVEL (dB)": -2}}
+```
+
+- Use `tone models ID` for exact control keys, units, valid domains and shared or scene permissions. The optional `model` string must agree with the ID. The model list reflects Rigzen support. Available licenses and DSP headroom still depend on the target.
+- Supply `--capture FOLDER` to `tone models` or `tone mcp` for declarations from a previously verified target archive. Declared defaults are advisory. Omitted values inherit the observed insertions on a real QC. A simulation uses synthetic defaults and cannot certify real settings or audio.
+- Place blocks left to right on row 1, columns 1–8. Adding row 3 continues the serial path there. Use `lanes` with `R1.input` and `R1.output` or `R3.output` for supported lane controls. Parallel paths and external MIDI are outside this format.
+- A number or boolean applies to a shared setting. A map such as `{"LEVEL (dB)": {A: -2, B: 1}}` assigns scenes. Unspecified scenes inherit the original insertion value. Use `bypass` at block level and check the model's scene permission. Optional `latch` binds an available primary footswitch during construction. Top-level `scenes: {A: Clean, B: Lift}` sets labels. The default and final active scene is A.
+- `tone check sound.yaml --yaml` also renders JSON as standalone YAML. Validation rejects unknown fields, duplicate keys, unconfirmed ranges, unsupported scopes and hidden native payloads.
+
+### Make conversational changes
+
+Keep editing the **same file**. Try these requests one at a time with the generated example.
+
+| Request | Edit | Expected working change |
+| --- | --- | --- |
+| “Give the amp a little more drive.” | `R1C2` GAIN from 3.2 to 4.1 | One control |
+| “Soften the top end.” | `R1C2` TREBLE from 5.2 to 4.5 | One control |
+| “Bring up the plate.” | `R1C5` MIX (%) from 12 to 18 | One control |
+
+Run the following pair after each edit. The preview is optional. Applying always recomputes the difference.
+
+```sh
+rigzen tone preview sound.yaml --session rehearsal
+rigzen tone apply sound.yaml --simulate --session rehearsal
+```
+
+No revision should insert another block or switch presets. Reapply the unchanged file for zero writes. `rigzen tone save sound.yaml --simulate --session rehearsal` explicitly simulates one save and recall and closes the rehearsal. `rigzen tone status --session rehearsal` inspects the last checkpoint offline.
+
+### Use a tone assistant
+
+Launch `rigzen tone mcp` over stdio with no arguments for a fresh in-memory rehearsal. Keep the accepted YAML in your private version-controlled collection. No tool chooses a path or writes that file for you.
+
+| Tool | Arguments and result |
+| --- | --- |
+| `tone_models` | `{}` lists models and an example. `{"id":1139}` discovers one model. |
+| `tone_check` | `definition` is inline YAML or JSON text. Returns normalized YAML. |
+| `tone_preview` | Supply `definition` to review the requested sound or a complete revision. |
+| `tone_adjust` | Try `{"at":"R1C2","control":"GAIN","value":4.1}`. Optional `scene` is a letter A–H. Returns the revised YAML and a preview. |
+| `tone_apply` | Supply the latest `preview_id`. A preview is consumed on the first attempt. |
+| `tone_status` | `{}` returns the current definition and YAML. |
+| `tone_save` | Simulation only. Supply the current `definition_id` to simulate save and recall. |
+
+### Work on one authorized QC grid
+
+**Experimental Windows path for a full-size QC on CorOS 4.1.0. This complete workflow has only been tested offline.** Obtain permission before any device read or change. Close vendor editors and other clients. Start on a clean, named preset on its default scene with empty MIDI tables so it can serve as the verified alternate for recall. Mute monitoring for changes. Keep the selection fixed and avoid touching other controls during each operation.
+
+The operator supplies a new private journal directory outside Git and an authorized zero-based blank position in the current setlist. The following commands use placeholders. No tone document can choose a destination. The first command performs two read-only checks. Review the selection, plugin requirements, exact definition and `qc_only_recall_available` before permitting the initial apply.
+
+```text
+rigzen tone preview sound.yaml --session SESSION --device --position POSITION
+rigzen tone apply sound.yaml --session SESSION --device --muted --approve START_ID
+```
+
+Initial apply selects the verified blank once, routes it, inserts the specified models, reads their actual defaults and applies the overrides. The sound remains unnamed and unsaved on Scene A. Use `tone status --session SESSION` offline for insertion defaults and the last verified settings. While playing between revisions, return to A and mute again before the next change.
+
+For subsequent edits, repeat the same apply command with the revised file and the same session authorization. No position or manual export is needed. `tone preview sound.yaml --session SESSION` uses the last verified state. Add `--device` for a fresh working preview. Apply always takes a fresh reading.
+
+Alternatively, an operator can launch a **temporary** assistant for one hour on this active grid. Keep this invocation out of persistent client configuration. Only grant this access to a trusted client. The startup check is offline. The preview and adjustment tools read the QC and `tone_apply` can change its unsaved settings. They cannot switch presets, choose files, save, discard, change the signal chain or access the H90. Close the server to end its access sooner.
+
+```text
+rigzen tone mcp --session SESSION --device --muted --approve START_ID
+```
+
+Rigzen compares previous intent, current readback and the new definition. If someone moves a different supported knob, that value is preserved and listed in `pending_manual_changes`. Adopt it by putting the observed value in the YAML and applying the revision. A competing change to the same knob blocks the entire request. A changed grid between MCP preview and apply requires a fresh preview. Unsupported assignment changes, unexplained drift and changes to model placement stop the edit. Rigzen never falls back to a full rebuild.
+
+### Save only the accepted result
+
+Keep the reviewed YAML in your private repository. The first command below is an offline review. The second requires **separate approval** of its `save_id`. The editing ID cannot authorize a save.
+
+```text
+rigzen tone save sound.yaml --session SESSION
+rigzen tone save sound.yaml --session SESSION --device --muted --approve SAVE_ID
+rigzen tone status --session SESSION
+```
+
+The exact applied definition must match with no pending manual changes. Rigzen rechecks the grid and vacancy, creates the preset once, checks the directory, switches to the original clean alternate and recalls the new sound. It verifies the recalled name and settings and the other directory records. A complete round trip closes the session. This checks persistence across recall. Independent extraction of the saved file and a listening judgment remain separate.
+
+If delivery is uncertain, stop. Preserve the QC state, definition and private journal. Use `tone status` offline to check completed evidence. An incomplete last revision or recall returns a failure and, where available, a historical `last_verified` definition. The current grid and save outcome remain unknown. Never resend a possible save or infer success from a partially written journal. There is no automatic rollback.
+
 ## Author a complete rig in YAML
 
 The development build accepts one block-style `rigzen.rig` version 1 document wherever you supply a standalone source. Start with the generated example, one of your private sources or an assembled preset. Each command below uses new output names. The synthetic example teaches the format and has deliberately artificial defaults.

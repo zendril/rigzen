@@ -65,7 +65,7 @@ fn non_null(v: &Value) -> bool {
     }
 }
 
-pub(super) fn change_document<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+pub(crate) fn change_document<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     ensure!(bytes.len() <= 128 * 1024, "oversized change document");
     let strict::Unique(data) =
         serde_saphyr::from_str_with_options(std::str::from_utf8(bytes)?, options())

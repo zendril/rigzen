@@ -1,0 +1,21 @@
+# A warm clean sound with a short plate and room for a level lift.
+format: rigzen.tone
+version: 1
+name: Copper Bloom
+blocks:
+  R1C2:
+    id: 1139
+    model: CA John's 2C Ch1
+    controls: {GAIN: 3.2, MASTER: 4, BASS: 4, MID: 5.5, TREBLE: 5.2, PRESENCE: 3.5, "OUTPUT (dB)": -9}
+  R1C3:
+    id: 12033
+    model: 412 CA Trad S H30 15 (M)
+    controls: {"HPF (Hz)": 85, "LPF (Hz)": 7600}
+  R1C5:
+    id: 8012
+    model: Plate Lush
+    controls: {"MIX (%)": 12, "DECAY (%)": 28, "PRE DELAY (ms)": 18}
+  R1C7:
+    id: 16005
+    model: Gain
+    controls: {"LEVEL (dB)": -2}

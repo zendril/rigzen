@@ -32,6 +32,19 @@ fn matches_source(e: &Evidence, raw: &[u8], unnamed: bool) -> Result<()> {
     Ok(())
 }
 
+pub(in crate::qc::source::install) fn qc_alternate(baseline: &Qc) -> Result<Value> {
+    let (position, title, scene) = baseline.clean_local_position()?;
+    let grid = baseline.working_grid()?;
+    let other = Definition::read(grid)?;
+    ensure!(
+        scene == other.default_scene && other.name == title && other.midi.is_empty(),
+        "QC-only recall requires a clean starting preset on its default scene with all MIDI tables empty"
+    );
+    Ok(
+        json!({"position":position,"name":title,"scene":scene,"working_sha256":digest(grid),"midi_empty":true}),
+    )
+}
+
 fn via_program(baseline: &Qc, expected: u8, load: &Value, saved: &Playlist) -> Result<Value> {
     let channel = load["channel"]
         .as_u64()
@@ -127,6 +140,28 @@ impl WorkingPlan {
         Ok(json!({"on_load":load,"via":alternate,"manual":links["manual"]}))
     }
 
+    /// Only the exact clean starting preset can serve as the return
+    /// checkpoint. Empty MIDI on both sides is essential, including PC 0.
+    pub(in crate::qc::source::install) fn save_qc_only(self) -> Result<SavePlan> {
+        let e = &self.evidence;
+        ensure!(
+            e.saved.is_none() && e.source.midi.is_empty() && e.install["installed_h90"].is_null(),
+            "the tone session must be QC-only"
+        );
+        let alt = qc_alternate(&e.baseline)?;
+        let via = e.baseline.clean_local_position()?.0;
+        let mut plan = self.save(None)?;
+        plan.via = Some(via);
+        let review = &mut plan.review;
+        review["format"] = json!("rigzen.qc-tone-save");
+        review["round_trip_via"] = alt;
+        review["selection_count"] = json!(2);
+        review["qc_only_recall"] = json!(true);
+        review.as_object_mut().unwrap().remove("save_id");
+        review["save_id"] = digest(&serde_json::to_vec(&review)?).into();
+        Ok(plan)
+    }
+
     /// The optional round trip is bound to a specific previously observed
     /// preset. It cannot select a convenient substitute if that preset changes.
     pub fn save(self, via: Option<u8>) -> Result<SavePlan> {
@@ -193,6 +228,14 @@ impl SavePlan {
         Ok(SavePermit(self))
     }
 
+    pub fn verify_tone_before_save(&self, id: &str, now: &VacantGrid) -> Result<()> {
+        ensure!(
+            self.review["qc_only_recall"] == true,
+            "expected a QC-only save"
+        );
+        self.authorize(id)?.require_source(now)
+    }
+
     fn created(&self, after: &CreatedGrid) -> Result<()> {
         let e = &self.evidence;
         e.baseline
@@ -219,7 +262,10 @@ impl SavePlan {
         observed: &Playlist,
         expected: Option<u8>,
     ) -> Result<Value> {
-        ensure!(self.via.is_some(), "no paired round trip in this review");
+        ensure!(
+            self.via.is_some() && self.evidence.saved.is_some(),
+            "no paired round trip in this review"
+        );
         let fingerprint = self.evidence.install["installed_h90"]["final_target_sha256"]
             .as_str()
             .context("missing reviewed H90 target")?;
@@ -227,7 +273,10 @@ impl SavePlan {
     }
 
     pub fn expected_program(&self, returning: bool) -> Result<u8> {
-        ensure!(self.via.is_some(), "no paired round trip in this review");
+        ensure!(
+            self.via.is_some() && self.evidence.saved.is_some(),
+            "no paired round trip in this review"
+        );
         let key = if returning {
             "on_load"
         } else {

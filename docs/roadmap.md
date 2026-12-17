@@ -2,12 +2,30 @@
 
 The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) supports offline tone planning and experimental device reads. It cannot write to a device.
 
+## Current priority
+
+Measure progress by the sounds an assistant can create and the adjustments it can safely make in one session. Existing sounds are regression inputs. Defer additional reconstruction trials, packaging and unrelated device coverage until they remove a specific blocker.
+
+### P0 Create and refine a new QC sound
+
+- [x] [Author a standalone tone](source.md#create-and-iterate-on-a-qc-tone) using only model IDs, locations and musical settings. Expose names, ranges, units, control scopes, catalog defaults when available and measured insertion values in a verified session.
+- [x] Compile the selected route and models, then bind overrides to insertion readbacks. Exercise actual sparse encoders and full readback guards offline.
+- [x] Compare the previous definition, the requested revision and the working grid. Carry forward unrelated supported manual changes, stop on conflicting edits and emit no writes for a matching tone. Reject unsupported structural edits without rebuilding the rig.
+- [x] Share discovery, validation, preview and revisions between CLI and MCP. Keep the default assistant offline. Limit an explicitly attached assistant to settings on a previously authorized grid.
+- [ ] Demonstrate the complete [interactive session](source.md#work-on-one-authorized-qc-grid) on one authorized QC grid. Start from a new natural-language sound request, retain one version-controlled YAML file and make three successive adjustments based on playing feedback. Verify each readback, including preservation of unrelated settings, and reapply unchanged with zero writes.
+
+### P1 Keep the accepted sound
+
+- [x] Exercise a separate QC-only save review, fresh preflight, single creation, switch away and verified recall against synthetic device observations. Refuse a changed grid, pending manual differences or an alternate with MIDI.
+- [ ] With separate approval, save the **same** working sound once on hardware. Verify the name, settings, surrounding records and fresh recall against the final private definition. Never infer success from an interrupted save.
+
 ## What works today
 
 This table describes the development branch. The public prerelease above has a smaller command set. Hardware results are for Windows, a full-size QC on CorOS 4.1.0 and an H90 on 1.13.3.91.
 
 | Workflow | Status | Scope |
 | --- | --- | --- |
+| [Create and refine a QC tone](source.md#create-and-iterate-on-a-qc-tone) | Verified offline | New YAML or JSON, one working grid, incremental CLI and MCP edits, separate save and recall simulation. Hardware acceptance remains open. |
 | Inspect, compare and draft tones | Available offline | CLI and read-only MCP use the same captured data, control ranges and coverage reports. |
 | Versioned sources and collections | Verified offline | Rebuild standalone JSON and YAML definitions, revise supported controls and assignments, trace shared programs and check dependencies. |
 | Discovery, capture and inventory | Windows verified | QC working grid and local directory, H90 working program and 99 saved files. Direct QC saved-file extraction remains open. |
@@ -74,14 +92,14 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 - [ ] Exercise the combined `qc-trial --execute` sequence in a single muted session on an approved vacant position. Leave the last grid unsaved for inspection.
 - [ ] Confirm the meaning of differing model notify flags, older recompile codes and switch modes absent from legacy sources. Keep deliberate placement choices separate from the original definition.
 
-### Remaining coverage work
+### Deferred coverage work
 
 - [ ] Establish verified routing and placement rules beyond single-row, linked serial and linked parallel layouts. Keep unexpected ports, sidechains and unobserved DSP layouts blocked.
 - [ ] Verify scene bypass addresses, selector changes, mic scales and expression behavior per model. Preserve unresolved third-party assets and symbolic ranges without inferring settings.
 - [ ] Characterize omitted switch modes, momentary assignments, groups and labels with independent observations before enabling creation.
 - [ ] Add H90 algorithms and side combinations from checked saved and working examples. Verify each new route, assignment layout, import and recall independently. A catalog name alone supplies no control definitions.
 
-### Next end-to-end milestones
+### Deferred installation and distribution milestones
 
 1. Verify the direct H90 selection windows and the entire `rig-install` sequence in one uninterrupted Windows run on new approved destinations. Preserve the previous trials.
 2. Complete the clean-target acceptance test, documenting any missing licenses, external assets, independent QC saved evidence and recovery limits.

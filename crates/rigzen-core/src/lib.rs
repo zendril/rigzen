@@ -10,6 +10,7 @@ pub mod qc;
 pub mod recipe;
 pub mod source;
 pub mod stage;
+pub use qc::source::install::tone;
 
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;

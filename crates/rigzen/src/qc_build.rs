@@ -9,6 +9,7 @@ use crate::{archive, live, source::install::QcInputs};
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 pub use finish::Finish;
+pub(crate) use finish::finish_tone;
 pub use install::Install;
 pub use ports::Ports;
 use rigzen_core::qc::wire::WorkingPlan;
@@ -178,7 +179,7 @@ fn observed_count(dir: &Path, final_intent: bool) -> Result<usize> {
     inspect_steps(dir, final_intent, false)
 }
 
-fn inspect_steps(dir: &Path, final_intent: bool, completed: bool) -> Result<usize> {
+pub(crate) fn inspect_steps(dir: &Path, final_intent: bool, completed: bool) -> Result<usize> {
     use std::collections::BTreeSet;
     let mut items = members(dir)?;
     ensure!(
@@ -249,7 +250,7 @@ fn interrupted_journal_accepts_only_the_expected_last_intent() -> Result<()> {
     Ok(())
 }
 
-fn observation(dir: &Path, n: usize) -> Result<rigzen_core::qc::wire::VacantGrid> {
+pub(crate) fn observation(dir: &Path, n: usize) -> Result<rigzen_core::qc::wire::VacantGrid> {
     let path = if n == 0 {
         dir.join("before")
     } else {

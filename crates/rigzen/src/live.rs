@@ -62,7 +62,11 @@ pub fn read_created(position: u8, dir: &Path) -> Result<Value> {
     sample.report(false)
 }
 
-fn save_vacant(sample: &rigzen_core::qc::wire::VacantGrid, dir: &Path) -> Result<()> {
+pub(crate) fn observe_tone(position: u8) -> Result<rigzen_core::qc::wire::VacantGrid> {
+    quad::vacant(position)
+}
+
+pub(crate) fn save_vacant(sample: &rigzen_core::qc::wire::VacantGrid, dir: &Path) -> Result<()> {
     let report = serde_json::to_vec_pretty(&sample.report(true)?)?;
     let (listing, catalog) = sample.target_data();
     let files = BTreeMap::from([

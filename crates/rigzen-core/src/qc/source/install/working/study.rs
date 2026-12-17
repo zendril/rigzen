@@ -155,7 +155,7 @@ impl WorkingPlan {
                 && match run.plan.purpose {
                     Purpose::Models(layout) => trace["profile"] == json!(layout),
                     Purpose::Construction => true,
-                    Purpose::Ports => false,
+                    Purpose::Ports | Purpose::TonePlacement => false,
                 }
                 && observed.midi.is_empty()
                 && observed.stomps.assignments.is_empty(),
