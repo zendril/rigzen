@@ -23,7 +23,7 @@ struct Change {
 
 #[derive(Message, PartialEq)]
 struct Patch {
-    #[prost(oneof = "Target", tags = "11,18")]
+    #[prost(oneof = "Target", tags = "11,18,27,35")]
     target: Option<Target>,
 }
 
@@ -33,6 +33,19 @@ enum Target {
     Chain(Lane),
     #[prost(message, tag = "18")]
     Bypass(Row),
+    #[prost(message, tag = "27")]
+    Stomp(super::Stomp),
+    #[prost(message, tag = "35")]
+    Latch(Latch),
+}
+
+// Required fields preserve a zero switch number and an explicit false.
+#[derive(Message, PartialEq)]
+struct Latch {
+    #[prost(uint32, required, tag = "1")]
+    index: u32,
+    #[prost(bool, required, tag = "2")]
+    momentary: bool,
 }
 
 // Port zero must be explicit when setting ports, and absent in an
@@ -209,6 +222,28 @@ impl Receiver<'_, '_> {
 
     fn apply(&mut self, id: u64, op: &mut Operation) -> Result<()> {
         match op {
+            Operation::Stomp { mapping } if super::stomp::primary(mapping) => {
+                let Target::Stomp(got) = self.grid("stomp", id, Target::Stomp(mapping.clone()))?
+                else {
+                    anyhow::bail!("missing QC stomp mapping")
+                };
+                *mapping = got;
+            }
+            Operation::Momentary { index, enabled } if *index < 8 && !*enabled => {
+                let Target::Latch(got) = self.grid(
+                    "latch",
+                    id,
+                    Target::Latch(Latch {
+                        index: *index,
+                        momentary: false,
+                    }),
+                )?
+                else {
+                    anyhow::bail!("missing QC stomp mode")
+                };
+                *index = got.index;
+                *enabled = got.momentary;
+            }
             Operation::Route {
                 row,
                 input_port,
@@ -423,6 +458,12 @@ pub(super) fn one(id: u64, scene: char, step: &super::action::Action) -> Result<
                 column: u32::from(*column),
             });
             r.lane("insert", id, *row, None, Some(part))?;
+        }
+        Action::Setting {
+            change: op @ (Operation::Stomp { .. } | Operation::Momentary { .. }),
+        } => {
+            ensure!(scene == 'A', "stomp creation requires scene A");
+            r.apply(id, &mut op.clone())?;
         }
         Action::Setting {
             change:

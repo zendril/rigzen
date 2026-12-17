@@ -27,6 +27,7 @@ mod receiver;
 mod setlist;
 mod sparse;
 mod start;
+mod stomp;
 use receiver::Grid;
 pub(crate) use setlist::{Setlist, hardware_gaps};
 pub(crate) use start::{blank_review, decode_working};

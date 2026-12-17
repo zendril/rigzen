@@ -124,7 +124,7 @@ pub(crate) fn readiness(
         let attempt = compute::topology(d, start).and_then(|(routes, models)| {
             // An intermediate grid does not yet have the referenced cells.
             // Stop here instead of attaching a valid group to absent models.
-            if !d.stomps.assignments.is_empty() {
+            if !stomp::supported(d) {
                 return Ok(json!({"routing_requests":routes.len(),"insertions":models.len()}));
             }
             let edits = compute::settings(d, start, routes.is_empty() && models.is_empty())?;
@@ -134,7 +134,7 @@ pub(crate) fn readiness(
             )
         });
         blank_check = match attempt {
-            Ok(counts) if !d.stomps.assignments.is_empty() => json!({
+            Ok(counts) if !stomp::supported(d) => json!({
                 "initial_phase_supported":false,"reason":"stomp_creation_unsupported",
                 "topology_only":counts,"protected_differences":differences,
                 "inserted_defaults_checked":false}),
@@ -190,7 +190,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unplaced_stomp_target_is_a_writer_limit_not_a_bad_starting_grid() -> Result<()> {
+    fn unsupported_stomp_labels_are_reported_separately_from_the_starting_grid() -> Result<()> {
         let mut target = Definition::read(&crate::qc::source::tests::install_grid("Stomp"))?;
         let mut blank = Definition::read(&crate::qc::source::tests::neutral_grid()?)?;
         for row in &mut target.rows {
@@ -211,6 +211,24 @@ mod tests {
         assert!(blockers.contains(&json!("stomp_creation_unsupported")));
         assert!(!blockers.contains(&json!("initial_grid_incompatible")));
         assert!(compute::check_target(&target).is_err());
+        target.stomps.labels.clear();
+        target.firmware.clone_from(&blank.firmware);
+        target.default_scene = blank.default_scene;
+        let checked = super::readiness(&target, None, true, Some(&blank))?;
+        assert!(
+            !checked["blockers"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("stomp_creation_unsupported"))
+        );
+        assert_eq!(
+            checked["blank_comparison"]["initial_phase_supported"], true,
+            "{checked}"
+        );
+        assert_eq!(
+            checked["blank_comparison"]["request_counts"]["insertions"],
+            2
+        );
         Ok(())
     }
 

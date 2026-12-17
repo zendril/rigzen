@@ -22,12 +22,7 @@ pub(super) fn target_issues(d: &Definition, path: &Value) -> Vec<String> {
     if d.default_scene != 'A' {
         issues.push("default_scene_not_a".into());
     }
-    let s = &d.stomps;
-    if !(s.labels.is_empty()
-        && s.single_labels.is_empty()
-        && s.assignments.is_empty()
-        && s.momentary.is_empty())
-    {
+    if !stomp::supported(d) {
         issues.push("stomp_creation_unsupported".into());
     }
     if !(d.midi.general.is_empty() && d.midi.general_v2.is_empty()) {
@@ -140,7 +135,29 @@ pub(super) fn settings(
     let mut goal = target.clone();
     goal.name.clone_from(&base.name);
     goal.midi.clone_from(&base.midi);
+    ensure!(
+        stomp::supported(target) && stomp::supported(base),
+        "unsupported QC stomp group"
+    );
+    ensure!(
+        target
+            .stomps
+            .assignments
+            .starts_with(&base.stomps.assignments)
+            && base
+                .stomps
+                .momentary
+                .iter()
+                .all(|(k, v)| target.stomps.momentary.get(k) == Some(v)),
+        "QC stomp state differs from reviewed assignments"
+    );
     if !complete {
+        // All referenced blocks must exist before any assignment is planned.
+        ensure!(
+            base.stomps.assignments.is_empty(),
+            "unexpected QC stomp during placement"
+        );
+        goal.stomps.clone_from(&base.stomps);
         goal.layout_codes = base.layout_codes;
         for (from, to) in base.rows.iter().zip(&mut goal.rows) {
             to.input_port = from.input_port;

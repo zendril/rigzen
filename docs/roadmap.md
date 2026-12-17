@@ -31,7 +31,8 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 - [x] Recall existing Spring, Rotary with Spring and Room programs on the pedal. Check the source, active controls, supported performance settings and all saved programs after every selection.
 - [ ] Create Spring and Rotary with Spring on the pedal. Verify the new saves and their active settings after recall. Preserve the other programs.
 - [ ] Derive QC model and control support from versioned descriptors and checked device catalogs. Report unknown scales, selectors and defaults explicitly. Never infer a native range.
-- [ ] Create QC stomp assignments with exact addressing and independent readback. Preserve labels, footswitch mode, bypass, scene state, unrelated groups and MIDI. Keep unverified operations disabled.
+- [x] Encode and rehearse add-only QC primary footswitch assignments and explicit latching. Verify the separate fields, omitted mode and preservation of unrelated settings on synthetic grids.
+- [ ] Verify a new assignment and explicit latch with independent working-grid reads on hardware. Keep shared groups, secondary roles, custom labels and momentary creation disabled pending evidence.
 - [ ] Author a complete rig in readable YAML. Compile it to standalone definitions, verify the build and support reversible source editing without original exports. Keep schema 1 recipes available for small edits.
 - [ ] Report capabilities for each model, control, route, assignment and program through the CLI and read-only MCP. Separate representable settings, editable fields, supported installation operations and physical verification.
 - [ ] Demonstrate expanded device support on safe targets with fresh checks and preservation evidence. Keep each hardware claim specific to the tested operation and firmware.

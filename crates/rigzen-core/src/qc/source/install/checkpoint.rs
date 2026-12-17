@@ -158,6 +158,7 @@ pub(super) fn apply(p: &mut Preset, op: &Operation) -> Result<bool> {
             *target = *color;
             Ok(changed)
         }
+        Operation::Stomp { .. } | Operation::Momentary { .. } => super::stomp::project(p, op),
         // In particular, do not "correct" an on-load program or native
         // switch/level by copying every remaining field from the source.
         _ => Ok(false),
@@ -195,6 +196,11 @@ pub(crate) fn checkpoint(requested: &Definition, observed: &[u8]) -> Result<Chec
     let mut changes = Vec::new();
     let mut counts = BTreeMap::new();
     for (i, op) in steps.iter().enumerate() {
+        if matches!(op, Operation::Stomp { .. } | Operation::Momentary { .. })
+            && !(super::stomp::supported(&target) && super::stomp::supported(&baseline))
+        {
+            continue;
+        }
         if apply(&mut current, op)? {
             let entry = serde_json::to_value(op)?;
             let operation = entry["op"]

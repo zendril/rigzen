@@ -77,8 +77,10 @@ Review `phase`, `destination`, `catalog_evidence`, `changes`, `planned_midi` and
 
 - **routing** establishes supported ports and split points. A linked path connects the downstream row first.
 - **models** inserts one model at a time into an empty cell. The device provides the defaults. After each insertion Rigzen checks the model identity, native layout, protected settings and every unrelated field. It checks the resulting layout codes before applying settings. Selectors, including microphones, must agree with the observed defaults. The builder cannot change them.
-- **settings** applies only required changes to supported values, scene and bypass assignments, labels and colors. When writing scene data, Rigzen checks the current scene and visits the remaining scenes, ending on A.
+- **settings** applies only required changes to supported values, primary footswitch assignments, scene and bypass assignments, labels and colors. When writing scene data, Rigzen checks the current scene and visits the remaining scenes, ending on A.
 - **inspect** has no executable requests. Review any outstanding differences, including the name and on-load MIDI. An empty change list cannot certify a complete preset. For a single pending load role, see [the separate on-load command](#configure-one-preset-load-program-change).
+
+Footswitch creation is add-only. Each switch may have one primary target and each target may use one switch. The builder waits until every block is in place, then checks the row, column, zero-based switch and explicit primary role in Scene A. An explicit latching flag requires its own update and readback. An omitted flag stays absent. The builder rejects existing assignments during placement, conflicting assignments, custom labels, shared groups, secondary roles and momentary activation. Any unexpected change to another group, the mode, MIDI, bypass or scene data stops construction. Source-only group relocation does not grant permission to move a switch on a device.
 
 After reviewing the specific phase, confirm that external monitoring is muted and supply a new private run folder. Only `--execute` with the full matching ID, `--muted` and `--out` can open the device. The flag confirms that you muted the audio externally. Rigzen cannot mute it for you.
 
