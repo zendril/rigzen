@@ -114,6 +114,8 @@ Launch `rigzen tone mcp` over stdio with no arguments for a fresh in-memory rehe
 | `tone_status` | `{}` returns the current definition and YAML. |
 | `tone_save` | Simulation only. Supply the current `definition_id` to simulate save and recall. |
 
+The default assistant also offers [H90 discovery and authoring](h90.md#use-the-h90-assistant) through `h90_models` and `h90_check`. Hardware authorization applies to one device and session.
+
 ### Work on one authorized QC grid
 
 **Experimental Windows path for a full-size QC on CorOS 4.1.0. This complete workflow has only been tested offline.** Obtain permission before any device read or change. Close vendor editors and other clients. Start on a clean, named preset on its default scene with empty MIDI tables so it can serve as the verified alternate for recall. Mute monitoring for changes. Keep the selection fixed and avoid touching other controls during each operation.

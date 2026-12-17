@@ -48,6 +48,7 @@ fn control(
         props.push(prop(w, -65536, 2, 0, Some("Mix")));
         props.push(prop(w, -65535, 1, 0, None));
         props.push(prop(w, -65534, 1, 100f32.to_bits(), None));
+        props.push(prop(w, -65532, 1, 32f32.to_bits(), None));
         props.push(prop(w, -65520, 3, 31, None));
     }
     let all = w.pointers(&props);

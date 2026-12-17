@@ -195,6 +195,10 @@ impl Source {
 
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         crate::check_size(bytes)?;
+        if h90::tone::Tone::recognizes(bytes) {
+            let program = h90::tone::Tone::parse(bytes)?.definition()?;
+            return Self::assemble(None, Some(program), None, None, None);
+        }
         if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
             return Self::from_yaml(bytes);
         }

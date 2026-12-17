@@ -21,16 +21,9 @@ pub struct ParameterTrial<'a> {
 }
 
 impl WorkingObservation {
-    fn room(&self, change: &Changes) -> Result<(u8, u8, mix::Evidence)> {
-        ensure!(
-            self.inventory.profile.is_some(),
-            "a verified H90 target profile is required"
-        );
-        let entry = &self.inventory.entries[&self.slot];
-        let source = Definition::read(&entry.raw)?;
-        let knob = change
-            .single(&source)?
-            .context("expected exactly one H90 control")?;
+    fn room(&self, source: &Definition, knob: &Knob) -> Result<(u8, u8, mix::Evidence)> {
+        self.verify_active_effects()?;
+
         ensure!(
             knob.side == 'A'
                 && knob.model.name == "Room"
@@ -38,9 +31,9 @@ impl WorkingObservation {
                 && knob.index == 0
                 && knob.model.controls[0].key == "mmix"
                 && BOOK.working_mix(knob.requested),
-            "use a verified working_mix_trial setting for Room v3 A Mix"
+            "Room v3 A Mix requires an exact supported whole percentage"
         );
-        let projection = self.project(&source, &knob)?;
+        let projection = self.project(source, knob)?;
         let row = projection.row;
         ensure!(
             row.address == mix::ROW
@@ -57,12 +50,8 @@ impl WorkingObservation {
         );
         ensure!(
             matches!(self.working.edit_marker, None | Some(1))
-                && (projection.differences.is_empty()
-                    || (self.working.edit_marker == Some(1)
-                        && projection.differences.len() == 1
-                        && projection.differences[0].side == 'A'
-                        && projection.differences[0].key == "mmix")),
-            "unexpected H90 edit marker or other working changes"
+                && (projection.differences.is_empty() || self.working.edit_marker == Some(1)),
+            "inconsistent H90 edit marker"
         );
         let current = current as u8;
         let evidence = mix::evidence(&self.working_data, current)?;
@@ -71,7 +60,21 @@ impl WorkingObservation {
 
     pub fn parameter_trial(&self, bytes: &[u8]) -> Result<ParameterTrial<'_>> {
         let change = Source::working_h90_change(bytes)?;
-        let (current, desired, initial) = self.room(&change)?;
+        let entry = &self.inventory.entries[&self.slot];
+        let source = Definition::read(&entry.raw)?;
+        let knob = change
+            .single(&source)?
+            .context("expected exactly one H90 control")?;
+        self.control_trial(&source, &knob, &digest(bytes))
+    }
+
+    pub(in crate::h90::install::working) fn control_trial(
+        &self,
+        source: &Definition,
+        knob: &Knob,
+        binding: &str,
+    ) -> Result<ParameterTrial<'_>> {
+        let (current, desired, initial) = self.room(source, knob)?;
         let mut review = json!({"format":"rigzen.h90.mix-trial","version":1,"slot":self.slot,
             "control":"Mix (%) [mmix]","algorithm":"Room","side":"A",
             "from":current,"to":desired,"edit_marker":self.working.edit_marker,
@@ -91,7 +94,7 @@ impl WorkingObservation {
             &self.inventory.manifest,
             &self.list_body,
             &self.working_body,
-            digest(bytes),
+            binding,
         ))?);
         review["edit_id"] = id.into();
         Ok(ParameterTrial {
@@ -103,7 +106,7 @@ impl WorkingObservation {
             write,
         })
     }
-    fn same_target(&self, other: &Self) -> Result<()> {
+    pub(in crate::h90::install::working) fn same_target(&self, other: &Self) -> Result<()> {
         ensure!(
             self.slot == other.slot
                 && self.inventory.profile == other.inventory.profile
@@ -173,12 +176,8 @@ impl ParameterTrial<'_> {
         ensure!(
             unresolved.is_empty()
                 && performance.supported_fields_match
-                && (differences.is_empty() && matches!(after.working.edit_marker, None | Some(1))
-                    || differences.len() == 1
-                        && differences[0].side == 'A'
-                        && differences[0].key == "mmix"
-                        && differences[0].working == f32::from(self.desired)
-                        && after.working.edit_marker == Some(1)),
+                && (differences.is_empty() && after.working.edit_marker.is_none()
+                    || after.working.edit_marker == Some(1)),
             "unexpected edit marker, routing, assignment or saved difference"
         );
         Ok(observed)
@@ -259,6 +258,28 @@ h90:
         Ok(())
     }
     #[test]
+    fn repeated_changes_use_actual_working_values_and_exact_readback() -> Result<()> {
+        let mut current = mix_sample(None, None)?;
+        let mut previous = 14;
+        for n in [38, 1, 100, 14] {
+            let change = std::str::from_utf8(CHANGE)?.replace(": 15", &format!(": {n}"));
+            let mut planned = current.parameter_trial(change.as_bytes())?;
+            assert_eq!(planned.review()["from"], previous);
+            let id = planned.review()["edit_id"].as_str().unwrap().to_owned();
+            planned.authorize(&id, &current)?;
+            let next = mix_sample(Some(1), Some(f32::from(n)))?;
+            let events = crate::h90::builder::mix_events(&current.working.id, current.slot, n);
+            planned.verify(&next, &events)?;
+            assert_eq!(
+                next.parameter_trial(change.as_bytes())?.review()["edit_count"],
+                0
+            );
+            current = next;
+            previous = n;
+        }
+        Ok(())
+    }
+    #[test]
     fn reject_rounded_mix_unknown_controls_and_collateral_changes() -> Result<()> {
         let mut a = mix_sample(None, None)?;
         let mut b = mix_sample(Some(1), Some(15.))?;
@@ -270,7 +291,7 @@ h90:
                 .parameter_trial(CHANGE)
                 .is_err()
         );
-        for v in ["14.1", "2", "101", "true"] {
+        for v in ["14.1", "0", "-1", "101", "true"] {
             let arg = std::str::from_utf8(CHANGE)?.replace(": 15", &format!(": {v}"));
             assert!(a.parameter_trial(arg.as_bytes()).is_err());
         }

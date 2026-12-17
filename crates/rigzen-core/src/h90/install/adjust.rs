@@ -1,0 +1,250 @@
+//! Incremental updates for a single, already selected H90 program.
+//! Compile no fallback import. One unsupported change blocks the whole update.
+use super::*;
+use crate::h90::{models::BOOK, source::Definition, tone::Tone};
+
+pub struct ToneUpdate<'a> {
+    review: Value,
+    trial: Option<ParameterTrial<'a>>,
+}
+
+impl<'a> ToneUpdate<'a> {
+    pub fn review(&self) -> &Value {
+        &self.review
+    }
+
+    /// Call against the freshly observed state. The resulting one-shot
+    /// trial still requires the exact observation at dispatch.
+    pub fn approved(self, preview_id: &str) -> Result<Option<ParameterTrial<'a>>> {
+        ensure!(
+            self.review["can_apply"] == true && self.review["preview_id"] == preview_id,
+            "blocked or stale H90 tone preview"
+        );
+        Ok(self.trial)
+    }
+}
+
+impl WorkingObservation {
+    pub(super) fn verify_active_effects(&self) -> Result<()> {
+        let entry = &self.inventory.entries[&self.slot];
+        let profile = self
+            .inventory
+            .profile
+            .as_ref()
+            .context("H90 target observation required")?;
+        let b = crate::h90::Buffer(&self.working_data);
+        let meta = b.required(b.required(b.payload(sysex::WORKING)?, 0)?, 0)?;
+        for (index, code) in entry.codes.iter().enumerate() {
+            let preset = b.required(meta, 3 + index)?;
+            let name = BOOK.code(*code).map_or(BOOK.thru.name, |m| m.name);
+            let reference = b.text(preset, 3)?;
+            ensure!(
+                b.uint(preset, 2)? == *code
+                    && reference == entry.ids.references[index]
+                    && profile.effect_name(&reference) == Some(name),
+                "unverified active H90 effect"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn tone_update(&self, tone: &Tone, last: Option<(&Self, &Tone)>) -> Result<ToneUpdate<'_>> {
+        let entry = &self.inventory.entries[&self.slot];
+        let saved = Definition::read(&entry.raw)?;
+        let program = parse_native(&entry.raw)?;
+        self.verify_active_effects()?;
+        let Comparison::Controls {
+            differences,
+            unresolved,
+            performance,
+            ..
+        } = &self.against_saved
+        else {
+            anyhow::bail!("unrecognized H90 working program");
+        };
+        ensure!(
+            unresolved.is_empty()
+                && performance.supported_fields_match
+                && matches!(self.working.edit_marker, None | Some(1))
+                && (differences.is_empty() || self.working.edit_marker == Some(1)),
+            "unresolved H90 controls, routing, assignments or edit marker"
+        );
+        let prior = if let Some((previous, definition)) = last {
+            previous.same_target(self)?;
+            definition.requests(&saved)?
+        } else {
+            Vec::new()
+        };
+        let mut edits = Vec::new();
+        let mut blockers = Vec::new();
+        let mut pending = None;
+        let mut preserved = Vec::new();
+        let wanted = tone.requests(&saved)?;
+        for diff in differences {
+            if !wanted
+                .iter()
+                .any(|k| k.side == diff.side && k.model.controls[k.index].key == diff.key)
+            {
+                preserved.push(json!({"side":diff.side,"key":diff.key,"working":diff.working}));
+            }
+        }
+        for knob in &wanted {
+            let side = knob.side;
+            let field = &knob.model.controls[knob.index];
+            let actual = |obs: &Self| {
+                comparison::checked_control(&program, &obs.working, side, knob.index, field)
+                    .map(|(_, _, v)| v)
+                    .map_err(|e| anyhow::anyhow!("unresolved working field: {e}"))
+            };
+            let current = actual(self)?;
+            let requested = knob.requested as f32;
+            if requested == current {
+                continue;
+            }
+            let previous = prior
+                .iter()
+                .find(|k| k.side == side && k.index == knob.index)
+                .map(|k| k.requested as f32);
+            if previous == Some(requested) {
+                preserved.push(
+                    json!({"side":side,"key":field.key,"working":current,"requested":requested}),
+                );
+                continue;
+            }
+            let baseline = match last {
+                Some((obs, _)) => actual(obs)?,
+                None => knob.base,
+            };
+            let mut change = json!({"side":side,"control":field.name,"unit":field.unit,
+                "from":current,"to":requested});
+            let problem = if current != baseline || previous.is_some_and(|v| v != current) {
+                change["expected"] = json!(previous.unwrap_or(baseline));
+                Some("manual_conflict")
+            } else if !knob
+                .model
+                .working_mix_trial
+                .as_ref()
+                .is_some_and(|t| t.side == side && t.control == field.key)
+            {
+                Some("unsupported_working_control")
+            } else if !BOOK.working_mix(knob.requested)
+                || !BOOK.working_mix(f64::from(current))
+                || !BOOK.working_mix(f64::from(knob.base))
+            {
+                Some("requires_reversible_whole_percent")
+            } else {
+                ensure!(
+                    pending.replace(knob).is_none(),
+                    "more than one H90 edit requested"
+                );
+                None
+            };
+            if let Some(reason) = problem {
+                change["reason"] = reason.into();
+                blockers.push(change);
+            } else {
+                edits.push(change);
+            }
+        }
+        let source = digest(&serde_json::to_vec(tone)?);
+        let trial = if blockers.is_empty()
+            && let Some(knob) = pending
+        {
+            Some(self.control_trial(&saved, knob, &source)?)
+        } else {
+            None
+        };
+        let mut review = json!({"format":"rigzen.h90.update","version":1,"slot":self.slot,
+            "edit_marker":self.working.edit_marker,"definition_id":source,
+            "can_apply":blockers.is_empty(),"blockers":blockers,"changes":edits,
+            "working_edits":usize::from(trial.is_some()),"preserved":preserved,
+            "imports":0,"selections":0,"saves":0,"yaml":tone.yaml()?});
+        if let Some(t) = &trial {
+            review["edit_id"] = t.review()["edit_id"].clone();
+        }
+        if blockers.is_empty() {
+            let previous = last.map(|(obs, doc)| (&obs.working_body, doc));
+            review["preview_id"] = digest(&serde_json::to_vec(&(
+                &review,
+                &self.inventory.manifest,
+                &self.working_body,
+                &self.list_body,
+                previous,
+            ))?)
+            .into();
+        }
+        Ok(ToneUpdate { review, trial })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::mix_sample;
+    use super::*;
+    use crate::h90::tone::WORKING;
+
+    fn request(controls: &str) -> Result<Tone> {
+        Tone::parse(WORKING.replace("Mix: 24", controls).as_bytes())
+    }
+
+    #[test]
+    fn an_unrelated_blocker_never_sends_the_supported_subset() -> Result<()> {
+        let obs = mix_sample(None, None)?;
+        let t = request("Mix: 21, Decay: 3.125")?;
+        let update = obs.tone_update(&t, None)?;
+        assert_eq!(
+            update.review()["blockers"][0]["reason"],
+            "unsupported_working_control"
+        );
+        assert_eq!(update.review()["working_edits"], 0);
+        assert!(update.approved("").is_err());
+        assert!(
+            obs.tone_update(&Tone::parse(EXAMPLE.as_bytes())?, None)
+                .is_err()
+        );
+        Ok(())
+    }
+    use crate::h90::tone::EXAMPLE;
+    #[test]
+    fn plan_repeated_revisions_against_observed_values_and_keep_manual_changes() -> Result<()> {
+        let before = mix_sample(None, None)?;
+        let first = request("Mix: 27")?;
+        let next = mix_sample(Some(1), Some(27.))?;
+        let update = before.tone_update(&first, None)?;
+        let key = update.review()["preview_id"].as_str().unwrap().to_owned();
+        let trial = update.approved(&key)?.unwrap();
+        trial.verify(
+            &next,
+            &crate::h90::builder::mix_events(&before.working.id, before.slot, 27),
+        )?;
+        let last = Some((&next, &first));
+        let repeat = next.tone_update(&first, last)?;
+        assert_eq!(repeat.review()["working_edits"], 0);
+        let second = request("mmix: 9")?;
+        let proposed = next.tone_update(&second, last)?;
+        assert_eq!(proposed.review()["changes"][0]["from"], 27.);
+        assert!(proposed.approved(&key).is_err());
+        let manual = mix_sample(Some(1), Some(32.))?;
+        let keep = manual.tone_update(&first, last)?;
+        assert_eq!(keep.review()["preserved"][0]["working"], 32.);
+        assert_eq!(keep.review()["working_edits"], 0);
+        let conflict = manual.tone_update(&second, last)?;
+        assert_eq!(
+            conflict.review()["blockers"][0]["reason"],
+            "manual_conflict"
+        );
+        assert!(conflict.approved(&key).is_err());
+        let adopt = request("Mix: 32")?;
+        assert_eq!(
+            manual.tone_update(&adopt, last)?.review()["working_edits"],
+            0
+        );
+        assert_eq!(
+            manual
+                .tone_update(&second, Some((&manual, &adopt)))?
+                .review()["working_edits"],
+            1
+        );
+        Ok(())
+    }
+}

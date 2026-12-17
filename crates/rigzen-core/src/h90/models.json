@@ -17,7 +17,8 @@
       "custom_label": false,
       "control_references": [],
       "edit_endpoints": false,
-      "working_mix_trial": {"side":"A","control":"mmix","verified_percent":[14,15]},
+      "initial": {"mmix":32.42,"dcay":0.59,"size":74,"pdly":0,"ermx":51.22,"diff":0.02,"lolv":50,"hilv":-16,"hifq":3240.4297,"mod_":0},
+      "working_mix_trial": {"side":"A","control":"mmix","whole_percent":[1,100],"verified_percent":[14,15]},
       "controls": [
         {"key":"mmix","name":"Mix","unit":"%","min":0,"max":100},
         {"key":"dcay","name":"Decay","unit":"s","min":0,"max":99},
@@ -40,6 +41,7 @@
       "name": "Spring",
       "product": "com.eventide.h9.spring",
       "code": 6161409,
+      "initial": {"mmix":18.73,"dcay":7.24,"tnsn":40.18,"nspr":3,"styp":0,"mod_":6.8,"ldmp":85.14,"hdmp":6.94,"reso":45.36,"trpp":0,"tint":0,"tspd":6.93},
       "class": 4,
       "version": "3",
       "custom_label": false,

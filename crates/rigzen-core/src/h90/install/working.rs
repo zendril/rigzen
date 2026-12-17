@@ -23,6 +23,11 @@ pub struct WorkingObservation {
     working: sysex::Working,
 }
 
+#[path = "adjust.rs"]
+mod adjust;
+pub use adjust::ToneUpdate;
+#[path = "declarations.rs"]
+mod declarations;
 #[path = "parameter.rs"]
 mod parameter;
 pub use parameter::{ParameterTrial, ParameterWrite};

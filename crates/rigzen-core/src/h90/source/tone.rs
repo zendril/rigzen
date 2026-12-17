@@ -1,0 +1,645 @@
+//! Standalone H90 authoring. All device addresses, types, target tables
+//! and program metadata are derived here. Working requests can never
+//! become native programs or acquire a destination.
+use super::*;
+use crate::h90::{
+    effects,
+    general::property_name,
+    models::{BOOK, Kind, Model},
+};
+
+pub(crate) const FORMAT: &str = "rigzen.h90";
+pub const EXAMPLE: &str = r#"format: rigzen.h90
+version: 1
+mode: program
+name: Example
+routing: series
+a:
+  algorithm: Room
+  controls: {Mix: 24, Decay: 1.5}
+  assignments:
+    Diffusion: {expression: [0, 1]}
+"#;
+pub const WORKING: &str = r#"format: rigzen.h90
+version: 1
+mode: working
+a:
+  algorithm: Room
+  controls: {Mix: 24}
+"#;
+
+#[derive(Serialize, Deserialize, PartialEq, Clone, Copy, Default)]
+#[serde(rename_all = "snake_case")]
+enum Mode {
+    #[default]
+    Program,
+    Working,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Tone {
+    format: String,
+    version: u8,
+    #[serde(default)]
+    mode: Mode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    routing: Option<String>,
+    a: Bank,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    b: Option<Bank>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+#[serde(deny_unknown_fields)]
+struct Bank {
+    algorithm: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    controls: BTreeMap<String, f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assignments: Option<BTreeMap<String, Assignment>>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+#[serde(untagged, deny_unknown_fields)]
+enum Assignment {
+    Hot { hot_switch: u8, end: f64 },
+    Pedal { expression: [f64; 2] },
+    Cc { midi_cc: u8, range: [f64; 2] },
+}
+
+fn quantize(value: f64) -> Scalar {
+    Scalar::Float(f64::from(value as f32))
+}
+
+impl Assignment {
+    fn resolve(&self, model: &Model, side: char, key: &str) -> Result<Mapping> {
+        let target = model
+            .mappings
+            .iter()
+            .find(|t| t.key == key && t.sides.contains(&side))
+            .with_context(|| format!("no supported assignment for {side}.{key}"))?;
+        let mut m = Mapping {
+            knob: target.knob,
+            control: key.into(),
+            kind: String::new(),
+            hot_switch: None,
+            source_code: None,
+            cc: None,
+            start: Scalar::Float(0.),
+            end: Scalar::Float(0.),
+        };
+        let [start, end] = match (target.kind, self) {
+            (Kind::HotSwitch, Self::Hot { hot_switch: 2, end }) => {
+                m.kind = "hot_switch".into();
+                m.hot_switch = Some(2);
+                [0., *end]
+            }
+            (Kind::Expression, Self::Pedal { expression }) => {
+                m.kind = "expression".into();
+                m.source_code = Some(u8::from(side == 'B'));
+                *expression
+            }
+            (Kind::Midi, Self::Cc { midi_cc, range }) if target.editable_cc.contains(midi_cc) => {
+                m.kind = "midi_cc".into();
+                m.cc = Some(*midi_cc);
+                *range
+            }
+            _ => bail!("unsupported assignment for {side}.{key}"),
+        };
+        ensure!(
+            [start, end].iter().all(|v| (0.0..=1.).contains(v)),
+            "normalized assignment endpoints must be in 0..1"
+        );
+        m.start = quantize(start);
+        m.end = quantize(end);
+        m.record()?;
+        Ok(m)
+    }
+}
+
+impl Model {
+    fn resolve<'a, T>(
+        &self,
+        input: &'a BTreeMap<String, T>,
+    ) -> Result<BTreeMap<&'static str, &'a T>> {
+        let mut out = BTreeMap::new();
+        for (name, val) in input {
+            let mut hits = self
+                .controls
+                .iter()
+                .filter(|f| name == f.name || name == f.key || name == &author::label(f));
+            let field = hits
+                .next()
+                .with_context(|| format!("unknown {} control {name}", self.name))?;
+            ensure!(
+                hits.next().is_none() && out.insert(field.key, val).is_none(),
+                "duplicate or ambiguous {} control {name}",
+                self.name
+            );
+        }
+        Ok(out)
+    }
+}
+
+impl Bank {
+    fn normalize(&mut self, side: char, mode: Mode) -> Result<&'static Model> {
+        let model = BOOK
+            .named(&self.algorithm)
+            .with_context(|| format!("unknown H90 algorithm on {side}"))?;
+        let specified = model.resolve(&self.controls)?;
+        let mut controls = BTreeMap::new();
+        for f in &model.controls {
+            let val = match (specified.get(f.key), mode) {
+                (Some(val), _) => **val,
+                (None, Mode::Working) => continue,
+                (None, Mode::Program) => *model
+                    .initial
+                    .get(f.key)
+                    .with_context(|| format!("supply {side}.{} explicitly", f.name))?,
+            };
+            ensure!(
+                effects::valid(f, val) && effects::valid(f, f64::from(val as f32)),
+                "invalid {side}.{} ({}..{} {})",
+                f.name,
+                f.min,
+                f.max,
+                f.unit
+            );
+            controls.insert(f.name.to_owned(), val);
+        }
+        self.controls = controls;
+        match mode {
+            Mode::Working => ensure!(
+                self.assignments.is_none(),
+                "working changes cannot set assignments"
+            ),
+            Mode::Program => {
+                let assignments = self
+                    .assignments
+                    .as_ref()
+                    .filter(|m| !m.is_empty())
+                    .with_context(|| {
+                        format!("native H90 creation requires a supported assignment on {side}")
+                    })?;
+                let spec = model.resolve(assignments)?;
+                let mut named = BTreeMap::new();
+                for f in &model.controls {
+                    if let Some(a) = spec.get(f.key) {
+                        a.resolve(model, side, f.key)?;
+                        named.insert(f.name.to_owned(), (*a).clone());
+                    }
+                }
+                self.assignments = Some(named);
+            }
+        }
+        Ok(model)
+    }
+
+    fn side(&self, letter: char, name: &str) -> Result<Side> {
+        let m = BOOK
+            .named(&self.algorithm)
+            .context("unknown H90 algorithm")?;
+        let input = self.assignments.as_ref().context("missing assignments")?;
+        let mut assignments = Vec::new();
+        let mut controls = Settings::new();
+        for f in &m.controls {
+            let v = self.controls.get(f.name).context("missing H90 setting")?;
+            controls.insert(f.key.to_owned(), quantize(*v));
+            if let Some(a) = input.get(f.name) {
+                assignments.push(a.resolve(m, letter, f.key)?);
+            }
+        }
+        Ok(Side {
+            label: m.name.to_owned(),
+            properties: properties(false),
+            algorithm: Some(Algorithm {
+                code: m.code,
+                name: m.name.into(),
+                version: m.version.into(),
+                product: m.product.into(),
+                preset_name: name.into(),
+                controls,
+                assignments,
+                auxiliary: Settings::new(),
+            }),
+        })
+    }
+}
+
+// Version 1 has a fixed neutral program profile. This is new material,
+// never a substitute for a captured program's extra settings.
+fn properties(program: bool) -> Properties {
+    (0..=28)
+        .filter_map(|id| {
+            let (name, kind) = property_name(program, id)?;
+            let scalar = match kind {
+                1 => PropertyValue::Float(match (program, id) {
+                    (true, 0 | 15 | 16) => 100.,
+                    (true, 23) => 120.,
+                    (true, 17) | (false, 5) => 1.,
+                    _ => 0.,
+                }),
+                3 => PropertyValue::Integer(0),
+                _ => unreachable!(),
+            };
+            Some((
+                id,
+                Property {
+                    name: name.to_owned(),
+                    scalar,
+                },
+            ))
+        })
+        .collect()
+}
+
+fn targets() -> [Targets; 2] {
+    let general = (0..6)
+        .map(|i| {
+            let object = ["alg-in-gain-obj", "alg-out-gain-obj", "alg-tails-obj"][i as usize % 3];
+            (
+                i,
+                Target {
+                    bank: 4,
+                    side_index: (i / 3) as u8,
+                    object: object.into(),
+                },
+            )
+        })
+        .collect();
+    let bypass = (0..6)
+        .map(|i| {
+            let (bank, side_index) = [(1, 0), (5, 0), (5, 1)][i as usize % 3];
+            let object = if i < 3 {
+                "activeBypassLatching-obj"
+            } else {
+                "activeBypassMomentary-obj"
+            };
+            (
+                i,
+                Target {
+                    bank,
+                    side_index,
+                    object: object.into(),
+                },
+            )
+        })
+        .collect();
+    [general, bypass]
+}
+
+impl Tone {
+    pub fn recognizes(bytes: &[u8]) -> bool {
+        crate::source::change_document::<Value>(bytes).is_ok_and(|v| v["format"] == FORMAT)
+    }
+
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let mut tone: Self = crate::source::change_document(bytes)?;
+        ensure!(
+            tone.format == FORMAT && tone.version == 1,
+            "expected rigzen.h90 version 1"
+        );
+        if let Some(name) = &tone.name {
+            ensure!(
+                !name.is_empty()
+                    && name.trim() == name
+                    && name.len() <= 128
+                    && !name.chars().any(char::is_control),
+                "invalid H90 name"
+            );
+        }
+        let a = tone.a.normalize('A', tone.mode)?;
+        let b = tone
+            .b
+            .as_mut()
+            .map(|s| s.normalize('B', tone.mode))
+            .transpose()?;
+        let shape = BOOK
+            .layout([a.code, b.map_or(BOOK.thru.code, |m| m.code)])
+            .context("unsupported H90 effect pair")?;
+        match tone.mode {
+            Mode::Program => {
+                let routing = tone.routing.get_or_insert_with(|| "series".to_owned());
+                ensure!(
+                    shape.create.contains(&routing.as_str()),
+                    "unsupported H90 creation routing"
+                );
+                tone.definition()?.encode()?;
+            }
+            Mode::Working => {
+                ensure!(
+                    tone.routing.is_none(),
+                    "working requests cannot change routing"
+                );
+                ensure!(
+                    !tone.a.controls.is_empty()
+                        || tone.b.as_ref().is_some_and(|b| !b.controls.is_empty()),
+                    "supply at least one working control"
+                );
+            }
+        }
+        Ok(tone)
+    }
+
+    pub(crate) fn definition(&self) -> Result<Definition> {
+        ensure!(
+            self.mode == Mode::Program,
+            "working changes are never standalone imports"
+        );
+        let name = self.name.as_ref().context("H90 program needs a name")?;
+        let b = match &self.b {
+            Some(bank) => bank.side('B', name)?,
+            None => Side {
+                label: BOOK.thru.label.into(),
+                properties: properties(false),
+                algorithm: None,
+            },
+        };
+        Ok(Definition {
+            name: name.to_owned(),
+            routing: self.routing.clone().context("missing routing")?,
+            program: properties(true),
+            targets: targets(),
+            a: self.a.side('A', name)?,
+            b,
+        })
+    }
+
+    pub(in crate::h90) fn requests(&self, saved: &Definition) -> Result<Vec<variation::Knob>> {
+        ensure!(
+            self.name.as_ref().is_none_or(|n| n == &saved.name),
+            "selected H90 name differs"
+        );
+        ensure!(
+            saved.b.algorithm.is_some() == self.b.is_some(),
+            "selected H90 layout differs"
+        );
+        if self.mode == Mode::Program {
+            // A complete program can be reused after installation. Nothing
+            // except the explicit effect controls can change in place.
+            let mut requested = self.definition()?;
+            for (side, base) in [(&mut requested.a, &saved.a), (&mut requested.b, &saved.b)] {
+                if let (Some(a), Some(b)) = (&mut side.algorithm, &base.algorithm) {
+                    a.controls.clone_from(&b.controls);
+                }
+            }
+            ensure!(
+                &requested == saved,
+                "H90 layout, assignments or protected settings differ. Use mode working for a controls-only request"
+            );
+        }
+        let mut knobs = Vec::new();
+        for (letter, bank, base) in [
+            ('A', Some(&self.a), &saved.a),
+            ('B', self.b.as_ref(), &saved.b),
+        ] {
+            let Some(bank) = bank else { continue };
+            let a = base.algorithm.as_ref().context("missing H90 effect")?;
+            let model = BOOK
+                .code(a.code)
+                .filter(|m| m.name == bank.algorithm)
+                .context("wrong H90 algorithm")?;
+            for (index, f) in model.controls.iter().enumerate() {
+                let Some(&requested) = bank.controls.get(f.name) else {
+                    continue;
+                };
+                let base = match a.controls.get(f.key) {
+                    Some(Scalar::Float(n)) => *n as f32,
+                    Some(Scalar::Integer(n)) => *n as f32,
+                    _ => bail!("invalid H90 control"),
+                };
+                knobs.push(variation::Knob {
+                    side: letter,
+                    model,
+                    index,
+                    base,
+                    requested,
+                });
+            }
+        }
+        ensure!(!knobs.is_empty(), "missing H90 controls");
+        Ok(knobs)
+    }
+
+    pub fn yaml(&self) -> Result<String> {
+        let yaml = serde_saphyr::to_string(self)?;
+        ensure!(
+            &Self::parse(yaml.as_bytes())? == self,
+            "H90 YAML round trip changed the definition"
+        );
+        Ok(yaml)
+    }
+
+    pub fn check(&self) -> Result<Value> {
+        let mut report = json!({"format":"rigzen.h90.check","version":1,"mode":self.mode,
+            "valid":true,"definition":self,"standalone_program":self.mode==Mode::Program,
+            "device_access":false,"hardware_verified":false,"saved":false});
+        let mut eligible = Vec::new();
+        let mut fixed = Vec::new();
+        for (side, bank) in [('A', Some(&self.a)), ('B', self.b.as_ref())] {
+            let Some(bank) = bank else { continue };
+            let model = BOOK.named(&bank.algorithm).context("missing H90 model")?;
+            for f in &model.controls {
+                let Some(&requested) = bank.controls.get(f.name) else {
+                    continue;
+                };
+                let key = format!("{side}.{}", f.name);
+                if model
+                    .working_mix_trial
+                    .as_ref()
+                    .is_some_and(|m| m.side == side && m.control == f.key)
+                    && BOOK.working_mix(requested)
+                {
+                    eligible.push(key);
+                } else {
+                    fixed.push(key);
+                }
+            }
+        }
+        report["working"] = json!({"eligible_for_preview":eligible,"must_already_match":fixed,
+             "requires_current_observation":true,"saved_and_working_values_must_be_reversible":true});
+        if self.mode == Mode::Program {
+            let d = self.definition()?;
+            report["native_roundtrip_verified"] = json!(Definition::read(&d.encode()?)? == d);
+            report["program_profile"] = profile();
+        }
+        Ok(report)
+    }
+}
+
+fn profile() -> Value {
+    json!({"routing":"series","program_mix_percent":100,"gain_db":0,"tempo_bpm":120,
+        "tempo_sync":false,"bypass":false,"extra_algorithm_fields":"omitted",
+        "required_assignments_per_active_side":1,"assignment_endpoints":[0,1]})
+}
+
+/// A data contract shared by CLI and assistant. An observation can never
+/// register an algorithm or extend the set of writable parameters.
+pub fn discover(algorithm: Option<&str>) -> Value {
+    let mut models = BTreeMap::new();
+    for m in &BOOK.algorithms {
+        if algorithm.is_some_and(|n| !n.eq_ignore_ascii_case(m.name)) {
+            continue;
+        }
+        let controls = m
+            .controls
+            .iter()
+            .map(|f| {
+                let binding = m.mappings.iter().find(|t| t.key == f.key).map(|t| {
+                    let form = match t.kind {
+                        Kind::HotSwitch => json!({"hot_switch":2,"end":0.5}),
+                        Kind::Expression => json!({"expression":[0,1]}),
+                        Kind::Midi => json!({"midi_cc":t.editable_cc[0],"range":[0,1]}),
+                    };
+                    json!({"sides":t.sides,"example":form,"allowed_cc":t.editable_cc})
+                });
+                let working = m.working_mix_trial.as_ref().filter(|t| t.control == f.key);
+                (
+                    f.name,
+                    json!({"key":f.key,"unit":f.unit,"min":f.min,"max":f.max,
+                "integer":f.integer,"choices":f.choices,"default":m.initial.get(f.key),
+                "required_for_program": !m.initial.contains_key(f.key),
+                "assignment":binding,"working_entry":working}),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        models.insert(m.name, json!({"version":m.version,"controls":controls}));
+    }
+    let combinations = BOOK
+        .layouts
+        .iter()
+        .filter(|s| {
+            algorithm.is_none_or(|n| s.effects.iter().any(|name| name.eq_ignore_ascii_case(n)))
+        })
+        .map(|s| json!({"a":s.effects[0],"b":s.effects[1],"routing":s.create}))
+        .collect::<Vec<_>>();
+    json!({"format":"rigzen.h90.models","version":1,"firmware":crate::firmware::H90,
+        "algorithms":models,"layouts":combinations,"program_profile":profile(),
+        "default_scope":"new programs only","working_entry_required_for_changes":true,
+        "program_yaml":EXAMPLE,"working_yaml":WORKING,"device_access":false})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::Source;
+    #[test]
+    fn compact_program_builds_independent_native_files_and_rejects_working_imports() -> Result<()> {
+        let t = Tone::parse(EXAMPLE.as_bytes())?;
+        let yaml = t.yaml()?;
+        let native = Source::parse(yaml.as_bytes())?.build()?.files;
+        assert_eq!(native.len(), 1);
+        let d = Definition::read(native.values().next().unwrap())?;
+        assert_eq!(d.routing, "series");
+        let a = d.a.algorithm.unwrap();
+        assert_eq!(a.controls.len(), 10);
+        assert_eq!(json!(a.controls["mmix"]), 24.);
+        assert_eq!(json!(a.controls["dcay"]), 1.5);
+        assert_eq!(a.assignments[0].control, "diff");
+        assert!(d.b.algorithm.is_none());
+        let as_json = serde_json::to_vec(&t)?;
+        assert_eq!(native, Source::parse(&as_json)?.build()?.files);
+        let sparse = Tone::parse(WORKING.as_bytes())?;
+        assert!(sparse.definition().is_err());
+        assert_eq!(
+            sparse.check()?["working"]["eligible_for_preview"],
+            json!(["A.Mix"])
+        );
+        let fixed = Tone::parse(WORKING.replace("Mix: 24", "Decay: 5, Mix: 24.5").as_bytes())?;
+        assert_eq!(
+            fixed.check()?["working"]["must_already_match"],
+            json!(["A.Mix", "A.Decay"])
+        );
+        assert!(Source::parse(WORKING.as_bytes()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn standalone_h90_program_enters_only_the_reviewed_single_init_path() -> Result<()> {
+        use crate::{
+            h90::install::{Policy, guarded_target},
+            source::Installer,
+        };
+        let target = guarded_target()?;
+        let source = Source::parse(EXAMPLE.as_bytes())?;
+        let installer = Installer::source(&source, &Default::default(), Some(1))?;
+        assert!(target.init_digest(99).is_err());
+        let init = target.init_digest(1)?;
+        let policy = Policy {
+            allowed: [1].into(),
+            init_sha256: Some(init.clone()),
+        };
+        let plan = installer.h90_plan(&target, &policy)?;
+        let stage = plan.stage(&target, plan.report()["plan_id"].as_str().unwrap())?;
+        let create = plan.creation(stage)?;
+        assert_eq!(create.preview()["previous"]["previous_sha256"], init);
+        assert_eq!(create.preview()["slot"], 1);
+        assert_eq!(create.preview()["operation"], "one_persistent_import");
+        assert_eq!(create.preview()["auto_recall"], false);
+        assert!(create.authorize("not-the-reviewed-id", true).is_err());
+        Ok(())
+    }
+    #[test]
+    fn two_sides_discrete_domains_mappings_and_inverted_ranges() -> Result<()> {
+        let input = r#"format: rigzen.h90
+version: 1
+name: Pair
+a:
+  algorithm: Rotary
+  controls: {Mix: 18, Type: 0, Balance: 98, Rotor Speed: 8, Horn Speed: 1, Tone: 3, Depth Mod: 0, Speed Mod: 11, Mod Rate: 0.25, Mod Source: 1}
+  assignments:
+    Horn Speed: {expression: [1, 0]}
+    Mix: {midi_cc: 21, range: [0.1, 0.9]}
+b:
+  algorithm: Spring
+  controls: {Springs: 2, Spring Type: 1}
+  assignments:
+    Tremolo Speed: {expression: [1, 0]}
+    Tremolo Intensity: {hot_switch: 2, end: 0.75}
+"#;
+        let t = Tone::parse(input.as_bytes())?;
+        let d = t.definition()?;
+        let b = d.b.algorithm.unwrap();
+        assert_eq!(b.assignments[1].source_code, Some(1));
+        assert_eq!(b.assignments[1].start.normalized()?, 1.);
+        assert_eq!(b.assignments[1].end.normalized()?, 0.);
+        assert_eq!(d.a.algorithm.unwrap().assignments[0].cc, Some(21));
+        assert!(t.check()?["native_roundtrip_verified"] == true);
+        for (a, b) in [
+            ("Springs: 2", "Springs: 1.5"),
+            ("0.25", "0.2"),
+            ("midi_cc: 21", "midi_cc: 32"),
+            ("hot_switch: 2", "hot_switch: 1"),
+            ("Mod Source: 1", "Bogus: 1"),
+            ("1, 0]", "1.01, 0]"),
+        ] {
+            assert!(Tone::parse(input.replace(a, b).as_bytes()).is_err(), "{a}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reject_conflicting_or_unresolved_intent() {
+        for (from, to) in [
+            ("Mix: 24", "Mix: 24, mmix: 25"),
+            ("Mix: 24", "Mix: 24, Mix: 25"),
+            ("Mix: 24", "Mix: null"),
+            ("Mix: 24", "Mix: 101"),
+            ("series", "parallel"),
+            ("mode: program", "mode: working"),
+            ("Diffusion:", "Size:"),
+            ("Room", "Unknown"),
+            ("version: 1", "version: 1\nslot: 4"),
+            ("Diffusion: {expression: [0, 1]}", "{}"),
+            ("expression: [0, 1]", "expression: [0, 1], midi_cc: 20"),
+        ] {
+            assert!(
+                Tone::parse(EXAMPLE.replace(from, to).as_bytes()).is_err(),
+                "{to}"
+            );
+        }
+    }
+}

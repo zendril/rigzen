@@ -12,13 +12,20 @@ use std::{
 
 mod assistant;
 mod device;
+mod h90;
 
 #[derive(Subcommand)]
 pub enum Action {
-    /// Inspect supported QC models. Give an ID for exact YAML keys and capabilities.
+    /// Discover QC models by ID or H90 algorithms by name and their editable controls.
     Models {
         id: Option<u32>,
-        /// Optional previously verified QC target archive for declared defaults.
+        /// Discover H90 effects instead of QC blocks.
+        #[arg(long, conflicts_with_all=["id","mic_map"])]
+        h90: bool,
+        /// Limit H90 results to one algorithm.
+        #[arg(long, requires = "h90")]
+        algorithm: Option<String>,
+        /// Optional private target archive for declared defaults and active controls.
         #[arg(long)]
         capture: Option<PathBuf>,
         /// Optional private rigzen.mics YAML or JSON for cabinet-specific lookup.
@@ -27,6 +34,12 @@ pub enum Action {
     },
     /// Print a complete standalone YAML example, or create a new file.
     Example {
+        /// Show a standalone H90 program.
+        #[arg(long)]
+        h90: bool,
+        /// Show a sparse H90 working change.
+        #[arg(long, requires = "h90")]
+        working: bool,
         #[arg(long)]
         out: Option<PathBuf>,
     },
@@ -47,15 +60,18 @@ pub enum Action {
     Preview(Iteration),
     /// Apply only the computed changes to a single working grid.
     Apply(Iteration),
-    /// Save once and verify by recall. Separate from all editing permissions.
+    /// Separate save review. QC saves include recall. H90 creates one new program without recall.
     Save(Iteration),
     /// Show the last completed revision offline.
     Status {
         #[arg(long)]
         session: PathBuf,
     },
-    /// Start the offline tone assistant, or explicitly attach to an active QC editing session.
+    /// Start an offline assistant, or attach to one explicitly approved editing session.
     Mcp {
+        /// Attach to an H90 session or use a local H90 target for offline discovery.
+        #[arg(long, conflicts_with = "mic_map")]
+        h90: bool,
         /// Optional verified local catalog for simulation.
         #[arg(long, conflicts_with = "session")]
         capture: Option<PathBuf>,
@@ -79,8 +95,17 @@ pub enum Action {
 
 #[derive(Args)]
 pub struct Iteration {
-    /// A standalone rigzen.tone YAML or JSON document.
+    /// A rigzen.tone or rigzen.h90 YAML or JSON document.
     file: PathBuf,
+    /// Preview against a local H90 target, without opening any devices.
+    #[arg(long, conflicts_with_all=["session","device","simulate","approve","muted","mic_map"])]
+    capture: Option<PathBuf>,
+    /// H90 save only. Review one persistent import to a verified inactive INIT.
+    #[arg(long,value_parser=clap::value_parser!(u8).range(1..=99),requires="device",conflicts_with_all=["position","mic_map"])]
+    h90_slot: Option<u8>,
+    /// H90 save execution only. Pedal idle, editors closed and no unsaved changes.
+    #[arg(long,requires_all=["h90_slot","approve","muted"])]
+    confirm_clean: bool,
     /// Optional private rigzen.mics YAML or JSON for cabinet-specific lookup.
     #[arg(long)]
     mic_map: Option<PathBuf>,
@@ -163,8 +188,15 @@ fn simulation(dir: &Path) -> Result<(Simulation, usize)> {
 
 impl Iteration {
     fn run(self, task: Task) -> Result<Value> {
-        let tone =
-            Tone::parse_with_mics(&read(&self.file)?, &microphones(self.mic_map.as_deref())?)?;
+        let bytes = read(&self.file)?;
+        if h90::Patch::recognizes(&bytes) {
+            return h90::run(&self, task, &bytes);
+        }
+        ensure!(
+            self.h90_slot.is_none() && self.capture.is_none() && !self.confirm_clean,
+            "H90 options require a rigzen.h90 document"
+        );
+        let tone = Tone::parse_with_mics(&bytes, &microphones(self.mic_map.as_deref())?)?;
         if let Some(dir) = self.session.as_deref()
             && (self.device || (!self.simulate && device::exists(dir)?))
         {
@@ -213,19 +245,38 @@ impl Action {
         let response = match self {
             Self::Models {
                 id,
+                h90,
+                algorithm,
                 capture,
                 mic_map,
-            } => tone::discover_with_mics(
-                id,
-                catalog(capture)?.as_deref(),
-                &microphones(mic_map.as_deref())?,
-            )?,
-            Self::Example { out } => {
-                Tone::parse(tone::EXAMPLE.as_bytes())?;
-                if let Some(p) = out {
-                    write_new(&p, tone::EXAMPLE.as_bytes())?;
+            } => {
+                if h90 {
+                    h90::models(algorithm.as_deref(), capture.as_deref())?
                 } else {
-                    print!("{}", tone::EXAMPLE);
+                    tone::discover_with_mics(
+                        id,
+                        catalog(capture)?.as_deref(),
+                        &microphones(mic_map.as_deref())?,
+                    )?
+                }
+            }
+            Self::Example { out, h90, working } => {
+                let text = if h90 {
+                    let s = if working {
+                        h90::format::WORKING
+                    } else {
+                        h90::format::EXAMPLE
+                    };
+                    h90::Patch::parse(s.as_bytes())?;
+                    s
+                } else {
+                    Tone::parse(tone::EXAMPLE.as_bytes())?;
+                    tone::EXAMPLE
+                };
+                if let Some(p) = out {
+                    write_new(&p, text.as_bytes())?;
+                } else {
+                    print!("{text}");
                 }
                 return Ok(());
             }
@@ -235,28 +286,45 @@ impl Action {
                 mic_map,
                 capture,
             } => {
-                let t = Tone::parse_with_mics(&read(&file)?, &microphones(mic_map.as_deref())?)?;
-                if let Some(target) = catalog(capture)? {
-                    t.check_catalog(&target)?;
+                let bytes = read(&file)?;
+                if h90::Patch::recognizes(&bytes) {
+                    ensure!(
+                        capture.is_none() && mic_map.is_none(),
+                        "use tone preview --capture for H90 observations"
+                    );
+                    let t = h90::Patch::parse(&bytes)?;
+                    if yaml {
+                        print!("{}", t.yaml()?);
+                        return Ok(());
+                    }
+                    t.check()?
+                } else {
+                    let t = Tone::parse_with_mics(&bytes, &microphones(mic_map.as_deref())?)?;
+                    if let Some(target) = catalog(capture)? {
+                        t.check_catalog(&target)?;
+                    }
+                    if yaml {
+                        print!("{}", t.yaml()?);
+                        return Ok(());
+                    }
+                    t.check()?
                 }
-                if yaml {
-                    print!("{}", t.yaml()?);
-                    return Ok(());
-                }
-                t.check()?
             }
             Self::Preview(args) => args.run(Task::Preview)?,
             Self::Apply(args) => args.run(Task::Apply)?,
             Self::Save(args) => args.run(Task::Save)?,
             Self::Status { session } => {
                 ensure!(session.try_exists()?, "session does not exist");
-                if device::exists(&session)? {
+                if h90::exists(&session)? {
+                    h90::status(&session)?
+                } else if device::exists(&session)? {
                     device::status(&session)?
                 } else {
                     simulation(&session)?.0.snapshot()?
                 }
             }
             Self::Mcp {
+                h90,
                 capture,
                 mic_map,
                 session,
@@ -264,6 +332,9 @@ impl Action {
                 muted,
                 approve,
             } => {
+                if h90 {
+                    return assistant::serve_h90(capture, session, device, muted, approve);
+                }
                 let mics = microphones(mic_map.as_deref())?;
                 return match (session, device, muted, approve) {
                     (None, false, false, None) => assistant::serve(catalog(capture)?, mics, None),

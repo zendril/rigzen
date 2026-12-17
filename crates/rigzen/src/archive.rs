@@ -128,6 +128,30 @@ pub struct Checked {
 }
 
 impl Checked {
+    /// In-memory mirror of the private manifest. This lets a working
+    /// preview compare a fresh observation without exporting the playlist.
+    #[cfg(windows)]
+    pub(crate) fn observed_h90(kind: Kind, files: &BTreeMap<String, &[u8]>) -> Result<Self> {
+        ensure!(
+            kind == Kind::H90Target
+                && files.len() == kind.files().len()
+                && kind.files().iter().all(|k| files
+                    .get(k)
+                    .is_some_and(|v| (1..=rigzen_core::MAX_INPUT_BYTES).contains(&v.len()))),
+            "incomplete H90 target reply"
+        );
+        let manifest = Manifest {
+            schema: 1,
+            kind,
+            sha256: files.iter().map(|(k, v)| (k.clone(), digest(v))).collect(),
+        };
+        Ok(Self {
+            fingerprint: digest(&serde_json::to_vec_pretty(&manifest)?),
+            manifest,
+            files: files.iter().map(|(k, v)| (k.clone(), v.to_vec())).collect(),
+        })
+    }
+
     // Duplicate only already checked members into a private installation
     // session. A changed manifest cannot silently rebind the review.
     pub(crate) fn duplicate(&self, folder: &Path) -> Result<()> {

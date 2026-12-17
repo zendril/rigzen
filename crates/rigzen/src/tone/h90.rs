@@ -1,0 +1,467 @@
+//! The H90 has two distinct operations. Applying a definition can only
+//! edit the currently selected program. Creating one requires a separate
+//! reviewed save to an inactive, verified INIT entry.
+use super::*;
+use crate::{Device, live, stage};
+pub(super) use rigzen_core::h90::tone::{self as format, Tone as Patch};
+use rigzen_core::{
+    h90::install::{Creation, Policy, WorkingObservation},
+    source::{Installer, Source},
+};
+use serde_json::json;
+
+const START: &str = "h90-start.json";
+
+pub(super) fn models(algorithm: Option<&str>, path: Option<&Path>) -> Result<Value> {
+    match path {
+        Some(p) => archive::checked(p)?
+            .working_observation()?
+            .models(algorithm),
+        None => Ok(format::discover(algorithm)),
+    }
+}
+
+fn id<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
+    v[key]
+        .as_str()
+        .with_context(|| format!("missing H90 {key}"))
+}
+
+fn same(dir: &Path, name: &str, record: &Value) -> Result<()> {
+    ensure!(
+        archive::member(dir, name)? == serde_json::to_vec_pretty(record)?,
+        "inconsistent H90 evidence in {name}"
+    );
+    Ok(())
+}
+
+fn stored(dir: &Path) -> Result<Patch> {
+    Patch::parse(&archive::member(dir, "definition.yaml")?)
+}
+
+fn target(dir: &Path) -> Result<archive::Checked> {
+    let data = archive::checked(dir)?;
+    ensure!(data.h90_target(), "expected H90 target evidence");
+    Ok(data)
+}
+
+fn capture(dir: &Path) -> Result<archive::Checked> {
+    live::read(Device::H90, Some(dir), true, true, None)?;
+    target(dir)
+}
+
+fn current() -> Result<archive::Checked> {
+    #[cfg(windows)]
+    {
+        live::current_h90()
+    }
+    #[cfg(not(windows))]
+    {
+        anyhow::bail!("live H90 changes require Windows")
+    }
+}
+
+fn lock(dir: &Path) -> Result<fs::File> {
+    ensure!(
+        dir.symlink_metadata()?.is_dir(),
+        "expected an H90 session directory"
+    );
+    let p = dir.join("session.lock");
+    ensure!(p.symlink_metadata()?.is_file(), "invalid H90 session lock");
+    let lock = fs::File::open(p)?;
+    lock.try_lock()
+        .context("another process is using this H90 session")?;
+    Ok(lock)
+}
+
+fn create(dir: &Path) -> Result<fs::File> {
+    stage::create(dir)?;
+    write_new(&dir.join("session.lock"), &[])?;
+    lock(dir)
+}
+
+pub(super) fn exists(dir: &Path) -> Result<bool> {
+    Ok(dir.join(START).try_exists()?)
+}
+
+fn start(dir: &Path, tone: &Patch) -> Result<Value> {
+    let checked = current()?;
+    let obs = checked.working_observation()?;
+    let mut review = obs.tone_update(tone, None)?.review().clone();
+    if review["can_apply"] == true {
+        let _lock = create(dir)?;
+        checked.duplicate(&dir.join("initial"))?;
+        review["start_id"] = review["preview_id"].clone();
+        write_new(&dir.join("definition.yaml"), tone.yaml()?.as_bytes())?;
+        write_new(&dir.join(START), &serde_json::to_vec_pretty(&review)?)?;
+    }
+    Ok(review)
+}
+
+struct History {
+    start: String,
+    count: usize,
+    checked: archive::Checked,
+    tone: Option<Patch>,
+}
+
+impl History {
+    fn previous<'a>(
+        &'a self,
+        obs: &'a WorkingObservation,
+    ) -> Option<(&'a WorkingObservation, &'a Patch)> {
+        self.tone.as_ref().map(|t| (obs, t))
+    }
+
+    fn next(&self, dir: &Path) -> PathBuf {
+        dir.join(format!("revision-{:06}", self.count + 1))
+    }
+
+    fn open(dir: &Path) -> Result<Self> {
+        let mut h = Self {
+            start: String::new(),
+            count: 0,
+            checked: target(&dir.join("initial"))?,
+            tone: None,
+        };
+        let first = stored(dir)?;
+        let mut obs = h.checked.working_observation()?;
+        let mut review = obs.tone_update(&first, None)?.review().clone();
+        h.start = id(&review, "preview_id")?.to_owned();
+        review["start_id"] = h.start.clone().into();
+        same(dir, START, &review)?;
+        let revisions = fs::read_dir(dir)?
+            .collect::<std::io::Result<Vec<_>>>()?
+            .iter()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("revision-"))
+            .count();
+        for _ in 0..revisions {
+            // A partial revision (including ambiguous delivery) poisons the
+            // session. Recompute the preconditions and postconditions from
+            // independent observations, never trust the recorded result.
+            let step = h.next(dir);
+            ensure!(step.symlink_metadata()?.is_dir(), "missing H90 revision");
+            let tone = stored(&step)?;
+            let previous = h.checked.working_observation()?;
+            let before = if step.join("manual").try_exists()? {
+                target(&step.join("manual"))?
+            } else {
+                h.checked
+            };
+            obs = before.working_observation()?;
+            let last = h.tone.as_ref().map(|t| (&previous, t));
+            let plan = obs.tone_update(&tone, last)?;
+            let key = id(plan.review(), "preview_id")?.to_owned();
+            if h.count == 0 {
+                ensure!(key == h.start, "initial H90 approval changed");
+            }
+            same(&step, "update.json", plan.review())?;
+            let out = step.join("working");
+            h.checked = if let Some(edit) = plan.approved(&key)? {
+                ensure!(
+                    out.symlink_metadata()?.is_dir(),
+                    "missing H90 working evidence"
+                );
+                same(&out, "review.json", edit.review())?;
+                let after = target(&out.join("after"))?;
+                let mut proof = edit.verify(
+                    &after.working_observation()?,
+                    &archive::member(&out, "events.syx")?,
+                )?;
+                proof["offline_verification"] = false.into();
+                same(&out, "result.json", &proof)?;
+                after
+            } else {
+                ensure!(!out.try_exists()?, "unexpected working write");
+                before
+            };
+            same(
+                &step,
+                "complete.json",
+                &json!({"preview_id":key,"after":h.checked.fingerprint}),
+            )?;
+            h.count += 1;
+            h.tone = Some(tone);
+        }
+        Ok(h)
+    }
+
+    fn status(&self) -> Result<Value> {
+        Ok(
+            json!({"format":"rigzen.h90.session","start_id":self.start,"revisions":self.count,
+            "yaml":self.tone.as_ref().map(Patch::yaml).transpose()?,
+            "saves":0,"imports":0,"device_access":false,"freshness_proven":false}),
+        )
+    }
+}
+
+pub(super) fn status(dir: &Path) -> Result<Value> {
+    let _lock = lock(dir)?;
+    History::open(dir)?.status()
+}
+
+fn run_update(
+    dir: &Path,
+    tone: &Patch,
+    start_id: Option<&str>,
+    apply: bool,
+    preview_id: Option<&str>,
+) -> Result<Value> {
+    let _lock = lock(dir)?;
+    let h = History::open(dir).context(
+        "H90 history incomplete or invalid. Inspect before continuing. Do not retry a delivery",
+    )?;
+    ensure!(!apply || start_id.is_some(), "missing H90 session approval");
+    if let Some(key) = start_id {
+        ensure!(key == h.start, "wrong H90 editing session");
+    }
+    let prior = h.checked.working_observation()?;
+    let fresh = current()?;
+    let obs = fresh.working_observation()?;
+    let plan = obs.tone_update(tone, h.previous(&prior))?;
+    let mut result = plan.review().clone();
+    if h.count == 0 {
+        ensure!(
+            result["preview_id"] == h.start,
+            "initial H90 state or definition changed. Review again in a new session"
+        );
+    }
+    result["start_id"] = h.start.clone().into();
+    if !apply {
+        return Ok(result);
+    }
+    ensure!(
+        result["can_apply"] == true,
+        "H90 update blocked. No edits sent. Review {}",
+        result["blockers"]
+    );
+    let key = id(&result, "preview_id")?.to_owned();
+    ensure!(preview_id.is_none_or(|p| p == key), "H90 preview is stale");
+    let reviewed = serde_json::to_vec_pretty(plan.review())?;
+    let trial = plan.approved(&key)?;
+    let changed = fresh.fingerprint != h.checked.fingerprint;
+    result["current_observation_verified"] = true.into();
+    if trial.is_none() && !changed && h.tone.as_ref() == Some(tone) {
+        return Ok(result);
+    }
+    let step = h.next(dir);
+    stage::create(&step)?;
+    write_new(&step.join("definition.yaml"), tone.yaml()?.as_bytes())?;
+    write_new(&step.join("update.json"), &reviewed)?;
+    if changed {
+        fresh.duplicate(&step.join("manual"))?;
+    }
+    let after = if let Some(edit) = trial {
+        let out = step.join("working");
+        let proof = deliver(&fresh, edit, id(&result, "edit_id")?, &out)?;
+        result["verification"] = proof["verification"].clone();
+        target(&out.join("after"))?.fingerprint
+    } else {
+        fresh.fingerprint
+    };
+    write_new(
+        &step.join("complete.json"),
+        &serde_json::to_vec_pretty(&json!({"preview_id":key,"after":after}))?,
+    )?;
+    Ok(result)
+}
+
+fn deliver(
+    before: &archive::Checked,
+    edit: rigzen_core::h90::install::ParameterTrial<'_>,
+    key: &str,
+    dir: &Path,
+) -> Result<Value> {
+    #[cfg(windows)]
+    {
+        live::h90_edit(before, edit, key, dir)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (before, edit, key, dir);
+        anyhow::bail!("live H90 editing requires Windows")
+    }
+}
+
+fn preview_creation(dir: &Path, source: &Source, slot: u8, new: bool) -> Result<Creation> {
+    let folder = dir.join("baseline");
+    let baseline = if new {
+        capture(&folder)?
+    } else {
+        target(&folder)?
+    };
+    let playlist = baseline.installation_playlist()?;
+    let installer = Installer::source(source, &Default::default(), Some(slot))?;
+    // Bind the exact checked INIT bytes into the approval the operator
+    // will see. The execution call never chooses a new digest or stage.
+    let policy = Policy {
+        allowed: [slot].into(),
+        init_sha256: Some(playlist.init_digest(slot)?),
+    };
+    let plan = installer.h90_plan(&playlist, &policy)?;
+    let stage = dir.join("candidate");
+    if new {
+        let staged = plan.stage(&playlist, id(plan.report(), "plan_id")?)?;
+        plan.verify_stage(&staged)?;
+        crate::source::install::write_stage(&stage, &staged)?;
+    }
+    let staged = crate::source::read_stage(&stage, plan.report())?;
+    plan.creation(staged)
+}
+
+fn save(opts: &Iteration, dir: &Path, source: &Source, slot: u8) -> Result<Value> {
+    let new = !dir.try_exists()?;
+    if opts.approve.is_some() {
+        ensure!(
+            !new && opts.confirm_clean && opts.muted,
+            "H90 creation needs a reviewed save, --muted and --confirm-clean"
+        );
+    } else {
+        ensure!(
+            !opts.muted && !opts.confirm_clean,
+            "save review takes no edit permissions"
+        );
+    }
+    let _lock = if new { create(dir)? } else { lock(dir)? };
+    let out = dir.join("delivery");
+    ensure!(
+        !out.try_exists()?,
+        "H90 import already attempted. Inspect the journal without repeating"
+    );
+    let creation = preview_creation(dir, source, slot, new)?;
+    let mut review = creation.preview().clone();
+    review["save_id"] = review["create_id"].clone();
+    if new {
+        write_new(
+            &dir.join("h90-save.json"),
+            &serde_json::to_vec_pretty(&review)?,
+        )?;
+    }
+    same(dir, "h90-save.json", &review)?;
+    let Some(key) = opts.approve.as_ref() else {
+        return Ok(review);
+    };
+    let permit = creation.authorize(key, opts.confirm_clean)?;
+    let attempt = dir.join(format!("h90-{key}.attempt.json"));
+    ensure!(
+        !attempt.try_exists()?,
+        "prior H90 delivery intent. Do not retry"
+    );
+    #[cfg(windows)]
+    {
+        live::h90_create(permit, &out, &attempt)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = permit;
+        anyhow::bail!("H90 program creation requires Windows")
+    }
+}
+
+pub(super) fn run(opts: &Iteration, task: Task, bytes: &[u8]) -> Result<Value> {
+    let tone = Patch::parse(bytes)?;
+    ensure!(
+        opts.mic_map.is_none() && opts.position.is_none() && !opts.simulate,
+        "QC options do not apply to H90 programs"
+    );
+    if let Some(folder) = &opts.capture {
+        ensure!(
+            task == Task::Preview,
+            "an H90 archive is for offline preview only"
+        );
+        let obs = target(folder)?.working_observation()?;
+        let mut data = obs.tone_update(&tone, None)?.review().clone();
+        data["device_access"] = false.into();
+        data["freshness_proven"] = false.into();
+        return Ok(data);
+    }
+    ensure!(
+        opts.device && cfg!(windows),
+        "preview offline with --capture, or use --device on Windows"
+    );
+    let dir = opts
+        .session
+        .as_deref()
+        .context("supply a private session folder")?;
+    if task == Task::Save {
+        let slot = opts
+            .h90_slot
+            .context("H90 saves require a separate --h90-slot and new session")?;
+        return save(opts, dir, &Source::parse(bytes)?, slot);
+    }
+    ensure!(
+        opts.h90_slot.is_none() && !opts.confirm_clean,
+        "only tone save accepts an H90 destination"
+    );
+    if task == Task::Preview {
+        ensure!(
+            opts.approve.is_none() && !opts.muted,
+            "H90 preview takes no edit permissions"
+        );
+        if !dir.try_exists()? {
+            return start(dir, &tone);
+        }
+        return run_update(dir, &tone, None, false, None);
+    }
+    ensure!(
+        opts.muted && opts.approve.is_some(),
+        "H90 changes require --muted and --approve START_ID"
+    );
+    run_update(dir, &tone, opts.approve.as_deref(), true, None)
+}
+
+pub(super) struct Editor {
+    dir: PathBuf,
+    id: String,
+    expires: std::time::Instant,
+    stopped: bool,
+}
+
+impl Editor {
+    pub(super) fn attach(dir: PathBuf, id: String) -> Result<Self> {
+        ensure!(cfg!(windows), "live H90 editing requires Windows");
+        let history = status(&dir)?;
+        ensure!(
+            history["start_id"] == id && history["revisions"] != 0,
+            "attach only to an applied H90 session"
+        );
+        Ok(Self {
+            dir,
+            id,
+            expires: std::time::Instant::now() + std::time::Duration::from_secs(3600),
+            stopped: false,
+        })
+    }
+    fn check(&self) -> Result<()> {
+        ensure!(
+            !self.stopped && std::time::Instant::now() < self.expires,
+            "H90 session stopped or expired"
+        );
+        Ok(())
+    }
+    pub(super) fn status(&self) -> Result<Value> {
+        self.check()?;
+        let record = status(&self.dir)?;
+        ensure!(record["start_id"] == self.id, "H90 session changed");
+        Ok(record)
+    }
+    pub(super) fn models(&self, q: Option<&str>) -> Result<Value> {
+        self.check()?;
+        let _lock = lock(&self.dir)?;
+        let h = History::open(&self.dir)?;
+        ensure!(self.id == h.start, "H90 session changed");
+        h.checked.working_observation()?.models(q)
+    }
+    pub(super) fn preview(&self, tone: &Patch) -> Result<Value> {
+        self.check()?;
+        run_update(&self.dir, tone, Some(&self.id), false, None)
+    }
+    pub(super) fn apply(&mut self, tone: &Patch, key: &str) -> Result<Value> {
+        self.check()?;
+        self.stopped = true;
+        let data = run_update(&self.dir, tone, Some(&self.id), true, Some(key))?;
+        ensure!(data["can_apply"] == true, "H90 edit no longer possible");
+        self.stopped = false;
+        Ok(data)
+    }
+}

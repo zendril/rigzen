@@ -93,7 +93,7 @@ impl Buffer<'_> {
         (0..count).map(|i| self.follow(vec + 4 + i * 4)).collect()
     }
 
-    fn payload(&self, kind: u8) -> Result<usize> {
+    pub(super) fn payload(&self, kind: u8) -> Result<usize> {
         let root = self.follow(0)?;
         ensure!(self.byte(root, 0)? == kind, "H90 reply type mismatch");
         self.required(root, 1)
@@ -294,7 +294,7 @@ fn check_saved(slot: &Slot, id: &str, program: &Program) -> Result<()> {
 }
 
 const LIST: u8 = 0x28;
-const WORKING: u8 = 0x15;
+pub(super) const WORKING: u8 = 0x15;
 const SAVED: u8 = 0x2f;
 
 /// Return the native program bytes verbatim, including fields Rigzen has not decoded.

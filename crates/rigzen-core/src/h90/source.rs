@@ -14,6 +14,7 @@ pub(crate) use example::room as example_room;
 mod performance;
 #[cfg(test)]
 pub(crate) mod tests;
+pub mod tone;
 pub(crate) mod variation;
 
 type Settings = BTreeMap<String, Scalar>;

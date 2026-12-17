@@ -142,7 +142,8 @@ pub(in crate::h90) fn evidence(bytes: &[u8], percent: u8) -> Result<Evidence> {
     ensure!(
         props.float(-65535)? == 0.
             && props.float(-65534)? == 100.
-            && b.uint(props.value(-65520, 3)?, 0)? == 31,
+            && b.uint(props.value(-65520, 3)?, 0)? == 31
+            && (!props.fields.contains_key(&-65519) || b.uint(props.value(-65519, 3)?, 0)? == 1),
         "unverified H90 widget or range"
     );
     let position = props.check(percent)?;
@@ -222,13 +223,14 @@ mod tests {
     use super::*;
     #[test]
     fn one_text_property_only() -> Result<()> {
-        for n in [14, 15] {
+        for n in 1..=100 {
             let (mut f, _) = encode(n)?;
-            assert!(checked(&f, 29 - n).is_err());
+            assert!(checked(&f, n + 1).is_err());
             f[7] = 0x31;
             assert!(checked(&f, n).is_err());
         }
-        assert!(encode(16).is_err());
+        assert!(encode(0).is_err());
+        assert!(encode(101).is_err());
         Ok(())
     }
 }

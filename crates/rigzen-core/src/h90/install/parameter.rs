@@ -121,7 +121,7 @@ impl Definition {
             && knob.model.controls[knob.index].key == t.control
         {
             result["working_mix_trial"] = json!({"command":"h90-edit",
-             "verified_percent":t.verified_percent,"requires_exact_working_and_saved_values":true,
+             "whole_percent":t.whole_percent,"verified_percent":t.verified_percent,"requires_exact_working_and_saved_values":true,
              "requested_value_supported":BOOK.working_mix(knob.requested),"persistence_verified":false});
         }
         if let Some(obs) = observation {

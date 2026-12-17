@@ -340,6 +340,17 @@ impl Playlist {
     }
 
     /// The INIT digest is deliberately private evidence for later review.
+    /// Identify the INIT bytes to bind into a separate operator review.
+    /// The full plan still checks aliases, active state, profile and policy.
+    pub fn init_digest(&self, slot: u8) -> Result<String> {
+        let entry = self
+            .entries
+            .get(&slot)
+            .filter(|e| e.blank)
+            .context("H90 destination must be a verified INIT slot")?;
+        Ok(digest(&entry.raw))
+    }
+
     pub fn inventory(&self) -> Result<Value> {
         let mut placeholders = BTreeMap::<String, Vec<u8>>::new();
         for (slot, e) in &self.entries {

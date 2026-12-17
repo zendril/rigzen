@@ -196,6 +196,13 @@ impl DeviceProfile {
     }
 
     /// Only non-identifying structure can leave a standalone inspection.
+    pub(super) fn effect_name(&self, reference: &str) -> Option<&str> {
+        self.algorithms
+            .iter()
+            .find(|a| a.reference == reference)
+            .map(|a| a.name.as_str())
+    }
+
     pub fn overview(&self) -> Value {
         json!({"format":"rigzen.h90-target","version":1,"firmware":firmware::H90,
             "device_identity_present":true,"effect_entries":self.algorithms.len(),

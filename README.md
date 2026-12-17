@@ -18,6 +18,8 @@ rigzen tone apply sound.yaml --simulate --session rehearsal
 
 Ask for more drive, edit `GAIN` in the same file, then run the last command again. Rigzen shows the previous and requested values. An unchanged file produces zero writes. Use `rigzen tone mcp` for an offline AI session with no startup preset. [Editing an authorized QC session and saving](docs/source.md#work-on-one-authorized-qc-grid) are separate decisions.
 
+For the H90, use `rigzen tone models --h90` to discover controls and `rigzen tone check program.yaml` to compile a [standalone H90 definition](docs/h90.md#author-a-new-h90-program). The assistant can author three supported effect layouts. Incremental H90 writes currently cover only Room A Mix. Creating a saved program requires its own explicit approval.
+
 ## Existing presets and paired rigs
 
 On Windows, Rigzen has built, saved and recalled a supported dual-amp preset on a full-size Quad Cortex running CorOS 4.1.0 and verified the resulting H90 selection. Separate unsaved single-row trials verified a stereo cab and latching footswitch, then a different amp, mono cab, graphic EQ and VCA compressor. It has [created, recalled and checked H90 programs](docs/h90.md#reviewed-effect-layouts) in three series layouts on firmware 1.13.3.91. The [model registries](docs/install.md#extending-model-support) describe which settings each operation supports.

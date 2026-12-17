@@ -9,6 +9,7 @@ pub mod install;
 pub(crate) mod models;
 mod patch;
 pub(crate) mod source;
+pub use source::tone;
 pub mod sysex;
 
 use anyhow::{Context, Result, ensure};

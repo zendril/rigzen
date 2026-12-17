@@ -277,6 +277,14 @@ pub fn read(
 }
 
 #[cfg(windows)]
+pub(crate) fn current_h90() -> Result<archive::Checked> {
+    let obs = midi::MidiSession::open()?.read(true, true)?;
+    let data = serde_json::to_vec_pretty(&obs.report())?;
+    let (kind, members) = obs.members(&data);
+    archive::Checked::observed_h90(kind, &members)
+}
+
+#[cfg(windows)]
 pub(crate) fn h90_edit(
     checked: &archive::Checked,
     mut trial: rigzen_core::h90::install::ParameterTrial<'_>,

@@ -72,6 +72,22 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
         let result = send("tools/call", json!({"name":name,"arguments":args}));
         result["structuredContent"].clone()
     };
+    let effects = call("h90_models", json!({"algorithm":"Room"}));
+    assert_eq!(
+        effects,
+        cli(&work, &["models", "--h90", "--algorithm", "Room"])
+    );
+    let compact = effects["program_yaml"].as_str().unwrap();
+    let built = call("h90_check", json!({"definition":compact}));
+    assert_eq!(built["native_roundtrip_verified"], true, "{built}");
+    assert_eq!(built["hardware_verified"], false);
+    assert_eq!(built["device_access"], false);
+    assert_eq!(built["definition"]["a"]["controls"]["Mix"], 24.);
+    let bad = call(
+        "h90_check",
+        json!({"definition":compact.replace("Mix: 24","Mix: 123")}),
+    );
+    assert!(bad.get("error").is_some());
     let models = call("tone_models", json!({"id":1183}));
     assert_eq!(models, cli(&work, &["models", "1183"]));
     let mut yaml="format: rigzen.tone\nversion: 1\nname: Quiet Lights\nblocks:\n  R1C2: {id: 1183, controls: {GAIN: 2.5, TREBLE: 4}}\n  R1C4: {id: 12081}\n  R1C5: {id: 8012, controls: {\"MIX (%)\": 14}}\n".to_owned();
@@ -79,6 +95,24 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
     assert_eq!(check["valid"], true, "{check}");
     assert!(fs::read_dir(&work).unwrap().next().is_none());
     let source = work.join("sound.yaml");
+    fs::write(&source, serde_json::to_vec(&built["definition"]).unwrap()).unwrap();
+    let compiled = cli(&work, &["check", "sound.yaml"]);
+    assert_eq!(compiled["definition"], built["definition"]);
+    for bad in [
+        vec!["apply", "sound.yaml"],
+        vec!["save", "sound.yaml", "--simulate"],
+        vec!["preview", "sound.yaml", "--mic-map", "absent"],
+    ] {
+        assert!(
+            !app()
+                .current_dir(&work)
+                .args(bad)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
     let file = "sound.yaml";
     let apply = ["apply", file, "--simulate", "--session", "work"];
     let mut last = Value::Null;

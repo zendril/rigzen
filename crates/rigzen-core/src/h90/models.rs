@@ -42,6 +42,10 @@ pub(super) struct Target {
 pub(super) struct WorkingMix {
     pub side: char,
     pub control: &'static str,
+    /// Text entry is reversible only for exact integers with explicit
+    /// value and position fields. At zero the device can elide both.
+    pub whole_percent: [u8; 2],
+    /// Hardware observations, independent of the supported entry domain.
     pub verified_percent: Vec<u8>,
 }
 #[derive(Deserialize)]
@@ -56,6 +60,9 @@ pub(crate) struct Model {
     pub control_references: Vec<&'static str>,
     pub edit_endpoints: bool,
     pub(super) working_mix_trial: Option<WorkingMix>,
+    /// Optional declared starting points for new programs only.
+    #[serde(default)]
+    pub initial: std::collections::BTreeMap<String, f64>,
     pub controls: Vec<Field>,
     pub(super) mappings: Vec<Target>,
 }
@@ -149,6 +156,15 @@ impl Book {
                     m.name
                 );
             }
+            ensure!(
+                m.initial
+                    .iter()
+                    .all(|(key, v)| m.controls.iter().any(|f| f.key == key
+                        && super::effects::valid(f, *v)
+                        && super::effects::valid(f, f64::from(*v as f32)))),
+                "unknown or invalid initial value in {}",
+                m.name
+            );
             if let Some(t) = &m.working_mix_trial {
                 let f = &m.controls[0];
                 ensure!(
@@ -163,9 +179,12 @@ impl Book {
                         && f.max == 100.
                         && !f.integer
                         && f.choices.is_empty()
+                        && t.whole_percent == [1, 100]
                         && t.verified_percent.len() >= 2
                         && t.verified_percent.windows(2).all(|w| w[0] < w[1])
-                        && t.verified_percent.iter().all(|n| (10..=99).contains(n)),
+                        && t.verified_percent
+                            .iter()
+                            .all(|n| (t.whole_percent[0]..=t.whole_percent[1]).contains(n)),
                     "unsupported H90 working Mix transport domain"
                 );
             }
@@ -238,7 +257,10 @@ impl Book {
     pub(super) fn working_mix(&self, value: f64) -> bool {
         self.named("Room")
             .and_then(|m| m.working_mix_trial.as_ref())
-            .is_some_and(|t| t.verified_percent.iter().any(|n| value == f64::from(*n)))
+            .is_some_and(|t| {
+                let [low, high] = t.whole_percent.map(f64::from);
+                value.fract() == 0. && (low..=high).contains(&value)
+            })
     }
     pub(crate) fn codes(&self) -> impl Iterator<Item = u32> + '_ {
         std::iter::once(self.thru.code).chain(self.algorithms.iter().map(|m| m.code))
