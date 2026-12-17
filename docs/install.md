@@ -58,6 +58,8 @@ rigzen models --qc 46
 rigzen models --h90 Spring
 rigzen models --capture qc-target
 rigzen models --capture qc-target --qc 46
+rigzen models --capture h90-target
+rigzen models --capture h90-target --h90 Spring
 ```
 
 These queries run offline. The first lists reviewed models, algorithms and H90 side combinations. Choose a numeric QC model ID or H90 algorithm name to expand it. The control array uses zero-based native order. The embedded QC registry in `crates/rigzen-core/src/qc/models.json` gives each model its role and control layout. Multiple models can share a layout. An unregistered model has no inferred controls. The [H90 registry](h90.md#reviewed-effect-layouts) lists effect codes, supported versions, controls, mapping addresses, sides and permitted creation routes.
@@ -65,6 +67,7 @@ These queries run offline. The first lists reviewed models, algorithms and H90 s
 - A QC continuous domain supplies its units and reversible display conversion. Step counts describe the display. They do not round settings. A native domain records the reason a conversion is unavailable. A symbolic skew or bound never supplies a guessed number.
 - `build` marks a supported sparse control in an otherwise eligible construction. Selectors and microphones still need observed matching defaults. `live_edit` describes the separate reviewed parameter editor. `source_edit` describes shared and scene switch revisions. A missing grant leaves the operation disabled. Installation still requires the complete source, firmware, routing, identities and target checks.
 - `replay_shared_level` permits exact reproduction of an existing protected stereo cab mic level as a normalized float. Both source and observation must be shared. The displayed dB range remains unresolved. There is no knob editor or scene assignment for this field.
+- With a verified H90 target capture, `target.effects` lists catalog names, observed classes and the number of non-INIT saved positions using each effect on A or B. Aliased positions count separately. A focused query is case-insensitive. Compare `target.found` with `h90.registered`. A `catalog_only` effect supplies no inferred ranges, version, code or creation support. `unmatched_saved_sides` counts references absent from the catalog. No program names, user slots or target identifiers are included.
 - With a verified QC target capture, the list reports names and counts after resolving inheritance. Focus on one model to compare its ordered declarations, symbolic tokens and defaults. `unreviewed` fields have no trusted conversion. `protected` fields retain native settings. `conflict` needs review. A declaration check cannot establish factory readback, a license, installed assets or audio behavior.
 
 For read-only MCP, use `inspect_rig` with `{"models":true}`, `{"qc_model":46}` or `{"h90_model":"Spring"}`. Use one query at a time. Target paths are only accepted on the CLI.

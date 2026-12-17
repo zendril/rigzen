@@ -68,6 +68,14 @@ pub fn describe(qc_id: Option<u32>, effect: Option<&str>, catalog: Option<&[u8]>
     Ok(result)
 }
 
+/// Private target observations augment, but cannot grant, model support.
+pub fn h90_target(playlist: &h90::install::Playlist, effect: Option<&str>) -> Result<Value> {
+    let mut result = describe(None, effect, None)?;
+    result.as_object_mut().unwrap().remove("qc");
+    result["target"] = playlist.discover(effect)?;
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3,7 +3,7 @@
 //! contains no device IDs. Raw replies and their hashes are private evidence.
 use super::{Buffer, EMPTY, Playlist, canonical_id, catalog};
 use crate::{digest, firmware, h90::sysex::wire};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,12 +11,20 @@ const IDENTITY: u8 = 0x04;
 const EFFECTS: u8 = 0x21;
 
 #[derive(Clone, PartialEq, Eq)]
+struct Effect {
+    name: String,
+    class: u8,
+    has_default: bool,
+    reference: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct DeviceProfile {
     pub(super) fingerprint: String,
     scopes: BTreeSet<String>,
     references: BTreeMap<u32, String>,
     reserved: BTreeSet<String>,
-    algorithms: usize,
+    algorithms: Vec<Effect>,
 }
 
 fn envelope(frame: &[u8], kind: u8, mode: u8) -> Result<Vec<u8>> {
@@ -87,7 +95,7 @@ impl DeviceProfile {
         let mut labels = BTreeSet::new();
         let mut defaults = BTreeSet::new();
         let rows = b.tables(table, 0, 256)?;
-        let algorithms = rows.len();
+        let mut algorithms = Vec::with_capacity(rows.len());
         for row in rows {
             let basic = b.has_shape(row, &[12, 20, 8, 12, 7, 16])?;
             ensure!(
@@ -117,6 +125,12 @@ impl DeviceProfile {
                 );
                 defaults.insert(default.clone());
             }
+            algorithms.push(Effect {
+                name: label.clone(),
+                class,
+                has_default: !default.is_empty(),
+                reference: id.clone(),
+            });
             // The wire catalog identifies effects by class and name.
             // Numeric codes are from the verified saved layouts, not row order.
             let book = &crate::h90::models::BOOK;
@@ -184,7 +198,7 @@ impl DeviceProfile {
     /// Only non-identifying structure can leave a standalone inspection.
     pub fn overview(&self) -> Value {
         json!({"format":"rigzen.h90-target","version":1,"firmware":firmware::H90,
-            "device_identity_present":true,"effect_entries":self.algorithms,
+            "device_identity_present":true,"effect_entries":self.algorithms.len(),
             "supported":self.references.keys().filter_map(|i| catalog::symbol(*i).ok()).collect::<Vec<_>>(),
             "device_write_allowed":false,"freshness_proven":false})
     }
@@ -195,6 +209,55 @@ impl DeviceProfile {
 }
 
 impl Playlist {
+    /// These rows are observations, never registrations. Join through the
+    /// target's opaque reference internally and expose only non-identifying
+    /// counts. A saved file can reference an effect on either or both sides.
+    pub(crate) fn discover(&self, query: Option<&str>) -> Result<Value> {
+        let profile = self
+            .profile
+            .as_ref()
+            .context("supply a complete H90 target capture")?;
+        let mut counts = BTreeMap::<&str, [usize; 2]>::new();
+        for entry in self.entries.values().filter(|e| !e.blank) {
+            for (side, reference) in entry.ids.references.iter().enumerate() {
+                counts.entry(reference.as_str()).or_default()[side] += 1;
+            }
+        }
+        let book = &crate::h90::models::BOOK;
+        let mut rows = BTreeMap::new();
+        let mut registered = 0;
+        for raw in &profile.algorithms {
+            let code = profile
+                .references
+                .iter()
+                .find_map(|(k, id)| (id == &raw.reference).then_some(*k));
+            let use_count = counts.remove(raw.reference.as_str()).unwrap_or_default();
+            let status = match code {
+                Some(v) if v == book.thru.code => "thru",
+                Some(_) => {
+                    registered += 1;
+                    "registered_algorithm"
+                }
+                None => "catalog_only",
+            };
+            if query.is_some_and(|q| !q.eq_ignore_ascii_case(&raw.name)) {
+                continue;
+            }
+            rows.insert(
+                &raw.name,
+                json!({"observed_class":raw.class,"has_default":raw.has_default,
+                "status":status,"registered_code":code,
+                "non_init_saved_sides":{"A":use_count[0],"B":use_count[1]}}),
+            );
+        }
+        Ok(json!({"kind":"h90_effect_catalog","firmware":firmware::H90,
+            "effect_entries":profile.algorithms.len(),"registered_algorithms":registered,
+            "catalog_only":profile.algorithms.len()-profile.references.len(),
+            "saved_positions_checked":self.entries.len(),"unmatched_saved_sides":counts.values().flatten().sum::<usize>(),
+            "query":query,"found":!rows.is_empty(),"effects":rows,"freshness_proven":false,
+            "control_values_inferred":false,"device_write_allowed":false}))
+    }
+
     pub fn with_profile(mut self, profile: DeviceProfile) -> Result<Self> {
         ensure!(self.profile.is_none(), "H90 target already bound");
         ensure!(
@@ -492,6 +555,71 @@ pub(crate) mod tests {
                 assert_eq!(device.writes, 0);
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn discovery_keeps_unregistered_names_separate_from_trusted_controls_and_device_ids()
+    -> Result<()> {
+        let mut playlist = guarded_target()?;
+        let extra = synthetic("other-effect");
+        let scope = synthetic("scope");
+        let mut values = vec![(10, "Thru", synthetic("effect/0"))];
+        for model in &crate::h90::models::BOOK.algorithms {
+            values.push((
+                model.class,
+                model.name,
+                synthetic(&format!("effect/{}", model.code)),
+            ));
+        }
+        values.push((4, "Example Echo", extra.clone()));
+        let (device, effects) =
+            builder::target_example(firmware::H90, "ZZ-04010", &scope, &values)?;
+        playlist.profile = None;
+        assert!(crate::models::h90_target(&playlist, None).is_err());
+        let target = playlist.with_profile(DeviceProfile::decode(&device, &effects)?)?;
+        let all = crate::models::h90_target(&target, None)?;
+        let t = &all["target"];
+        assert_eq!(t["catalog_only"], 1);
+        assert_eq!(t["registered_algorithms"], 3);
+        assert_eq!(t["saved_positions_checked"], 99);
+        assert_eq!(t["unmatched_saved_sides"], 0);
+        assert_eq!(
+            t["effects"]["Room"]["non_init_saved_sides"],
+            json!({"A":1,"B":0})
+        );
+        assert_eq!(
+            t["effects"]["Thru"]["non_init_saved_sides"],
+            json!({"A":0,"B":1})
+        );
+        assert!(all.get("qc").is_none());
+        let text = all.to_string();
+        for private in [
+            &extra,
+            &scope,
+            "ZZ-04010",
+            "Existing",
+            &synthetic("effect/0"),
+        ] {
+            assert!(!text.contains(private));
+        }
+        let one = crate::models::h90_target(&target, Some("example echo"))?;
+        assert_eq!(
+            one["target"]["effects"]["Example Echo"]["status"],
+            "catalog_only"
+        );
+        assert!(one["target"]["effects"]["Example Echo"]["registered_code"].is_null());
+        assert_eq!(one["target"]["effects"].as_object().unwrap().len(), 1);
+        assert_eq!(one["h90"]["registered"], false);
+        assert_eq!(one["h90"]["algorithms"], json!([]));
+        let missing = crate::models::h90_target(&target, Some("absent"))?;
+        assert_eq!(missing["target"]["found"], false);
+        let known = crate::models::h90_target(&target, Some("room"))?;
+        assert_eq!(known["h90"]["registered"], true);
+        assert_eq!(
+            known["target"]["effects"]["Room"]["registered_code"],
+            catalog::ROOM
+        );
         Ok(())
     }
 

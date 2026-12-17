@@ -153,6 +153,10 @@ impl Checked {
                 .all(|(file, data)| observed.get(file).copied() == Some(data.as_slice()))
     }
 
+    pub(crate) fn h90_target(&self) -> bool {
+        self.manifest.kind == Kind::H90Target
+    }
+
     pub(crate) fn qc_catalog(&self) -> Result<&[u8]> {
         self.files
             .get("model-repo.bin")

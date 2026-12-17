@@ -117,10 +117,10 @@ enum Command {
         /// QC model ID. Use with --capture for observed declarations.
         #[arg(long, conflicts_with = "h90")]
         qc: Option<u32>,
-        /// H90 algorithm name.
-        #[arg(long, conflicts_with = "capture")]
+        /// H90 algorithm name. Use with --capture for observed presence.
+        #[arg(long)]
         h90: Option<String>,
-        /// Private QC target archive. Never opens hardware.
+        /// Private QC or H90 target archive. Never opens hardware.
         #[arg(long)]
         capture: Option<PathBuf>,
     },
@@ -728,18 +728,20 @@ fn dispatch(command: Command) -> Result<()> {
         Command::Source(action) => action.run()?,
         Command::Models { qc, h90, capture } => {
             let target = capture.as_deref().map(archive::checked).transpose()?;
-            let data = target
-                .as_ref()
-                .map(archive::Checked::qc_catalog)
-                .transpose()?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&rigzen_core::models::describe(
-                    qc,
-                    h90.as_deref(),
-                    data
-                )?)?
-            );
+            let report = match target {
+                Some(t) if t.h90_target() => {
+                    anyhow::ensure!(qc.is_none(), "a QC model needs a QC capture");
+                    rigzen_core::models::h90_target(&t.installation_playlist()?, h90.as_deref())?
+                }
+                other => {
+                    let catalog = other
+                        .as_ref()
+                        .map(archive::Checked::qc_catalog)
+                        .transpose()?;
+                    rigzen_core::models::describe(qc, h90.as_deref(), catalog)?
+                }
+            };
+            println!("{}", serde_json::to_string_pretty(&report)?);
         }
         Command::Inspect(inputs) => println!("{}", serde_json::to_string_pretty(&inputs.load()?)?),
         Command::Summary(inputs) => println!(
