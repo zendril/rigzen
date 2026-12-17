@@ -1,10 +1,42 @@
 # Rebuild a rig from a source file
 
-Development builds from `0.2.0-dev.14` can reconstruct a QC grid, a saved H90 program or a paired rig offline. A collection needs only its JSON definition and a compatible Rigzen executable for this step. **The outputs are local test files.** They have no verified device identity, installation procedure or save and recall result. Keep your native backups.
+Development builds from `0.2.0-dev.14` can reconstruct a QC grid, a saved H90 program or a paired rig offline. A collection needs its index, its declared definitions and a compatible Rigzen executable for this step. **The outputs are local test files.** They have no verified device identity, installation procedure or save and recall result. Keep your native backups.
 
 A [schema 1 recipe](recipes.md) describes selected changes against a baseline. A [QC patch](recipes.md#read-only-qc-patch) or [H90 patch](h90.md#saved-routing-and-assignments) describes observations and gaps. A source carries the settings needed to generate the supported native structures from scratch. These are separate formats.
 
 To check an existing source or a collection without any original exports, start with the [firmware review and installation rehearsal](install.md). This includes a separate path for checking destination inventories from verified archives. The files from `source build` remain inspection outputs.
+
+## Author a complete rig in YAML
+
+The development build accepts one block-style `rigzen.rig` version 1 document wherever you supply a standalone source. Start with the generated example, one of your private sources or an assembled preset. Each command below uses new output names. The synthetic example teaches the format and has deliberately artificial defaults.
+
+```sh
+rigzen source yaml --example --out example.yaml
+rigzen source check example.yaml
+rigzen source compile example.yaml --out compiled.json
+rigzen source diff example.yaml compiled.json
+rigzen source install rehearse example.yaml
+```
+
+You can keep the YAML alone. Compilation derives the dependency manifest and validates the protected settings. Exporting YAML automatically recompiles the emitted text, checks the typed definitions and compares every generated native file. The compiler needs no template, capture ID or cached program. A complete definition can include settings for which Rigzen has no verified device writer. Check [creation coverage](install.md#check-creation-coverage) separately.
+
+1. Edit a copy. A QC block lives under its grid address, for example `qc.blocks.R3C3`. Use the control names and units shown there. A single value is shared. An assigned value is a table of all eight scene letters. For example, change only `controls.BRIGHT.E` to `true` to turn that switch on in E. A `bypass` value of `true` means the block is off. Keep the assignment shape intact.
+2. For an H90 algorithm, use the named controls under `h90.a.algorithm.controls` or the corresponding B or manual side. Keys include a stable native key in brackets. Only eligible existing assignments expose editable endpoints or a CC number. Normalized endpoints use 0 through 1. Preserve the other controller properties and targets.
+3. In a paired file `on_load` owns the one active QC Program Change. Rigzen computes its number from `first_pc + slot - 1`, including zero. The optional `manual` entry pairs a different slot with a scene for hand selection. Changing that entry sends no MIDI. In a collection the index owns these relationships. Use [slot remapping](#move-a-logical-h90-slot) to revise every linked member together.
+4. Keep `preserved_sha256` unchanged. It checks for accidental changes to structure and protected fields such as native-only controls, unsupported assignments and topology. It does not authenticate a file. You can change a name, QC scene labels, supported continuous controls and switch values, eligible performance settings and paired roles. Review `source diff` and `source install readiness` before considering device use.
+
+Use a single UTF-8 document up to 2 MiB. Duplicate keys, aliases, anchors, merge keys, additional documents and unknown fields are rejected. Use plain `true` and `false` for switches. Quote names that look like numbers or booleans. Regenerating a changed member rewrites formatting and drops comments. Store notes separately. Keep private settings and typed asset references in your own repository.
+
+### Convert a whole collection
+
+```sh
+rigzen source yaml collection.json --preset main --out standalone.yaml
+rigzen source yaml collection.json --collection --out editable
+rigzen source install readiness editable/collection.json --collection
+rigzen source compile editable/collection.json --collection --out rebuilt
+```
+
+Conversion keeps `collection.json` as a JSON index and changes the member file extensions. It checks every referenced and unused member, including shared program roles, reconstructed bytes and definition hashes, before creating a new directory. It refuses output name collisions, including case-only collisions. It reads the result back from disk. Neither conversion step opens a device. Keep the index and its declared sources together. No compiled copies are needed.
 
 ## Draft once
 
@@ -27,7 +59,7 @@ Review the JSON before adding it to private version control. It retains names, l
 
 ## Share programs across a collection
 
-When several presets depend on one saved program, keep one source for that program. A `rigzen.collection` version 1 index covers a single QC setlist and H90 playlist. It references adjacent, single-device JSON sources. Each listed source must pass its own reconstruction checks. A combined source remains self-contained and cannot be a member of the index.
+When several presets depend on one saved program, keep one source for that program. A `rigzen.collection` version 1 index covers a single QC setlist and H90 playlist. It references adjacent, single-device JSON or YAML sources. Each listed source must pass its own reconstruction checks. A combined source remains self-contained and cannot be a member of the index.
 
 For example, save this as `collection.json` beside four independent source files. Both presets send PC 0 on channel 6. Only the first declares a second pairing.
 
@@ -59,7 +91,7 @@ The first command shows every program's `users` and `shared` flag. Each use incl
 
 The second command assembles a complete source for one preset after checking the entire index. Without `--out` it prints the source. It never writes back into the input files. Keep changes you want to share in the individual sources and reassemble affected presets. Edits to a separate assembly stay local to that assembly.
 
-- Use one slot entry per program and one file per entry. Filenames must match case exactly, use ASCII letters, digits, hyphens or underscores and end in `.json`. Avoid reserved device names. Paths, symlinks and repeated filenames are rejected.
+- Use one slot entry per program and one file per entry. Filenames must match case exactly, use ASCII letters, digits, hyphens or underscores and end in `.json` or `.yaml`. Avoid reserved device names. Paths, symlinks and repeated filenames are rejected.
 - Use a unique preset key. The key is independent of any hardware destination. Omit both pairing fields only for a preset with no MIDI messages. A preset with a load message must declare its slot even for PC 0.
 - Slots run from 1 through 99. Declare a manual pairing only alongside a different on-load slot. The same pairing checks used by `source draft` apply. Slot ownership is logical. Device aliases, physical settings and external dependencies still need verification.
 
@@ -84,7 +116,7 @@ rigzen source collection revised-set/collection.json --verify review-revised
 - `source.collection` identifies both roles and every use of each linked program. In this example, changing the primary program affects both `main` and `second`. A QC-only edit affects just the selected preset. Review `affected_presets`, `affected_program_slots` and `changed_files` under `collection_revision`. This section appears only for an applicable change.
 - Include `--manual` throughout to address the manual program. The [scene](#change-an-assigned-qc-switch-or-bypass) and [performance](#review-h90-routing-and-assignments) proposals work here too. To review the same set in an AI client, generate configuration with `rigzen source mcp-config collection.json --preset main`.
 - The plan binds the index, the exact bytes of every listed file, the selected preset, the role and the proposal. A change to any member requires fresh review. Reopen an MCP session to see changes on disk.
-- The new folder contains only the index and its declared JSON members. Rigzen verifies the assembled revision, reads back each file and keeps untouched members byte for byte. Exports, notes, earlier assembled files and the recipe are excluded. Treat a folder as incomplete if the command fails.
+- The new folder contains only the index and its declared members. Rigzen verifies the assembled revision, reads back each file and keeps untouched members byte for byte. Exports, notes, earlier assembled files and the recipe are excluded. Treat a folder as incomplete if the command fails.
 - Use a portable JSON filename for the index. Collection editing and MCP keep a local snapshot of up to 64 MiB including the index, with the usual 4 MiB limit per input.
 
 ### Move a logical H90 slot
@@ -114,7 +146,7 @@ rigzen source isolate collection.json --preset lead --out portable
 rigzen source isolate collection.json --preset lead --verify portable
 ```
 
-The preview checks all original members, then rebuilds the selected sound a second time with access only to the reduced index and its referenced JSON files. It checks both the assembled definition and the reconstructed outputs. The report lists dependencies, blockers and file digests. The original index filename and preset key stay the same. A shared H90 program becomes a standalone member in the new collection. Future edits to it have no effect on the original library.
+The preview checks all original members, then rebuilds the selected sound a second time with access only to the reduced index and its referenced sources. It checks both the assembled definition and the reconstructed outputs. The report lists dependencies, blockers and file digests. The original index filename and preset key stay the same. A shared H90 program becomes a standalone member in the new collection. Future edits to it have no effect on the original library.
 
 The new folder contains just the index and one QC definition and up to two H90 definitions. No native files, receipts or device observations are included. Verification compares each file byte for byte with the expected subset. Extra files fail the check. A `.git` directory is ignored without opening it. Git history, device licenses and the physical MIDI path remain separate checks.
 
@@ -163,7 +195,7 @@ rigzen source apply rig.json trial.yaml --manual --plan-id REVIEWED_ID --out tri
 rigzen source check trial.json
 ```
 
-Replace `REVIEWED_ID` with the full `plan_id` from the preceding `source plan`. The plan covers the complete source, the selected program and the parsed recipe. A different source, changed recipe or different program selection requires a new review. Only rows marked `change` are applied. An empty change set or any conflict blocks output. Manual changes and already applied rows are retained. Rigzen reconstructs the result in memory, checks the recipe again and writes a new JSON file exclusively.
+Replace `REVIEWED_ID` with the full `plan_id` from the preceding `source plan`. The plan covers the complete source, the selected program and the parsed recipe. A different source, changed recipe or different program selection requires a new review. Only rows marked `change` are applied. An empty change set or any conflict blocks output. Manual changes and already applied rows are retained. Rigzen reconstructs the result in memory, checks the recipe again and writes a new file exclusively. Use an output name ending in `.yaml` for a standalone YAML revision. Other output names produce JSON.
 
 For the primary program, omit `--manual` from every command. Use `--block A` or `--block B` for an H90 side. Use a QC address such as `--block R1C1` to focus on one grid block. Add `--scene D` to select just that scene's assigned controls. Choosing `--manual` changes which H90 program the recipe addresses. It never switches a QC scene.
 
@@ -251,7 +283,7 @@ rigzen source mcp-config rig.json --manual --format toml
 rigzen source mcp rig.json --manual
 ```
 
-Use the first command to generate client configuration. Omit `--format toml` for JSON. The second runs the local server over stdio. Use `inspect_links` with `{}` to see the declared pairing, `draft_recipe` to get YAML and `plan_changes` to review it. Source plans are identical in the CLI and MCP. The assistant sees the startup definition and, for a collection, the declared sharing context. Restart the server to change sources or program selection. No MCP tool can accept a file path for saving, write files or access hardware.
+Use the first command to generate client configuration. Omit `--format toml` for JSON. The second runs the local server over stdio. Use `inspect_rig` with `{"rig_yaml":true}` for the complete standalone YAML in a source session. This includes both programs when present. Use `inspect_links` with `{}` to see the declared pairing, `draft_recipe` to get YAML and `plan_changes` to review it. Source plans are identical in the CLI and MCP. The assistant sees the startup definition and, for a collection, the declared sharing context. Restart the server to change sources or program selection. No MCP tool can accept a file path for saving, write files or access hardware.
 
 ## Compare two source revisions
 
@@ -311,7 +343,7 @@ Neither an earlier blank record nor a preservation report establishes a safe des
 
 ## Source contract
 
-`format` is `rigzen.source` and `version` is `1`. The top-level sections are `qc`, `h90`, `manual_h90`, `pairings`, `dependencies` and `protected_sha256`. An unused device section is null. Rigzen rejects duplicate keys, unknown fields and inconsistent mappings. The dependency list is derived from the settings and checked on every build.
+Compiled JSON uses `format` equal to `rigzen.source` and `version` equal to `1`. The top-level sections are `qc`, `h90`, `manual_h90`, `pairings`, `dependencies` and `protected_sha256`. An unused device section is null. Rigzen rejects duplicate keys, unknown fields and inconsistent mappings. The dependency list is derived from the settings and checked on every build.
 
 | Section | What survives reconstruction |
 | --- | --- |
@@ -322,6 +354,6 @@ Neither an earlier blank record nor a preservation report establishes a safe des
 
 QC parameter indices are zero-based within each model. A control has one `values.shared` or a `values.scenes` table keyed A–H. The `scene` in a recipe refers to the same letter. Empty slots retain their position. Mic selectors and uncalibrated levels are distinct. Native values with unresolved display conversions keep their types. Check `qc.coverage.protected_controls` for reasons. A preserved value can still lack an approved edit conversion.
 
-Only catalog-backed continuous QC parameters and recognized H90 algorithm `controls` may be edited directly in a copy of the source. Keep the checksum in place. Re-run `check` to validate ranges and inspect `qc.rounding` for differences caused by native float precision. The requested and reconstructed values must encode to the same QC value. For eligible switches and bypass, use the corresponding [scene](#change-an-assigned-qc-switch-or-bypass) or [shared](#change-a-shared-qc-switch-or-bypass) proposal. Some [H90 routing and assignment changes](#review-h90-routing-and-assignments) and [moves of existing stomp groups](#move-an-existing-qc-stomp-group) also support reviewed proposals. Other protected fields require a fresh supported draft. The checksum catches accidental changes. It is neither a signature nor authorization to write devices.
+In compiled JSON, only catalog-backed continuous QC parameters and recognized H90 algorithm `controls` may be edited directly in a copy of the source. Keep the checksum in place. Re-run `check` to validate ranges and inspect `qc.rounding` for differences caused by native float precision. The requested and reconstructed values must encode to the same QC value. For eligible switches and bypass, use the corresponding [scene](#change-an-assigned-qc-switch-or-bypass) or [shared](#change-a-shared-qc-switch-or-bypass) proposal. Some [H90 routing and assignment changes](#review-h90-routing-and-assignments) and [moves of existing stomp groups](#move-an-existing-qc-stomp-group) also support reviewed proposals. Other protected fields require a fresh supported draft. The checksum catches accidental changes. It is neither a signature nor authorization to write devices.
 
 The [complete rebuild acceptance test](roadmap.md#acceptance-test-for-rebuilding-a-complete-rig) also requires installation on authorized targets, save, recall, fresh device readback, verification of both pairings and preservation of unrelated material. Offline verification covers only the file portion.

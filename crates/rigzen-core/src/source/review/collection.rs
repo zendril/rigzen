@@ -43,6 +43,7 @@ impl Session {
         mut read: impl FnMut(&str) -> Result<Vec<u8>>,
     ) -> Result<Self> {
         super::super::collection::filename(name)?;
+        ensure!(name.ends_with(".json"), "expected a JSON index");
         let mut originals = BTreeMap::new();
         let mut total = index.len();
         let review = resolve_collection(index, Some(key), |file| {
@@ -132,7 +133,7 @@ impl Binding {
             let original = files.get_mut(name).context("missing collection source")?;
             let before = Source::parse(original)?;
             if serde_json::to_vec(&before)? != serde_json::to_vec(&component)? {
-                *original = component.json()?;
+                *original = component.member(name)?;
             }
             Ok(())
         };

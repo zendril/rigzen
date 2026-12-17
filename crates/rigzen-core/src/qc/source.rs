@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod author;
 mod example;
 pub(crate) use example::example_preset;
 pub(crate) mod install;

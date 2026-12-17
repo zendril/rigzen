@@ -9,7 +9,7 @@ This table describes the development branch. The public prerelease above has a s
 | Workflow | Status | Scope |
 | --- | --- | --- |
 | Inspect, compare and draft tones | Available offline | CLI and read-only MCP use the same captured data, control ranges and coverage reports. |
-| Versioned sources and collections | Verified offline | Rebuild standalone JSON definitions, revise supported controls and assignments, trace shared programs and check dependencies. |
+| Versioned sources and collections | Verified offline | Rebuild standalone JSON and YAML definitions, revise supported controls and assignments, trace shared programs and check dependencies. |
 | Discovery, capture and inventory | Windows verified | QC working grid and local directory, H90 working program and 99 saved files. Direct QC saved-file extraction remains open. |
 | QC copy, editing and undo | Windows verified for supported controls | Native copy to a vacant position, guarded amp, pedal, EQ and Gain edits, and reverse-order working undo. |
 | [H90 program selection](h90.md#recall-a-matching-saved-program) | Windows verified for three layouts | One guarded Program Change per selection. Check the source, supported working settings, notifications and every saved program. |
@@ -34,7 +34,7 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 - [x] Derive QC model and control support from the [versioned registry](install.md#look-up-models-and-controls). Compare inherited catalog declarations and distinguish display scales, switches, selectors, protected defaults and unreviewed models. Keep numeric editing and construction permissions separate.
 - [x] Encode and rehearse add-only QC primary footswitch assignments and explicit latching. Verify the separate fields, omitted mode and preservation of unrelated settings on synthetic grids.
 - [ ] Verify a new assignment and explicit latch with independent working-grid reads on hardware. Keep shared groups, secondary roles, custom labels and momentary creation disabled pending evidence.
-- [ ] Author a complete rig in readable YAML. Compile it to standalone definitions, verify the build and support reversible source editing without original exports. Keep schema 1 recipes available for small edits.
+- [x] [Author a complete rig in YAML](source.md#author-a-complete-rig-in-yaml). Recompile and compare generated files, verify collection conversions in both directions, review changes in CLI and read-only MCP, and keep schema 1 recipes available for small edits.
 - [ ] Report capabilities for each model, control, route, assignment and program through the CLI and read-only MCP. Separate representable settings, editable fields, supported installation operations and physical verification.
 - [ ] Demonstrate expanded device support on safe targets with fresh checks and preservation evidence. Keep each hardware claim specific to the tested operation and firmware.
 

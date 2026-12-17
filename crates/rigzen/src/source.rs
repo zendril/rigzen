@@ -1,5 +1,5 @@
 //! Source builds consume a standalone definition. Only an explicit collection
-//! index can name adjacent JSON files. Output paths always come from the CLI.
+//! index can name adjacent JSON or YAML files. Output paths always come from the CLI.
 use super::{ConfigFormat, read, write_new};
 use anyhow::{Context, Result, ensure};
 use clap::Subcommand;
@@ -12,52 +12,137 @@ use std::{fs, path::PathBuf};
 pub(crate) mod install;
 pub(crate) use install::read_stage;
 
+// Keep each option group in a separate clap parser frame. In Windows
+// debug builds one large derived command can exhaust a test thread stack.
+#[derive(clap::Args)]
+pub struct YamlArgs {
+    #[arg(required_unless_present = "example")]
+    source: Option<PathBuf>,
+    /// Choose a preset by exact key in a collection.
+    #[arg(long, requires = "source")]
+    preset: Option<String>,
+    /// Generate a synthetic dual-amp rig with both H90 roles.
+    #[arg(long,conflicts_with_all=["source","preset"])]
+    example: bool,
+    /// Convert every member to YAML in a new folder with a JSON index.
+    #[arg(long,requires_all=["source","out"],conflicts_with_all=["preset","example"])]
+    collection: bool,
+    /// Write a new file exclusively. Otherwise print the complete YAML.
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+pub struct CompileArgs {
+    source: PathBuf,
+    /// Convert every member to JSON in a new folder with a JSON index.
+    #[arg(long, requires = "out")]
+    collection: bool,
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+pub struct DraftArgs {
+    #[arg(long)]
+    qc: Option<PathBuf>,
+    /// Primary saved program. May also be used without a QC preset.
+    #[arg(long)]
+    h90: Option<PathBuf>,
+    /// Intended primary program slot. Must agree with the QC on-load PC.
+    #[arg(long,requires_all=["qc","h90","channel","first_pc"])]
+    on_load_slot: Option<u8>,
+    #[arg(long, requires = "on_load_slot")]
+    channel: Option<u8>,
+    #[arg(long, requires = "on_load_slot")]
+    first_pc: Option<u8>,
+    /// Second saved program, explicitly selected by hand.
+    #[arg(long,requires_all=["on_load_slot","manual_slot","manual_scene"])]
+    manual_h90: Option<PathBuf>,
+    #[arg(long, requires = "manual_h90")]
+    manual_scene: Option<char>,
+    #[arg(long, requires = "manual_h90")]
+    manual_slot: Option<u8>,
+    /// Create this file exclusively, or print the definition to stdout.
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+pub struct CollectionArgs {
+    index: PathBuf,
+    /// Reconstruct each program once and all presets into a new folder.
+    #[arg(long,conflicts_with_all=["preset","verify"])]
+    build: Option<PathBuf>,
+    /// Rebuild in memory and check every candidate and the collection report.
+    #[arg(long, conflicts_with = "preset")]
+    verify: Option<PathBuf>,
+    /// Return this complete source instead of the collection report.
+    #[arg(long)]
+    preset: Option<String>,
+    /// Create an exclusive source file. Defaults to stdout.
+    #[arg(long, requires = "preset")]
+    out: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+pub struct RecipeArgs {
+    #[command(flatten)]
+    selection: Selection,
+    #[arg(long)]
+    block: Option<String>,
+    #[arg(long)]
+    scene: Option<char>,
+    /// Only existing supported QC switch and bypass scene assignments.
+    #[arg(long)]
+    scene_states: bool,
+    /// Supported shared switches and grid bypass. Affects every scene.
+    #[arg(long,conflicts_with_all=["scene","scene_states","h90_performance","remap_slot"])]
+    shared_states: bool,
+    /// Reviewable H90 assignment and routing settings in the selected program.
+    #[arg(long,conflicts_with_all=["scene_states","scene"])]
+    h90_performance: bool,
+    /// Move this program and all its references to an undeclared logical slot.
+    #[arg(long,requires="preset",conflicts_with_all=["block","scene","scene_states","h90_performance"])]
+    remap_slot: Option<u8>,
+    /// Relocate an existing QC stomp group to a free index (both zero-based).
+    #[arg(long,num_args=2,value_names=["FROM","TO"],conflicts_with_all=["block","scene","scene_states","shared_states","h90_performance","remap_slot"])]
+    move_stomp: Option<Vec<u8>>,
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+pub struct CompatibilityArgs {
+    source: PathBuf,
+    /// Check every preset and program in a collection.
+    #[arg(long, conflicts_with = "preset")]
+    collection: bool,
+    /// Select a single preset and all its declared programs.
+    #[arg(long)]
+    preset: Option<String>,
+    #[arg(long,default_value=rigzen_core::firmware::COROS)]
+    coros: String,
+    #[arg(long,default_value=rigzen_core::firmware::H90)]
+    h90_firmware: String,
+    /// Fail without JSON output if any section is incompatible.
+    #[arg(long)]
+    require_supported: bool,
+}
+
 #[derive(Subcommand)]
 pub enum Action {
     /// Offline installation rehearsals and private candidate staging. No device access.
     #[command(subcommand)]
-    Install(install::Command),
+    Install(Box<install::Command>),
+    /// Export a standalone human-editable YAML rig from a source or selected collection preset.
+    Yaml(Box<YamlArgs>),
+    /// Compile a complete YAML rig to validated standalone JSON. No hardware access.
+    Compile(Box<CompileArgs>),
     /// Convert an offline native export to a private, standalone JSON source.
-    Draft {
-        #[arg(long)]
-        qc: Option<PathBuf>,
-        /// Primary saved program. May also be used without a QC preset.
-        #[arg(long)]
-        h90: Option<PathBuf>,
-        /// Intended primary program slot. Must agree with the QC on-load PC.
-        #[arg(long,requires_all=["qc","h90","channel","first_pc"])]
-        on_load_slot: Option<u8>,
-        #[arg(long, requires = "on_load_slot")]
-        channel: Option<u8>,
-        #[arg(long, requires = "on_load_slot")]
-        first_pc: Option<u8>,
-        /// Second saved program, explicitly selected by hand.
-        #[arg(long,requires_all=["on_load_slot","manual_slot","manual_scene"])]
-        manual_h90: Option<PathBuf>,
-        #[arg(long, requires = "manual_h90")]
-        manual_scene: Option<char>,
-        #[arg(long, requires = "manual_h90")]
-        manual_slot: Option<u8>,
-        /// Create this file exclusively, or print the definition to stdout.
-        #[arg(long)]
-        out: Option<PathBuf>,
-    },
+    Draft(Box<DraftArgs>),
     /// Check a collection, or assemble one preset with its declared programs.
-    Collection {
-        index: PathBuf,
-        /// Reconstruct each program once and all presets into a new folder.
-        #[arg(long,conflicts_with_all=["preset","verify"])]
-        build: Option<PathBuf>,
-        /// Rebuild in memory and check every candidate and the collection report.
-        #[arg(long, conflicts_with = "preset")]
-        verify: Option<PathBuf>,
-        /// Return this complete source instead of the collection report.
-        #[arg(long)]
-        preset: Option<String>,
-        /// Create an exclusive source file. Defaults to stdout.
-        #[arg(long, requires = "preset")]
-        out: Option<PathBuf>,
-    },
+    Collection(Box<CollectionArgs>),
     /// Generate a synthetic dual-amp collection and two programs for offline use.
     Example {
         /// Create a new folder with four standalone JSON files.
@@ -72,7 +157,7 @@ pub enum Action {
         index: PathBuf,
         #[arg(long)]
         preset: String,
-        /// Create a new folder containing only the index and standalone JSON members.
+        /// Create a new folder containing only the index and standalone members.
         #[arg(long, conflicts_with = "verify")]
         out: Option<PathBuf>,
         /// Rebuild from the original collection and compare an isolated folder byte for byte.
@@ -80,31 +165,7 @@ pub enum Action {
         verify: Option<PathBuf>,
     },
     /// Draft schema 1 YAML or a source-only JSON proposal.
-    Recipe {
-        #[command(flatten)]
-        selection: Selection,
-        #[arg(long)]
-        block: Option<String>,
-        #[arg(long)]
-        scene: Option<char>,
-        /// Only existing supported QC switch and bypass scene assignments.
-        #[arg(long)]
-        scene_states: bool,
-        /// Supported shared switches and grid bypass. Affects every scene.
-        #[arg(long,conflicts_with_all=["scene","scene_states","h90_performance","remap_slot"])]
-        shared_states: bool,
-        /// Reviewable H90 assignment and routing settings in the selected program.
-        #[arg(long,conflicts_with_all=["scene_states","scene"])]
-        h90_performance: bool,
-        /// Move this program and all its references to an undeclared logical slot.
-        #[arg(long,requires="preset",conflicts_with_all=["block","scene","scene_states","h90_performance"])]
-        remap_slot: Option<u8>,
-        /// Relocate an existing QC stomp group to a free index (both zero-based).
-        #[arg(long,num_args=2,value_names=["FROM","TO"],conflicts_with_all=["block","scene","scene_states","shared_states","h90_performance","remap_slot"])]
-        move_stomp: Option<Vec<u8>>,
-        #[arg(long)]
-        out: Option<PathBuf>,
-    },
+    Recipe(Box<RecipeArgs>),
     /// Review a recipe or typed proposal against this source and role.
     Plan {
         #[command(flatten)]
@@ -132,8 +193,8 @@ pub enum Action {
         format: ConfigFormat,
     },
     /// Compare a complete source with loose files or verified capture folders.
-    Compare(Observations),
-    /// Compare two standalone definitions or two complete JSON collections.
+    Compare(Box<Observations>),
+    /// Compare two standalone definitions or two complete collections.
     Diff {
         before: PathBuf,
         after: PathBuf,
@@ -142,22 +203,7 @@ pub enum Action {
         collection: bool,
     },
     /// Check the target firmware and source layouts without contacting a device.
-    Compatibility {
-        source: PathBuf,
-        /// Check every preset and program in a collection.
-        #[arg(long, conflicts_with = "preset")]
-        collection: bool,
-        /// Select a single preset and all its declared programs.
-        #[arg(long)]
-        preset: Option<String>,
-        #[arg(long,default_value=rigzen_core::firmware::COROS)]
-        coros: String,
-        #[arg(long,default_value=rigzen_core::firmware::H90)]
-        h90_firmware: String,
-        /// Fail without JSON output if any section is incompatible.
-        #[arg(long)]
-        require_supported: bool,
-    },
+    Compatibility(Box<CompatibilityArgs>),
     /// Validate dependencies, rebuild in memory and show explicit blockers.
     Check { source: PathBuf },
     /// Reconstruct local candidates and read them back. Does not contact devices.
@@ -518,6 +564,14 @@ fn emit_collection(
     emit(None, &serde_json::to_vec_pretty(&isolated.report)?)
 }
 
+fn convert(index: PathBuf, out: Option<PathBuf>, yaml: bool) -> Result<()> {
+    let folder = out.context("missing output directory")?;
+    let index = IndexFiles::open(&index)?;
+    let product =
+        rigzen_core::source::convert_collection(&index.bytes, yaml, |file| index.member(file))?;
+    emit_collection(product, Some(folder), None)
+}
+
 fn emit(path: Option<PathBuf>, bytes: &[u8]) -> Result<()> {
     if let Some(path) = path {
         save(&path, bytes)?;
@@ -530,17 +584,54 @@ fn emit(path: Option<PathBuf>, bytes: &[u8]) -> Result<()> {
 impl Action {
     pub fn run(self) -> Result<()> {
         let (source, dir, create) = match self {
-            Self::Draft {
-                qc,
-                h90,
-                manual_h90,
-                on_load_slot,
-                channel,
-                first_pc,
-                manual_scene,
-                manual_slot,
-                out,
-            } => {
+            Self::Yaml(args) => {
+                let YamlArgs {
+                    source,
+                    preset,
+                    example,
+                    collection,
+                    out,
+                } = *args;
+                if collection {
+                    return convert(source.context("missing index")?, out, true);
+                }
+                let text = if example {
+                    rigzen_core::source::example_yaml()?
+                } else {
+                    Selection {
+                        source: source.context("missing source")?,
+                        preset,
+                        manual: false,
+                    }
+                    .open()?
+                    .yaml()?
+                };
+                return emit(out, text.as_bytes());
+            }
+            Self::Compile(args) => {
+                let CompileArgs {
+                    source,
+                    out,
+                    collection,
+                } = *args;
+                if collection {
+                    return convert(source, out, false);
+                }
+                let defined = Source::from_yaml(&read(&source)?)?;
+                return emit(out, &defined.json()?);
+            }
+            Self::Draft(args) => {
+                let DraftArgs {
+                    qc,
+                    h90,
+                    manual_h90,
+                    on_load_slot,
+                    channel,
+                    first_pc,
+                    manual_scene,
+                    manual_slot,
+                    out,
+                } = *args;
                 let load =
                     on_load_slot
                         .zip(channel.zip(first_pc))
@@ -580,26 +671,28 @@ impl Action {
                 .open()?;
                 return emit_collection(selected.isolate()?, out, verify);
             }
-            Self::Collection {
-                index,
-                preset,
-                out,
-                build,
-                verify,
-            } => {
+            Self::Collection(args) => {
+                let CollectionArgs {
+                    index,
+                    preset,
+                    out,
+                    build,
+                    verify,
+                } = *args;
                 return emit(out, &collection(&index, preset.as_deref(), build, verify)?);
             }
-            Self::Recipe {
-                selection,
-                block,
-                scene,
-                scene_states,
-                shared_states,
-                h90_performance,
-                remap_slot,
-                move_stomp,
-                out,
-            } => {
+            Self::Recipe(args) => {
+                let RecipeArgs {
+                    selection,
+                    block,
+                    scene,
+                    scene_states,
+                    shared_states,
+                    h90_performance,
+                    remap_slot,
+                    move_stomp,
+                    out,
+                } = *args;
                 let session = selection.open()?;
                 if let Some(indices) = move_stomp {
                     let [from, to]: [u8; 2] = indices
@@ -671,6 +764,11 @@ impl Action {
                 });
                 match session.apply_revision(&read(&recipe)?, &plan_id)? {
                     Revision::Source(next) => {
+                        let next = if out.extension().is_some_and(|ext| ext == "yaml") {
+                            Source::parse(&next)?.yaml()?.into_bytes()
+                        } else {
+                            next
+                        };
                         save(&out, &next)?;
                         result["file_sha256"] = rigzen_core::digest(&next).into();
                     }
@@ -688,14 +786,15 @@ impl Action {
                 return Ok(());
             }
             Self::Install(action) => return action.run(),
-            Self::Compatibility {
-                source,
-                collection,
-                preset,
-                coros,
-                h90_firmware,
-                require_supported,
-            } => {
+            Self::Compatibility(args) => {
+                let CompatibilityArgs {
+                    source,
+                    collection,
+                    preset,
+                    coros,
+                    h90_firmware,
+                    require_supported,
+                } = *args;
                 let target = rigzen_core::firmware::Target {
                     coros,
                     h90: h90_firmware,

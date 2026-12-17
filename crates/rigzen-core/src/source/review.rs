@@ -53,6 +53,10 @@ impl Source {
 }
 
 impl Session {
+    pub fn yaml(&self) -> Result<String> {
+        self.source.yaml()
+    }
+
     pub fn rig(&self) -> &Rig {
         &self.rig
     }

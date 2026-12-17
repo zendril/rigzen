@@ -6,11 +6,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod author;
 mod collection;
 mod compare;
 pub use compare::RevisionSnapshot;
 mod example;
-pub use example::example;
+pub use example::{example, example_yaml};
 mod install;
 pub use install::{
     CheckedPrograms, InstalledPrograms, Installer, ManualAnchor, ManualPhase, QcPlan, Rehearsal,
@@ -18,7 +19,7 @@ pub use install::{
 };
 mod review;
 mod strict;
-pub use collection::{CollectionReview, resolve_collection};
+pub use collection::{CollectionReview, convert_collection, resolve_collection};
 pub use review::{Revision, Session};
 #[cfg(test)]
 mod tests;
@@ -195,6 +196,9 @@ impl Source {
 
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         crate::check_size(bytes)?;
+        if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+            return Self::from_yaml(bytes);
+        }
         let strict::Unique(input) = serde_json::from_slice(bytes)?;
         let source: Self = serde_json::from_value(input.clone())?;
         strict::check_keys(&input, &serde_json::to_value(&source)?)?;

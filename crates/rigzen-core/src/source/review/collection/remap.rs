@@ -144,7 +144,7 @@ impl Binding {
                     "channel":msg.channel,"from_slot":from,"to_slot":to,
                     "old_pc":old,"new_pc":new,"preset_midi_changed":true}),
                 );
-                *bytes = Source::assemble(source.qc, None, None, None, None)?.json()?;
+                *bytes = Source::assemble(source.qc, None, None, None, None)?.member(name)?;
             }
         }
         ensure!(!differences.is_empty(), "no linked program");

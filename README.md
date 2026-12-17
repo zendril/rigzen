@@ -36,6 +36,8 @@ rigzen source mcp-config sample/collection.json --preset split
 
 The rehearsal starts with empty simulated stores. Program Change 0 selects slot 1 on preset load. Scene F keeps slot 1 until the simulated manual selection of slot 12. The last command prints a read-only AI client configuration. These commands never open a device.
 
+To edit the [complete rig in YAML](docs/source.md#author-a-complete-rig-in-yaml), run `rigzen source yaml --example --out demo.yaml`. Review the controls and assignments, then run `rigzen source check demo.yaml` and `rigzen source install readiness demo.yaml`. An assistant can inspect the same document in a read-only `source mcp` session.
+
 ## Plan from verified captures
 
 **New in 0.2 development builds.** Open existing capture folders directly or keep their paths and MIDI settings in a [private rig profile](docs/profiles.md). The example uses a QC working capture and a full H90 playlist. Choose your own slot, MIDI channel and program offset.
@@ -61,7 +63,7 @@ Use `rigzen qc-patch --qc baseline --out patch.json` for a [read-only report](do
 
 ## Rebuild from a private collection
 
-With development builds from `0.2.0-dev.14`, [draft a standalone source](docs/source.md) for a QC preset, an H90 program or a pair of programs linked to a preset. Rebuild offline with only the executable and your JSON file.
+With development builds from `0.2.0-dev.14`, [draft a standalone source](docs/source.md) for a QC preset, an H90 program or a pair of programs linked to a preset. Rebuild offline with only the executable and your standalone JSON or YAML file.
 
 ```sh
 rigzen source check rig.json
@@ -83,7 +85,7 @@ rigzen source mcp-config collection.json --preset main
 
 [Review changes across the collection](docs/source.md#review-edits-across-a-collection) and see every affected preset before writing a revision. Separate proposals cover QC [scene](docs/source.md#change-an-assigned-qc-switch-or-bypass) and [shared](docs/source.md#change-a-shared-qc-switch-or-bypass) switches and bypass, [H90 routing and assignments](docs/source.md#review-h90-routing-and-assignments), and [logical program moves](docs/source.md#move-a-logical-h90-slot). Use [`source diff`](docs/source.md#compare-two-source-revisions) to see which settings, mappings and output files changed.
 
-Use a [firmware review and installation rehearsal](docs/install.md) to check the complete collection from its JSON files alone.
+Use a [firmware review and installation rehearsal](docs/install.md) to check the complete collection from its index and declared source files alone.
 
 ```sh
 rigzen source compatibility collection.json --collection --require-supported

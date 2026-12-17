@@ -111,7 +111,7 @@ struct Cli {
 enum Command {
     /// Draft, check or build independent offline source definitions.
     #[command(subcommand)]
-    Source(source::Action),
+    Source(Box<source::Action>),
     /// List reviewed models or inspect one model and its control permissions offline.
     Models {
         /// QC model ID. Use with --capture for observed declarations.
@@ -273,17 +273,17 @@ enum Command {
         out: Option<PathBuf>,
     },
     /// Preview one guarded QC position change. No save, edit or automatic return.
-    QcSelect(qc_select::Select),
+    QcSelect(Box<qc_select::Select>),
     /// Preview or apply one verified unsaved QC construction phase. Never saves.
-    QcBuild(qc_build::Build),
+    QcBuild(Box<qc_build::Build>),
     /// Configure the verified H90 load role on a finished, still-unsaved QC build.
-    QcOnLoad(qc_build::OnLoad),
+    QcOnLoad(Box<qc_build::OnLoad>),
     /// Save a completed QC build once, optionally verify a paired round trip.
-    QcFinish(qc_build::Finish),
+    QcFinish(Box<qc_build::Finish>),
     /// Review a complete paired QC installation, from a vacant position through recall.
-    QcInstall(qc_build::Install),
+    QcInstall(Box<qc_build::Install>),
     /// Preview one unsaved QC control. Static settings affect all scenes.
-    QcEdit(QcEdit),
+    QcEdit(Box<QcEdit>),
     /// Compare the full QC working readback against a reviewed edit offline.
     QcEditCheck {
         folder: PathBuf,

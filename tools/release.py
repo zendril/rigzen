@@ -153,6 +153,15 @@ def smoke(binary):
         require(example == cli("source", "example", "--verify", "sample")
                 and example["file_readback_verified"] is True and len(example["files"]) == 4,
                 "Example source readback failed")
+        run("source", "yaml", "--example", "--out", "standalone.yaml")
+        compiled = cli("source", "compile", "standalone.yaml")
+        require(compiled == cli("source", "collection", index, "--preset", "split"),
+                "Standalone YAML lost settings or a program role")
+        sheets = cli("source", "yaml", index, "--collection", "--out", "editable")
+        plain = cli("source", "compile", "editable/collection.json", "--collection", "--out", "compiled")
+        require(sheets["file_readback_verified"] and plain["file_readback_verified"]
+                and plain["collection_sha256"] == sheets["original_collection_sha256"],
+                "Collection conversion failed")
         rehearse = ["source", "install", "rehearse", index]
         report = cli(*rehearse, "--collection", "--out", "result")
         require(report == cli(*rehearse, "--collection", "--verify", "result"),

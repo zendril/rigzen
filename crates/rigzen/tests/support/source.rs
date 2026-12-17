@@ -185,6 +185,113 @@ fn generated_example_rebuilds_from_four_checked_members_without_any_device_input
 }
 
 #[test]
+fn yaml_collection_round_trip_edits_and_portable_filename_collisions() {
+    let f = Fixture::empty();
+    f.ok(&["source", "yaml", "--example", "--out", "split.yaml"]);
+    f.json(&["source", "example", "--out", "original"]);
+    let original = "original/collection.json";
+    let as_yaml = [
+        "source",
+        "yaml",
+        original,
+        "--collection",
+        "--out",
+        "sheets",
+    ];
+    let result = f.json(&as_yaml);
+    assert_eq!(result["file_readback_verified"], true);
+    assert_eq!(result["definition_count"], 3);
+    assert_eq!(result["native_candidates_identical"], true);
+    f.fail(&as_yaml, "new candidate directory");
+    f.fail(&["source", "yaml", original, "--collection"], "--out");
+    let sheets = "sheets/collection.json";
+    let assembled = f.json(&["source", "collection", sheets, "--preset", "split"]);
+    assert_eq!(assembled, f.json(&["source", "compile", "split.yaml"]));
+    assert_eq!(
+        assembled,
+        f.json(&["source", "collection", original, "--preset", "split"])
+    );
+    let checked = f.json(&[
+        "source",
+        "compile",
+        sheets,
+        "--collection",
+        "--out",
+        "plain",
+    ]);
+    assert_eq!(
+        checked["collection_sha256"],
+        result["original_collection_sha256"]
+    );
+    assert_eq!(checked["member_format"], "json");
+    assert_eq!(
+        f.json(&["source", "collection", "plain/collection.json"]),
+        f.json(&["source", "collection", original])
+    );
+    let args = ["--preset", "split"];
+    f.ok(&[
+        &["source", "recipe", sheets][..],
+        &args,
+        &["--move-stomp", "2", "5", "--out", "edit.json"],
+    ]
+    .concat());
+    let plan = f.json(&["source", "plan", sheets, "--preset", "split", "edit.json"]);
+    let applied = f.json(&[
+        "source",
+        "apply",
+        sheets,
+        "--preset",
+        "split",
+        "edit.json",
+        "--plan-id",
+        plan["plan_id"].as_str().unwrap(),
+        "--out",
+        "revised",
+    ]);
+    assert_eq!(
+        applied["collection_revision"]["changed_files"],
+        json!(["qc.yaml"])
+    );
+    assert!(
+        fs::read_to_string(f.0.join("revised/qc.yaml"))
+            .unwrap()
+            .starts_with("format: rigzen.rig")
+    );
+    assert_eq!(
+        fs::read(f.0.join("sheets/first.yaml")).unwrap(),
+        fs::read(f.0.join("revised/first.yaml")).unwrap()
+    );
+    assert_ne!(
+        f.json(&[
+            "source",
+            "collection",
+            "revised/collection.json",
+            "--preset",
+            "split"
+        ]),
+        assembled
+    );
+    let mut index = get(&f.0.join(original));
+    index["presets"]["split"]["file"] = json!("FIRST.yaml");
+    fs::copy(f.0.join("sheets/qc.yaml"), f.0.join("original/FIRST.yaml")).unwrap();
+    save(&f.0.join("original/mixed.json"), index);
+    f.fail(
+        &[
+            "source",
+            "yaml",
+            "original/mixed.json",
+            "--collection",
+            "--out",
+            "ambiguous",
+        ],
+        "collision",
+    );
+    assert!(!f.0.join("ambiguous").exists());
+    fs::copy(f.0.join("sheets/qc.yaml"), f.0.join("original/qc.json")).unwrap();
+    f.fail(&["source", "collection", original], "expected JSON");
+}
+
+#[test]
 fn installed_qc_receipt_is_reproducible_and_requires_the_same_complete_source() {
     let f = Fixture::empty();
     fs::write(f.0.join("input.pb"), fixture_grid(true, b"Sample", true)).unwrap();
@@ -270,6 +377,9 @@ fn source_mcp_rehearsal_matches_cli_after_startup_file_is_removed() {
     for path in ["move.json", "revised.json"] {
         fs::remove_file(f.0.join(path)).unwrap();
     }
+    f.ok(&["source", "yaml", "sound.json", "--out", "sound.yaml"]);
+    let sheet = fs::read_to_string(f.0.join("sound.yaml")).unwrap();
+    fs::remove_file(f.0.join("sound.yaml")).unwrap();
     let cli = f.json(&["source", "install", "rehearse", "sound.json"]);
     let readiness = f.json(&["source", "install", "readiness", "sound.json"]);
     assert_eq!(readiness["summary"]["qc_install_blocked"], 1);
@@ -320,6 +430,13 @@ fn source_mcp_rehearsal_matches_cli_after_startup_file_is_removed() {
             "draft_recipe",
             json!({"move_stomp":[3,0],"scene_states":true})
         )["isError"],
+        true
+    );
+    let exported = call(6, "inspect_rig", json!({"rig_yaml":true}));
+    assert_eq!(exported["structuredContent"]["yaml"], sheet);
+    assert_eq!(exported["structuredContent"]["device_write_allowed"], false);
+    assert_eq!(
+        call(7, "inspect_rig", json!({"rig_yaml":true,"compact":true}))["isError"],
         true
     );
     drop(input);
