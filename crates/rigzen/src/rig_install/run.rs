@@ -70,7 +70,107 @@ fn recall(dir: &Path, slot: u8, version: u8) -> Result<(RecallObservation, Value
     Ok((log, result["feedback"].clone()))
 }
 
+fn verify_imports(
+    root: &Path,
+    pair: rigzen_core::h90::install::Pair,
+) -> Result<rigzen_core::h90::install::PairReceipt> {
+    let dir = root.join(PAIR);
+    ensure!(
+        dir.symlink_metadata()?.is_dir()
+            && archive::member(&dir, "pair.json")? == serde_json::to_vec_pretty(pair.review())?,
+        "unexpected H90 pair review"
+    );
+    pair.verify(|slot| h90_pair::observation(&dir.join(format!("slot-{slot:02}"))))
+}
+
+fn recall_intent(root: &Path, role: &str) -> Result<Vec<u8>> {
+    let dir = root.join(role);
+    ensure!(
+        dir.symlink_metadata()?.is_dir(),
+        "expected an H90 role folder"
+    );
+    let intent = archive::member(&dir, "intent.json")?;
+    ensure!(
+        intent == archive::member(root, &format!("{role}.attempt.json"))?,
+        "H90 attempt marker differs from intent"
+    );
+    Ok(intent)
+}
+
 impl Session<'_> {
+    /// A different, later survey is evidence of observed state only. It
+    /// never fills the missing session folder or enters the execution path.
+    pub(super) fn inspect_recall(self, survey: &Path) -> Result<Value> {
+        let Self {
+            root,
+            plan,
+            request,
+        } = self;
+        let version = read_attempt(&archive::member(root, ATTEMPT)?, plan.review())?;
+        ensure!(
+            !super::status::exists(root, QC, true)?
+                && !super::status::exists(root, "result.json", false)?,
+            "QC installation or final record already exists"
+        );
+        let start = archive::checked(&root.join("qc-preflight"))?.qc()?;
+        let [load, manual] = request.slots;
+        let second = request.role(manual)?;
+        let (prior, slot) = if super::status::exists(root, second, true)? {
+            let previous = request.role(load)?;
+            recall_intent(root, previous)?;
+            let (log, _) = recall(&root.join(previous), load, version)?;
+            (Some(log), manual)
+        } else {
+            ensure!(
+                !super::status::exists(root, &format!("{second}.attempt.json"), false)?,
+                "missing later H90 journal"
+            );
+            (None, load)
+        };
+        let role = request.role(slot)?;
+        let intent = recall_intent(root, role)?;
+        let dir = root.join(role);
+        let mut allowed = vec!["before", "intent.json"];
+        let has_events = super::status::exists(&dir, "events.syx", false)?;
+        if has_events {
+            ensure!(version == VERSION, "unexpected events in earlier session");
+            allowed.push("events.syx");
+        }
+        let names = std::fs::read_dir(&dir)?
+            .map(|entry| Ok(entry?.file_name()))
+            .collect::<std::io::Result<std::collections::BTreeSet<_>>>()?;
+        ensure!(
+            names == allowed.into_iter().map(std::ffi::OsString::from).collect(),
+            "expected a missing readback without conflicting or later evidence"
+        );
+        let (first, active, last, record) = rig_audit::inventory(survey, false)?;
+        let pending = RecallObservation {
+            before: playlist_capture(&dir.join("before"))?,
+            intent,
+            after: active,
+        };
+        let mut report = plan.inspect_recall(
+            &start,
+            (&first, &last),
+            |p| verify_imports(root, p),
+            prior.as_ref(),
+            &pending,
+        )?;
+        if has_events {
+            report["feedback"] = pending.after.check_recall_events(
+                slot,
+                &archive::member(&survey.join("h90"), "snapshot.syx")?,
+                &archive::member(&dir, "events.syx")?,
+            )?;
+        }
+        report["host_read_windows_checked"] = true.into();
+        report["survey_record_sha256"] = record.into();
+        report["intent_sha256"] = rigzen_core::digest(&pending.intent).into();
+        report["intent_time_verified"] = false.into();
+        report["attempt_version"] = version.into();
+        Ok(report)
+    }
+
     fn verify_run(self, input: Input) -> Result<Value> {
         let Self {
             root,
@@ -84,17 +184,11 @@ impl Session<'_> {
         let start = archive::checked(&root.join("qc-preflight"))?.qc()?;
         let checked = plan.verify(
             &start,
-            |pair| {
-                let dir = root.join(PAIR);
-                ensure!(
-                    dir.symlink_metadata()?.is_dir()
-                        && archive::member(&dir, "pair.json")?
-                            == serde_json::to_vec_pretty(pair.review())?,
-                    "unexpected H90 pair review"
-                );
-                pair.verify(|slot| h90_pair::observation(&dir.join(format!("slot-{slot:02}"))))
-            },
+            |pair| verify_imports(root, pair),
             |slot| {
+                if version == VERSION {
+                    recall_intent(root, request.role(slot)?)?;
+                }
                 let (observation, feedback) =
                     recall(&root.join(request.role(slot)?), slot, version)?;
                 windows.push(json!({"slot":slot,"feedback":feedback}));

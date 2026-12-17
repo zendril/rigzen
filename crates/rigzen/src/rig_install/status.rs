@@ -2,7 +2,7 @@
 use super::*;
 use std::io::ErrorKind;
 
-fn exists(root: &Path, relative: &str, folder: bool) -> Result<bool> {
+pub(super) fn exists(root: &Path, relative: &str, folder: bool) -> Result<bool> {
     let mut here = root.to_owned();
     let mut parts = relative.split('/').peekable();
     while let Some(part) = parts.next() {

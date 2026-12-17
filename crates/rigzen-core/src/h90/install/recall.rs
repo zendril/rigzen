@@ -100,12 +100,17 @@ impl<'a> Transition<'a> {
             .check_selection(&self.identity, now, Some(self.slot))
     }
 
-    fn verify(&self, log: &RecallObservation) -> Result<Value> {
+    fn check_intent(&self, log: &RecallObservation) -> Result<()> {
         self.before(&log.before)?;
         ensure!(
             log.intent == serde_json::to_vec_pretty(&self.intent)?,
             "H90 recall intent changed"
         );
+        Ok(())
+    }
+
+    fn verify(&self, log: &RecallObservation) -> Result<Value> {
+        self.check_intent(log)?;
         self.after(&log.after)
     }
 }
@@ -121,6 +126,48 @@ impl RecallPermit<'_> {
 }
 
 impl PairReceipt {
+    /// Inspect an unresolved intent using a separate observation. This returns
+    /// facts about the later state only, never a receipt or a live permit.
+    pub(crate) fn inspect_recall(
+        &self,
+        rig_id: &str,
+        previous: Option<&RecallObservation>,
+        pending: &RecallObservation,
+    ) -> Result<Value> {
+        ensure!(
+            self.report()["offline_only"] == true && self.report()["historical_stages"] == false,
+            "expected a replay of both ordered imports"
+        );
+        let (before, index) = if let Some(log) = previous {
+            Transition::new(&self.saved, self.order[0], rig_id, 1)?.verify(log)?;
+            (&log.after, 1)
+        } else {
+            (&self.saved, 0)
+        };
+        let request = Transition::new(before, self.order[index], rig_id, index + 1)?;
+        request.check_intent(pending)?;
+        // Absence of an after-archive does not mean the change was lost.
+        // Establish the actual slot, including a different valid selection.
+        let active = before.check_selection(&request.identity, &pending.after, None)?;
+        let outcome = if pending.after.working == Some(request.slot) {
+            "requested_program_observed"
+        } else if pending.after.working == before.working {
+            "previous_program_observed"
+        } else {
+            "different_program_observed"
+        };
+        Ok(json!({
+            "format":"rigzen.interrupted-recall","version":1,"rig_id":rig_id,
+            "pair_id":self.report()["pair_id"],"source_sha256":self.report()["source_sha256"],
+            "both_saved_checked":true,"other_slots_unchanged":self.report()["saved"]["other_slots_unchanged"],
+            "verified_preceding_recalls":index,"role":if index==0 {"on_preset_load"} else {"manual"},
+            "requested_slot":request.slot,"prior_slot":before.working,"observed":active,"outcome":outcome,
+            "delivery_proven":false,"recall_cause_verified":false,"session_complete":false,
+            "original_readback_missing":true,"offline_only":true,"resume_allowed":false,
+            "retry_allowed":false,"device_write_allowed":false,"hardware_acceptance_passed":false
+        }))
+    }
+
     pub(crate) fn check_recalls(
         self,
         rig_id: &str,

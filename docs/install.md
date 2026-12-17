@@ -145,6 +145,18 @@ rigzen rig-audit trial/collection.json --preset trial --evidence session/rig-evi
 
 `--status` lists journal paths and flags recorded intents without intact post-action archives. File presence or a matching hash cannot establish success or non-delivery. `--verify` requires the combined preflight, the individual intents, both direct transitions and the entire installation. For version 2 attempts it also recomputes each direct recall receipt and checks the recorded notification bytes when present. Earlier attempts used a silence-only guard. It rechecks the final receipt if present. `rig-audit` checks the underlying source and observation histories separately. A complete replay cannot establish the origin of a stored QC file, device-wide absence, physical MIDI causation, independent controller behavior or sound quality. Use the same evidence index for the separate [manual pairing observation](#observe-the-manual-pairing).
 
+### Inspect an interrupted direct H90 recall
+
+If `--status` shows an outstanding `recall-load` or `recall-manual` intent with no after-archive, keep the session as it is. Use a separate [recorded survey](#survey-possible-destinations) of both devices, taken after the interruption and before changing selections. Only a separately authorized survey reads hardware. This comparison works entirely from files.
+
+```sh
+rigzen rig-install trial/collection.json --preset trial --session session --check-recall later-survey
+```
+
+The check replays both saved imports and any earlier completed recall. It requires the original QC preset to remain clean, the reviewed destination to remain vacant and all 256 directory records to match through the two later QC reads. It compares the new pedal observation with the verified playlist, working program, assignments and intent. If present, recorded notifications must also match.
+
+`outcome` distinguishes `requested_program_observed`, `previous_program_observed` and `different_program_observed`. Check this value even on a successful command exit. A missing or inconsistent archive, changed playlist, ambiguous identity or QC drift stops verification. A later selection cannot prove delivery or establish the precise time of the intent. This check leaves `--status` unchanged and cannot grant completion, retry or resume.
+
 ## Inspect a QC working grid offline
 
 ```sh

@@ -165,6 +165,41 @@ impl RigPlan {
         )
     }
 
+    /// A later survey can establish what is selected after a missing
+    /// observation. It cannot finish either device's original journal.
+    pub fn inspect_recall(
+        self,
+        preflight: &Qc,
+        survey: (&Qc, &Qc),
+        check_pair: impl FnOnce(Pair) -> Result<PairReceipt>,
+        previous: Option<&RecallObservation>,
+        pending: &RecallObservation,
+    ) -> Result<Value> {
+        self.check_start(preflight)?;
+        let (first, last) = survey;
+        self.start.require_source(first)?;
+        self.start.require_source(last)?;
+        preflight.survey_positions(first)?;
+        let qc = first.survey_positions(last)?;
+        let pair = check_pair(self.pair)?;
+        check_imports(&self.review, &pair)?;
+        let id = self.review["rig_id"].as_str().context("missing rig ID")?;
+        let mut report = pair.inspect_recall(id, previous, pending)?;
+        report["qc"] = json!({"position":qc["position"],"scene":qc["scene"],
+            "unchanged_directory_records":qc["matching_directory_records"],
+            "original_working_grid_unchanged":true,"destination_still_vacant":true,
+            "ordered_after_qc_preflight":true});
+        Ok(report)
+    }
+
+    fn check_start(&self, current: &Qc) -> Result<()> {
+        ensure!(
+            self.review["blocked_by_existing_sounds"] == false,
+            "ineligible installation"
+        );
+        self.start.require_source(current)
+    }
+
     fn programs(
         self,
         execute: bool,
@@ -172,20 +207,12 @@ impl RigPlan {
         create: impl FnOnce(Pair, &str) -> Result<PairReceipt>,
         recall: impl FnMut(u8, Option<RecallPermit<'_>>) -> Result<RecallObservation>,
     ) -> Result<CheckedPrograms> {
-        ensure!(
-            self.review["blocked_by_existing_sounds"] == false,
-            "ineligible installation"
-        );
-        self.start.require_source(current)?;
+        self.check_start(current)?;
         let pair_id = self.review["h90"]["pair_id"]
             .as_str()
             .context("missing H90 pair ID")?;
         let receipt = create(self.pair, pair_id)?;
-        ensure!(
-            receipt.report()["pair_id"] == pair_id
-                && receipt.report()["both_saved_checked"] == true,
-            "unexpected H90 creation receipt"
-        );
+        check_imports(&self.review, &receipt)?;
         let id = self.review["rig_id"].as_str().context("missing rig ID")?;
         let receipt = receipt.check_recalls(id, execute, recall)?;
         Ok(CheckedPrograms {
@@ -195,6 +222,16 @@ impl RigPlan {
             via: self.via,
         })
     }
+}
+
+fn check_imports(review: &Value, receipt: &PairReceipt) -> Result<()> {
+    ensure!(
+        receipt.report()["pair_id"] == review["h90"]["pair_id"]
+            && receipt.report()["source_sha256"] == review["source_sha256"]
+            && receipt.report()["both_saved_checked"] == true,
+        "unexpected H90 creation receipt"
+    );
+    Ok(())
 }
 
 impl CheckedPrograms {

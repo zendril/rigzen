@@ -79,6 +79,9 @@ pub(crate) struct Install {
     /// List recorded journals and missing steps offline. Never resume.
     #[arg(long)]
     status: bool,
+    /// Inspect a missing H90 recall readback against a separate recorded rig-survey. Offline only.
+    #[arg(long,value_name="SURVEY",conflicts_with_all=["execute","status","verify"])]
+    check_recall: Option<PathBuf>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -301,6 +304,9 @@ impl<'a> Session<'a> {
 impl Install {
     pub(crate) fn run(self) -> Result<Value> {
         let session = Session::open(&self.session, &self.input)?;
+        if let Some(dir) = self.check_recall {
+            return session.inspect_recall(&dir);
+        }
         if self.status {
             return session.status();
         }
@@ -371,6 +377,18 @@ mod tests {
             assert!(parse(&args).is_err());
         }
         assert!(parse(&["--verify", "--status"]).is_err());
+        assert!(parse(&["--check-recall", "survey"]).is_ok());
+        for mode in [
+            &live[..],
+            &["--verify"],
+            &["--status"],
+            &["--confirm-clean"],
+            &["--resume"],
+        ] {
+            let mut flags = vec!["--check-recall", "survey"];
+            flags.extend_from_slice(mode);
+            assert!(parse(&flags).is_err());
+        }
     }
 
     #[test]

@@ -207,6 +207,104 @@ pub(crate) fn paired_receiver(
 }
 
 #[test]
+fn inspecting_either_missing_recall_never_fills_the_delivery_gap() -> Result<()> {
+    let pair = prepared(false)?;
+    // Re-open the same staged identities. A new stage would have different
+    // program IDs and must not validate this pair's receipts.
+    let policy = Policy {
+        allowed: ORDER.into(),
+        init_sha256: Some(digest(&pair.plan.before.entries[&16].raw)),
+    };
+    let replay = pair
+        .plan
+        .before
+        .plan("pair", &pair.plan.create, &policy)?
+        .pair(
+            ORDER,
+            pair.sources.clone(),
+            PairInput::Joint(Staged {
+                report: pair.stage.report.clone(),
+                programs: pair.stage.programs.clone(),
+            }),
+        )?;
+    let mut device = Memory::start(&pair);
+    let id = pair.review()["pair_id"].as_str().unwrap().to_owned();
+    let mut logs = std::collections::VecDeque::new();
+    let saved = pair.deliver(&id, true, |slot, p| {
+        let observed = device.child(slot, p)?;
+        logs.push_back(observed.clone());
+        Ok(observed)
+    })?;
+    let mut sent = vec![];
+    let mut history = Vec::new();
+    saved.check_recalls("review", true, |_, p| {
+        let before = device.current.clone();
+        let mut selector = Selector {
+            device: &mut device,
+            fault: "success",
+            sent: &mut sent,
+            intent: vec![],
+        };
+        p.unwrap().deliver(&mut selector)?;
+        let intent = selector.intent;
+        let log = install::RecallObservation {
+            before,
+            intent,
+            after: device.current.clone(),
+        };
+        history.push(log.clone());
+        Ok(log)
+    })?;
+    assert_eq!(sent.len(), 2);
+    let replay = replay.verify(|_| Ok(logs.pop_front().unwrap()))?;
+    for i in 0..2 {
+        let prior = if i == 1 { history.first() } else { None };
+        let log = &history[i];
+        let matched = replay.inspect_recall("review", prior, log)?;
+        assert_eq!(matched["requested_slot"], ORDER[i]);
+        assert_eq!(matched["verified_preceding_recalls"], i);
+        assert_eq!(matched["outcome"], "requested_program_observed");
+        for field in [
+            "retry_allowed",
+            "resume_allowed",
+            "delivery_proven",
+            "session_complete",
+            "device_write_allowed",
+        ] {
+            assert_eq!(matched[field], false);
+        }
+        let mut other = log.clone();
+        other.after = other.before.clone();
+        assert_eq!(
+            replay.inspect_recall("review", prior, &other)?["outcome"],
+            "previous_program_observed"
+        );
+        other.after = history[1 - i].after.clone();
+        if i == 0 {
+            assert_eq!(
+                replay.inspect_recall("review", prior, &other)?["outcome"],
+                "different_program_observed"
+            );
+        }
+        other.after.edit_marker = Some(1);
+        assert!(replay.inspect_recall("review", prior, &other).is_err());
+        let mut changed = log.clone();
+        changed
+            .after
+            .entries
+            .insert(5, log.after.entries[&16].clone());
+        assert!(replay.inspect_recall("review", prior, &changed).is_err());
+        assert!(replay.inspect_recall("wrong", prior, log).is_err());
+        assert!(
+            replay
+                .inspect_recall("review", prior, &history[1 - i])
+                .is_err()
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn only_two_ordered_role_recalls_can_advance_after_imports() -> Result<()> {
     for (fault, count) in [
         ("edit", 0),
