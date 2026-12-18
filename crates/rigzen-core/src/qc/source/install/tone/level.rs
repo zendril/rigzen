@@ -78,6 +78,10 @@ pub(super) fn working_level(id: u32, value: &Value) -> bool {
         })
 }
 
+pub(super) fn exact_preview(id: u32) -> bool {
+    models::model(id).is_some_and(|m| m.tone_mic_db.is_some() && !m.tone_mic_session)
+}
+
 fn set(model: &mut Model, index: usize, scale: Range, v: &Value) -> Result<()> {
     let p = &mut model.parameters[index];
     ensure!(
@@ -132,8 +136,13 @@ impl Tone {
         let mut offline = vec![];
         for (at, id, i, _, v) in self.levels() {
             if working_level(id, v) {
-                working.push(json!({"at":at,"control":key(id,i),"value":v,"unit":"dB",
-                    "scope":"shared","requires_catalog_match":true,"persistence_verified":false}));
+                let mut info = json!({"at":at,"control":key(id,i),"value":v,"unit":"dB",
+                    "scope":"shared","requires_catalog_match":true,"persistence_verified":false});
+                if exact_preview(id) {
+                    info["requires_exact_preview"] = true.into();
+                    info["hardware_verified"] = false.into();
+                }
+                working.push(info);
             } else {
                 offline.push(json!({"at":at,"control":key(id,i),"value":v,"unit":"dB",
                     "status":"offline_candidate","hardware_verified":false}));
@@ -149,7 +158,11 @@ impl Tone {
         }
     }
 
-    /// Only the pinned model's shared interval can reach a device. The
+    pub(in crate::qc::source::install) fn has_mic_controls(&self) -> bool {
+        self.has_mic_selection() || self.levels().next().is_some()
+    }
+
+    /// Only a registered model's shared interval can reach a device. The
     /// session separately checks the active firmware and live metadata.
     pub fn require_device_controls(&self) -> Result<()> {
         ensure!(
@@ -188,6 +201,9 @@ impl Tone {
             .as_array_mut()
             .context("missing changes")?
         {
+            row.as_object_mut()
+                .context("invalid historical level change")?
+                .remove("mic_preview_required");
             row["status"] = "offline_candidate".into();
             row["hardware_verified"] = false.into();
         }
@@ -234,7 +250,7 @@ impl Tone {
     /// Validate both levels and selector dependencies against the archived
     /// declaration, once per distinct cabinet, without trusting its defaults.
     pub fn check_catalog(&self, catalog: &[u8]) -> Result<()> {
-        if self.levels().next().is_none() && !self.has_mic_selection() {
+        if !self.has_mic_controls() {
             return Ok(());
         }
         self.check_mic_catalog(&crate::qc::source::repository::Repository::read(catalog))
@@ -522,6 +538,63 @@ blocks:
     }
 
     #[test]
+    fn only_reviewed_cabinets_get_working_db_and_new_scopes_require_exact_previews() -> Result<()> {
+        for id in [12025, 12033, 12036, 12079, 12081, 32078] {
+            let tone = Tone::parse(&serde_json::to_vec(
+                &json!({"format":"rigzen.tone","version":1,
+                "name":"Pair","blocks":{"R1C1":{"id":id}}}),
+            )?)?;
+            let d = simulation::placement(&tone)?;
+            let doc = discover(Some(id), None)?;
+            for (i, point) in [(2, -3), (10, -6)] {
+                let field = &doc["models"][0]["controls"][i];
+                let target = tone.revise("R1C1", &key(id, i), None, json!(-4.25))?;
+                if matches!(id, 12033 | 12079) {
+                    assert!(target.require_device_controls().is_err());
+                    assert!(field.get("working_level").is_none());
+                    continue;
+                }
+                target.require_device_controls()?;
+                assert!(target.check_catalog(&[]).is_err());
+                let review = id != 12025;
+                let level = &field["working_level"];
+                assert_eq!(field["shared_write_observed"], true);
+                assert_eq!(level["requires_exact_preview"], review);
+                assert_eq!(level["hardware_range_verified"], false);
+                assert_eq!(
+                    level["observed_display_db"],
+                    if review { Value::Null } else { json!(point) }
+                );
+                let delta = target.diff(Some(&tone), &d, &d)?;
+                assert_eq!(delta.steps.len(), 1);
+                assert_eq!(Tone::needs_mic_preview(&delta.report), review);
+                assert!(!Tone::changes_mics(&delta.report));
+                delta.steps[0].request(18, 'A')?;
+                delta.steps[0].compare(&d.encode()?, &delta.goal.encode()?, &delta.goal)?;
+                let again = target.diff(Some(&target), &d, &delta.goal)?;
+                assert!(again.steps.is_empty() && !Tone::needs_mic_preview(&again.report));
+                let restore = tone.diff(Some(&target), &d, &delta.goal)?;
+                assert_eq!(Tone::needs_mic_preview(&restore.report), review);
+                assert_eq!(restore.goal.encode()?, d.encode()?);
+                let manual = tone
+                    .revise("R1C1", &key(id, i), None, json!(-2.25))?
+                    .resolve(&d)?;
+                let conflict = target.diff(Some(&tone), &d, &manual)?;
+                assert!(conflict.steps.is_empty() && conflict.ready().is_err());
+                for outside in [-6.1, 0.1] {
+                    assert!(
+                        target
+                            .revise("R1C1", &key(id, i), None, json!(outside))?
+                            .require_device_controls()
+                            .is_err()
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn manual_mic_adjustment_before_the_first_override_survives_other_edits() -> Result<()> {
         let base = Tone::parse(
             br#"format: rigzen.tone
@@ -547,6 +620,15 @@ blocks:
             "R1C3.LEVEL [10] (dB)"
         );
         let adopted = amp.revise("R1C3", c, None, json!(-4.5))?;
+        let held = amp.diff(Some(&amp), &defaults, &adjusted.goal)?;
+        assert_eq!(
+            held.manual_revision(&amp, &defaults, &adjusted.goal)?
+                .id()?,
+            adopted.id()?
+        );
+        let outside = amp.revise("R1C3", c, None, json!(-9))?.resolve(&defaults)?;
+        let out = amp.diff(Some(&amp), &defaults, &outside)?;
+        assert!(out.manual_revision(&amp, &defaults, &outside).is_err());
         assert_eq!(
             adjusted.goal.encode()?,
             adopted.resolve(&defaults)?.encode()?

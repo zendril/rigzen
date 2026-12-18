@@ -8,6 +8,12 @@ use crate::h90::{
     models::{BOOK, Kind, Model},
 };
 
+#[path = "rehearsal.rs"]
+mod rehearsal;
+#[path = "revision.rs"]
+mod revision;
+pub use rehearsal::Rehearsal;
+pub(in crate::h90) use revision::Delta;
 type Overrides = BTreeMap<String, Value>;
 
 pub(crate) const FORMAT: &str = "rigzen.h90";
@@ -154,21 +160,30 @@ impl Assignment {
 }
 
 impl Model {
+    fn control_by_name(&self, name: &str) -> Result<&crate::h90::edit::Field> {
+        let mut hits = self
+            .controls
+            .iter()
+            .filter(|f| name == f.name || name == f.key || name == author::label(f));
+        let field = hits
+            .next()
+            .with_context(|| format!("unknown {} control {name}", self.name))?;
+        ensure!(
+            hits.next().is_none(),
+            "ambiguous {} control {name}",
+            self.name
+        );
+        Ok(field)
+    }
     fn resolve<'a, T>(
         &self,
         input: &'a BTreeMap<String, T>,
     ) -> Result<BTreeMap<&'static str, &'a T>> {
         let mut out = BTreeMap::new();
         for (name, val) in input {
-            let mut hits = self
-                .controls
-                .iter()
-                .filter(|f| name == f.name || name == f.key || name == &author::label(f));
-            let field = hits
-                .next()
-                .with_context(|| format!("unknown {} control {name}", self.name))?;
+            let field = self.control_by_name(name)?;
             ensure!(
-                hits.next().is_none() && out.insert(field.key, val).is_none(),
+                out.insert(field.key, val).is_none(),
                 "duplicate or ambiguous {} control {name}",
                 self.name
             );
@@ -178,22 +193,64 @@ impl Model {
 }
 
 impl Bank {
-    fn normalize(&mut self, side: char, mode: Mode) -> Result<&'static Model> {
+    fn manual_value(&self, key: &str, raw: f32) -> Result<Value> {
+        let field = BOOK
+            .named(&self.algorithm)
+            .context("unknown H90 algorithm")?
+            .control_by_name(key)?;
+        let exact = f64::from(raw);
+        ensure!(
+            effects::valid(field, exact),
+            "invalid manual H90 value for {key}"
+        );
+        if let Some(names) = field.labels
+            && let Some((_, label)) = names
+                .iter()
+                .enumerate()
+                .find(|(i, _)| (*i as f32).to_bits() == raw.to_bits())
+        {
+            return Ok(json!(label));
+        }
+        // Widening a native float directly to f64 exposes digits the player
+        // never entered. Only shorten it if the control and its bits agree.
+        let short: f64 = raw.to_string().parse()?;
+        if effects::valid(field, short) && (short as f32).to_bits() == raw.to_bits() {
+            Ok(json!(short))
+        } else {
+            Ok(json!(exact))
+        }
+    }
+
+    fn normalize(
+        &mut self,
+        side: char,
+        mode: Mode,
+        mut changes: Option<&mut Vec<Value>>,
+    ) -> Result<&'static Model> {
         let model = BOOK
             .named(&self.algorithm)
             .with_context(|| format!("unknown H90 algorithm on {side}"))?;
         let specified = model.resolve(&self.controls)?;
         let mut controls = BTreeMap::new();
-        for f in &model.controls {
+        for (index, f) in model.controls.iter().enumerate() {
             let input = match (specified.get(f.key), mode) {
                 (Some(val), _) => (*val).clone(),
                 (None, Mode::Working) => continue,
-                (None, Mode::Program) => ControlValue::Number(
-                    *model
+                (None, Mode::Program) => {
+                    let default = *model
                         .initial
                         .get(f.key)
-                        .with_context(|| format!("supply {side}.{} explicitly", f.name))?,
-                ),
+                        .with_context(|| format!("supply {side}.{} explicitly", f.name))?;
+                    if let Some(log) = changes.as_mut()
+                        && let Some(start) = model.editable_default(side, index)
+                        && start != default
+                    {
+                        log.push(json!({"side":side,"control":f.name,"unit":f.unit,"default":default,"value":start}));
+                        ControlValue::Number(start)
+                    } else {
+                        ControlValue::Number(default)
+                    }
+                }
             };
             let val = input.number(f)?;
             ensure!(
@@ -348,6 +405,23 @@ impl Tone {
     }
 
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        Self::read_tone(bytes, None)
+    }
+
+    /// Offline authoring only. Never applied implicitly by preview, execution,
+    /// journal replay, or a request targeting an existing working program.
+    pub fn check_document(bytes: &[u8], editable_defaults: bool) -> Result<(Self, Value)> {
+        let mut changes = Vec::new();
+        let tone = Self::read_tone(bytes, editable_defaults.then_some(&mut changes))?;
+        let mut report = tone.check()?;
+        if editable_defaults {
+            report["editable_defaults"] = json!({"omitted_controls_only":true,
+                "changes":changes,"scope":"new_program","hardware_verified":false});
+        }
+        Ok((tone, report))
+    }
+
+    fn read_tone(bytes: &[u8], mut changes: Option<&mut Vec<Value>>) -> Result<Self> {
         let mut tone: Self = crate::source::change_document(bytes)?;
         ensure!(
             tone.format == FORMAT && tone.version == 1,
@@ -362,11 +436,15 @@ impl Tone {
                 "invalid H90 name"
             );
         }
-        let a = tone.a.normalize('A', tone.mode)?;
+        ensure!(
+            changes.is_none() || tone.mode == Mode::Program,
+            "editable defaults apply only to new H90 programs"
+        );
+        let a = tone.a.normalize('A', tone.mode, changes.as_deref_mut())?;
         let b = tone
             .b
             .as_mut()
-            .map(|s| s.normalize('B', tone.mode))
+            .map(|s| s.normalize('B', tone.mode, changes))
             .transpose()?;
         let shape = BOOK
             .layout([a.code, b.map_or(BOOK.thru.code, |m| m.code)])
@@ -476,6 +554,138 @@ impl Tone {
         Ok(knobs)
     }
 
+    /// Keep the complete accepted program across successive sparse requests.
+    /// A complete replacement still has to match the protected native profile
+    /// in requests() before any in-place change can be planned.
+    pub fn revised_by(&self, patch: &Self) -> Result<Self> {
+        if patch.mode == Mode::Program {
+            return Ok(patch.clone());
+        }
+        ensure!(
+            self.a.algorithm == patch.a.algorithm
+                && self.b.as_ref().map(|b| &b.algorithm) == patch.b.as_ref().map(|b| &b.algorithm),
+            "an H90 working revision must keep both effect identities"
+        );
+        let mut next = self.clone();
+        if let Some(name) = &patch.name {
+            ensure!(
+                self.name.as_ref().is_none_or(|n| n == name),
+                "different H90 program name"
+            );
+            next.name = Some(name.clone());
+        }
+        next.a.controls.extend(patch.a.controls.clone());
+        if let (Some(b), Some(overrides)) = (&mut next.b, &patch.b) {
+            b.controls.extend(overrides.controls.clone());
+        }
+        Self::parse(&serde_json::to_vec(&next)?)
+    }
+
+    /// Change one named knob in the same human-readable definition. Resolve
+    /// aliases with the normal parser before replacing the canonical name.
+    /// Eligibility for a device write is checked separately on the target.
+    pub fn revise(&self, side: char, control: &str, value: Value) -> Result<Self> {
+        self.revise_many(&[crate::source::Adjustment {
+            at: side.to_string(),
+            control: control.into(),
+            value,
+            scene: None,
+        }])
+    }
+
+    pub(in crate::h90) fn with_manual(&self, changes: &[Value]) -> Result<Self> {
+        let edits = changes
+            .iter()
+            .map(|item| {
+                let side: char = serde_json::from_value(item["side"].clone())?;
+                let key = item["key"]
+                    .as_str()
+                    .context("unknown manual H90 parameter")?;
+                let bank = match side {
+                    'A' => &self.a,
+                    'B' => self.b.as_ref().context("H90 side B is Thru")?,
+                    _ => bail!("unknown H90 side"),
+                };
+                Ok(crate::source::Adjustment {
+                    at: side.to_string(),
+                    control: key.into(),
+                    value: bank
+                        .manual_value(key, serde_json::from_value(item["working"].clone())?)?,
+                    scene: None,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.revise_many(&edits)
+    }
+
+    pub fn revise_many(&self, edits: &[crate::source::Adjustment]) -> Result<Self> {
+        ensure!(!edits.is_empty(), "supply at least one H90 adjustment");
+        let mut revised = self.clone();
+        let mut seen = std::collections::BTreeSet::new();
+        for edit in edits {
+            ensure!(edit.scene.is_none(), "H90 adjustments have no QC scene");
+            let at = edit.at.as_str();
+            if !matches!(at, "A" | "B") {
+                ensure!(
+                    self.mode == Mode::Program,
+                    "only a complete H90 program can define settings or assignments"
+                );
+            }
+            if matches!(at, "program" | "a.settings" | "b.settings") {
+                let settings = match at {
+                    "program" => &mut revised.program,
+                    "a.settings" => &mut revised.a.settings,
+                    _ => &mut revised.b.as_mut().context("H90 side B is Thru")?.settings,
+                };
+                ensure!(
+                    seen.insert((at, edit.control.as_str())),
+                    "repeated H90 property {at}.{}",
+                    edit.control
+                );
+                settings.insert(edit.control.clone(), edit.value.clone());
+                continue;
+            }
+            let bank = match at {
+                "A" | "a.assignments" => &mut revised.a,
+                "B" | "b.assignments" => revised.b.as_mut().context("H90 side B is Thru")?,
+                _ => bail!(
+                    "use H90 side A or B or a declared program, settings or assignments location"
+                ),
+            };
+            let model = BOOK
+                .named(&bank.algorithm)
+                .context("unknown H90 algorithm")?;
+            let field = model.control_by_name(&edit.control)?;
+            ensure!(
+                seen.insert((at, field.key)),
+                "repeated H90 control {at}.{} in the same revision",
+                field.name
+            );
+            if matches!(at, "a.assignments" | "b.assignments") {
+                let assignments = bank
+                    .assignments
+                    .as_mut()
+                    .context("missing H90 assignments")?;
+                if edit.value == json!({"remove":true}) {
+                    ensure!(
+                        assignments.remove(field.name).is_some(),
+                        "no assignment to remove at {at}.{}",
+                        field.name
+                    );
+                } else {
+                    let value = serde_json::from_value(edit.value.clone())
+                        .context("expected a supported H90 assignment")?;
+                    assignments.insert(field.name.into(), value);
+                }
+            } else {
+                let change: ControlValue = serde_json::from_value(edit.value.clone())
+                    .context("use a numeric value or an exact H90 choice label")?;
+                bank.controls.insert(field.name.into(), change);
+            }
+        }
+        Self::parse(&serde_json::to_vec(&revised)?)
+    }
+
     pub fn yaml(&self) -> Result<String> {
         let yaml = serde_saphyr::to_string(self)?;
         ensure!(
@@ -495,23 +705,23 @@ impl Tone {
         for (side, bank) in [('A', Some(&self.a)), ('B', self.b.as_ref())] {
             let Some(bank) = bank else { continue };
             let model = BOOK.named(&bank.algorithm).context("missing H90 model")?;
-            for f in &model.controls {
+            for (index, f) in model.controls.iter().enumerate() {
                 let Some(input) = bank.controls.get(f.name) else {
                     continue;
                 };
                 let requested = input.number(f)?;
                 let key = format!("{side}.{}", f.name);
-                if let Some(rule) = model
-                    .working_mix_trial
-                    .as_ref()
-                    .filter(|m| m.side == side && m.control == f.key)
-                {
-                    if BOOK.working_mix(requested) {
+                if let Some(rule) = model.working_input(side, index) {
+                    if rule.accepts(requested) {
                         eligible.push(key);
                         continue;
                     }
-                    limits.push(json!({"control":key,"requested":requested,"reason":"requires_reversible_whole_percent",
-                        "whole_percent":rule.whole_percent,"applies_to":["saved","working","requested"]}));
+                    let mut limit = json!({"control":key,"requested":requested,"reason":rule.limit(),
+                        "whole_numbers":rule.bounds(),"applies_to":["saved","working","requested"]});
+                    if f.unit == "%" {
+                        limit["whole_percent"] = json!(rule.bounds());
+                    }
+                    limits.push(limit);
                 }
                 fixed.push(key);
             }
@@ -572,7 +782,7 @@ pub fn discover(algorithm: Option<&str>) -> Value {
         let controls = m
             .controls
             .iter()
-            .map(|f| {
+            .enumerate().map(|(index,f)| {
                 let binding = m.mappings.iter().find(|t| t.key == f.key).map(|t| {
                     let form = match t.kind {
                         Kind::HotSwitch => json!({"hot_switch":2,"end":0.5}),
@@ -581,7 +791,7 @@ pub fn discover(algorithm: Option<&str>) -> Value {
                     };
                     json!({"sides":t.sides,"example":form,"allowed_cc":t.editable_cc})
                 });
-                let working = m.working_mix_trial.as_ref().filter(|t| t.control == f.key);
+                let working=m.input_info(index);
                 (
                     f.name,
                     json!({"key":f.key,"unit":f.unit,"min":f.min,"max":f.max,
@@ -606,10 +816,16 @@ pub fn discover(algorithm: Option<&str>) -> Value {
         "program_settings":{"at":"program","fields":settings_catalog(true)},
         "effect_settings":{"at":["a.settings","b.settings"],"fields":settings_catalog(false)},
         "default_scope":"new programs only","working_entry_required_for_changes":true,
+        "editable_defaults":{"available_in":"h90_check","cli":"tone check --editable-defaults",
+            "changes":"omitted program controls with reviewed working inputs only","automatic":false},
+        "adjust":{"changes":"one preview per group","knobs":["A","B"],
+            "program_authoring_only":["program","a.settings","b.settings","a.assignments","b.assignments"],
+            "remove_assignment":{"remove":true}},
+        "working_revision":{"preflight_all":true,"readback_each":true,"atomic":false,"automatic_retry":false},
         "persistence":{"operator_cli_only":true,"automatic_save":false,
             "create":{"flag":"--h90-slot","requires":"inactive_init","slot_min":1,"slot_max":99},
-            "save_active":{"flag":"--confirm-active","slot_min":2,"slot_max":99,"requires_verified_edit":"A.Mix",
-               "layouts":BOOK.layouts.iter().filter(|layout| BOOK.named(layout.effects[0]).is_some_and(|a|a.working_mix_trial.is_some())).map(|layout|layout.effects).collect::<Vec<_>>(),
+            "save_active":{"flag":"--confirm-active","slot_min":2,"slot_max":99,"requires_verified_edit":"registered_working_controls",
+               "layouts":BOOK.layouts.iter().filter(|layout| layout.sides().any(|(side,m)| (0..m.controls.len()).any(|i|m.working_input(side,i).is_some()))).map(|layout|layout.effects).collect::<Vec<_>>(),
                "clean_session_start":true,"same_title_ascii":true,
                "hardware_verified":false,"requires_separate_approval":true,"automatic_recall":false}},
         "program_yaml":EXAMPLE,"working_yaml":WORKING,"device_access":false})
@@ -777,6 +993,122 @@ b:
             check["working"]["entry_limits"][0]["whole_percent"],
             json!([1, 100])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn editable_starts_are_opt_in_explicit_values_win_and_both_sides_can_iterate() -> Result<()> {
+        let text = br#"format: rigzen.h90
+version: 1
+name: Start
+a:
+  algorithm: Rotary
+  controls: {Type: Giant, Mod Source: Triangle, Mod Rate: 0.125, mmis: 16.75}
+  assignments: {Horn Speed: {expression: [0, 1]}}
+b:
+  algorithm: Spring
+  controls: {Tremolo Position: Post, Spring Type: Small, Mod Level: 0}
+  assignments: {Tremolo Intensity: {hot_switch: 2, end: 0.5}}
+"#;
+        let (regular, plain) = Tone::check_document(text, false)?;
+        assert!(regular == Tone::parse(text)?);
+        assert!(plain.get("editable_defaults").is_none());
+        let (start, report) = Tone::check_document(text, true)?;
+        let changes = report["editable_defaults"]["changes"].as_array().unwrap();
+        assert_eq!(changes.len(), 8);
+        let mut projected = plain["definition"].clone();
+        for row in changes {
+            let bank = match row["side"].as_str() {
+                Some("A") => "a",
+                Some("B") => "b",
+                _ => panic!("unknown side"),
+            };
+            let key = row["control"].as_str().unwrap();
+            let prior = &mut projected[bank]["controls"][key];
+            assert_eq!(*prior, row["default"]);
+            *prior = row["value"].clone();
+        }
+        assert_eq!(report["definition"], projected);
+        assert_eq!(projected["a"]["controls"]["Mix"], 16.75);
+        assert_eq!(projected["b"]["controls"]["Mod Level"], 0.);
+        assert_eq!(projected["a"]["controls"]["Type"], "Giant");
+        assert_eq!(projected["b"]["controls"]["Tremolo Position"], "Post");
+        assert_eq!(
+            report["working"]["entry_limits"].as_array().unwrap().len(),
+            2
+        );
+        let (again, second) = Tone::check_document(start.yaml()?.as_bytes(), true)?;
+        assert!(again == start);
+        assert_eq!(second["editable_defaults"]["changes"], json!([]));
+        assert!(Tone::check_document(WORKING.as_bytes(), true).is_err());
+        let mut sim = Rehearsal::default();
+        sim.apply(&start, None)?;
+        let next = start
+            .revise('A', "Tone", json!(42))?
+            .revise('B', "Resonance", json!(43))?;
+        let changed = sim.apply(&next, None)?;
+        assert_eq!(changed["working_edits"], 2);
+        assert_eq!(sim.apply(&next, None)?["working_edits"], 0);
+        assert_eq!(sim.save(&next)?["hardware_verified"], false);
+        Ok(())
+    }
+
+    #[test]
+    fn sparse_requests_retain_earlier_knobs_and_the_authoritative_program() -> Result<()> {
+        let first = Tone::parse(EXAMPLE.as_bytes())?;
+        let size = Tone::parse(WORKING.replace("Mix: 24", "Size: 48").as_bytes())?;
+        let mix = Tone::parse(WORKING.replace("Mix: 24", "Mix: 31").as_bytes())?;
+        let latest = first.revised_by(&size)?.revised_by(&mix)?;
+        assert!(
+            latest
+                == first
+                    .revise('A', "Size", json!(48))?
+                    .revise('A', "Mix", json!(31))?
+        );
+        latest.definition()?.encode()?;
+        let sparse = size.revised_by(&mix)?;
+        assert!(sparse.definition().is_err());
+        assert_eq!(
+            serde_json::to_value(&sparse)?["a"]["controls"],
+            json!({"Mix":31.0,"Size":48.0})
+        );
+        let wrong = Tone::parse(WORKING.replace("Room", "Spring").as_bytes())?;
+        assert!(first.revised_by(&wrong).is_err());
+        let named = Tone::parse(
+            WORKING
+                .replace("mode: working", "mode: working\nname: Another")
+                .as_bytes(),
+        )?;
+        assert!(first.revised_by(&named).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_sparse_revision_retains_the_other_effect_and_named_choices() -> Result<()> {
+        let doc = Tone::parse(
+            br#"format: rigzen.h90
+version: 1
+mode: working
+a: {algorithm: Rotary, controls: {Tone: 29}}
+b: {algorithm: Spring, controls: {Spring Type: Small}}
+"#,
+        )?;
+        let next = doc
+            .revise('B', "styp", json!("Large"))?
+            .revise('B', "Tension", json!(34))?;
+        let d = serde_json::to_value(&next)?;
+        assert_eq!(d["a"]["controls"], json!({"Tone":29.0}));
+        assert_eq!(
+            d["b"]["controls"],
+            json!({"Spring Type":"Large","Tension":34.0})
+        );
+        assert_eq!(
+            next.check()?["working"]["must_already_match"],
+            json!(["B.Spring Type"])
+        );
+        assert!(next.revise('A', "Spring Type", json!(1)).is_err());
+        assert!(next.revise('B', "Spring Type", json!("Huge")).is_err());
+        assert!(next.revise('C', "Mix", json!(25)).is_err());
         Ok(())
     }
 

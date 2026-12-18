@@ -5,6 +5,52 @@ fn example() -> Result<Tone> {
 }
 
 #[test]
+fn the_simulated_player_can_move_the_same_knob_again_without_changing_the_accepted_tone()
+-> Result<()> {
+    let tone = example()?;
+    let mut qc = Simulation::default();
+    let turn = |q: &mut Simulation, v: f64| q.simulate_turn("R1C2", "GAIN", None, json!(v));
+    assert!(turn(&mut qc, 4.1).is_err());
+    qc.apply(&tone, None)?;
+    let before = qc.status()?;
+    let first = turn(&mut qc, 4.1)?;
+    assert_eq!(first["definition_id"], before["definition_id"]);
+    assert_eq!(first["device_access"], false);
+    assert_ne!(first["working_sha256"], before["working_sha256"]);
+    assert_eq!(first["pending_manual_changes"][0]["control"], "R1C2.GAIN");
+    let once = qc.snapshot()?;
+    let mut corrupt = once.clone();
+    corrupt["manual_revision"]["yaml"] = json!(tone.yaml()?);
+    assert!(Simulation::restore(&corrupt).is_err());
+    let mut restored = Simulation::restore(&once)?;
+    assert_eq!(turn(&mut restored, 4.1)?, first);
+    let second = turn(&mut restored, 4.7)?;
+    assert_ne!(second["working_sha256"], first["working_sha256"]);
+    assert_eq!(second["definition"], before["definition"]);
+    let two = restored.simulate_turn("R1C5", "MIX (%)", None, json!(19))?;
+    assert_eq!(two["pending_manual_changes"].as_array().unwrap().len(), 2);
+    let mut check = Simulation::restore(&restored.snapshot()?)?;
+    let held = check.status()?;
+    assert!(
+        check
+            .simulate_turn("R1C2", "GAIN", Some('E'), json!(4))
+            .is_err()
+    );
+    assert!(turn(&mut check, 999.).is_err());
+    assert_eq!(check.status()?, held);
+    let single = turn(&mut check, 3.2)?;
+    assert_eq!(
+        single["pending_manual_changes"].as_array().unwrap().len(),
+        1
+    );
+    let cleared = check.simulate_turn("R1C5", "MIX (%)", None, json!(12))?;
+    assert_eq!(cleared["working_sha256"], before["working_sha256"]);
+    assert!(cleared.get("manual_revision").is_none());
+    assert_eq!(cleared["pending_manual_changes"], json!([]));
+    Ok(())
+}
+
+#[test]
 fn conversation_uses_one_grid_then_explicit_save() -> Result<()> {
     let mut tone = example()?;
     let mut qc = Simulation::default();
@@ -138,6 +184,25 @@ fn conditional_controls_use_named_switches_and_never_write_a_hidden_value() -> R
         let normalized = serde_json::to_value(Tone::parse(free.yaml()?.as_bytes())?)?;
         assert_eq!(normalized["blocks"]["R1C3"]["controls"][gate], false);
         assert!(sync.revise("R1C3", key, None, json!(next)).is_err());
+        let pair = |base: &Tone, first: &str, one: Value, second: &str, two: Value| {
+            let changes = json!([{"at":"R1C3","control":first,"value":one},
+                {"at":"R1C3","control":second,"value":two}]);
+            let list = crate::source::Adjustment::parse_list(&serde_json::to_vec(&changes)?)?;
+            base.revise_many(&list, &MicMap::default())
+        };
+        assert_eq!(
+            pair(&sync, key, json!(next), gate, json!(false))?.id()?,
+            free.id()?
+        );
+        assert_eq!(
+            pair(&free, gate, json!(true), key, json!({"inherit":true}))?.id()?,
+            sync.id()?
+        );
+        assert!(pair(&sync, key, json!(next), gate, json!(true)).is_err());
+        assert!(
+            free.revise("R1C3", gate, None, json!({"inherit":true}))
+                .is_err()
+        );
         assert!(bare.revise("R1C3", key, Some('B'), json!(next)).is_err());
         let mut qc = Simulation::default();
         qc.apply(&sync, None)?;
@@ -173,6 +238,9 @@ fn conditional_controls_use_named_switches_and_never_write_a_hidden_value() -> R
         let held = free.diff(Some(&free), &defaults, &manual)?;
         assert!(held.steps.is_empty());
         assert!(held.save_ready().is_err());
+        // A changed sync mode would invalidate the authored time.
+        // Never return a suggestion that silently drops the time override.
+        assert!(held.manual_revision(&free, &defaults, &manual).is_err());
         let conflict = revised.diff(Some(&free), &defaults, &manual)?;
         assert!(conflict.steps.is_empty());
         assert_eq!(
@@ -265,6 +333,8 @@ fn manual_knob_moves_are_preserved_until_explicitly_adopted() -> Result<()> {
     assert_eq!(same.report["manual_changes"][0]["control"], "R1C2.BASS");
     assert!(same.steps.is_empty());
     assert!(same.save_ready().is_err());
+    let proposed = same.manual_revision(&base, &defaults, &working)?;
+    assert_eq!(proposed.id()?, manual.id()?);
     let louder = base.revise("R1C7", "LEVEL (dB)", None, json!(-0.5))?;
     let merged = louder.diff(Some(&base), &defaults, &working)?;
     assert_eq!(merged.steps.len(), 1);
@@ -281,6 +351,20 @@ fn manual_knob_moves_are_preserved_until_explicitly_adopted() -> Result<()> {
             .diff(Some(&base), &defaults, &working)?;
     assert!(conflict.ready().is_err());
     assert_eq!(conflict.report["conflicts"][0]["control"], "R1C2.BASS");
+    assert!(
+        conflict
+            .manual_revision(&base, &defaults, &working)
+            .is_err()
+    );
+    assert!(merged.manual_revision(&base, &defaults, &working).is_err());
+    let accepted = merged.goal.clone();
+    let held = louder.diff(Some(&louder), &defaults, &accepted)?;
+    let proposal = held.manual_revision(&louder, &defaults, &accepted)?;
+    assert_eq!(proposal.id()?, expected.id()?);
+    let stale = manual
+        .revise("R1C2", "BASS", None, json!(7.1))?
+        .resolve(&defaults)?;
+    assert!(same.manual_revision(&base, &defaults, &stale).is_err());
     assert!(conflict.steps.is_empty());
     let adopted = manual.diff(Some(&base), &defaults, &working)?;
     adopted.save_ready()?;
@@ -291,6 +375,57 @@ fn manual_knob_moves_are_preserved_until_explicitly_adopted() -> Result<()> {
     tampered.rows[0].output_port = 19;
     tampered.rows[0].cells[2].as_mut().unwrap().model.notify = Some(true);
     assert!(base.diff(Some(&base), &defaults, &tampered).is_err());
+    Ok(())
+}
+
+#[test]
+fn scene_adjustments_restore_only_the_requested_insertion_value() -> Result<()> {
+    use crate::source::Adjustment;
+    let initial = example()?;
+    let row = |scene, value| Adjustment {
+        at: "R1C7".into(),
+        control: "LEVEL (dB)".into(),
+        scene,
+        value,
+    };
+    let reset = json!({"inherit":true});
+    let changes = |base: &Tone, edits: &[Adjustment]| base.revise_many(edits, &MicMap::default());
+    let assigned = changes(
+        &initial,
+        &[row(Some('C'), json!(-3)), row(Some('D'), json!(-5))],
+    )?;
+    let mut sim = Simulation::default();
+    sim.apply(&assigned, None)?;
+    let expected = changes(&assigned, &[row(Some('D'), reset.clone())])?;
+    let v = serde_json::to_value(&expected)?;
+    let table = &v["blocks"]["R1C7"]["controls"]["LEVEL (dB)"];
+    assert_eq!(table["A"].as_f64(), Some(-2.0));
+    assert_eq!(table["C"].as_f64(), Some(-3.0));
+    assert!(table.get("D").is_none());
+    sim.apply(&expected, None)?;
+    assert_eq!(sim.preview(&expected)?["request_count"], 0);
+    let raw = sim.snapshot()?["working_sha256"].clone();
+    let only=Tone::parse(b"format: rigzen.tone\nversion: 1\nname: Single\nblocks:\n  R1C7: {id: 16005, controls: {'LEVEL (dB)': {A: -2}}}\n")?;
+    assert!(changes(&only, &[row(Some('A'), reset.clone())]).is_err());
+    let left = changes(
+        &only,
+        &[row(Some('A'), reset.clone()), row(Some('D'), json!(-3))],
+    )?;
+    let right = changes(
+        &only,
+        &[row(Some('D'), json!(-3)), row(Some('A'), reset.clone())],
+    )?;
+    assert_eq!(left.id()?, right.id()?);
+    for group in [
+        vec![row(None, reset.clone())],
+        vec![row(Some('D'), reset.clone())],
+        vec![row(None, json!(-1)), row(Some('D'), json!(-3))],
+        vec![row(Some('C'), json!(1)), row(Some('C'), json!(-4))],
+        vec![row(Some('A'), json!(1)), row(Some('X'), json!(0))],
+    ] {
+        assert!(changes(&expected, &group).is_err());
+    }
+    assert_eq!(sim.snapshot()?["working_sha256"], raw);
     Ok(())
 }
 
@@ -466,6 +601,11 @@ fn manual_mix_is_preserved_and_an_empty_branch_stops_other_changes() -> Result<(
     let manual = t.revise("R3.mixer", "LEVEL A (dB)", None, json!(-4))?;
     let mut actual = manual.resolve(&baseline)?;
     let gain = t.revise("R4C2", "GAIN", None, json!(5))?;
+    let held = t.diff(Some(&t), &baseline, &actual)?;
+    assert_eq!(
+        held.manual_revision(&t, &baseline, &actual)?.id()?,
+        manual.id()?
+    );
     let merged = gain.diff(Some(&t), &baseline, &actual)?;
     assert_eq!(merged.steps.len(), 1);
     assert_eq!(

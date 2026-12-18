@@ -48,10 +48,10 @@ impl WorkingObservation {
         Ok(())
     }
 
-    pub fn tone_update(&self, tone: &Tone, last: Option<(&Self, &Tone)>) -> Result<ToneUpdate<'_>> {
-        let entry = &self.inventory.entries[&self.slot];
-        let saved = Definition::read(&entry.raw)?;
-        let program = parse_native(&entry.raw)?;
+    pub(super) fn checked_differences(
+        &self,
+        program: &crate::h90::Program,
+    ) -> Result<&[comparison::Difference]> {
         self.verify_active_effects()?;
         let Comparison::Controls {
             differences,
@@ -69,23 +69,106 @@ impl WorkingObservation {
                 && (differences.is_empty() || self.working.edit_marker == Some(1)),
             "unresolved H90 controls, routing, assignments or edit marker"
         );
+        // Every registered key must still resolve uniquely on the same
+        // side and native row, even for read-only eligibility reporting.
+        for (side, model) in BOOK
+            .program(program)
+            .context("unresolved H90 layout")?
+            .sides()
+        {
+            for (i, field) in model.controls.iter().enumerate() {
+                comparison::checked_control(program, &self.working, side, i, field)
+                    .map_err(|e| anyhow::anyhow!("unresolved H90 working row: {e}"))?;
+            }
+        }
+        Ok(differences)
+    }
+
+    /// Compare the accepted definition with this recorded observation.
+    /// Changes are proposed as YAML only when rechecking the entire program
+    /// produces zero messages and no remaining manual differences.
+    pub fn manual_changes(&self, accepted: &Tone) -> Result<Value> {
+        let last = Some((self, accepted));
+        let plan = self.tone_update(accepted, last)?;
+        ensure!(
+            plan.trial.is_none() && plan.review["can_apply"] == true,
+            "cannot reconcile this H90 observation"
+        );
+        let changes = plan.review["preserved"]
+            .as_array()
+            .context("missing manual H90 controls")?;
+        let mut report = json!({"pending_manual_changes":changes});
+        if !changes.is_empty() {
+            let propose = || -> Result<String> {
+                let yaml = accepted.with_manual(changes)?.yaml()?;
+                let proof = self.tone_update(&Tone::parse(yaml.as_bytes())?, last)?;
+                ensure!(
+                    proof.review["can_apply"] == true
+                        && proof.trial.is_none()
+                        && proof.review["working_edits"] == 0
+                        && proof.review["preserved"] == json!([]),
+                    "manual revision would change other H90 settings"
+                );
+                Ok(yaml)
+            };
+            report["manual_revision"] = crate::source::manual_proposal(propose());
+        }
+        Ok(report)
+    }
+
+    /// Bind the operator approval to the currently reversible controls for
+    /// this program. Older approvals must never inherit newly added inputs.
+    pub fn tone_start(&self, tone: &Tone) -> Result<Value> {
+        let mut review = self.tone_update(tone, None)?.review;
+        if review["can_apply"] == true {
+            let program = parse_native(&self.inventory.entries[&self.slot].raw)?;
+            let mut controls = BTreeMap::new();
+            for (side, model) in BOOK
+                .program(&program)
+                .context("unresolved H90 layout")?
+                .sides()
+            {
+                for (index, field) in model.controls.iter().enumerate() {
+                    let Some(input) = model.working_input(side, index) else {
+                        continue;
+                    };
+                    let (row, _, _) =
+                        comparison::checked_control(&program, &self.working, side, index, field)
+                            .map_err(|e| anyhow::anyhow!("unresolved H90 control: {e}"))?;
+                    if self.input_status(input, row, &program).is_ok() {
+                        controls.insert(format!("{side}.{}", field.name), input.bounds());
+                    }
+                }
+            }
+            review["session_scope"] = json!({"working_only":true,"whole_numbers":controls,
+                "multiple_controls":true,"saves":false,"imports":false,"selections":false});
+            review["start_id"] = digest(&serde_json::to_vec(&review)?).into();
+        }
+        Ok(review)
+    }
+
+    pub fn tone_update(&self, tone: &Tone, last: Option<(&Self, &Tone)>) -> Result<ToneUpdate<'_>> {
+        let entry = &self.inventory.entries[&self.slot];
+        let saved = Definition::read(&entry.raw)?;
+        let program = parse_native(&entry.raw)?;
+        let differences = self.checked_differences(&program)?;
         let prior = if let Some((previous, definition)) = last {
             previous.same_target(self)?;
             definition.requests(&saved)?
         } else {
             Vec::new()
         };
-        let mut edits = Vec::new();
-        let mut blockers = Vec::new();
-        let mut pending = None;
-        let mut preserved = Vec::new();
+        use crate::h90::tone::Delta;
+        let mut delta = Delta::default();
         let wanted = tone.requests(&saved)?;
         for diff in differences {
             if !wanted
                 .iter()
                 .any(|k| k.side == diff.side && k.model.controls[k.index].key == diff.key)
             {
-                preserved.push(json!({"side":diff.side,"key":diff.key,"working":diff.working}));
+                delta
+                    .preserved
+                    .push(json!({"side":diff.side,"key":diff.key,"working":diff.working}));
             }
         }
         for knob in &wanted {
@@ -93,79 +176,41 @@ impl WorkingObservation {
             let field = &knob.model.controls[knob.index];
             let actual = |obs: &Self| {
                 comparison::checked_control(&program, &obs.working, side, knob.index, field)
-                    .map(|(_, _, v)| v)
+                    .map(|(r, _, v)| (r.address, v))
                     .map_err(|e| anyhow::anyhow!("unresolved working field: {e}"))
             };
-            let current = actual(self)?;
-            let requested = knob.requested as f32;
-            if requested == current {
-                continue;
-            }
+            let (address, current) = actual(self)?;
             let previous = prior
                 .iter()
                 .find(|k| k.side == side && k.index == knob.index)
                 .map(|k| k.requested as f32);
-            if previous == Some(requested) {
-                preserved.push(
-                    json!({"side":side,"key":field.key,"working":current,"requested":requested}),
-                );
-                continue;
-            }
             let baseline = match last {
-                Some((obs, _)) => actual(obs)?,
+                Some((obs, _)) => actual(obs)?.1,
                 None => knob.base,
             };
-            let mut change = json!({"side":side,"control":field.name,"unit":field.unit,
-                "from":current,"to":requested});
-            let problem = if current != baseline || previous.is_some_and(|v| v != current) {
-                change["expected"] = json!(previous.unwrap_or(baseline));
-                Some("manual_conflict")
-            } else if !knob
-                .model
-                .working_mix_trial
-                .as_ref()
-                .is_some_and(|t| t.side == side && t.control == field.key)
-            {
-                Some("unsupported_working_control")
-            } else if !BOOK.working_mix(knob.requested)
-                || !BOOK.working_mix(f64::from(current))
-                || !BOOK.working_mix(f64::from(knob.base))
-            {
-                Some("requires_reversible_whole_percent")
-            } else {
-                ensure!(
-                    pending.replace(knob).is_none(),
-                    "more than one H90 edit requested"
-                );
-                None
-            };
-            if let Some(rule) = &knob.model.working_mix_trial
-                && rule.side == side
-                && rule.control == field.key
-                && rule.verified_percent.is_empty()
-            {
-                change["hardware_verified"] = false.into();
-                change["evidence"] = "shared_entry_format_only".into();
-            }
-            if let Some(reason) = problem {
-                change["reason"] = reason.into();
-                blockers.push(change);
-            } else {
-                edits.push(change);
-            }
+            delta.consider(knob, current, baseline, previous, |entry| {
+                let Some(row) = self.working.controls.iter().find(|r| r.address == address) else {
+                    return Some("missing_working_row");
+                };
+                self.input_status(entry, row, &program).err()
+            });
         }
+        let Delta {
+            edits,
+            blockers,
+            pending,
+            preserved,
+        } = delta;
         let source = digest(&serde_json::to_vec(tone)?);
-        let trial = if blockers.is_empty()
-            && let Some(knob) = pending
-        {
-            Some(self.control_trial(&saved, knob, &source)?)
+        let trial = if blockers.is_empty() && !pending.is_empty() {
+            Some(self.control_trial(&saved, &pending, &source)?)
         } else {
             None
         };
         let mut review = json!({"format":"rigzen.h90.update","version":1,"slot":self.slot,
             "edit_marker":self.working.edit_marker,"definition_id":source,
             "can_apply":blockers.is_empty(),"blockers":blockers,"changes":edits,
-            "working_edits":usize::from(trial.is_some()),"preserved":preserved,
+            "working_edits":if trial.is_some(){pending.len()}else{0},"preserved":preserved,
             "imports":0,"selections":0,"saves":0,"yaml":tone.yaml()?});
         if let Some(t) = &trial {
             review["edit_id"] = t.review()["edit_id"].clone();
@@ -243,6 +288,11 @@ mod tests {
         );
         assert!(conflict.approved(&key).is_err());
         let adopt = request("Mix: 32")?;
+        let suggestion = manual.manual_changes(&first)?;
+        let yaml = suggestion["manual_revision"]["yaml"]
+            .as_str()
+            .context("missing proposal")?;
+        assert!(Tone::parse(yaml.as_bytes())? == adopt);
         assert_eq!(
             manual.tone_update(&adopt, last)?.review()["working_edits"],
             0

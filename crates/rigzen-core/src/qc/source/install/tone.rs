@@ -17,6 +17,7 @@ mod level;
 mod mics;
 pub(super) use mics::FactoryMic;
 pub use mics::MicMap;
+mod parameters;
 mod reconcile;
 mod simulation;
 #[cfg(test)]
@@ -28,7 +29,7 @@ pub const EXAMPLE: &str = include_str!("tone/example.yaml");
 
 type Controls = BTreeMap<String, Value>;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Block {
     id: u32,
@@ -67,7 +68,7 @@ impl Parallel {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
     format: String,
@@ -115,7 +116,7 @@ fn short_number(r: crate::qc::catalog::Range, x: f64) -> Value {
             if shorter == 0.0 {
                 shorter = 0.0;
             }
-            if native(shorter) == Some(bits) {
+            if r.accepts(shorter, r.unit) && native(shorter) == Some(bits) {
                 return json!(shorter);
             }
         }
@@ -146,7 +147,7 @@ pub fn discover_with_mics(
     mics: &MicMap,
 ) -> Result<Value> {
     let target = catalog.map(crate::qc::source::repository::Repository::read);
-    let listed = target.as_ref().map(|r| r.discover(query)).transpose()?;
+    let listed = target.as_ref().map(|r| r.tone_catalog(query)).transpose()?;
     let mut rows = Vec::new();
     for m in models::all().filter(|m| {
         matches!(
@@ -171,6 +172,9 @@ pub fn discover_with_mics(
         if target.is_some() {
             row["target_status"] = found
                 .map(|v| v["status"].clone())
+                .unwrap_or_else(|| json!("missing"));
+            row["target_conflict"] = found
+                .map(|v| v["conflict"].clone())
                 .unwrap_or_else(|| json!("missing"));
             row["plugin_dependency"] = found
                 .map(|v| v["has_plugin_dependency"].clone())
@@ -198,7 +202,10 @@ pub fn discover_with_mics(
                         if let Some([low, high])=m.tone_mic_db && offline["status"]=="offline_candidate" {
                             v["working_level"]=json!({"key":level::key(id,i),"unit":"dB",
                                 "min":low,"max":high,"shared":true,"scenes":false,
-                                "requires_catalog_match":true,"scope":"tone","persistence_verified":false});
+                                "requires_catalog_match":true,"scope":"tone","persistence_verified":false,
+                                "requires_exact_preview":!m.tone_mic_session,
+                                "observed_display_db":read.and_then(|r|r.mic_panel_db).map(|p|p[usize::from(i==10)]),
+                                "hardware_range_verified":false});
                         }
                         v["offline"] = offline;
                     }
@@ -212,10 +219,7 @@ pub fn discover_with_mics(
                             v["requires"]=json!({"control":setting_key(id,index),"value":value,"scope":"shared","included_in_yaml":true});
                         }
                     }
-                    if let Some(t) = found {
-                        v["catalog_default"] = t["controls"][i]["default"].clone();
-                        v["catalog_status"] = t["controls"][i]["status"].clone();
-                    }
+                    parameters::describe(&mut v, c, i, evidence);
                     v
                 })
                 .collect::<Vec<_>>();
@@ -225,18 +229,20 @@ pub fn discover_with_mics(
     }
     ensure!(!rows.is_empty(), "unsupported QC tone model");
     Ok(
-        json!({"format":"rigzen.tone.models","version":1,"firmware":models::BOOK.firmware,
+        json!({"format":"rigzen.tone.models","version":1,"device":"quad_cortex","firmware":models::BOOK.firmware,
         "models":rows,"routing":["single_row","linked_serial","linked_parallel"],
         "authoring":{"format":"rigzen.tone","version":1,
         "blocks":"R1C1..R1C8, optionally R3C1..R3C8 in series or parallel with R4",
         "parallel":{"example":{"split":2,"merge":6},"mixer":{"at":"R3.mixer","id":models::lane(Role::Mixer)},"columns":"one-based inclusive, 2 <= split < merge <= 8","a":"R3 between split and merge","b":"R4 within the same span","common":"R1 and the rest of R3","requires":"each branch has an active block in every scene"},
         "lanes":["R1.input","R1.output or R3.output","R3.mixer for parallel only"],"scenes":"A through H, shared scalar or partial scene map",
+        "numbers":"Use the exact key and a number in its declared unit. Only step_size constrains input increments. The steps field counts display positions.",
         "revisions":"controls, lane levels, bypass, scene labels and extra blocks in empty cells on the same route",
         "add_blocks":{"method":"resubmit the complete definition","preserves":"existing models, positions and assignments","requires":"unchanged routing, vacant cells and no new latch bindings","device":"separate approval of this preview, or operator-enabled insertions in a muted MCP session","defaults":"read after insertion before planning overrides"},
-        "microphones":"Inspect the cabinet ID. Use working_level for supported shared dB edits. Use offline.key for estimates in simulation. Factory selectors require a matching mono cabinet menu, channel and target default.",
+        "microphones":"Inspect the cabinet ID. Use working_level for supported shared dB edits. Use offline.key for estimates in simulation. Factory selectors require a matching model-specific cabinet menu, channel and target default.",
         "save":"separate review for one new QC preset with recall"},
         "defaults":"Omitted controls inherit observed insertion values, except switches required by explicit controls. Required switch values are shown in the normalized YAML. Catalog declarations are advisory.",
-        "catalog_supplied":target.is_some(),"device_access":false,"h90_required":false}),
+        "catalog_supplied":target.is_some(),"catalog_limits":parameters::catalog_limits(),
+        "device_access":false,"device_write_allowed":false,"h90_required":false}),
     )
 }
 
@@ -251,7 +257,7 @@ fn verify_controls(at: &str, id: u32, controls: &Controls) -> Result<()> {
             level::normalize(scale, v).with_context(|| format!("invalid {at} {key}"))?;
             continue;
         }
-        let (i, c) = fields
+        let (_, c) = fields
             .iter()
             .enumerate()
             .find(|(i, _)| setting_key(id, *i) == *key)
@@ -266,17 +272,10 @@ fn verify_controls(at: &str, id: u32, controls: &Controls) -> Result<()> {
         );
         let check = |x: &Value| -> Result<()> {
             if let Some(r) = c.range() {
-                ensure!(
-                    x.as_f64().and_then(|value| r.normalize(value)).is_some(),
-                    "{at} {key} requires a number in {}..={} {}",
-                    r.min,
-                    r.max,
-                    r.unit
-                );
+                parameters::validate_number(at, key, r, x)?;
             } else {
                 ensure!(x.is_boolean(), "{at} {key} requires true or false");
             }
-            parameter_in(id, i, x)?;
             Ok(())
         };
         match v {
@@ -356,9 +355,103 @@ impl Document {
         Ok(doc)
     }
 
-    fn edit(&self, at: &str, key: &str, scene: Option<char>, value: Value) -> Result<Self> {
+    fn edited(&self, edits: &[crate::source::Adjustment], allow_assets: bool) -> Result<Self> {
+        ensure!(!edits.is_empty(), "supply at least one QC adjustment");
         let mut next = self.clone();
-        if let Some(block) = next.blocks.get_mut(at)
+        let mut seen = BTreeMap::<_, BTreeSet<_>>::new();
+        for edit in edits {
+            let (at, key, scene) = (edit.at.as_str(), edit.control.as_str(), edit.scene);
+            let scopes = seen.entry((at, key)).or_default();
+            ensure!(
+                (scopes.is_empty() || (scene.is_some() && !scopes.contains(&None)))
+                    && scopes.insert(scene),
+                "overlapping QC changes to {at}.{key}. Specify one shared value or distinct scenes"
+            );
+            if edit.value == json!({"inherit":true}) {
+                next.inherit(at, key, scene)?;
+            }
+        }
+        // Remove only pre-existing overrides. An initially single-scene
+        // table can lose its entry and gain another in the same batch.
+        for edit in edits {
+            if edit.control == "assets" {
+                ensure!(
+                    allow_assets && edit.scene.is_none(),
+                    "file revisions require a local library and shared scope"
+                );
+                let block = next.blocks.get_mut(&edit.at).context("missing QC loader")?;
+                ensure!(
+                    !block.assets.is_empty(),
+                    "expected a QC capture or IR loader"
+                );
+                // Draft::parse resolves the entire batch against the attached library.
+                block.assets = serde_json::from_value(edit.value.clone())
+                    .context("use a list of exact file names in channel order")?;
+            } else if edit.value != json!({"inherit":true}) {
+                next.edit(&edit.at, &edit.control, edit.scene, edit.value.clone())?;
+            }
+        }
+        Ok(next)
+    }
+
+    // Removing a shared override restores the actual insertion value.
+    // Keep existing scene assignments and every other scene intact.
+    fn inherit(&mut self, at: &str, key: &str, scene: Option<char>) -> Result<()> {
+        let selector = self
+            .blocks
+            .get(at)
+            .is_some_and(|b| mics::selector(b.id, key).is_some());
+        if let Some(letter) = scene {
+            ensure!(
+                !selector && SCENES.contains(&letter),
+                "expected an assigned QC scene A through H"
+            );
+            let value = if let Some(block) = self.blocks.get_mut(at) {
+                if key == "bypass" {
+                    block.bypass.as_mut()
+                } else {
+                    block.controls.get_mut(key)
+                }
+            } else {
+                self.lanes.get_mut(at).and_then(|row| row.get_mut(key))
+            };
+            let scenes = value
+                .and_then(Value::as_object_mut)
+                .context("choose an existing scene override")?;
+            ensure!(
+                scenes.remove(&letter.to_string()).is_some(),
+                "no override in this scene"
+            );
+            // The full document check rejects any final empty table.
+            return Ok(());
+        }
+        let old = if let Some(block) = self.blocks.get_mut(at) {
+            if key == "bypass" {
+                block.bypass.take()
+            } else {
+                block.controls.remove(key)
+            }
+        } else {
+            let row = self
+                .lanes
+                .get_mut(at)
+                .context("choose an existing QC block or lane")?;
+            let previous = row.remove(key);
+            if row.is_empty() {
+                self.lanes.remove(at);
+            }
+            previous
+        };
+        let value = old.with_context(|| format!("no explicit override at {at}.{key}"))?;
+        ensure!(
+            selector || !value.is_object(),
+            "choose a scene. Removing a scene assignment is unsupported"
+        );
+        Ok(())
+    }
+
+    fn edit(&mut self, at: &str, key: &str, scene: Option<char>, value: Value) -> Result<()> {
+        if let Some(block) = self.blocks.get_mut(at)
             && mics::selector(block.id, key).is_some()
         {
             ensure!(
@@ -366,7 +459,7 @@ impl Document {
                 "use a shared microphone key or label"
             );
             block.controls.insert(key.to_string(), value);
-            return Ok(next);
+            return Ok(());
         }
         ensure!(
             value.is_number()
@@ -374,7 +467,7 @@ impl Document {
                 || (self.catalog_sha256.is_some() && value.is_string()),
             "use a number or boolean in display units"
         );
-        let v = if let Some(block) = next.blocks.get_mut(at) {
+        let v = if let Some(block) = self.blocks.get_mut(at) {
             if key == "bypass" {
                 block.bypass.get_or_insert(Value::Null)
             } else {
@@ -386,7 +479,7 @@ impl Document {
                 self.blocks.keys().any(|s| s.starts_with("R3")),
                 self.parallel.is_some(),
             )?;
-            next.lanes
+            self.lanes
                 .entry(at.to_string())
                 .or_default()
                 .entry(key.to_string())
@@ -413,7 +506,7 @@ impl Document {
             ensure!(!v.is_object(), "choose a scene for this assigned control");
             *v = value;
         }
-        Ok(next)
+        Ok(())
     }
 }
 
@@ -423,6 +516,14 @@ impl Tone {
     }
 
     pub fn parse_with_mics(bytes: &[u8], mics: &MicMap) -> Result<Self> {
+        let mut tone = Self::parse_stored(bytes, mics)?;
+        parameters::canonicalize(&mut tone.0);
+        Ok(tone)
+    }
+
+    // Existing journals bind exact historical number spellings. Validate
+    // them in full without changing the document used to replay the hash.
+    fn parse_stored(bytes: &[u8], mics: &MicMap) -> Result<Self> {
         let doc = Document::validate(bytes, |at, b| {
             ensure!(
                 b.assets.is_empty(),
@@ -457,7 +558,7 @@ impl Tone {
     pub fn yaml(&self) -> Result<String> {
         let yaml = serde_saphyr::to_string(&self.0)?;
         ensure!(
-            Self::parse_with_mics(yaml.as_bytes(), &self.1)?.id()? == self.id()?,
+            Self::parse_stored(yaml.as_bytes(), &self.1)?.id()? == self.id()?,
             "lossy tone YAML conversion"
         );
         Ok(yaml)
@@ -477,8 +578,37 @@ impl Tone {
         value: Value,
         menus: &MicMap,
     ) -> Result<Self> {
-        let next = self.0.edit(at, key, scene, value)?;
-        Self::parse_with_mics(&serde_json::to_vec(&next)?, menus)
+        self.revise_many(
+            &[crate::source::Adjustment {
+                at: at.into(),
+                control: key.into(),
+                scene,
+                value,
+            }],
+            menus,
+        )
+    }
+
+    /// Resolve dependencies after the whole revision. A switch and its
+    /// dependent value may change together, regardless of input order.
+    pub fn revise_many(&self, edits: &[crate::source::Adjustment], menus: &MicMap) -> Result<Self> {
+        let next = self.0.edited(edits, false)?;
+        let validated = Self::parse_with_mics(&serde_json::to_vec(&next)?, menus)?;
+        for edit in edits {
+            if edit.scene.is_none() && edit.value == json!({"inherit":true}) {
+                ensure!(
+                    !validated
+                        .0
+                        .blocks
+                        .get(&edit.at)
+                        .is_some_and(|b| b.controls.contains_key(&edit.control)),
+                    "{}.{} is required by another setting",
+                    edit.at,
+                    edit.control
+                );
+            }
+        }
+        Ok(validated)
     }
 
     pub fn id(&self) -> Result<String> {
@@ -628,7 +758,8 @@ impl Tone {
                 crate::qc::source::repository::Repository::read(bytes).tone_dependencies(&ids)?;
             self.check_catalog(bytes)?;
             data["target_catalog"] = json!({"status":"checked_declarations","models":ids,
-                "plugin_dependencies":plugins,"licenses_confirmed":false,"dsp_capacity_confirmed":false});
+                "limits":parameters::catalog_limits(),"plugin_dependencies":plugins,
+                "licenses_confirmed":false,"dsp_capacity_confirmed":false});
         }
         Ok(data)
     }

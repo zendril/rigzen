@@ -109,6 +109,24 @@ blocks:
     assert!(Draft::parse(d.yaml()?.as_bytes(), &changed).is_err());
     let plain = Draft::parse(&sound(json!({"id":16005})), &c)?;
     assert!(Tone::parse(plain.yaml()?.as_bytes()).is_err());
+    // Never return a smaller definition made of just the reviewed blocks.
+    assert!(d.reviewed_definition().is_err());
+    let updated = plain.revise(&c, "R1C2", "LEVEL (dB)", Some('B'), json!(-2.5))?;
+    let draft = updated.yaml()?;
+    let portable = updated.reviewed_definition()?;
+    let standalone = Tone::parse(portable["yaml"].as_str().unwrap().as_bytes())?;
+    let mut expected = crate::source::change_document::<Value>(draft.as_bytes())?;
+    assert!(
+        expected
+            .as_object_mut()
+            .unwrap()
+            .remove("catalog_sha256")
+            .is_some()
+    );
+    assert_eq!(serde_json::to_value(&standalone)?, expected);
+    assert_eq!(updated.yaml()?, draft);
+    assert_eq!(standalone.id()?, portable["definition_id"]);
+    assert_eq!(portable["hardware_verified"], false);
     let mut grid = DraftGrid::default();
     let preview = grid.preview(&d)?;
     let first_id = preview["preview_id"].as_str().unwrap();
@@ -133,6 +151,32 @@ blocks:
     assert!(grid.preview(&plain).is_err());
     assert_eq!(grid.save(&next, &c)?["saved_on_device"], false);
     assert!(grid.save(&next, &c).is_err() && grid.preview(&next).is_err());
+    Ok(())
+}
+
+#[test]
+fn decimal_draft_checkpoints_keep_their_identity_on_reapply() -> Result<()> {
+    let c = catalog(RULES)?;
+    // Version 1 snapshots hash the ordered document, including decimal spelling.
+    let original = concat!(
+        r#"{"format":"rigzen.tone","version":1,"name":"Test","catalog_sha256":"HASH","#,
+        r#""blocks":{"R1C2":{"id":50102,"model":"Example","controls":{"Level (dB)":0.0,"Pan [5]":3.0}}}}"#
+    ).replace("HASH", c.draft_sha());
+    let id = crate::digest(original.as_bytes());
+    let stored = json!({"mode":"catalog_draft","revision":1,"saved":false,
+        "definition":serde_json::from_str::<Value>(&original)?,"definition_id":id,
+        "device_access":false,"device_write_allowed":false});
+    let mut grid = DraftGrid::restore(&stored, &c)?;
+    let next = Draft::parse(original.as_bytes(), &c)?;
+    assert_ne!(next.id()?, id);
+    let same = grid.apply(&next, None)?;
+    assert_eq!(same["change_count"], 0);
+    assert_eq!(same["definition_id"], id);
+    assert_eq!(grid.snapshot()?, stored);
+    let edit = next.revise(&c, "R1C2", "Level (dB)", None, json!(-1))?;
+    assert_eq!(grid.preview(&edit)?["change_count"], 1);
+    assert!(grid.save(&edit, &c).is_err());
+    assert_eq!(grid.save(&next, &c)?["definition_id"], id);
     Ok(())
 }
 
@@ -199,5 +243,67 @@ fn asset_dependencies_are_names_only_and_never_touch_native_paths() -> Result<()
     )?;
     assert_eq!(d.check()?["installed_assets_verified"], false);
     assert_eq!(d.check()?["signal_chain"][0]["assets"][0], "Example");
+    assert!(d.reviewed_definition().is_err());
+    Ok(())
+}
+
+#[test]
+fn catalog_batch_keeps_library_checks_and_zero_write_replay() -> Result<()> {
+    use crate::qc::assets::{Asset, AssetLibrary, Kind};
+    use crate::source::Adjustment;
+
+    let loader = concat!(
+        r#"</Category><Category id="14"><Model id="14000" name="Demo">"#,
+        r#"<Parameter hidden="true" name="file_name" type="string"/>"#,
+        r#"<Parameter max="10" min="0" name="Drive" type="float" units=""/></Model>"#
+    );
+    let bytes = zip(&member(&xml(loader)), 0);
+    let catalog = Catalog::from_target(&bytes)?;
+    let capture = |name: &str, key: &str| Asset {
+        kind: Kind::CaptureV1,
+        name: name.into(),
+        key: key.repeat(64),
+        factory: false,
+    };
+    let library = AssetLibrary::new(
+        "a".repeat(64),
+        catalog.target_sha()?,
+        vec![capture("Clean", "b"), capture("Lead", "c")],
+    )?;
+    let doc = sound(json!({"id":14000,"assets":["Clean"],"controls":{"Drive":2}}));
+    let mut changes = Adjustment::parse_list(
+        br#"[
+        {"at":"R1C2","control":"Drive","value":3},
+        {"at":"R1C2","control":"assets","value":["Lead"]}
+    ]"#,
+    )?;
+    let unbound = Draft::parse(&doc, &catalog)?;
+    assert!(unbound.revise_many(&catalog, &changes).is_err());
+    let catalog = catalog.with_library(&library.encode()?)?;
+    let draft = Draft::parse(&doc, &catalog)?;
+    let mut grid = DraftGrid::default();
+    grid.apply(&draft, None)?;
+    let before = grid.snapshot()?;
+    changes[1].value = json!(["Missing"]);
+    assert!(grid.current()?.revise_many(&catalog, &changes).is_err());
+    changes[1].value = json!(["Lead"]);
+    changes[1].scene = Some('A');
+    assert!(grid.current()?.revise_many(&catalog, &changes).is_err());
+    changes[1].scene = None;
+    assert_eq!(grid.snapshot()?, before);
+
+    let revised = grid.current()?.revise_many(&catalog, &changes)?;
+    assert!(revised.reviewed_definition().is_err());
+    let applied = grid.apply(&revised, None)?;
+    assert_eq!(applied["change_count"], 2);
+    let checkpoint = grid.snapshot()?;
+    assert!(DraftGrid::restore(&checkpoint, &Catalog::from_target(&bytes)?).is_err());
+    let mut restored = DraftGrid::restore(&checkpoint, &catalog)?;
+    let same = revised.revise(&catalog, "R1C2", "Drive", None, json!(3.0))?;
+    let replay = restored.apply(&same, None)?;
+    assert_eq!(replay["request_count"], 0);
+    assert_eq!(replay["change_count"], 0);
+    assert_eq!(restored.snapshot()?, checkpoint);
+    assert_eq!(restored.save(&same, &catalog)?["saved_on_device"], false);
     Ok(())
 }

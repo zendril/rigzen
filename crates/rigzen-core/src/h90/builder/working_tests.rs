@@ -23,6 +23,45 @@ fn prop(w: &mut Writer, key: i32, ty: u8, word: u32, text: Option<&str>) -> usiz
     w.table(&[4, 8, 12], body, &[(12, v)])
 }
 
+// Test expectations deliberately do not consult the write registry.
+fn knob_display(key: &str, n: f32) -> Option<(&'static str, f32, f32, f32, String)> {
+    let label = match key {
+        "mmix" | "mmis" => "Mix",
+        "size" => "Size",
+        "diff" => "Diffusion",
+        "lolv" => "Low Level",
+        "mod_" => "Mod Level",
+        "tnsn" => "Tension",
+        "ldmp" => "Low Damp",
+        "hdmp" => "High Damp",
+        "reso" => "Resonance",
+        "tint" => "Trem Inten",
+        "tone" => "Tone",
+        "dmod" => "Depth Mod",
+        "smod" => "Speed Mod",
+        _ => return None,
+    };
+    let min = if key == "lolv" { -100. } else { 0. };
+    let max = if matches!(key, "tone" | "dmod" | "smod") {
+        99.
+    } else {
+        100.
+    };
+    let text = match key {
+        "tone" => format!("{n:2.0}"),
+        "tint" => format!("{n:3.0} "),
+        _ => format!("{n:3.0}"),
+    };
+    // Arbitrary tapers. The writer must never send a computed position.
+    let pos = match key {
+        "ldmp" | "hdmp" => 1. - n / 128.,
+        "lolv" => (n + 100.) / 256.,
+        "mod_" => (n / 128.).powi(2),
+        _ => n / 128.,
+    };
+    Some((label, min, max, pos, text))
+}
+
 fn control(
     w: &mut Writer,
     at: [u32; 3],
@@ -47,15 +86,15 @@ fn control(
     } {
         props.push(prop(w, -65536, 2, 0, Some(label)));
     }
-    if at == [0, 6, 0] && matches!(key, Some("mmix" | "mmis")) && ty == 1 {
-        let percent = f32::from_bits(value);
-        // Deliberately arbitrary synthetic taper. Never derive a real knob
-        // position from percent or use it in an outgoing message.
-        props.push(prop(w, 1, 1, (percent / 128.).to_bits(), None));
-        props.push(prop(w, 2, 2, 0, Some(&format!("{percent:3.0}"))));
-        props.push(prop(w, -65536, 2, 0, Some("Mix")));
-        props.push(prop(w, -65535, 1, 0, None));
-        props.push(prop(w, -65534, 1, 100f32.to_bits(), None));
+    if ty == 1
+        && let Some((label, min, max, pos, text)) =
+            key.and_then(|k| knob_display(k, f32::from_bits(value)))
+    {
+        props.push(prop(w, 1, 1, pos.to_bits(), None));
+        props.push(prop(w, 2, 2, 0, Some(&text)));
+        props.push(prop(w, -65536, 2, 0, Some(label)));
+        props.push(prop(w, -65535, 1, min.to_bits(), None));
+        props.push(prop(w, -65534, 1, max.to_bits(), None));
         props.push(prop(w, -65532, 1, 32f32.to_bits(), None));
         props.push(prop(w, -65520, 3, 31, None));
     }
@@ -86,6 +125,16 @@ pub(in crate::h90) fn working_example<'a>(
     marker: Option<u8>,
     mix: Option<f32>,
 ) -> Result<Vec<u8>> {
+    let override_mix = mix.map(|v| ([0, 6, 0], v));
+    working_values(list, entries, saved, marker, override_mix.as_slice())
+}
+pub(in crate::h90) fn working_values<'a>(
+    list: &str,
+    entries: impl Iterator<Item = (&'a Ids, &'a str)>,
+    saved: &[u8],
+    marker: Option<u8>,
+    values: &[([u32; 3], f32)],
+) -> Result<Vec<u8>> {
     let mut w = Writer::default();
     let parent = w.text(list);
     let title = w.text("Rehearsal");
@@ -115,19 +164,19 @@ pub(in crate::h90) fn working_example<'a>(
     w.push(&(offset as u32).to_le_bytes());
     w.reversed.reverse();
     let mut snapshot = sysex::wire::frame_body(1, 0x28, w.reversed);
-    snapshot.extend(working_frame(saved, 99, marker, mix, |_| {})?);
+    snapshot.extend(working_frame(saved, 99, marker, values, |_| {})?);
     Ok(snapshot)
 }
 
 fn frame(saved: &[u8], slot: u8, edit: impl FnOnce(&mut Definition)) -> Result<Vec<u8>> {
-    working_frame(saved, slot, None, None, edit)
+    working_frame(saved, slot, None, &[], edit)
 }
 
 fn working_frame(
     saved: &[u8],
     slot: u8,
     marker: Option<u8>,
-    mix: Option<f32>,
+    values: &[([u32; 3], f32)],
     edit: impl FnOnce(&mut Definition),
 ) -> Result<Vec<u8>> {
     let mut d = Definition::read(saved)?;
@@ -176,8 +225,8 @@ fn working_frame(
         let model = BOOK.code(alg.code).unwrap();
         let controls: &[u8] = match model.name {
             "Room" => &[10, 9, 8, 7, 1, 2, 6, 5, 4, 3],
-            "Spring" => &[10, 9, 8, 7, 0, 6, 5, 4, 3, 0, 1, 2],
-            "Rotary" => &[10, 9, 6, 8, 7, 5, 4, 3, 2, 1],
+            "Spring" => &[10, 9, 8, 7, 0, 3, 6, 5, 4, 0, 1, 2],
+            "Rotary" => &[10, 9, 6, 8, 7, 5, 1, 2, 3, 4],
             _ => panic!("unknown synthetic effect"),
         };
         assert_eq!(model.controls.len(), controls.len());
@@ -201,11 +250,10 @@ fn working_frame(
             let (key, v) = if let Some([tag, _]) = field.working_switch {
                 (tag, PropertyValue::Integer(saved as u32))
             } else {
-                let value = if bank == 0 && i == 0 {
-                    mix.unwrap_or(saved)
-                } else {
-                    saved
-                };
+                let value = values
+                    .iter()
+                    .find(|(at, _)| *at == [bank as u32, 6, i as u32])
+                    .map_or(saved, |(_, v)| *v);
                 (field.key, PropertyValue::Float(value))
             };
             rows.push(control(
@@ -251,6 +299,15 @@ fn working_frame(
 /// Simulate two independent post-edit notifications, including one
 /// unrelated program row. The readback comes from working_frame.
 pub(in crate::h90) fn mix_events(id: &str, slot: u8, amount: u8) -> Vec<u8> {
+    knob_events(id, slot, [0, 6, 0], "mmix", amount)
+}
+pub(in crate::h90) fn knob_events(
+    id: &str,
+    slot: u8,
+    at: [u32; 3],
+    key: &str,
+    amount: u8,
+) -> Vec<u8> {
     fn packet(mut w: Writer, kind: u8, payload: usize) -> Vec<u8> {
         let root = w.table(&[7, 8], vec![0, 0, 0, kind, 0, 0, 0, 0], &[(8, payload)]);
         let delta = w.reversed.len() + 4 - root;
@@ -259,14 +316,19 @@ pub(in crate::h90) fn mix_events(id: &str, slot: u8, amount: u8) -> Vec<u8> {
         sysex::wire::frame_body(1, kind, w.reversed)
     }
     let n = f32::from(amount);
+    let (_, _, _, position, display) = knob_display(key, n).unwrap();
     let mut w = Writer::default();
     let props = [
         prop(&mut w, 0, 1, n.to_bits(), None),
-        prop(&mut w, 1, 1, (n / 128.).to_bits(), None),
-        prop(&mut w, 2, 2, 0, Some(&format!("{amount:3}"))),
+        prop(&mut w, 1, 1, position.to_bits(), None),
+        prop(&mut w, 2, 2, 0, Some(&display)),
     ];
     let fields = w.pointers(&props);
-    let row = w.table(&[0, 7, 0, 8], vec![0, 0, 0, 6, 0, 0, 0, 0], &[(8, fields)]);
+    let mut body = vec![0u8; 12];
+    body[0] = at[0] as u8;
+    body[1] = at[1] as u8;
+    body[4..8].copy_from_slice(&at[2].to_le_bytes());
+    let row = w.table(&[4, 5, 8, 12], body, &[(12, fields)]);
     let other = control(
         &mut w,
         [0, 0, 4],

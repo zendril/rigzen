@@ -1,6 +1,7 @@
-//! Bounded H90 side A Mix entry. Compare the complete working payload below
-//! the optional edit marker, allowing changes only to three derived fields.
+//! Bounded H90 display entry. Compare the entire working payload below
+//! the optional edit marker. Only explicitly targeted values can change.
 use super::{Buffer, wire};
+use crate::h90::models::WorkingInput;
 use crate::{check_size, digest};
 use anyhow::{Context, Result, ensure};
 use flate2::{Compression, write::ZlibEncoder};
@@ -19,11 +20,11 @@ fn address(b: &Buffer<'_>, row: usize) -> Result<[u32; 3]> {
     ])
 }
 
-fn checked(frame: &[u8], desired: u8) -> Result<String> {
+fn checked(frame: &[u8], input: WorkingInput, desired: u8) -> Result<String> {
     let mut budget = 512;
     let (kind, bytes) = wire::decode(frame, &mut budget)?;
     ensure!(
-        kind == EDIT && frame[4] == 3 && crate::h90::models::BOOK.working_mix(f64::from(desired)),
+        kind == EDIT && frame[4] == 3 && input.accepts(f64::from(desired)),
         "invalid H90 edit type or level"
     );
     let b = Buffer(&bytes);
@@ -32,28 +33,35 @@ fn checked(frame: &[u8], desired: u8) -> Result<String> {
     let row = b.required(payload, 0)?;
     let property = b.tables(row, 3, 1)?[0];
     let value = b.required(property, 2)?;
+    let shape = match input.address() {
+        [0, 6, 0] => [12, 12, 0, 7, 0, 8],
+        [1, 6, 0] => [12, 12, 6, 7, 0, 8],
+        [0, 6, _] => [12, 16, 0, 7, 8, 12],
+        [1, 6, _] => [12, 16, 6, 7, 8, 12],
+        _ => anyhow::bail!("unrecognized H90 address"),
+    };
     ensure!(
-        bytes.len() == 116
+        bytes.len() == 104 + usize::from(shape[1])
             && root == 12
             && b.has_shape(root, &[8, 12, 7, 8])?
             && b.has_shape(payload, &[6, 8, 4])?
-            && b.has_shape(row, &[12, 12, 0, 7, 0, 8])?
+            && b.has_shape(row, &shape)?
             && b.has_shape(property, &[10, 18, 8, 7, 12])?
             && b.has_shape(value, &[6, 8, 4])?
-            && address(&b, row)? == ROW
+            && address(&b, row)? == input.address()
             && b.uint(property, 0)? == 2
             && b.byte(property, 1)? == 2
             && b.text(value, 0)? == desired.to_string(),
-        "not a single side A Mix display property"
+        "expected one display property on the reviewed H90 knob"
     );
     Ok(digest(&bytes))
 }
 
-pub(in crate::h90) fn encode(desired: u8) -> Result<(Vec<u8>, String)> {
+pub(in crate::h90) fn encode(input: WorkingInput, desired: u8) -> Result<(Vec<u8>, String)> {
     let mut out = ZlibEncoder::new(Vec::new(), Compression::default());
-    out.write_all(&super::super::builder::a_mix_edit(desired)?)?;
+    out.write_all(&super::super::builder::knob_edit(input, desired)?)?;
     let frame = wire::frame_body(3, EDIT, out.finish()?);
-    let id = checked(&frame, desired)?;
+    let id = checked(&frame, input, desired)?;
     Ok((frame, id))
 }
 
@@ -85,28 +93,31 @@ impl<'a> Props<'a> {
     fn float(&self, key: i32) -> Result<f32> {
         Ok(f32::from_bits(self.b.uint(self.value(key, 1)?, 0)?))
     }
-    fn check(&self, percent: u8) -> Result<f32> {
+    fn check(&self, input: WorkingInput, number: u8) -> Result<f32> {
         let raw = self.float(1)?;
         ensure!(
-            self.float(0)? == f32::from(percent)
+            input.accepts(f64::from(number))
+                && self.float(0)? == f32::from(number)
                 && raw.is_finite()
                 && (0.0..=1.).contains(&raw)
-                && self.b.text(self.value(2, 2)?, 0)? == format!("{percent:3}"),
-            "inconsistent side A Mix numeric value, position or display"
+                && self.b.text(self.value(2, 2)?, 0)? == input.display(number),
+            "inconsistent H90 number, position or display"
         );
         Ok(raw)
     }
 }
 
-pub(in crate::h90) struct Evidence {
+// A collection is used for independent net-change verification at save.
+// Every individual edit still compares exactly one control at a time.
+pub(in crate::h90) struct Observed {
     pub rest: String,
-    pub position: f32,
+    pub positions: Vec<f32>,
 }
 
 /// The edit marker can move the program header. The four referenced
 /// sections must have identical relative offsets and every byte below
 /// that header must survive, including unknown properties and mappings.
-pub(in crate::h90) fn evidence(bytes: &[u8], percent: u8) -> Result<Evidence> {
+pub(in crate::h90) fn observe(bytes: &[u8], inputs: &[(WorkingInput, u8)]) -> Result<Observed> {
     let b = Buffer(bytes);
     let payload = b.payload(super::WORKING)?;
     let p = b.required(payload, 0)?;
@@ -132,52 +143,70 @@ pub(in crate::h90) fn evidence(bytes: &[u8], percent: u8) -> Result<Evidence> {
                 .context("unexpected working offset")?,
         );
     }
-    let mut target = None;
+    let mut rows = BTreeMap::new();
     for row in b.tables(p, 1, 1024)? {
-        if address(&b, row)? == ROW {
-            ensure!(target.replace(row).is_none(), "ambiguous side A Mix row");
-        }
-    }
-    let props = Props::read(&b, target.context("missing side A Mix")?)?;
-    ensure!(
-        props.float(-65535)? == 0.
-            && props.float(-65534)? == 100.
-            && b.uint(props.value(-65520, 3)?, 0)? == 31
-            && (!props.fields.contains_key(&-65519) || b.uint(props.value(-65519, 3)?, 0)? == 1),
-        "unverified H90 widget or range"
-    );
-    let position = props.check(percent)?;
-    let mut slots = Vec::new();
-    for i in 0..=2 {
-        let (at, width) = if i == 2 {
-            (b.required(props.value(2, 2)?, 0)? + 4, 3)
-        } else {
-            (
-                b.field_pos(props.value(i, 1)?, 0, 4)?
-                    .context("missing numeric field")?,
-                4,
-            )
-        };
-        slots.push(
-            at.checked_sub(start)
-                .context("unexpected parameter field")?,
+        ensure!(
+            rows.insert(address(&b, row)?, row).is_none(),
+            "ambiguous H90 row"
         );
-        rest.get_mut(at..at + width)
-            .context("truncated parameter")?
-            .fill(0);
+    }
+    let mut slots = Vec::new();
+    let mut positions = Vec::new();
+    for &(input, number) in inputs {
+        let target = rows
+            .remove(&input.address())
+            .context("missing or repeated H90 knob")?;
+        let props = Props::read(&b, target)?;
+        ensure!(
+            props.float(-65535)? == input.field.min as f32
+                && props.float(-65534)? == input.field.max as f32
+                && b.uint(props.value(-65520, 3)?, 0)? == 31
+                && (!props.fields.contains_key(&-65519)
+                    || b.uint(props.value(-65519, 3)?, 0)? == 1),
+            "unverified H90 widget or range"
+        );
+        positions.push(props.check(input, number)?);
+        for i in 0..=2 {
+            let (at, width) = if i == 2 {
+                (
+                    b.required(props.value(2, 2)?, 0)? + 4,
+                    input.display(number).len(),
+                )
+            } else {
+                (
+                    b.field_pos(props.value(i, 1)?, 0, 4)?
+                        .context("missing numeric field")?,
+                    4,
+                )
+            };
+            let relative = at
+                .checked_sub(start)
+                .context("unexpected parameter field")?;
+            ensure!(
+                slots
+                    .iter()
+                    .all(|&(other, size)| relative + width <= other || other + size <= relative),
+                "overlapping H90 value fields"
+            );
+            slots.push((relative, width));
+            rest.get_mut(at..at + width)
+                .context("truncated parameter")?
+                .fill(0);
+        }
     }
     let rest = digest(&serde_json::to_vec(&(
         offsets,
         slots,
         digest(&rest[start..]),
     ))?);
-    Ok(Evidence { rest, position })
+    Ok(Observed { rest, positions })
 }
 
 pub(in crate::h90) fn feedback(
     events: &[u8],
     w: &super::Working,
-    percent: u8,
+    input: WorkingInput,
+    number: u8,
     position: f32,
 ) -> Result<()> {
     check_size(events)?;
@@ -203,18 +232,18 @@ pub(in crate::h90) fn feedback(
     let mut seen = false;
     for row in b.tables(list, 0, 1024)? {
         let at = address(&b, row)?;
-        if at == ROW {
+        if at == input.address() {
             let props = Props::read(&b, row)?;
             ensure!(
-                !seen && props.fields.len() == 3 && props.check(percent)? == position,
-                "Mix event and independent working read disagree"
+                !seen && props.fields.len() == 3 && props.check(input, number)? == position,
+                "H90 knob event and independent working read disagree"
             );
             seen = true;
         } else {
             ensure!(at[1] != 6, "unexpected additional effect property");
         }
     }
-    ensure!(seen, "missing H90 Mix event");
+    ensure!(seen, "missing H90 knob event");
     Ok(())
 }
 
@@ -223,14 +252,30 @@ mod tests {
     use super::*;
     #[test]
     fn one_text_property_only() -> Result<()> {
-        for n in 1..=100 {
-            let (mut f, _) = encode(n)?;
-            assert!(checked(&f, n + 1).is_err());
-            f[7] = 0x31;
-            assert!(checked(&f, n).is_err());
+        let book = &crate::h90::models::BOOK;
+        let mix = book.named("Room").unwrap().working_input('A', 0).unwrap();
+        for m in &book.algorithms {
+            for (side, i) in ['A', 'B']
+                .into_iter()
+                .flat_map(|s| (0..m.controls.len()).map(move |i| (s, i)))
+            {
+                let Some(input) = m.working_input(side, i) else {
+                    continue;
+                };
+                let [low, high] = input.bounds();
+                for n in [low, 9, 10, high] {
+                    let (mut frame, _) = encode(input, n)?;
+                    assert!(checked(&frame, input, n + 1).is_err());
+                    if input.address() != ROW {
+                        assert!(checked(&frame, mix, n).is_err());
+                    }
+                    frame[7] = 0x31;
+                    assert!(checked(&frame, input, n).is_err());
+                }
+                assert!(encode(input, 0).is_err());
+                assert!(encode(input, high + 1).is_err());
+            }
         }
-        assert!(encode(0).is_err());
-        assert!(encode(101).is_err());
         Ok(())
     }
 }
