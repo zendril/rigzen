@@ -193,22 +193,36 @@ impl Model {
 }
 
 impl Bank {
-    fn normalize(&mut self, side: char, mode: Mode) -> Result<&'static Model> {
+    fn normalize(
+        &mut self,
+        side: char,
+        mode: Mode,
+        mut changes: Option<&mut Vec<Value>>,
+    ) -> Result<&'static Model> {
         let model = BOOK
             .named(&self.algorithm)
             .with_context(|| format!("unknown H90 algorithm on {side}"))?;
         let specified = model.resolve(&self.controls)?;
         let mut controls = BTreeMap::new();
-        for f in &model.controls {
+        for (index, f) in model.controls.iter().enumerate() {
             let input = match (specified.get(f.key), mode) {
                 (Some(val), _) => (*val).clone(),
                 (None, Mode::Working) => continue,
-                (None, Mode::Program) => ControlValue::Number(
-                    *model
+                (None, Mode::Program) => {
+                    let default = *model
                         .initial
                         .get(f.key)
-                        .with_context(|| format!("supply {side}.{} explicitly", f.name))?,
-                ),
+                        .with_context(|| format!("supply {side}.{} explicitly", f.name))?;
+                    if let Some(log) = changes.as_mut()
+                        && let Some(start) = model.editable_default(side, index)
+                        && start != default
+                    {
+                        log.push(json!({"side":side,"control":f.name,"unit":f.unit,"default":default,"value":start}));
+                        ControlValue::Number(start)
+                    } else {
+                        ControlValue::Number(default)
+                    }
+                }
             };
             let val = input.number(f)?;
             ensure!(
@@ -363,6 +377,23 @@ impl Tone {
     }
 
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        Self::read_tone(bytes, None)
+    }
+
+    /// Offline authoring only. Never applied implicitly by preview, execution,
+    /// journal replay, or a request targeting an existing working program.
+    pub fn check_document(bytes: &[u8], editable_defaults: bool) -> Result<(Self, Value)> {
+        let mut changes = Vec::new();
+        let tone = Self::read_tone(bytes, editable_defaults.then_some(&mut changes))?;
+        let mut report = tone.check()?;
+        if editable_defaults {
+            report["editable_defaults"] = json!({"omitted_controls_only":true,
+                "changes":changes,"scope":"new_program","hardware_verified":false});
+        }
+        Ok((tone, report))
+    }
+
+    fn read_tone(bytes: &[u8], mut changes: Option<&mut Vec<Value>>) -> Result<Self> {
         let mut tone: Self = crate::source::change_document(bytes)?;
         ensure!(
             tone.format == FORMAT && tone.version == 1,
@@ -377,11 +408,15 @@ impl Tone {
                 "invalid H90 name"
             );
         }
-        let a = tone.a.normalize('A', tone.mode)?;
+        ensure!(
+            changes.is_none() || tone.mode == Mode::Program,
+            "editable defaults apply only to new H90 programs"
+        );
+        let a = tone.a.normalize('A', tone.mode, changes.as_deref_mut())?;
         let b = tone
             .b
             .as_mut()
-            .map(|s| s.normalize('B', tone.mode))
+            .map(|s| s.normalize('B', tone.mode, changes))
             .transpose()?;
         let shape = BOOK
             .layout([a.code, b.map_or(BOOK.thru.code, |m| m.code)])
@@ -668,6 +703,8 @@ pub fn discover(algorithm: Option<&str>) -> Value {
         "program_settings":{"at":"program","fields":settings_catalog(true)},
         "effect_settings":{"at":["a.settings","b.settings"],"fields":settings_catalog(false)},
         "default_scope":"new programs only","working_entry_required_for_changes":true,
+        "editable_defaults":{"available_in":"h90_check","cli":"tone check --editable-defaults",
+            "changes":"omitted program controls with reviewed working inputs only","automatic":false},
         "working_revision":{"preflight_all":true,"readback_each":true,"atomic":false,"automatic_retry":false},
         "persistence":{"operator_cli_only":true,"automatic_save":false,
             "create":{"flag":"--h90-slot","requires":"inactive_init","slot_min":1,"slot_max":99},
@@ -840,6 +877,63 @@ b:
             check["working"]["entry_limits"][0]["whole_percent"],
             json!([1, 100])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn editable_starts_are_opt_in_explicit_values_win_and_both_sides_can_iterate() -> Result<()> {
+        let text = br#"format: rigzen.h90
+version: 1
+name: Start
+a:
+  algorithm: Rotary
+  controls: {Type: Giant, Mod Source: Triangle, Mod Rate: 0.125, mmis: 16.75}
+  assignments: {Horn Speed: {expression: [0, 1]}}
+b:
+  algorithm: Spring
+  controls: {Tremolo Position: Post, Spring Type: Small, Mod Level: 0}
+  assignments: {Tremolo Intensity: {hot_switch: 2, end: 0.5}}
+"#;
+        let (regular, plain) = Tone::check_document(text, false)?;
+        assert!(regular == Tone::parse(text)?);
+        assert!(plain.get("editable_defaults").is_none());
+        let (start, report) = Tone::check_document(text, true)?;
+        let changes = report["editable_defaults"]["changes"].as_array().unwrap();
+        assert_eq!(changes.len(), 8);
+        let mut projected = plain["definition"].clone();
+        for row in changes {
+            let bank = match row["side"].as_str() {
+                Some("A") => "a",
+                Some("B") => "b",
+                _ => panic!("unknown side"),
+            };
+            let key = row["control"].as_str().unwrap();
+            let prior = &mut projected[bank]["controls"][key];
+            assert_eq!(*prior, row["default"]);
+            *prior = row["value"].clone();
+        }
+        assert_eq!(report["definition"], projected);
+        assert_eq!(projected["a"]["controls"]["Mix"], 16.75);
+        assert_eq!(projected["b"]["controls"]["Mod Level"], 0.);
+        assert_eq!(projected["a"]["controls"]["Type"], "Giant");
+        assert_eq!(projected["b"]["controls"]["Tremolo Position"], "Post");
+        assert_eq!(
+            report["working"]["entry_limits"].as_array().unwrap().len(),
+            2
+        );
+        let (again, second) = Tone::check_document(start.yaml()?.as_bytes(), true)?;
+        assert!(again == start);
+        assert_eq!(second["editable_defaults"]["changes"], json!([]));
+        assert!(Tone::check_document(WORKING.as_bytes(), true).is_err());
+        let mut sim = Rehearsal::default();
+        sim.apply(&start, None)?;
+        let next = start
+            .revise('A', "Tone", json!(42))?
+            .revise('B', "Resonance", json!(43))?;
+        let changed = sim.apply(&next, None)?;
+        assert_eq!(changed["working_edits"], 2);
+        assert_eq!(sim.apply(&next, None)?["working_edits"], 0);
+        assert_eq!(sim.save(&next)?["hardware_verified"], false);
         Ok(())
     }
 
