@@ -17,7 +17,7 @@ import zipfile
 # These are the only companion files that may ship. Never sweep the checkout.
 DOCS = ("README.md", "docs/build.md", "docs/recipes.md", "docs/qc.md",
         "docs/qc-usb.md", "docs/h90.md", "docs/roadmap.md", "docs/profiles.md", "docs/source.md",
-        "docs/install.md")
+        "docs/install.md", "docs/tone-parameters.md")
 NOTICES = "THIRD-PARTY-NOTICES.txt"
 PLATFORMS = {
     "windows-x64": ("windows-latest", "x86_64-pc-windows-msvc", "Windows x64"),
