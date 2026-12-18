@@ -47,6 +47,7 @@
     },
     {
       "name": "Spring",
+      "working_mix_trial": {"side":"A","control":"mmix","whole_percent":[1,100],"verified_percent":[]},
       "product": "com.eventide.h9.spring",
       "code": 6161409,
       "initial": {"mmix":18.73,"dcay":7.24,"tnsn":40.18,"nspr":3,"styp":0,"mod_":6.8,"ldmp":85.14,"hdmp":6.94,"reso":45.36,"trpp":0,"tint":0,"tspd":6.93},
@@ -77,6 +78,7 @@
     },
     {
       "name": "Rotary",
+      "working_mix_trial": {"side":"A","control":"mmis","whole_percent":[1,100],"verified_percent":[]},
       "product": "com.eventide.h9.rotary",
       "initial": {"mmis":52.88,"type":0,"rhmx":98.9,"rspd":0.8,"hspd":0.8,"tone":45,"dmod":0.71,"smod":0.71},
       "code": 6030860,

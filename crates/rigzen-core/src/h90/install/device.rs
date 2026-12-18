@@ -405,8 +405,6 @@ pub(crate) mod tests {
         guarded_mix(None)
     }
     pub(crate) fn guarded_mix(mix: Option<f64>) -> Result<Playlist> {
-        use super::super::receive;
-        let mut original = Playlist::simulated()?;
         let mut defs = programs();
         defs.get_mut(&99).unwrap().name = "Existing".into();
         if let Some(percent) = mix {
@@ -414,11 +412,29 @@ pub(crate) mod tests {
                 .unwrap()
                 .set_controls(&BTreeMap::from([("A.mmix", percent)]))?;
         }
+        guarded_program(&defs[&99])
+    }
+
+    pub(crate) fn guarded_program(d: &crate::h90::source::Definition) -> Result<Playlist> {
+        use super::super::receive;
+        let mut original = Playlist::simulated()?;
         let old = original.entries[&99].clone();
-        let c = original.bind(99, &defs[&99], true, &mut original.reserved())?;
+        let c = original.bind(99, d, true, &mut original.reserved())?;
         receive(&mut original, 99, &c.frame, &old)?;
         original.working = Some(99);
-        original.working_controls = Some(10);
+        original.working_controls = Some(
+            [&d.a, &d.b]
+                .iter()
+                .filter_map(|side| side.algorithm.as_ref())
+                .map(|a| {
+                    crate::h90::models::BOOK
+                        .code(a.code)
+                        .unwrap()
+                        .controls
+                        .len()
+                })
+                .sum(),
+        );
         original.working_performance = Some(crate::h90::builder::performance_example(
             &original.entries[&99].raw,
             99,

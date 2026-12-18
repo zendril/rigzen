@@ -105,14 +105,15 @@ impl WorkingObservation {
         let knobs = tone.requests(&expected)?;
         let mix = knobs
             .iter()
-            .find(|k| k.side == 'A' && k.model.name == "Room" && k.index == 0)
-            .context("only a reviewed Room A Mix change can be saved")?;
+            .find(|k| k.side == 'A' && k.index == 0 && k.model.working_mix_trial.is_some())
+            .context("only a reviewed H90 A Mix change can be saved")?;
         let binding = digest(&serde_json::to_vec(tone)?);
         let delta = clean.control_trial(&expected, mix, &binding)?;
         delta.check(self)?;
         let desired = mix.requested as u8;
         self.saved_mix(desired, &old.ids)?;
-        expected.set_controls(&BTreeMap::from([("A.mmix", mix.requested)]))?;
+        let key = format!("A.{}", mix.model.controls[mix.index].key);
+        expected.set_controls(&BTreeMap::from([(key.as_str(), mix.requested)]))?;
         let request = frame(s, &old.name)?;
         let mut review = json!({"format":"rigzen.h90.active_save","version":1,"experimental":true,
             "operation":"save_active_program","slot":s,"program":old.name,
@@ -259,7 +260,13 @@ mod tests {
         let mut p = edited.inventory.clone();
         let old = p.entries[&99].clone();
         let mut d = Definition::read(&old.raw)?;
-        d.set_controls(&BTreeMap::from([("A.mmix", value)]))?;
+        let mix_key =
+            if d.a.algorithm.as_ref().unwrap().code == crate::h90::install::catalog::ROTARY {
+                "A.mmis"
+            } else {
+                "A.mmix"
+            };
+        d.set_controls(&BTreeMap::from([(mix_key, value)]))?;
         let mut ids = old.ids.clone();
         ids.program = synthetic("next-program");
         ids.sides = [synthetic("next-a"), synthetic("next-b")];
@@ -281,41 +288,88 @@ mod tests {
     #[test]
     fn one_complete_document_covers_creation_revision_save_and_zero_write_reapply() -> Result<()> {
         use crate::{
-            h90::{install::guarded_target, tone::EXAMPLE},
+            h90::{install::device::tests::guarded_program, tone::EXAMPLE},
             source::{Installer, Source},
         };
-        let initial = Tone::parse(EXAMPLE.as_bytes())?;
-        let mut data = serde_json::to_value(&initial)?;
-        data["a"]["controls"]["Mix"] = json!(26);
-        let t = Tone::parse(&serde_json::to_vec(&data)?)?;
-        let mut inventory = guarded_target()?;
-        let ids = &inventory.entries[&99].ids;
-        let raw = builder::build_with(&initial.definition()?, ids)?;
-        inventory.entries.insert(99, Entry::decode(raw.into())?);
-        let observation = |marker, mix| -> Result<WorkingObservation> {
-            let mut obs = model(inventory.clone(), marker, mix)?;
-            obs.inventory = obs
-                .inventory
-                .with_profile(inventory.profile.clone().unwrap())?;
-            Ok(obs)
-        };
-        let before = observation(None, None)?;
-        let edited = observation(Some(1), Some(26.))?;
-        assert_eq!(before.tone_update(&t, None)?.review()["working_edits"], 1);
-        assert_eq!(
-            edited.tone_update(&t, Some((&before, &initial)))?.review()["working_edits"],
-            0
-        );
-        let save = edited.active_save(&before, &t, "bound", 2)?;
-        let (after, events) = complete(&edited, 26.)?;
-        assert!(save.verify(&after, &events)?["saved_readback_verified"] == true);
-        let source = Source::parse(t.yaml()?.as_bytes())?;
-        let installer = Installer::source(&source, &Default::default(), Some(99))?;
-        assert!(after.inventory.entries[&99].matches(&t.definition()?));
-        assert!(!after.inventory.entries[&99].matches(&initial.definition()?));
-        // No selection is necessary or permitted while it remains active.
-        assert!(installer.h90_selection(&after.inventory, 99).is_err());
-        assert_eq!(after.tone_update(&t, None)?.review()["working_edits"], 0);
+        let spring = r#"format: rigzen.h90
+version: 1
+name: Example
+a:
+  algorithm: Spring
+  controls: {Mix: 24}
+  assignments: {Tremolo Speed: {expression: [0, 1]}}
+"#;
+        let rotary = r#"format: rigzen.h90
+version: 1
+name: Example
+a:
+  algorithm: Rotary
+  controls: {Mix: 24, Mod Source: Sine, Mod Rate: 0.125}
+  assignments: {Horn Speed: {expression: [0, 1]}}
+b:
+  algorithm: Spring
+  controls: {Mix: 40}
+  assignments: {Tremolo Speed: {expression: [1, 0]}}
+"#;
+        let mut wire = None;
+        for (algorithm, source_text) in [("Room", EXAMPLE), ("Spring", spring), ("Rotary", rotary)]
+        {
+            let initial = Tone::parse(source_text.as_bytes())?;
+            assert_eq!(
+                initial.check()?["working"]["eligible_for_preview"],
+                json!(["A.Mix"])
+            );
+            let mut data = serde_json::to_value(&initial)?;
+            data["a"]["controls"]["Mix"] = json!(26);
+            let t = Tone::parse(&serde_json::to_vec(&data)?)?;
+            let inventory = guarded_program(&initial.definition()?).context(algorithm)?;
+            let observation = |marker, mix| -> Result<WorkingObservation> {
+                let mut obs = model(inventory.clone(), marker, mix)?;
+                obs.inventory = obs
+                    .inventory
+                    .with_profile(inventory.profile.clone().unwrap())?;
+                Ok(obs)
+            };
+            let before = observation(None, None)?;
+            let edited = observation(Some(1), Some(26.))?;
+            let update = before.tone_update(&t, None)?;
+            assert_eq!(update.review()["working_edits"], 1);
+            if algorithm != "Room" {
+                assert_eq!(update.review()["changes"][0]["hardware_verified"], false);
+                assert!(before.tone_update(&revision(26)?, None).is_err());
+            }
+            if algorithm == "Rotary" {
+                let mut wrong = data.clone();
+                wrong["b"]["controls"]["Mix"] = json!(39);
+                let blocked = Tone::parse(&serde_json::to_vec(&wrong)?)?;
+                let rejected = before.tone_update(&blocked, None)?;
+                assert_eq!(rejected.review()["working_edits"], 0);
+                assert_eq!(rejected.review()["blockers"][0]["side"], "B");
+                assert!(rejected.approved("").is_err());
+            }
+            let id = update.review()["preview_id"].as_str().unwrap().to_owned();
+            let mut trial = update.approved(&id)?.unwrap();
+            assert_eq!(trial.review()["algorithm"], algorithm);
+            let edit_id = trial.review()["edit_id"].as_str().unwrap().to_owned();
+            let frame = trial.authorize(&edit_id, &before)?.into_bytes();
+            assert_eq!(&frame, wire.get_or_insert_with(|| frame.clone()));
+            let response = builder::mix_events(&before.working.id, 99, 26);
+            trial.verify(&edited, &response)?;
+            assert_eq!(
+                edited.tone_update(&t, Some((&before, &initial)))?.review()["working_edits"],
+                0
+            );
+            let save = edited.active_save(&before, &t, "bound", 2)?;
+            let (after, events) = complete(&edited, 26.)?;
+            assert!(save.verify(&after, &events)?["saved_readback_verified"] == true);
+            let source = Source::parse(t.yaml()?.as_bytes())?;
+            let installer = Installer::source(&source, &Default::default(), Some(99))?;
+            assert!(after.inventory.entries[&99].matches(&t.definition()?));
+            assert!(!after.inventory.entries[&99].matches(&initial.definition()?));
+            // No selection is necessary or permitted while it remains active.
+            assert!(installer.h90_selection(&after.inventory, 99).is_err());
+            assert_eq!(after.tone_update(&t, None)?.review()["working_edits"], 0);
+        }
         Ok(())
     }
 

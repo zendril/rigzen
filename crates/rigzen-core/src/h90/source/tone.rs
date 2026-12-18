@@ -609,7 +609,8 @@ pub fn discover(algorithm: Option<&str>) -> Value {
         "persistence":{"operator_cli_only":true,"automatic_save":false,
             "create":{"flag":"--h90-slot","requires":"inactive_init","slot_min":1,"slot_max":99},
             "save_active":{"flag":"--confirm-active","slot_min":2,"slot_max":99,"requires_verified_edit":"A.Mix",
-               "effects":["Room","Thru"],"clean_session_start":true,"same_title_ascii":true,
+               "layouts":BOOK.layouts.iter().filter(|layout| BOOK.named(layout.effects[0]).is_some_and(|a|a.working_mix_trial.is_some())).map(|layout|layout.effects).collect::<Vec<_>>(),
+               "clean_session_start":true,"same_title_ascii":true,
                "hardware_verified":false,"requires_separate_approval":true,"automatic_recall":false}},
         "program_yaml":EXAMPLE,"working_yaml":WORKING,"device_access":false})
 }

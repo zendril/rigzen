@@ -1,4 +1,4 @@
-//! Bounded Room A Mix entry. Compare the complete working payload below
+//! Bounded H90 side A Mix entry. Compare the complete working payload below
 //! the optional edit marker, allowing changes only to three derived fields.
 use super::{Buffer, wire};
 use crate::{check_size, digest};
@@ -44,14 +44,14 @@ fn checked(frame: &[u8], desired: u8) -> Result<String> {
             && b.uint(property, 0)? == 2
             && b.byte(property, 1)? == 2
             && b.text(value, 0)? == desired.to_string(),
-        "not a single Room Mix display property"
+        "not a single side A Mix display property"
     );
     Ok(digest(&bytes))
 }
 
 pub(in crate::h90) fn encode(desired: u8) -> Result<(Vec<u8>, String)> {
     let mut out = ZlibEncoder::new(Vec::new(), Compression::default());
-    out.write_all(&super::super::builder::room_mix_edit(desired)?)?;
+    out.write_all(&super::super::builder::a_mix_edit(desired)?)?;
     let frame = wire::frame_body(3, EDIT, out.finish()?);
     let id = checked(&frame, desired)?;
     Ok((frame, id))
@@ -69,7 +69,7 @@ impl<'a> Props<'a> {
             let value = (b.byte(p, 1)?, b.required(p, 2)?);
             ensure!(
                 fields.insert(key, value).is_none(),
-                "duplicate Room property"
+                "duplicate H90 property"
             );
         }
         Ok(Self {
@@ -78,8 +78,8 @@ impl<'a> Props<'a> {
         })
     }
     fn value(&self, key: i32, kind: u8) -> Result<usize> {
-        let &(ty, cell) = self.fields.get(&key).context("missing Room property")?;
-        ensure!(ty == kind, "wrong Room property type");
+        let &(ty, cell) = self.fields.get(&key).context("missing H90 property")?;
+        ensure!(ty == kind, "wrong H90 property type");
         Ok(cell)
     }
     fn float(&self, key: i32) -> Result<f32> {
@@ -92,7 +92,7 @@ impl<'a> Props<'a> {
                 && raw.is_finite()
                 && (0.0..=1.).contains(&raw)
                 && self.b.text(self.value(2, 2)?, 0)? == format!("{percent:3}"),
-            "inconsistent Room Mix numeric value, position or display"
+            "inconsistent side A Mix numeric value, position or display"
         );
         Ok(raw)
     }
@@ -135,10 +135,10 @@ pub(in crate::h90) fn evidence(bytes: &[u8], percent: u8) -> Result<Evidence> {
     let mut target = None;
     for row in b.tables(p, 1, 1024)? {
         if address(&b, row)? == ROW {
-            ensure!(target.replace(row).is_none(), "ambiguous Room Mix row");
+            ensure!(target.replace(row).is_none(), "ambiguous side A Mix row");
         }
     }
-    let props = Props::read(&b, target.context("missing Room Mix")?)?;
+    let props = Props::read(&b, target.context("missing side A Mix")?)?;
     ensure!(
         props.float(-65535)? == 0.
             && props.float(-65534)? == 100.

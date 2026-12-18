@@ -14,12 +14,12 @@ pub(super) use audit::with_lf;
 #[cfg(test)]
 pub(super) use working_tests::{mix_events, performance_example, working_example};
 
-/// One whole percentage as text, with the Room A address fixed by the
+/// One whole percentage as text, with the side A Mix address fixed by the
 /// checked working profile. Never send a guessed knob position.
-pub(super) fn room_mix_edit(percent: u8) -> Result<Vec<u8>> {
+pub(super) fn a_mix_edit(percent: u8) -> Result<Vec<u8>> {
     ensure!(
         super::models::BOOK.working_mix(f64::from(percent)),
-        "unsupported Room Mix trial value"
+        "unsupported side A Mix trial value"
     );
     let mut w = Writer::default();
     let text = w.text(&percent.to_string());

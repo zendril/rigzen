@@ -117,6 +117,7 @@ impl Definition {
             "write_address_verified":false,"wire_value_verified":false,"device_access":false,
             "program_imports":0,"saves":0,"device_messages":0});
         if let Some(t) = &knob.model.working_mix_trial
+            && knob.model.name == "Room"
             && knob.side == t.side
             && knob.model.controls[knob.index].key == t.control
         {

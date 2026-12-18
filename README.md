@@ -18,7 +18,7 @@ rigzen tone apply sound.yaml --simulate --session rehearsal
 
 Ask for more drive, edit `GAIN` in the same file, then run the last command again. Rigzen shows the previous and requested values. An unchanged file produces zero writes. To [add an effect in place](docs/source.md#add-an-effect-in-place), put it in an empty cell in that same file. The definition also supports [parallel paths](docs/source.md#mix-two-parallel-paths) with independent branch levels and pan. Use `rigzen tone mcp` for an offline AI session with no startup preset. [Editing an authorized QC session and saving](docs/source.md#work-on-one-authorized-qc-grid) are separate decisions.
 
-For the H90, use `rigzen tone models --h90` to discover controls and `rigzen tone check program.yaml` to compile a [standalone H90 definition](docs/h90.md#author-a-new-h90-program). The assistant can author three supported effect layouts. Incremental H90 writes currently cover only Room A Mix. Creating a program or [keeping an accepted working edit](docs/h90.md#keep-an-accepted-working-change) requires separate, explicit approval.
+For the H90, use `rigzen tone models --h90` to discover controls and `rigzen tone check program.yaml` to compile a [standalone H90 definition](docs/h90.md#author-a-new-h90-program). The assistant can author Room with Thru, Spring with Thru and Rotary with Spring. [Incremental editing](docs/h90.md#refine-the-selected-h90-program) covers the side-A Mix on these layouts. Only Room Mix has device evidence so far. Creating a program or [keeping an accepted working edit](docs/h90.md#keep-an-accepted-working-change) requires separate, explicit approval.
 
 ## Existing presets and paired rigs
 

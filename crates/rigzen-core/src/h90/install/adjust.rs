@@ -139,6 +139,14 @@ impl WorkingObservation {
                 );
                 None
             };
+            if let Some(rule) = &knob.model.working_mix_trial
+                && rule.side == side
+                && rule.control == field.key
+                && rule.verified_percent.is_empty()
+            {
+                change["hardware_verified"] = false.into();
+                change["evidence"] = "shared_entry_format_only".into();
+            }
             if let Some(reason) = problem {
                 change["reason"] = reason.into();
                 blockers.push(change);

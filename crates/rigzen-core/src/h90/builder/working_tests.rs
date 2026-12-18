@@ -1,9 +1,10 @@
-//! Synthetic independent working messages for the supported Room layout.
+//! Synthetic working messages for each registered effect layout.
 //! Tests change working fields without changing the saved program.
 use super::*;
 use crate::h90::{
     comparison::{self, Comparison, Performance},
-    edit, parse_native,
+    models::BOOK,
+    parse_native,
     source::tests::program,
     sysex,
 };
@@ -39,7 +40,14 @@ fn control(
         PropertyValue::Float(f) => (1, f.to_bits()),
     };
     props.push(prop(w, 0, ty, value, None));
-    if at == [0, 6, 0] && key == Some("mmix") && ty == 1 {
+    if let Some(label) = match key {
+        Some("spring type") => Some("Spring Type"),
+        Some("tremolo") => Some("Tremolo"),
+        _ => None,
+    } {
+        props.push(prop(w, -65536, 2, 0, Some(label)));
+    }
+    if at == [0, 6, 0] && matches!(key, Some("mmix" | "mmis")) && ty == 1 {
         let percent = f32::from_bits(value);
         // Deliberately arbitrary synthetic taper. Never derive a real knob
         // position from percent or use it in an outgoing message.
@@ -162,35 +170,53 @@ fn working_frame(
             None,
         ));
     }
-    let alg = d.a.algorithm.as_ref().unwrap();
-    let props = alg.payload()?;
-    let controls = [10, 9, 8, 7, 1, 2, 6, 5, 4, 3];
-    for (i, (field, knob)) in edit::ROOM.iter().zip(controls).enumerate() {
-        let object = format!("tjknobs-knob{knob}");
-        let mapping = alg.assignments.iter().find(|a| a.knob == knob).map(|a| {
-            let (header, high, low, end) = a.record().unwrap();
-            let mut raw = [0u8; 36];
-            raw[0] = 1;
-            raw[4..20].copy_from_slice(&header);
-            raw[24..28].copy_from_slice(&high.to_le_bytes());
-            raw[28..32].copy_from_slice(&low.to_le_bytes());
-            raw[32..36].copy_from_slice(&end.to_le_bytes());
-            raw
-        });
-        let saved = props[field.key].as_f64().unwrap() as f32;
-        let v = PropertyValue::Float(if field.key == "mmix" {
-            mix.unwrap_or(saved)
-        } else {
-            saved
-        });
-        rows.push(control(
-            &mut w,
-            [0, 6, i as u32],
-            &object,
-            Some(field.key),
-            v,
-            mapping.as_ref(),
-        ));
+    for (bank, side) in [&d.a, &d.b].into_iter().enumerate() {
+        let Some(alg) = &side.algorithm else { continue };
+        let props = alg.payload()?;
+        let model = BOOK.code(alg.code).unwrap();
+        let controls: &[u8] = match model.name {
+            "Room" => &[10, 9, 8, 7, 1, 2, 6, 5, 4, 3],
+            "Spring" => &[10, 9, 8, 7, 0, 6, 5, 4, 3, 0, 1, 2],
+            "Rotary" => &[10, 9, 6, 8, 7, 5, 4, 3, 2, 1],
+            _ => panic!("unknown synthetic effect"),
+        };
+        assert_eq!(model.controls.len(), controls.len());
+        for (i, (field, &knob)) in model.controls.iter().zip(controls).enumerate() {
+            let object = if knob == 0 {
+                format!("{}-switch", field.key)
+            } else {
+                format!("tjknobs-knob{knob}")
+            };
+            let mapping = alg.assignments.iter().find(|a| a.knob == knob).map(|a| {
+                let (header, high, low, end) = a.record().unwrap();
+                let mut raw = [0u8; 36];
+                raw[0] = 1;
+                raw[4..20].copy_from_slice(&header);
+                raw[24..28].copy_from_slice(&high.to_le_bytes());
+                raw[28..32].copy_from_slice(&low.to_le_bytes());
+                raw[32..36].copy_from_slice(&end.to_le_bytes());
+                raw
+            });
+            let saved = props[field.key].as_f64().unwrap() as f32;
+            let (key, v) = if let Some([tag, _]) = field.working_switch {
+                (tag, PropertyValue::Integer(saved as u32))
+            } else {
+                let value = if bank == 0 && i == 0 {
+                    mix.unwrap_or(saved)
+                } else {
+                    saved
+                };
+                (field.key, PropertyValue::Float(value))
+            };
+            rows.push(control(
+                &mut w,
+                [bank as u32, 6, i as u32],
+                &object,
+                Some(key),
+                v,
+                mapping.as_ref(),
+            ));
+        }
     }
     rows.reverse();
     let controls = w.pointers(&rows);
@@ -333,16 +359,22 @@ fn compared(saved: &[u8], reply: &[u8]) -> Result<Box<Performance>> {
     let snapshot = sysex::inspect(reply)?;
     let Some(Comparison::Controls {
         performance,
-        matched: 10,
+        matched,
         differences,
         unresolved,
     }) = comparison::from_inputs(Some(&p), Some(&snapshot))
     else {
         anyhow::bail!("working program did not match")
     };
+    let expected = BOOK
+        .program(&p)
+        .context("missing synthetic layout")?
+        .sides()
+        .map(|(_, model)| model.controls.len())
+        .sum::<usize>();
     ensure!(
-        differences.is_empty() && unresolved.is_empty(),
-        "working controls changed"
+        matched == expected && differences.is_empty() && unresolved.is_empty(),
+        "working controls changed or unresolved ({matched} of {expected} matched)"
     );
     Ok(performance)
 }

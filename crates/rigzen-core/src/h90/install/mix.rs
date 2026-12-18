@@ -21,32 +21,35 @@ pub struct ParameterTrial<'a> {
 }
 
 impl WorkingObservation {
-    fn room(&self, source: &Definition, knob: &Knob) -> Result<(u8, u8, mix::Evidence)> {
+    fn mix_entry(&self, source: &Definition, knob: &Knob) -> Result<(u8, u8, mix::Evidence)> {
         self.verify_active_effects()?;
 
+        let entry = knob
+            .model
+            .working_mix_trial
+            .as_ref()
+            .context("no registered H90 Mix input")?;
         ensure!(
-            knob.side == 'A'
-                && knob.model.name == "Room"
-                && knob.model.version == "3"
+            knob.side == entry.side
                 && knob.index == 0
-                && knob.model.controls[0].key == "mmix"
+                && knob.model.controls[0].key == entry.control
                 && BOOK.working_mix(knob.requested),
-            "Room v3 A Mix requires an exact supported whole percentage"
+            "H90 A Mix requires an exact supported whole percentage"
         );
         let projection = self.project(source, knob)?;
         let row = projection.row;
         ensure!(
             row.address == mix::ROW
-                && row.key.as_deref() == Some("mmix")
+                && row.key.as_deref() == Some(entry.control)
                 && row.object == "tjknobs-knob10"
                 && row.label.as_deref() == Some("Mix")
                 && row.value.is_f64(),
-            "missing or inconsistent Room A Mix control"
+            "missing or inconsistent H90 A Mix control"
         );
         let current = row.value.as_f64().context("expected Mix percentage")?;
         ensure!(
             BOOK.working_mix(current) && BOOK.working_mix(f64::from(knob.base)),
-            "Room Mix must have an exactly reversible value before editing"
+            "H90 A Mix must have an exactly reversible value before editing"
         );
         ensure!(
             matches!(self.working.edit_marker, None | Some(1))
@@ -65,6 +68,10 @@ impl WorkingObservation {
         let knob = change
             .single(&source)?
             .context("expected exactly one H90 control")?;
+        ensure!(
+            knob.model.name == "Room",
+            "h90-edit is scoped to Room. Use tone preview for other profiles"
+        );
         self.control_trial(&source, &knob, &digest(bytes))
     }
 
@@ -74,9 +81,9 @@ impl WorkingObservation {
         knob: &Knob,
         binding: &str,
     ) -> Result<ParameterTrial<'_>> {
-        let (current, desired, initial) = self.room(source, knob)?;
+        let (current, desired, initial) = self.mix_entry(source, knob)?;
         let mut review = json!({"format":"rigzen.h90.mix-trial","version":1,"slot":self.slot,
-            "control":"Mix (%) [mmix]","algorithm":"Room","side":"A",
+            "control":format!("Mix (%) [{}]",knob.model.controls[knob.index].key),"algorithm":knob.model.name,"side":"A",
             "from":current,"to":desired,"edit_marker":self.working.edit_marker,
             "working_only":true,"edit_count":usize::from(current!=desired),
             "saves":0,"imports":0,"selections":0,"retry":false});

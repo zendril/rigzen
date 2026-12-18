@@ -296,11 +296,14 @@ impl Book {
             if let Some(t) = &m.working_mix_trial {
                 let f = &m.controls[0];
                 ensure!(
-                    m.name == "Room"
-                        && m.version == "3"
-                        && m.product == "com.eventide.h9.room"
+                    m.version == "3"
                         && t.side == 'A'
-                        && t.control == "mmix"
+                        && matches!(t.control, "mmix" | "mmis")
+                        && f.name == "Mix"
+                        && m.mappings.iter().any(|mapping| mapping.key == t.control
+                            && mapping.kind == Kind::Midi
+                            && mapping.knob == 10
+                            && mapping.sides == ['A'])
                         && f.key == t.control
                         && f.unit == "%"
                         && f.min == 0.
@@ -308,7 +311,11 @@ impl Book {
                         && !f.integer
                         && f.choices.is_empty()
                         && t.whole_percent == [1, 100]
-                        && t.verified_percent.len() >= 2
+                        && (t.verified_percent.is_empty()
+                            || (m.name == "Room"
+                                && m.product == "com.eventide.h9.room"
+                                && t.control == "mmix"
+                                && t.verified_percent.len() >= 2))
                         && t.verified_percent.windows(2).all(|w| w[0] < w[1])
                         && t.verified_percent
                             .iter()
@@ -383,9 +390,11 @@ impl Book {
         self.algorithms.iter().find(|m| m.name == name)
     }
     pub(super) fn working_mix(&self, value: f64) -> bool {
-        self.named("Room")
-            .and_then(|m| m.working_mix_trial.as_ref())
-            .is_some_and(|t| {
+        // All registered A Mix entries share the same text representation.
+        self.algorithms
+            .iter()
+            .filter_map(|m| m.working_mix_trial.as_ref())
+            .any(|t| {
                 let [low, high] = t.whole_percent.map(f64::from);
                 value.fract() == 0. && (low..=high).contains(&value)
             })
@@ -474,6 +483,16 @@ mod tests {
         assert!(b.validate().is_err());
         let mut b = read();
         b.algorithms[1].code = b.algorithms[0].code;
+        assert!(b.validate().is_err());
+        let mut b = read();
+        b.algorithms[1]
+            .working_mix_trial
+            .as_mut()
+            .unwrap()
+            .verified_percent = vec![14, 15];
+        assert!(b.validate().is_err());
+        let mut b = read();
+        b.algorithms[2].working_mix_trial.as_mut().unwrap().control = "mmix";
         assert!(b.validate().is_err());
         let mut b = read();
         b.algorithms[0].working_mix_trial.as_mut().unwrap().side = 'B';
