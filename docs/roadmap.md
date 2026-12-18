@@ -6,6 +6,17 @@ The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) s
 
 Measure progress by the sounds an assistant can create and the adjustments it can safely make in one session. Existing sounds are regression inputs. Defer additional reconstruction trials, packaging and unrelated device coverage until they remove a specific blocker.
 
+### P0 Discover QC controls by firmware
+
+For the first clean amp and plate request, search the models declared by the target and check the reviewed settings before choosing a block. Use the [catalog skill](https://github.com/zendril/rigzen/blob/main/.agents/skills/qc-catalog/SKILL.md) to research a missing control.
+
+- [x] [Create and compare versioned QC catalogs](qc-catalog.md) from existing observations. Verify inheritance, parameter changes, unknown versions, read-only discovery and shared CLI and MCP queries offline. Two 4.1.0 archives agreed on all projected declarations.
+- [x] Cross-check plugin import mappings in the local Cortex Control 4.1.0 binary against model names offline. Keep ownership and individual asset availability unknown.
+- [x] [Create offline tones from the catalog](qc-catalog.md#create-a-catalog-draft). Check 599 grid models and 4,936 generated control keys on the 4.1.0 observation. Verify mixed grids, revisions, no-ops and draft round trips via CLI and MCP.
+- [ ] Verify insertion defaults, native encodings and working readbacks for additional models before enabling device use. Start with the amp and effect requested for audition.
+- [ ] Verify the isolated catalog read on authorized hardware and compare a second CorOS release. Keep the transport gated until separately validated.
+- [ ] Resolve remaining overrides, symbolic scales, dynamic controls and scene behavior. Verify installed IR, capture and plugin availability separately before selecting dependent blocks.
+
 ### P0 Create and refine a new QC sound
 
 - [x] [Author a standalone tone](source.md#create-and-iterate-on-a-qc-tone) using only model IDs, locations and musical settings. Expose names, ranges, units, control scopes, catalog defaults when available and measured insertion values in a verified session.

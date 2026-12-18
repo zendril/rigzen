@@ -75,8 +75,8 @@ impl Parameter {
         bounds: Option<[&str; 2]>,
         count: Option<u32>,
     ) -> Option<&'static str> {
-        // The target projection has no point table or verified value increment.
-        // Matching endpoints and a UI position count cannot prove either one.
+        // Tables in a catalog can inform a draft. Matching endpoints and a
+        // UI count cannot verify a native table or numeric increment.
         if range.linear_points.is_some() {
             return Some("unverified_point_table");
         }

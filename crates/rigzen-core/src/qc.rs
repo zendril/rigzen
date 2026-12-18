@@ -1,5 +1,6 @@
 //! Offline QC snapshots from decoded JSON envelopes or raw BinaryPreset messages.
 pub mod catalog;
+pub use source::repository::Catalog;
 mod coverage;
 pub(crate) mod edit;
 mod evidence;

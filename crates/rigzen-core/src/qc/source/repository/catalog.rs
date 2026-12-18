@@ -1,0 +1,423 @@
+//! Portable, read-only declaration snapshots. They cannot be used as target
+//! evidence by the installer or change any permissions in the reviewed registry.
+use super::{Index, impact};
+use crate::{
+    firmware::COROS,
+    qc::{models, wire},
+};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+mod author;
+mod domain;
+
+const FORMAT: &str = "rigzen.qc-catalog";
+const VERSION: u8 = 1;
+const DEVICE: &str = "quad_cortex_full_size";
+pub(super) const MODEL_FIELDS: &[&str] = &[
+    "hidden",
+    "internal",
+    "replaces",
+    "sidechain",
+    "sidechain_in",
+    "secondary_stomp_parameter",
+];
+pub(super) const PARAM_FIELDS: &[&str] = &[
+    "min",
+    "max",
+    "units",
+    "skew",
+    "steps",
+    "stepNames",
+    "toggleOn",
+    "toggleOff",
+    "toggleStep",
+    "min_string",
+    "max_string",
+    "mid_string",
+    "showAsInteger",
+    "hidden",
+    "displayPos",
+    "linkedSceneMode",
+    "expAssignable",
+    "dynamic",
+    "xValues",
+    "yValues",
+];
+
+type Fields = BTreeMap<String, String>;
+
+#[derive(Serialize, Deserialize, Copy, Clone, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Origin {
+    Declared,
+    Handshake,
+    TargetArchive,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Document {
+    format: String,
+    version: u8,
+    device: String,
+    firmware: String,
+    firmware_source: Origin,
+    definitions: Index,
+    sha256: String,
+}
+
+/// Only construct from a bounded repository or a checked v1 document.
+pub struct Catalog(Document);
+
+fn version(s: &str) -> bool {
+    s.split('.').count() == 3
+        && s.split('.')
+            .all(|n| n.parse::<u16>().is_ok_and(|i| i.to_string() == n))
+}
+
+fn text(s: &str) -> bool {
+    !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control)
+}
+
+fn valid_fields(map: &Fields, allowed: &[&str]) -> bool {
+    map.iter().all(|(k, v)| {
+        allowed.contains(&k.as_str()) && v.len() <= 16384 && !v.chars().any(char::is_control)
+    })
+}
+
+impl Document {
+    fn check(&self) -> Result<String> {
+        ensure!(
+            self.format == FORMAT && self.version == VERSION && self.device == DEVICE,
+            "unsupported QC catalog format, version or device"
+        );
+        ensure!(
+            version(&self.firmware),
+            "expected an exact CorOS release (x.y.z)"
+        );
+        let d = &self.definitions;
+        ensure!(
+            (1..=512).contains(&d.categories.len()) && (1..=8192).contains(&d.models.len()),
+            "invalid QC catalog size"
+        );
+        for c in d.categories.values() {
+            ensure!(
+                c.name.as_deref().is_none_or(text) && c.hidden.as_deref().is_none_or(text),
+                "invalid QC category"
+            );
+        }
+        let mut count = 0;
+        for (&id, m) in &d.models {
+            ensure!(
+                id > 0
+                    && text(&m.name)
+                    && d.categories.contains_key(&m.category)
+                    && m.plugin.is_some() == m.sku.is_some()
+                    && valid_fields(&m.metadata, MODEL_FIELDS)
+                    && m.params.len() <= 512,
+                "invalid QC catalog model"
+            );
+            for p in &m.params {
+                ensure!(
+                    text(&p.name)
+                        && text(&p.kind)
+                        && valid_fields(&p.fields, PARAM_FIELDS)
+                        && p.replace.as_deref().is_none_or(text)
+                        && p.default
+                            .as_ref()
+                            .is_none_or(|v| v.len() <= 16384 && !v.chars().any(char::is_control)),
+                    "invalid QC catalog parameter"
+                );
+            }
+            count += m.params.len();
+        }
+        ensure!((1..=32768).contains(&count), "invalid QC parameter count");
+        // Cover the release and provenance as well as the sorted declaration projection.
+        Ok(crate::digest(&serde_json::to_vec(&(
+            &self.format,
+            self.version,
+            &self.device,
+            &self.firmware,
+            self.firmware_source,
+            d,
+        ))?))
+    }
+}
+
+impl Catalog {
+    /// Offline imports have an operator-supplied firmware label. The XML has no firmware field.
+    pub fn import(bytes: &[u8], firmware: &str) -> Result<Self> {
+        Self::decode(bytes, firmware, Origin::Declared)
+    }
+
+    pub fn from_hid(bytes: &[u8], firmware: &str) -> Result<Self> {
+        Self::import(&wire::recorded_catalog(bytes)?, firmware)
+    }
+
+    /// Caller has checked the archive against the supported target profile.
+    pub fn from_target(bytes: &[u8]) -> Result<Self> {
+        Self::decode(bytes, COROS, Origin::TargetArchive)
+    }
+
+    pub fn capture(transport: &mut impl wire::Transport) -> Result<Self> {
+        let bytes = wire::read_model_repo(transport)?;
+        Self::decode(&bytes, COROS, Origin::Handshake)
+    }
+
+    fn decode(bytes: &[u8], firmware: &str, origin: Origin) -> Result<Self> {
+        let mut d = Document {
+            format: FORMAT.into(),
+            version: VERSION,
+            device: DEVICE.into(),
+            firmware: firmware.into(),
+            firmware_source: origin,
+            definitions: Index::parse(bytes)?,
+            sha256: String::new(),
+        };
+        d.sha256 = d.check()?;
+        Ok(Self(d))
+    }
+
+    pub fn load(bytes: &[u8]) -> Result<Self> {
+        crate::check_size(bytes)?;
+        let d: Document = serde_json::from_slice(bytes).context("invalid QC catalog file")?;
+        ensure!(d.sha256 == d.check()?, "QC catalog checksum mismatch");
+        Ok(Self(d))
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        let bytes = serde_json::to_vec(&self.0)?;
+        crate::check_size(&bytes)?;
+        Ok(bytes)
+    }
+
+    fn header(&self) -> Value {
+        json!({"format":self.0.format, "version":self.0.version, "device":self.0.device,
+            "firmware":self.0.firmware, "firmware_source":self.0.firmware_source, "sha256":self.0.sha256,
+            "registry_firmware":COROS, "license_confirmed":false, "installed_assets_verified":false,
+            "insertion_defaults_verified":false, "device_write_allowed":false})
+    }
+
+    pub fn summary(&self) -> Value {
+        let index = &self.0.definitions;
+        let mut report = self.header();
+        let mut unresolved = BTreeMap::new();
+        let mut controls = 0;
+        let mut defaults = 0;
+        let mut symbolic = 0;
+        let mut plugins = BTreeSet::new();
+        let mut tagged = 0;
+        let mut registered = 0;
+        let mut mismatches = BTreeMap::new();
+        let mut declared = 0;
+        let mut types = BTreeMap::new();
+        let mut categories = BTreeMap::new();
+        for (&id, m) in &index.models {
+            *categories.entry(m.category).or_insert(0usize) += 1;
+            if let Some(plugin) = m.plugin {
+                plugins.insert(plugin);
+                tagged += 1;
+            }
+            if self.0.firmware == COROS && models::model(id).is_some() {
+                registered += 1;
+                let check = index.view(id, true, true);
+                if check["status"] != "checked_declarations" {
+                    mismatches.insert(id, check["status"].clone());
+                }
+            }
+            declared += m.params.len();
+            match index.layout(id, &mut vec![]) {
+                Ok(fields) => {
+                    controls += fields.len();
+                    for p in fields {
+                        *types.entry(&p.kind).or_insert(0usize) += 1;
+                        defaults += usize::from(p.default.is_some());
+                        symbolic += usize::from(["min", "max"].iter().any(|&k| {
+                            p.fields
+                                .get(k)
+                                .is_some_and(|v| !v.trim().parse::<f64>().is_ok_and(f64::is_finite))
+                        }));
+                    }
+                }
+                Err(e) => {
+                    unresolved.insert(id, e.to_string());
+                }
+            }
+        }
+        report["coverage"] = json!({"models":index.models.len(),"registered_ids":registered,
+            "offline_authoring":self.draft_coverage(),
+            "matched_declarations":registered-mismatches.len(),"registry_mismatches":mismatches,
+            "plugin_ids":plugins, "models_with_direct_plugin":tagged,
+            "declared_parameters":declared,"resolved_parameters":controls,
+            "declared_defaults_in_resolved_layouts":defaults,"symbolic_bounds":symbolic,"parameter_types":types,
+            "unresolved_layouts":unresolved, "categories":index.categories.iter().map(|(id,c)|
+                json!({"id":id,"name":c.name,"hidden":c.hidden,"models":categories.get(id).copied().unwrap_or(0)})
+            ).collect::<Vec<_>>()});
+        report
+    }
+
+    /// The same bounded query is used by the CLI and the offline tone assistant.
+    pub fn query(
+        &self,
+        id: Option<u32>,
+        search: Option<&str>,
+        after: Option<u32>,
+    ) -> Result<Value> {
+        ensure!(
+            id.is_none() || (search.is_none() && after.is_none()),
+            "use a model ID alone"
+        );
+        ensure!(
+            search.is_none_or(text),
+            "expected a nonempty search up to 256 bytes"
+        );
+        ensure!(
+            after.is_none() || search.is_some(),
+            "after requires a search"
+        );
+        if id.is_none() && search.is_none() {
+            return Ok(self.summary());
+        }
+        let mut report = self.header();
+        let d = &self.0.definitions;
+        let reviewed_release = self.0.firmware == COROS;
+        if let Some(id) = id {
+            let m = d
+                .models
+                .get(&id)
+                .context("model ID absent from QC catalog")?;
+            let mut row = d.view(id, true, reviewed_release);
+            row["offline_authoring"] = self.availability(id);
+            row["category"] = json!(d.categories[&m.category]);
+            row["metadata"] = json!(m.metadata);
+            let mut parents = vec![];
+            if d.layout(id, &mut parents).is_ok() {
+                row["plugin_dependencies"] = json!(dependencies(d, id, &parents));
+            } else {
+                // A partial chain cannot establish even the absence of a dependency.
+                row["has_plugin_dependency"] = Value::Null;
+                row["declarations"] = json!(m.params);
+            }
+            if row["status"] == "checked_declarations" {
+                // Only surface the existing authoring domain after matching the correct release.
+                row["tone"] = crate::tone::discover(Some(id), None)
+                    .ok()
+                    .map(|v| v["models"][0].clone())
+                    .unwrap_or_default();
+            }
+            report["model"] = row;
+        } else {
+            let term = search.unwrap().trim().to_lowercase();
+            let mut rows = vec![];
+            for (&id, m) in &d.models {
+                let c = &d.categories[&m.category];
+                if id <= after.unwrap_or(0)
+                    || !(m.name.to_lowercase().contains(&term)
+                        || c.name
+                            .as_ref()
+                            .is_some_and(|s| s.to_lowercase().contains(&term)))
+                {
+                    continue;
+                }
+                if rows.len() == 40 {
+                    report["next_after"] = rows
+                        .last()
+                        .map(|r: &Value| r["id"].clone())
+                        .unwrap_or_default();
+                    break;
+                }
+                let mut row = d.view(id, false, reviewed_release);
+                row["offline_authoring"] = self.availability(id);
+                row["category"] = json!(c.name);
+                row["category_hidden"] = json!(c.hidden);
+                row["metadata"] = json!(m.metadata);
+                if row["status"] == "unresolved_inheritance" {
+                    row["has_plugin_dependency"] = Value::Null;
+                }
+                rows.push(row);
+            }
+            report["models"] = Value::Array(rows);
+        }
+        Ok(report)
+    }
+
+    /// Compare effective layouts, including inherited defaults and plugin dependencies.
+    /// Neither the hash nor the comparison includes opaque per-session blobs.
+    pub fn diff(&self, newer: &Self) -> Result<Value> {
+        let (a, b) = (&self.0.definitions, &newer.0.definitions);
+        let added = b
+            .models
+            .keys()
+            .filter(|id| !a.models.contains_key(id))
+            .collect::<Vec<_>>();
+        let removed = a
+            .models
+            .keys()
+            .filter(|id| !b.models.contains_key(id))
+            .collect::<Vec<_>>();
+        let mut changed = BTreeMap::new();
+        let mut unresolved = BTreeSet::new();
+        let mut edits = 0;
+        for (&id, m) in &a.models {
+            let Some(n) = b.models.get(&id) else { continue };
+            let (mut left, mut right) = (vec![], vec![]);
+            let mut parameters = vec![];
+            let mut dependency_change = false;
+            match (a.layout(id, &mut left), b.layout(id, &mut right)) {
+                (Ok(x), Ok(y)) => {
+                    dependency_change =
+                        left != right || dependencies(a, id, &left) != dependencies(b, id, &right);
+                    for i in 0..x.len().max(y.len()) {
+                        let edit = match (x.get(i), y.get(i)) {
+                            (Some(p), Some(q)) if p != q => {
+                                json!({"index":i,"fields":impact::fields(p,q)})
+                            }
+                            (Some(_), None) => json!({"index":i,"removed":true}),
+                            (None, Some(_)) => json!({"index":i,"added":true}),
+                            _ => continue,
+                        };
+                        edits += 1;
+                        ensure!(edits <= 32768, "too many changed QC controls");
+                        parameters.push(edit);
+                    }
+                }
+                _ => {
+                    unresolved.insert(id);
+                }
+            }
+            if m != n || dependency_change || !parameters.is_empty() {
+                changed.insert(
+                    id,
+                    json!({"declaration_changed":m!=n,"dependencies_changed":dependency_change,
+                    "parameters":parameters}),
+                );
+            }
+        }
+        let categories = a
+            .categories
+            .keys()
+            .chain(b.categories.keys())
+            .filter(|id| a.categories.get(id) != b.categories.get(id))
+            .collect::<BTreeSet<_>>();
+        Ok(
+            json!({"before":self.header(),"after":newer.header(),"firmware_changed":self.0.firmware!=newer.0.firmware,
+            "declarations_equal":a.models==b.models && a.categories==b.categories,
+            "added":added,"removed":removed,"changed":changed,"changed_categories":categories,
+            "unresolved_common_layouts":unresolved,"migration_approved":false,"device_write_allowed":false}),
+        )
+    }
+}
+
+fn dependencies(d: &Index, id: u32, parents: &[u32]) -> BTreeSet<(u32, u32)> {
+    parents
+        .iter()
+        .chain([&id])
+        .filter_map(|i| {
+            let m = &d.models[i];
+            Some((m.plugin?, m.sku?))
+        })
+        .collect()
+}

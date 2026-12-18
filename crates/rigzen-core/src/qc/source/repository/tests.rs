@@ -2,6 +2,8 @@ use super::*;
 use flate2::{Compression, GzBuilder};
 use std::io::Write;
 
+mod authoring;
+
 const A: &str =
     r#"<Model blob="abc" id="1" name="Voice"><Parameter name="Level" type="float"/></Model>"#;
 const B: &str = r#"<Model blob="de" clones="1" id="2" name="Alt"><Parameter defaultValue="Default" name="Select" replaces="0" type="string"/></Model>"#;
@@ -36,6 +38,94 @@ fn zip(raw: &[u8], time: u32) -> Vec<u8> {
 
 fn sample(body: &str, t: u32) -> Repository {
     Repository::read(&zip(&member(&xml(body)), t))
+}
+
+#[test]
+fn private_catalog_roundtrip_inheritance_scope_and_drift() -> Result<()> {
+    let data = |name: &str, level: &str, token: &str, time| {
+        let model = format!(
+            r#"<Model blob="{token}" id="1" name="{name}" plugin_id="7" sku="2"><Parameter defaultValue="{level}" linkedSceneMode="2" max="MAX_GAIN" min="0" name="Level" type="float" units="dB"/></Model><Model clones="1" id="2" name="Derived"/><Model clones="1" id="3" name="Other"><Parameter name="Other" replaces="0" type="switch"/></Model>"#
+        );
+        zip(&member(&xml(&model)), time)
+    };
+    let bytes = data("Voice", "5", "secret", 1);
+    let first = Catalog::import(&bytes, "4.1.0")?;
+    let encoded = first.encode()?;
+    let out = std::str::from_utf8(&encoded)?;
+    for field in ["secret", "blob", "tokens", "model_encodings", "payload"] {
+        assert!(!out.contains(field));
+    }
+    let file = Catalog::load(&encoded)?;
+    assert_eq!(file.summary()["coverage"]["declared_parameters"], 2);
+    assert_eq!(file.summary()["coverage"]["resolved_parameters"], 3);
+    assert_eq!(file.summary()["coverage"]["symbolic_bounds"], 2);
+    let row = &file.query(Some(2), None, None)?["model"];
+    assert_eq!(row["plugin_dependencies"], json!([[7, 2]]));
+    assert_eq!(row["controls"][0]["default"], "5");
+    assert_eq!(row["controls"][0]["declaration"]["linkedSceneMode"], "2");
+    assert_eq!(row["controls"][0]["symbolic_tokens"]["max"], "MAX_GAIN");
+    assert_eq!(row["controls"][0]["status"], "unreviewed");
+    assert_eq!(file.query(None, Some("dErI"), None)?["models"][0]["id"], 2);
+    assert_eq!(
+        file.query(None, Some("Test"), Some(2))?["models"][0]["id"],
+        3
+    );
+    assert!(file.query(None, None, Some(3)).is_err());
+    assert!(file.query(Some(1), Some("Voice"), None).is_err());
+    assert!(file.query(Some(99), None, None).is_err());
+    let second = Catalog::import(&data("Voice", "5", "another", 2), "4.1.0")?;
+    assert_eq!(encoded, second.encode()?);
+    let edited = Catalog::import(&data("Voice", "6", "another", 3), "4.2.0")?;
+    let diff = first.diff(&edited)?;
+    assert_eq!(
+        diff["changed"]["2"]["parameters"][0]["fields"],
+        json!(["defaultValue"])
+    );
+    assert_eq!(diff["changed"]["2"]["declaration_changed"], false);
+    assert!(diff["changed"].get("3").is_none());
+    assert_eq!(diff["firmware_changed"], true);
+    assert_eq!(diff["device_write_allowed"], false);
+    assert!(!edited.summary()["license_confirmed"].as_bool().unwrap());
+    for fw in ["4.1", "4.01.0", "v4.1.0", "", "4.1.0.1"] {
+        assert!(Catalog::import(&bytes, fw).is_err());
+    }
+    assert!(Catalog::load(out.replace("Voice", "Vowel").as_bytes()).is_err());
+    assert!(Catalog::load(out.replace("4.1.0", "4.2.0").as_bytes()).is_err());
+    assert!(Catalog::import(&bytes[..bytes.len() - 1], "4.1.0").is_err());
+    Ok(())
+}
+
+#[test]
+fn catalog_keeps_unresolved_clones_and_firmware_boundaries_explicit() -> Result<()> {
+    let rows = r#"<Model clones="2" id="1" name="A"/><Model clones="1" id="2" name="B"/><Model clones="777" id="3" name="C"/><Model id="4" name="D"><Parameter name="P" replaces="Name" type="switch"/></Model><Model id="16005" name="Gain"><Parameter name="LEVEL" type="float"/></Model>"#;
+    let bytes = zip(&member(&xml(rows)), 1);
+    let now = Catalog::import(&bytes, "4.1.0")?;
+    let later = Catalog::import(&bytes, "4.2.0")?;
+    assert_eq!(
+        now.summary()["coverage"]["unresolved_layouts"]
+            .as_object()
+            .unwrap()
+            .len(),
+        4
+    );
+    let blocked = &now.query(Some(1), None, None)?["model"];
+    assert_eq!(blocked["status"], "unresolved_inheritance");
+    assert!(blocked["has_plugin_dependency"].is_null());
+    assert!(blocked.get("controls").is_none());
+    assert_eq!(
+        now.summary()["coverage"]["registry_mismatches"]["16005"],
+        "conflict"
+    );
+    assert_eq!(later.summary()["coverage"]["registered_ids"], 0);
+    assert_eq!(
+        now.query(Some(16005), None, None)?["model"]["status"],
+        "conflict"
+    );
+    let other = later.query(Some(16005), None, None)?;
+    assert_eq!(other["model"]["controls"][0]["status"], "unreviewed");
+    assert!(other["model"].get("tone").is_none());
+    assert_eq!(now.diff(&later)?["declarations_equal"], true);
+    Ok(())
 }
 
 #[test]
@@ -364,6 +454,8 @@ fn root_dependency_is_reported_without_invalidating_v1_journals() -> Result<()> 
     index.models.insert(
         70001,
         Entry {
+            category: 1,
+            metadata: Default::default(),
             name: "Base".into(),
             parent: None,
             plugin: Some(9),

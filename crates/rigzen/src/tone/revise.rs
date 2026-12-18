@@ -11,7 +11,7 @@ pub struct Adjustment {
     /// Exact name from tone models. H90 also accepts the parameter key.
     #[arg(long)]
     control: String,
-    /// Number, boolean, H90 choice name, or a QC factory microphone JSON object.
+    /// Number, boolean, exact choice label, or a QC factory microphone JSON object.
     #[arg(long, allow_negative_numbers = true)]
     value: String,
     /// For a scene-specific QC control only.
@@ -23,6 +23,9 @@ pub struct Adjustment {
     /// Optional QC declaration checks against an archived target.
     #[arg(long)]
     capture: Option<PathBuf>,
+    /// Use the original QC catalog for an offline draft.
+    #[arg(long, conflicts_with_all = ["capture", "mic_map"])]
+    catalog: Option<PathBuf>,
     /// Return only the revised YAML.
     #[arg(long)]
     yaml: bool,
@@ -34,7 +37,10 @@ impl Adjustment {
         let value = serde_json::from_str(&self.value).unwrap_or(Value::String(self.value));
         let (mut report, yaml) = if h90::Patch::recognizes(&bytes) {
             ensure!(
-                self.scene.is_none() && self.capture.is_none() && self.mic_map.is_none(),
+                self.scene.is_none()
+                    && self.capture.is_none()
+                    && self.mic_map.is_none()
+                    && self.catalog.is_none(),
                 "H90 adjustments take only a side, control and value"
             );
             let side = self
@@ -45,15 +51,17 @@ impl Adjustment {
             (revised.check()?, revised.yaml()?)
         } else {
             let mics = microphones(self.mic_map.as_deref())?;
-            let revised = Tone::parse_with_mics(&bytes, &mics)?.revise_with_mics(
+            let book = snapshot(self.catalog.as_deref())?;
+            let revised = Recipe::parse(&bytes, &mics, book.as_ref())?.revise(
                 &self.at,
                 &self.control,
                 self.scene,
                 value,
                 &mics,
+                book.as_ref(),
             )?;
             (
-                revised.check_against(catalog(self.capture)?.as_deref())?,
+                revised.check(catalog(self.capture)?.as_deref())?,
                 revised.yaml()?,
             )
         };
