@@ -12,8 +12,8 @@ fn rigzen() -> Command {
 }
 
 fn repository() -> Vec<u8> {
-    let xml=br#"<?xml version="1.0" ?><Models><Category id="1" name="Test"><Model blob="opaque" id="50123" name="Demo"><Parameter defaultValue="1" max="10" min="0" name="Gain" type="float" units=""/></Model></Category></Models>"#;
-    let mut tar = vec![0u8; 2048];
+    let xml=br#"<?xml version="1.0" ?><Models><Category id="1" name="Test"><Model blob="opaque" id="50123" name="Demo"><Parameter defaultValue="1" max="10" min="0" name="Gain" type="float" units=""/></Model><Model id="16005" name="Gain"><Parameter max="12" min="-60" name="LEVEL" skew="3.8018" steps="500" type="float" units="dB"/><Parameter max="1" min="-1" name="PAN" type="float" units=""/><Parameter max="1" min="0" name="PHASE INVERT" stepNames="Normal,Inverted" steps="2" type="switch"/></Model></Category></Models>"#;
+    let mut tar = vec![0u8; 1536 + xml.len().next_multiple_of(512)];
     tar[..13].copy_from_slice(b"ModelRepo.xml");
     tar[124..135].copy_from_slice(format!("{:011o}", xml.len()).as_bytes());
     tar[156] = b'0';
@@ -191,6 +191,81 @@ fn recorded_discovery_matches_cli_and_offline_mcp() {
             .status
             .success()
     );
+    let refusal = tool(
+        "tone_check",
+        json!({"definition":checked["yaml"],"reviewed":true}),
+        false,
+    );
+    assert!(refusal["error"].as_str().unwrap().contains("R1C1"));
+    let denied = rigzen()
+        .current_dir(&dir)
+        .args([
+            "tone",
+            "check",
+            "tone.yaml",
+            "--catalog",
+            "one.json",
+            "--reviewed",
+            "--yaml",
+        ])
+        .output()
+        .unwrap();
+    assert!(!denied.status.success() && denied.stdout.is_empty());
+
+    // A registered gain uses the exact standalone parser on a distinct path.
+    let eligible = "format: rigzen.tone\nversion: 1\nname: Test\nblocks:\n  R1C2: {id: 16005, controls: {\"LEVEL (dB)\": -4.5}}";
+    let draft = tool("tone_check", json!({"definition":eligible}), true);
+    let original = draft["yaml"].as_str().unwrap();
+    assert!(original.contains("catalog_sha256"));
+    fs::write(dir.join("eligible.yaml"), original).unwrap();
+    let reviewed = tool(
+        "tone_check",
+        json!({"definition":original,"reviewed":true}),
+        true,
+    );
+    assert_eq!(reviewed, cli(&["check", "eligible.yaml", "--reviewed"]));
+    assert_eq!(reviewed["source_definition_id"], draft["definition_id"]);
+    assert_eq!(reviewed["device_write_allowed"], false);
+    assert_eq!(reviewed["target_checked"], false);
+    assert_eq!(reviewed["requires_new_preview"], true);
+    let yaml = rigzen()
+        .current_dir(&dir)
+        .args([
+            "tone",
+            "check",
+            "eligible.yaml",
+            "--catalog",
+            "one.json",
+            "--reviewed",
+            "--yaml",
+        ])
+        .output()
+        .unwrap();
+    assert!(yaml.status.success());
+    let standalone = String::from_utf8(yaml.stdout).unwrap();
+    assert_eq!(reviewed["yaml"], standalone);
+    assert!(!standalone.contains("catalog_sha256"));
+    assert_eq!(
+        fs::read_to_string(dir.join("eligible.yaml")).unwrap(),
+        original
+    );
+    fs::write(dir.join("ready.yaml"), standalone).unwrap();
+    let receiver = rigzen()
+        .current_dir(&dir)
+        .args(["tone", "preview", "ready.yaml"])
+        .output()
+        .unwrap();
+    assert!(
+        receiver.status.success(),
+        "{}",
+        String::from_utf8_lossy(&receiver.stderr)
+    );
+    let preview: Value = serde_json::from_slice(&receiver.stdout).unwrap();
+    assert_eq!(preview["definition_id"], reviewed["definition_id"]);
+    assert_eq!(preview["can_apply"], true);
+    assert_eq!(preview["device_access"], false);
+    assert_eq!(preview["insertions"], 1);
+
     let preview = tool("tone_preview", json!({"definition":definition}), true);
     assert_eq!(
         preview["preview_id"],

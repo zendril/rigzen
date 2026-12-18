@@ -68,6 +68,20 @@ Automatic rules apply to the full-size 4.1.0 profile. Rigzen resolves clones, ch
 
 **A catalog draft is offline.** `change_count` counts changed settings and `insertions` counts added blocks. `request_count` is always zero. The draft simulator cannot encode or send a QC preset. It cannot verify DSP headroom, external routing, asset availability, licenses, insertion defaults or sound. Use the [reviewed tone workflow](source.md#create-and-iterate-on-a-qc-tone) for native simulation and separately authorized hardware work.
 
+### Move a fully reviewed draft into a normal tone session
+
+When all blocks use registered controls, ask for an independent check of the whole draft.
+
+```sh
+rigzen tone check sound.yaml --catalog catalog.json --reviewed
+```
+
+The result contains standalone `yaml` and the source and reviewed definition IDs. Add `--yaml` for just the definition. In the offline catalog assistant, pass the draft as `definition` and set `reviewed` to `true` in `tone_check`. The source file, pending revision and catalog session stay unchanged.
+
+Rigzen first validates the draft against the supplied catalog. It then checks every model, setting, routing choice and scene through the regular tone compiler. A generated block, named asset requirement, unsupported control or simulation-only mic level blocks the whole request. Only the catalog fingerprint may be removed. No partial result is returned.
+
+Keep the returned YAML when ready to use the [regular tone workflow](source.md#create-and-iterate-on-a-qc-tone). Preview it without `--catalog`. Approvals and session state never transfer. The check grants no device permissions and cannot verify the target, licenses or sound.
+
 ## What the catalog records
 
 The private JSON format is `rigzen.qc-catalog`, version 1. The Rust [document and checks](https://github.com/zendril/rigzen/blob/main/crates/rigzen-core/src/qc/source/repository/catalog.rs) define the schema. Its version is independent of the CorOS release, the [reviewed registry](https://github.com/zendril/rigzen/blob/main/crates/rigzen-core/src/qc/models.json) revision and Cortex Control's version.
