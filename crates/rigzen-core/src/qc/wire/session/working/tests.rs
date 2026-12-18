@@ -1093,6 +1093,7 @@ fn linked_study_observes_every_serial_location_and_stops_at_a_late_failure() -> 
 
 mod ports;
 mod tone;
+mod verification;
 #[derive(Default)]
 struct Device {
     ports: bool,

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod catalog;
 pub use catalog::Catalog;
+pub(crate) use catalog::{Measurement, Trial};
 mod controls;
 mod discover;
 mod envelope;

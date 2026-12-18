@@ -13,6 +13,46 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod action;
+
+// Isolated tests always use the disconnected third row of a verified blank.
+pub(in crate::qc) fn test_insertion(id: u64, model: u32) -> Result<Vec<u8>> {
+    isolated_insertion(id, 0, model)
+}
+
+pub(in crate::qc) fn isolated_insertion(id: u64, column: u8, model: u32) -> Result<Vec<u8>> {
+    ensure!(column < 8, "invalid isolated QC column");
+    let (command, body) = action::Action::Insert {
+        row: 2,
+        column,
+        model,
+    }
+    .request(id, 'A')?;
+    ensure!(
+        command == crate::qc::wire::GRID,
+        "invalid insertion command"
+    );
+    Ok(body)
+}
+pub(in crate::qc) fn isolated_bypass(
+    id: u64,
+    column: u8,
+    model: u32,
+    bypassed: bool,
+) -> Result<Vec<u8>> {
+    ensure!(column < 8 && model != 0, "invalid QC bypass address");
+    let (command, body) = action::Action::Setting {
+        change: Operation::Bypass {
+            at: Address::Cell { row: 2, column },
+            model,
+            scene: None,
+            bypassed,
+        },
+    }
+    .request(id, 'A')?;
+    ensure!(command == crate::qc::wire::GRID, "invalid bypass command");
+    Ok(body)
+}
+
 mod adapt;
 pub(crate) use adapt::adapt;
 mod capabilities;
@@ -41,6 +81,7 @@ pub(crate) use readiness::{readiness, sole_pc};
 mod receiver;
 mod setlist;
 mod sparse;
+pub(in crate::qc) use sparse::isolated_asset;
 mod start;
 mod stomp;
 pub mod tone;

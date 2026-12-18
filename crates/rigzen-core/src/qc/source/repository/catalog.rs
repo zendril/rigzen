@@ -11,7 +11,9 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod author;
+pub(crate) use author::Trial;
 mod domain;
+mod editor;
 
 const FORMAT: &str = "rigzen.qc-catalog";
 const VERSION: u8 = 1;
@@ -70,7 +72,28 @@ struct Document {
 }
 
 /// Only construct from a bounded repository or a checked v1 document.
-pub struct Catalog(Document);
+pub struct Catalog(
+    Document,
+    BTreeMap<u32, Measurement>,
+    Option<String>,
+    Option<crate::qc::AssetLibrary>,
+);
+
+#[derive(Default)]
+pub(crate) struct Measurement {
+    pub(crate) bypass: bool,
+    pub(crate) settings: BTreeMap<String, Value>,
+    pub(crate) defaults: BTreeMap<String, Value>,
+}
+
+impl Measurement {
+    fn disagreements(&self) -> usize {
+        self.defaults
+            .values()
+            .filter(|d| d["matches_declaration"] == false)
+            .count()
+    }
+}
 
 fn version(s: &str) -> bool {
     s.split('.').count() == 3
@@ -178,14 +201,44 @@ impl Catalog {
             sha256: String::new(),
         };
         d.sha256 = d.check()?;
-        Ok(Self(d))
+        Ok(Self(d, BTreeMap::new(), None, None))
     }
 
     pub fn load(bytes: &[u8]) -> Result<Self> {
         crate::check_size(bytes)?;
         let d: Document = serde_json::from_slice(bytes).context("invalid QC catalog file")?;
         ensure!(d.sha256 == d.check()?, "QC catalog checksum mismatch");
-        Ok(Self(d))
+        Ok(Self(d, BTreeMap::new(), None, None))
+    }
+
+    pub fn with_library(mut self, bytes: &[u8]) -> Result<Self> {
+        let library = crate::qc::AssetLibrary::load(bytes)?;
+        self.check_trial_device(&library.device_sha256)?;
+        ensure!(
+            library.catalog_sha256 == self.target_sha()?,
+            "library requires a matching QC target or handshake catalog"
+        );
+        self.3 = Some(library);
+        Ok(self)
+    }
+
+    pub fn library(&self) -> Option<&crate::qc::AssetLibrary> {
+        self.3.as_ref()
+    }
+
+    pub(in crate::qc) fn target_sha(&self) -> Result<String> {
+        ensure!(
+            self.0.firmware_source != Origin::Declared && self.0.firmware == COROS,
+            "a QC target or handshake catalog is required"
+        );
+        Ok(crate::digest(&serde_json::to_vec(&(
+            &self.0.format,
+            self.0.version,
+            &self.0.device,
+            &self.0.firmware,
+            Origin::TargetArchive,
+            &self.0.definitions,
+        ))?))
     }
 
     pub fn encode(&self) -> Result<Vec<u8>> {
@@ -201,9 +254,87 @@ impl Catalog {
             "insertion_defaults_verified":false, "device_write_allowed":false})
     }
 
+    // Evidence is local to one invocation. It is never included in the
+    // declaration file, draft fingerprint, control permissions or encoders.
+    pub(in crate::qc) fn add_observations(
+        &mut self,
+        digest: &str,
+        device: &str,
+        rows: BTreeMap<u32, Measurement>,
+    ) -> Result<()> {
+        let target = self.target_sha()?;
+        ensure!(
+            target == digest,
+            "QC trial declarations differ or catalog lacks QC provenance"
+        );
+        self.check_trial_device(device)?;
+        for (id, observation) in &rows {
+            if let Some(known) = self.1.get(id) {
+                ensure!(
+                    observation.defaults == known.defaults
+                        && observation
+                            .settings
+                            .iter()
+                            .all(|(k, v)| known.settings.get(k).is_none_or(|x| x == v)),
+                    "conflicting QC observations for model {id}"
+                );
+            }
+        }
+        self.2 = Some(device.to_owned());
+        for (id, observation) in rows {
+            let current = self.1.entry(id).or_default();
+            current.settings.extend(observation.settings);
+            current.bypass |= observation.bypass;
+            current.defaults = observation.defaults;
+        }
+        Ok(())
+    }
+
+    pub(in crate::qc) fn check_trial_device(&self, device: &str) -> Result<()> {
+        ensure!(
+            self.2.as_deref().is_none_or(|id| id == device)
+                && self.3.as_ref().is_none_or(|l| l.device_sha256 == device),
+            "QC trial measurements belong to a different unit"
+        );
+        Ok(())
+    }
+
+    fn annotate(&self, row: &mut Value, id: u32, detail: bool) {
+        if self.1.is_empty() {
+            return;
+        }
+        let observed = self.1.get(&id);
+        let mut summary = json!({"inserted":observed.is_some(),
+            "shared_bypass_verified":observed.is_some_and(|m|m.bypass),
+            "shared_controls":observed.map_or(0, |m|m.settings.len()),
+            "defaults_observed":observed.map_or(0, |m|m.defaults.len()),
+            "default_disagreements":observed.map_or(0, Measurement::disagreements),
+            "evidence":"private_qc_trial","license_confirmed":false});
+        if detail && let Some(m) = observed {
+            summary["settings"] = json!(m.settings);
+            summary["insertion_defaults"] = json!(m.defaults);
+        }
+        row["isolated_test"] = summary;
+    }
+
+    fn observed_coverage(&self, report: &mut Value) {
+        if !self.1.is_empty() {
+            report["isolated_tests"] = json!({
+                "models_inserted":self.1.len(),
+                "shared_bypass_verified":self.1.values().filter(|m|m.bypass).count(),
+                "models_adjusted":self.1.values().filter(|m|!m.settings.is_empty()).count(),
+                "shared_parameters_verified":self.1.values().map(|m|m.settings.len()).sum::<usize>(),
+                "defaults_observed":self.1.values().map(|m|m.defaults.len()).sum::<usize>(),
+                "default_disagreements":self.1.values().map(Measurement::disagreements).sum::<usize>(),
+                "evidence":"private_qc_trials","licenses_confirmed":false,
+                "device_write_allowed":false});
+        }
+    }
+
     pub fn summary(&self) -> Value {
         let index = &self.0.definitions;
         let mut report = self.header();
+        self.observed_coverage(&mut report);
         let mut unresolved = BTreeMap::new();
         let mut controls = 0;
         let mut defaults = 0;
@@ -290,6 +421,7 @@ impl Catalog {
                 .get(&id)
                 .context("model ID absent from QC catalog")?;
             let mut row = d.view(id, true, reviewed_release);
+            self.annotate(&mut row, id, true);
             row["offline_authoring"] = self.availability(id);
             row["category"] = json!(d.categories[&m.category]);
             row["metadata"] = json!(m.metadata);
@@ -330,6 +462,7 @@ impl Catalog {
                     break;
                 }
                 let mut row = d.view(id, false, reviewed_release);
+                self.annotate(&mut row, id, false);
                 row["offline_authoring"] = self.availability(id);
                 row["category"] = json!(c.name);
                 row["category_hidden"] = json!(c.hidden);

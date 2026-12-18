@@ -1,5 +1,6 @@
 [workspace]
-members = ["crates/rigzen-core", "crates/rigzen"]
+members = ["crates/rigzen-core", "crates/rigzen", "xtask"]
+default-members = ["crates/rigzen-core", "crates/rigzen"]
 resolver = "3"
 
 [workspace.package]

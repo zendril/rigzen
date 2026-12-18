@@ -1,4 +1,5 @@
 mod archive;
+mod audio;
 mod h90_create;
 mod h90_edit;
 mod h90_pair;
@@ -122,9 +123,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Import, search or compare versioned full-size QC catalogs. Only capture opens USB.
+    /// Discover, compare and verify versioned full-size QC models.
     #[command(subcommand)]
     QcCatalog(qc_catalog::Action),
+    /// Prepare, measure or compare repeatable QC reamp passes.
+    #[command(subcommand)]
+    Audio(audio::Action),
 
     /// Author, validate and iterate on one QC sound from YAML or JSON.
     #[command(subcommand)]
@@ -145,9 +149,9 @@ enum Command {
         capture: Option<PathBuf>,
     },
     /// Show decoded settings as JSON.
-    Inspect(Inputs),
+    Inspect(ReviewInputs),
     /// List QC blocks and scenes, H90 sides and capture contents.
-    Summary(Inputs),
+    Summary(ReviewInputs),
     /// Compare two files of the same kind, including their raw SHA-256.
     Diff {
         kind: Kind,
@@ -437,11 +441,11 @@ enum Command {
         first_pc: Option<u8>,
     },
     /// Serve immutable snapshots over local MCP stdio.
-    Mcp(Inputs),
+    Mcp(ReviewInputs),
     /// Print a local MCP configuration with validated, absolute paths.
     McpConfig {
         #[command(flatten)]
-        inputs: Inputs,
+        inputs: ReviewInputs,
         #[arg(long, value_enum, default_value_t = ConfigFormat::Json)]
         format: ConfigFormat,
     },
@@ -514,33 +518,64 @@ fn write_new(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-impl Inputs {
+#[derive(Args)]
+struct ReviewInputs {
+    #[command(flatten)]
+    inputs: Inputs,
+    /// Optional private reamp session. Only its offline comparison is exposed.
+    #[arg(long)]
+    audio: Option<PathBuf>,
+}
+
+impl ReviewInputs {
+    fn load(self) -> Result<Rig> {
+        let Some(folder) = self.audio else {
+            return self.inputs.load();
+        };
+        let report = audio::load(&folder)?;
+        let inputs = self.inputs;
+        if !inputs.demo
+            && inputs.profile.is_none()
+            && inputs.qc.is_none()
+            && inputs.h90.is_none()
+            && inputs.sysex.is_none()
+            && inputs.hid.is_none()
+        {
+            return Ok(Rig::audio_only(report));
+        }
+        let mut rig = inputs.load()?;
+        rig.audio = Some(Box::new(report));
+        Ok(rig)
+    }
+
     fn config(self, format: ConfigFormat) -> Result<String> {
         let mut args = vec!["mcp".to_owned()];
-        if self.demo {
+        let inputs = &self.inputs;
+        if inputs.demo {
             args.push("--demo".to_owned());
         }
-        if self.preset_change {
+        if inputs.preset_change {
             args.extend([
                 "--preset-change".into(),
                 "--channel".into(),
-                self.channel.context("missing MIDI channel")?.to_string(),
+                inputs.channel.context("missing MIDI channel")?.to_string(),
                 "--first-pc".into(),
-                self.first_pc.context("missing first PC")?.to_string(),
+                inputs.first_pc.context("missing first PC")?.to_string(),
             ]);
         }
-        if let Some(slot) = self.slot {
+        if let Some(slot) = inputs.slot {
             args.extend(["--slot".to_owned(), slot.to_string()]);
         }
         for (flag, path) in [
-            ("--profile", &self.profile),
-            ("--qc", &self.qc),
-            ("--h90", &self.h90),
-            ("--before-qc", &self.before_qc),
-            ("--before-h90", &self.before_h90),
-            ("--midi-log", &self.midi_log),
-            ("--sysex", &self.sysex),
-            ("--hid", &self.hid),
+            ("--profile", &inputs.profile),
+            ("--qc", &inputs.qc),
+            ("--h90", &inputs.h90),
+            ("--before-qc", &inputs.before_qc),
+            ("--before-h90", &inputs.before_h90),
+            ("--midi-log", &inputs.midi_log),
+            ("--sysex", &inputs.sysex),
+            ("--hid", &inputs.hid),
+            ("--audio", &self.audio),
         ] {
             if let Some(path) = path {
                 let absolute = std::path::absolute(path)?;
@@ -556,9 +591,11 @@ impl Inputs {
         // Fail with the same diagnostic as the eventual server before printing
         // a configuration. No shell invocation or changes to client settings.
         self.load()?;
-        Self::render_config(args, format)
+        Inputs::render_config(args, format)
     }
+}
 
+impl Inputs {
     fn render_config(args: Vec<String>, format: ConfigFormat) -> Result<String> {
         let exe = std::env::current_exe()?;
         let command = exe.to_str().context("MCP command must be UTF-8")?;
@@ -742,7 +779,7 @@ impl QcEdit {
 // Only the MCP server needs an async runtime. Keep command parsing and
 // synchronous device operations off the runtime's stack.
 #[tokio::main(flavor = "current_thread")]
-async fn serve_mcp(inputs: Inputs) -> Result<()> {
+async fn serve_mcp(inputs: ReviewInputs) -> Result<()> {
     mcp::serve(inputs.load()?).await
 }
 
@@ -755,9 +792,10 @@ fn main() -> Result<()> {
 #[inline(never)]
 fn dispatch(command: Command) -> Result<()> {
     match command {
+        Command::QcCatalog(action) => action.run()?,
+        Command::Audio(action) => action.run()?,
         Command::Source(action) => action.run()?,
         Command::Tone(action) => action.run()?,
-        Command::QcCatalog(action) => action.run()?,
         Command::Models { qc, h90, capture } => {
             let target = capture.as_deref().map(archive::checked).transpose()?;
             let report = match target {

@@ -1,0 +1,22 @@
+# Public release notes indexed by device and firmware, independent of Rigzen support.
+# sha256 covers normalized announcement text. See docs/firmware.md for review steps.
+
+[qc."4.2.0"]
+url = "https://neuraldsp.com/quad-cortex-updates/coros-and-quad-cortex-control-4-2-0-are-now-available"
+sha256 = "ef5a9ed4423b9ec1750dd4a62db42fcea19a3552487183b18489d7f75b498560"
+review = "Check relative versus absolute MIDI CC, block bypass and navigation commands. Investigate simpler scene workflows and preserve old model variants when rebuilding."
+
+[qc."4.1.1"]
+url = "https://neuraldsp.com/quad-cortex-updates/coros-4-1-1-is-now-available"
+sha256 = "310607a170c11094df54b752ad04061964e0a51d4ff487ae383439fd8c1aeb5f"
+review = "Revisit preset load failures and Multivoicer MIDI channel recall. Check the live handshake separately."
+
+[qc."4.1.0"]
+url = "https://neuraldsp.com/quad-cortex-updates/coros-and-cortex-control-4-1-0-are-now-available"
+sha256 = "a09d052a9cdb50040e352545f7b3af8fb008dada173cd5d7a1c87113046e5ef6"
+review = "Baseline for the full-size QC reader. Distinguish individual device presets and plugin dependencies from a complete grid."
+
+[h90."2.0.4-beta"]
+url = "https://www.eventideaudio.com/forums/topic/h90-public-beta-2-0-4-usb-audio/"
+sha256 = "4d0d5d345526294f8c54690eb1d1d294e9af258e0db7c852827d58a81d3d771d"
+review = "Public beta adds USB audio. Investigate direct H90 loop measurements and separate routing checks. Confirm program export and assignment compatibility independently."

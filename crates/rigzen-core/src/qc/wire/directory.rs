@@ -96,6 +96,54 @@ fn blank_record(raw: &[u8], position: usize) -> bool {
         })
 }
 
+/// Full-setlist projections for recall only. This never confers a copy or
+/// edit permit. Ignore plugin folders, downloads and other virtual folders.
+pub(super) fn sweep_folder(payload: &[u8]) -> Result<SweepEntry> {
+    use crate::qc::sweep::Setlist;
+    let file = File::decode(payload)?;
+    if matches!(file.kind, Some(1 | 2)) {
+        return Ok(SweepEntry::OtherCatalog);
+    }
+    let (Some(0), Some(raw)) = (file.kind, file.folder) else {
+        return Ok(SweepEntry::Skip);
+    };
+    let folder = Folder::decode(raw.as_slice())?;
+    if folder.downloads
+        || folder.cloud
+        || folder.favorites
+        || folder.plugin
+        || folder.key.is_empty()
+        || folder.name.trim().is_empty()
+        || folder.files.len() != 256
+    {
+        return Ok(SweepEntry::Skip);
+    }
+    let records = records(&folder)?;
+    let mut keys = std::collections::BTreeSet::new();
+    let mut slots = Vec::new();
+    for record in records {
+        let valid = !record.key.is_empty() && !record.name.trim().is_empty();
+        if valid {
+            ensure!(keys.insert(record.key), "duplicate QC preset key");
+        }
+        slots.push(valid.then_some(record.name));
+    }
+    let list = Setlist {
+        name: folder.name,
+        factory: folder.factory,
+        slots,
+        key_hash: crate::digest(folder.key.as_bytes()),
+        directory_hash: crate::digest(&raw),
+    };
+    Ok(SweepEntry::Setlist(folder.key, list))
+}
+
+pub(super) enum SweepEntry {
+    Setlist(String, crate::qc::sweep::Setlist),
+    Skip,
+    OtherCatalog,
+}
+
 #[derive(Message)]
 struct File {
     #[prost(int32, optional, tag = "3")]

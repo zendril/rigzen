@@ -1,0 +1,254 @@
+//! Comparison of positional native messages. Preserve the bytes of every
+//! field outside the requested cell, including unknown protobuf fields.
+use crate::qc::{
+    edit::{fields, float_span, messages, number},
+    source::repository::Trial,
+};
+use anyhow::{Context, Result, ensure};
+use prost::Message;
+use prost::encoding::WireType;
+use std::ops::Range;
+
+fn unchanged_except(
+    data: &[u8],
+    range: Range<usize>,
+    skip: impl Fn(u32, usize) -> bool,
+) -> Result<Vec<(u32, WireType, &[u8])>> {
+    let mut ordinal = std::collections::BTreeMap::<u32, usize>::new();
+    let mut keep = vec![];
+    for f in fields(data, range)? {
+        let i = ordinal.entry(f.tag).or_default();
+        if !skip(f.tag, *i) {
+            keep.push((f.tag, f.wire, &data[f.body]));
+        }
+        *i += 1;
+    }
+    Ok(keep)
+}
+
+fn row(data: &[u8], tag: u32, r: usize) -> Result<Range<usize>> {
+    let lanes = messages(&fields(data, 0..data.len())?, tag)?;
+    ensure!(lanes.len() == 4 && r < 4, "expected four QC lanes");
+    Ok(lanes[r].clone())
+}
+
+fn block(data: &[u8], r: usize, c: usize) -> Result<Range<usize>> {
+    let cells = messages(&fields(data, row(data, 11, r)?)?, 5)?;
+    ensure!(cells.len() == 8 && c < 8, "expected eight QC cells");
+    Ok(cells[c].clone())
+}
+
+pub(super) fn inserted(before: &[u8], after: &[u8], trial: &Trial) -> Result<()> {
+    inserted_at(before, after, trial, 0)
+}
+
+pub(super) fn inserted_at(before: &[u8], after: &[u8], trial: &Trial, column: usize) -> Result<()> {
+    // The QC owns DSP layout codes. No other metadata may move.
+    let layout = |tag, i| matches!(tag, 20 | 21) || (matches!(tag, 11 | 18) && i == 2);
+    ensure!(
+        unchanged_except(before, 0..before.len(), layout)?
+            == unchanged_except(after, 0..after.len(), layout)?,
+        "insertion changed unrelated QC lanes or metadata"
+    );
+    for (tag, item) in [(11, 5), (18, 1)] {
+        let a = row(before, tag, 2)?;
+        let b = row(after, tag, 2)?;
+        let skip = |t, i| t == item && i == column;
+        ensure!(
+            unchanged_except(before, a, skip)? == unchanged_except(after, b, skip)?,
+            "insertion changed neighbors or routing"
+        );
+    }
+    let m = fields(after, block(after, 2, column)?)?;
+    ensure!(
+        number(before, &fields(before, block(before, 2, column)?)?, 1)? == 0
+            && number(after, &m, 1)? == u64::from(trial.id),
+        "QC returned a different model or no insertion"
+    );
+    ensure!(
+        messages(&m, 2)?.len() == trial.count + 1,
+        "QC inserted parameter count differs from the resolved catalog"
+    );
+    let p = crate::qc::decode_binary(after)?;
+    ensure!(
+        p.bypass.len() == 4
+            && p.bypass[2].columns.len() == 8
+            && p.chains[2].in_portid == 0
+            && p.chains[2].out_portid == 0,
+        "unexpected QC bypass or routing shape"
+    );
+    Ok(())
+}
+
+/// Project only an unassigned, uniform eight-scene bypass mask. A flag
+/// changes the embedded protobuf lengths. Require the original mask row to
+/// round-trip exactly and preserve everything outside its length and body.
+pub(super) fn bypass(data: &[u8], column: u8, model: u32) -> Result<(bool, Vec<u8>)> {
+    let mut preset = crate::qc::decode_binary(data)?;
+    let c = usize::from(column);
+    let cell = preset
+        .chains
+        .get(2)
+        .and_then(|r| r.models.get(c))
+        .context("missing QC bypass block")?;
+    ensure!(
+        cell.hash == model
+            && model != 0
+            && !cell.sidechain_sink_flag.unwrap_or(false)
+            && !cell.sidechain_source_flag.unwrap_or(false)
+            && cell.expression_bypass_info.is_empty()
+            && cell
+                .bypass_expression
+                .iter()
+                .all(|e| matches!(e.expression, None | Some(0))),
+        "unexpected QC bypass assignment"
+    );
+    let span = row(data, 18, 2)?;
+    let mask = &mut preset.bypass[2];
+    let old = mask.encode_length_delimited_to_vec();
+    let start = span
+        .end
+        .checked_sub(old.len())
+        .context("short QC bypass mask")?;
+    ensure!(
+        mask.columns.len() == 8
+            && c < 8
+            && mask.encode_to_vec() == data[span.clone()]
+            && data[start..span.end] == old,
+        "unknown QC bypass fields"
+    );
+    let b = &mut mask.columns[c];
+    ensure!(
+        b.scene_mode == Some(false) && b.scenes.len() == 8,
+        "unverified QC bypass scope"
+    );
+    let from = b.scenes[0].bypass;
+    ensure!(
+        b.scenes.iter().all(|x| x.bypass == from),
+        "nonuniform QC bypass"
+    );
+    b.scenes.fill(crate::qc::preset::Flag { bypass: !from });
+    let mut next = data.to_vec();
+    next.splice(start..span.end, mask.encode_length_delimited_to_vec());
+    Ok((from, next))
+}
+
+/// Preserve every byte outside one canonical, unassigned text parameter
+/// and its containing protobuf lengths. Never re-encode the entire preset.
+pub(super) fn selector(
+    data: &[u8],
+    column: u8,
+    field: &crate::qc::assets::Selector,
+    require_empty: bool,
+) -> Result<Vec<u8>> {
+    let lane = row(data, 11, 2)?;
+    let cell = block(data, 2, column.into())?;
+    let m = fields(data, cell.clone())?;
+    ensure!(
+        number(data, &m, 1)? == u64::from(field.model)
+            && number(data, &m, 7)? == 0
+            && number(data, &m, 8)? == 0,
+        "QC loader or sidechain changed"
+    );
+    let span = messages(&m, 2)?
+        .get(field.index)
+        .context("missing QC file parameter")?
+        .clone();
+    let mut p = crate::qc::preset::Param::decode(&data[span.clone()])?;
+    ensure!(
+        p.encode_to_vec() == data[span.clone()]
+            && matches!(p.expression, None | Some(0))
+            && !p.scene_mode
+            && p.param_values.len() == 8,
+        "unverified QC file assignment"
+    );
+    let first = &p.param_values[0];
+    let old = first.clone().into_raw()?;
+    let text = old["string_value"]
+        .as_str()
+        .context("expected a QC file string")?;
+    ensure!(
+        (!require_empty || text.is_empty())
+            && p.param_values
+                .iter()
+                .all(|v| v.encode_to_vec() == first.encode_to_vec()),
+        "nonuniform or preselected QC file"
+    );
+    p.param_values.fill(field.value());
+    let mut out = data.to_vec();
+    out.splice(span.clone(), p.encode_to_vec());
+    for body in [span, cell, lane] {
+        let mut old = vec![];
+        prost::encoding::encode_varint(body.len() as u64, &mut old);
+        let offset = body
+            .start
+            .checked_sub(old.len())
+            .context("invalid QC length")?;
+        ensure!(
+            data[offset..body.start] == old,
+            "unexpected QC length prefix"
+        );
+        let new_len = out
+            .len()
+            .checked_sub(data.len() - body.len())
+            .context("invalid QC selector length")?;
+        let mut new = vec![];
+        prost::encoding::encode_varint(new_len as u64, &mut new);
+        out.splice(offset..body.start, new);
+    }
+    Ok(out)
+}
+
+/// Only uniform unassigned eight-scene floats. Return the exact expected
+/// buffer after a single shared edit, without reserializing a preset.
+pub(super) fn scalar(data: &[u8], model: u32, index: usize, to: f32) -> Result<(f32, Vec<u8>)> {
+    scalar_at(data, 2, 0, model, index, to)
+}
+
+pub(super) fn scalar_at(
+    data: &[u8],
+    row: usize,
+    col: usize,
+    model: u32,
+    index: usize,
+    to: f32,
+) -> Result<(f32, Vec<u8>)> {
+    ensure!(
+        index < 128 && (0.0..=1.0).contains(&to),
+        "invalid QC probe target"
+    );
+    let m = fields(data, block(data, row, col)?)?;
+    ensure!(
+        number(data, &m, 1)? == u64::from(model)
+            && number(data, &m, 7)? == 0
+            && number(data, &m, 8)? == 0,
+        "changed model or sidechain"
+    );
+    let span = messages(&m, 2)?
+        .get(index)
+        .context("missing QC parameter")?
+        .clone();
+    let table = fields(data, span)?;
+    ensure!(
+        number(data, &table, 1)? == 0
+            && number(data, &table, 4)? == 0
+            && table.iter().all(|f| matches!(f.tag, 1..=6))
+            && (!table.iter().any(|f| f.tag == 6) || number(data, &table, 6)? == index as u64),
+        "unverified QC parameter assignment"
+    );
+    let values = messages(&table, 5)?;
+    ensure!(values.len() == 8, "incomplete QC scene table");
+    let mut changed = data.to_vec();
+    let mut previous = None;
+    for value in values {
+        let leaf = float_span(data, value)?;
+        let from = f32::from_le_bytes(data[leaf.clone()].try_into()?);
+        ensure!(
+            (0.0..=1.0).contains(&from)
+                && *previous.get_or_insert(from.to_bits()) == from.to_bits(),
+            "nonuniform QC value"
+        );
+        changed[leaf].copy_from_slice(&to.to_le_bytes());
+    }
+    Ok((f32::from_bits(previous.context("empty QC table")?), changed))
+}

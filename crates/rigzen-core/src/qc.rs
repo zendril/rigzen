@@ -1,5 +1,7 @@
 //! Offline QC snapshots from decoded JSON envelopes or raw BinaryPreset messages.
+mod assets;
 pub mod catalog;
+pub use assets::AssetLibrary;
 pub use source::repository::Catalog;
 mod coverage;
 pub(crate) mod edit;
@@ -10,6 +12,7 @@ mod patch;
 mod performance;
 mod preset;
 pub(crate) mod source;
+pub mod sweep;
 pub use preset::MidiMessage;
 pub mod wire;
 
@@ -293,16 +296,21 @@ pub fn parse(bytes: &[u8]) -> Result<Snapshot> {
 }
 
 pub fn parse_binary(bytes: &[u8]) -> Result<Snapshot> {
+    let mut parsed = snapshot(decode_binary(bytes)?, None, None)?;
+    parsed.native = Some(bytes.to_vec());
+    Ok(parsed)
+}
+
+// Selection readback needs the wire identity before interpreting controls.
+// A bad control value must still prevent a route or an audio measurement.
+fn decode_binary(bytes: &[u8]) -> Result<Preset> {
     crate::check_size(bytes)?;
     // Limit expansion of repeated protobuf fields, e.g. many empty chain messages.
     ensure!(
         bytes.len() <= 256 * 1024,
         "binary QC snapshot exceeds 256 KiB"
     );
-    let preset = Preset::decode(bytes).context("invalid QC BinaryPreset")?;
-    let mut parsed = snapshot(preset, None, None)?;
-    parsed.native = Some(bytes.to_vec());
-    Ok(parsed)
+    Preset::decode(bytes).context("invalid QC BinaryPreset")
 }
 
 fn snapshot(p: Preset, firmware: Option<String>, active_scene: Option<usize>) -> Result<Snapshot> {

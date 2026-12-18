@@ -49,6 +49,21 @@ struct NoArgs {}
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct Recall {
+    /// MIDI setlist 0 for factory, 1 for My Presets, 2 through 12 for user setlists.
+    setlist: u8,
+    /// Bank number from 1 to 32.
+    bank: u8,
+    /// Slot letter A through H.
+    slot: char,
+    /// Optional scene letter A through H.
+    scene: Option<char>,
+    /// MIDI channel from 1 to 16. Defaults to 1.
+    channel: Option<u8>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct Inspect {
     /// Inline rigzen.variation YAML or JSON. A bound H90 archive limits the preview
     /// to one named algorithm control. rig_yaml requests only a source revision.
@@ -124,6 +139,27 @@ impl Server {
 
 #[tool_router]
 impl Server {
+    #[tool(
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        ),
+        description = "Preview the documented QC MIDI recall mapping offline. No device access, recall or playback."
+    )]
+    fn plan_qc_recall(
+        &self,
+        Parameters(args): Parameters<Recall>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(reply(rigzen_core::qc::sweep::recall_plan(
+            args.setlist,
+            args.bank,
+            args.slot,
+            args.scene,
+            args.channel.unwrap_or(1),
+        )))
+    }
+
     #[tool(
         annotations(
             read_only_hint = true,

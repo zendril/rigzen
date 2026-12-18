@@ -1,5 +1,5 @@
-//! A declaration-backed sound has no conversion to a device Tone, native
-//! preset or operation. Its grid stores exactly the player's overrides.
+//! Drafts store the player's overrides. A separate isolated verification
+//! plan can inspect a serial draft, without creating a general device Tone.
 use super::*;
 use crate::qc::Catalog;
 
@@ -7,6 +7,7 @@ use crate::qc::Catalog;
 pub struct Draft {
     doc: Document,
     signal: Vec<Value>,
+    library: Option<String>,
 }
 
 fn bypass(value: &Value, scenes: bool) -> bool {
@@ -28,7 +29,38 @@ fn active(block: &Block, scene: char) -> bool {
         != Some(true)
 }
 
+type IsolatedBlocks = BTreeMap<u8, (u32, Controls, Option<bool>, Vec<String>)>;
+
 impl Draft {
+    pub(in crate::qc) fn isolated_settings(&self) -> Result<IsolatedBlocks> {
+        ensure!(
+            self.doc.parallel.is_none() && self.doc.lanes.is_empty() && self.doc.scenes.is_empty(),
+            "isolated tests support serial blocks without lanes or scenes"
+        );
+        self.doc
+            .blocks
+            .iter()
+            .map(|(at, b)| {
+                let (row, col) = grid_address(at)?;
+                ensure!(
+                    row == 0
+                        && b.bypass.as_ref().is_none_or(Value::is_boolean)
+                        && b.latch.is_none(),
+                    "use row 1 without scenes or latch assignments for isolated tests"
+                );
+                Ok((
+                    col.try_into()?,
+                    (
+                        b.id,
+                        b.controls.clone(),
+                        b.bypass.as_ref().and_then(Value::as_bool),
+                        b.assets.clone(),
+                    ),
+                ))
+            })
+            .collect()
+    }
+
     pub fn parse(bytes: &[u8], catalog: &Catalog) -> Result<Self> {
         let mut signal = vec![];
         let mut doc = Document::validate(bytes, |at, b| {
@@ -61,6 +93,11 @@ impl Draft {
             if let Some(assets) = spec.assets.as_ref() {
                 row["required_assets"] = json!(assets);
                 row["assets"] = json!(b.assets);
+                if let Some(library) = catalog.library() {
+                    library.resolve(b.id, &b.assets)?;
+                    row["library_match"] = true.into();
+                    row["library_sha256"] = json!(library.sha256);
+                }
             }
             if spec.category == 13 {
                 row["external_io_required"] = true.into();
@@ -110,7 +147,15 @@ impl Draft {
                 }
             }
         }
-        Ok(Self { doc, signal })
+        let library = catalog
+            .library()
+            .filter(|_| doc.blocks.values().any(|b| !b.assets.is_empty()))
+            .map(|library| library.sha256.clone());
+        Ok(Self {
+            doc,
+            signal,
+            library,
+        })
     }
 
     fn route(&self) -> &'static str {
@@ -131,7 +176,23 @@ impl Draft {
         scene: Option<char>,
         value: Value,
     ) -> Result<Self> {
-        let next = self.doc.edit(at, key, scene, value)?;
+        let next = if key == "assets" {
+            ensure!(
+                catalog.library().is_some() && scene.is_none(),
+                "file revisions require a local library and shared scope"
+            );
+            let mut doc = self.doc.clone();
+            let block = doc.blocks.get_mut(at).context("missing QC loader")?;
+            ensure!(
+                !block.assets.is_empty(),
+                "expected a QC capture or IR loader"
+            );
+            block.assets = serde_json::from_value(value)
+                .context("use a list of exact file names in channel order")?;
+            doc
+        } else {
+            self.doc.edit(at, key, scene, value)?
+        };
         Self::parse(&serde_json::to_vec(&next)?, catalog)
     }
 
@@ -163,6 +224,9 @@ impl Draft {
     fn settings(&self) -> BTreeMap<(&str, &str), Value> {
         let mut values = BTreeMap::new();
         for (at, b) in &self.doc.blocks {
+            if !b.assets.is_empty() {
+                values.insert((at.as_str(), "assets"), json!(b.assets));
+            }
             if let Some(v) = &b.bypass {
                 values.insert((at.as_str(), "bypass"), v.clone());
             }
@@ -200,14 +264,23 @@ impl DraftGrid {
                 "different QC catalog for this simulation"
             );
             ensure!(
+                old.library.is_none() || old.library == next.library,
+                "different QC library for this simulation"
+            );
+            ensure!(
                 old.route() == next.route()
                     && old.doc.parallel == next.doc.parallel
-                    && old.doc.blocks.iter().all(|(at, b)| next
+                    && old
                         .doc
                         .blocks
-                        .get(at)
-                        .is_some_and(|n| n.id == b.id && n.assets == b.assets)),
-                "keep the same routing, assets and existing model positions in this simulation"
+                        .iter()
+                        .all(|(at, b)| next
+                            .doc
+                            .blocks
+                            .get(at)
+                            .is_some_and(|n| n.id == b.id
+                                && (n.assets == b.assets || next.library.is_some()))),
+                "keep the same routing and existing model positions. File changes require a compatible local library"
             );
         }
         let placements = next
@@ -276,7 +349,10 @@ impl DraftGrid {
             "apply this exact draft first, and save only once"
         );
         let recalled = Draft::parse(next.yaml()?.as_bytes(), catalog)?;
-        ensure!(recalled.id()? == id, "draft recall mismatch");
+        ensure!(
+            recalled.id()? == id && recalled.library == self.current()?.library,
+            "draft recall mismatch"
+        );
         self.saved = true;
         Ok(
             json!({"format":"rigzen.tone.saved","mode":"catalog_draft","definition_id":id,"revision":self.revision,
@@ -285,12 +361,18 @@ impl DraftGrid {
     }
 
     pub fn snapshot(&self) -> Result<Value> {
-        Ok(
-            json!({"mode":"catalog_draft","revision":self.revision,"saved":self.saved,
+        let mut snapshot = json!({"mode":"catalog_draft","revision":self.revision,"saved":self.saved,
             "definition":self.current.as_ref().map(|d|&d.doc),
             "definition_id":self.current.as_ref().map(Draft::id).transpose()?,
-            "device_access":false,"device_write_allowed":false}),
-        )
+            "device_access":false,"device_write_allowed":false});
+        if let Some(hash) = self
+            .current
+            .as_ref()
+            .and_then(|draft| draft.library.as_ref())
+        {
+            snapshot["library_sha256"] = json!(hash);
+        }
+        Ok(snapshot)
     }
 
     pub fn restore(doc: &Value, catalog: &Catalog) -> Result<Self> {

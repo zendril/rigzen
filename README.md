@@ -60,6 +60,14 @@ The rehearsal starts with empty simulated stores. Program Change 0 selects slot 
 
 To edit the [complete rig in YAML](docs/source.md#author-a-complete-rig-in-yaml), run `rigzen source yaml --example --out demo.yaml`. Review the controls and assignments, then run `rigzen source check demo.yaml` and `rigzen source install readiness demo.yaml`. An assistant can inspect the same document in a read-only `source mcp` session.
 
+## Compare patch and loop levels
+
+Development builds can [send one DI through several manually selected sounds](docs/audio.md) and compare stereo loudness, peak headroom, dynamics and tone. Try `rigzen audio demo --out level-demo` offline and open `level-demo/rigzen-levels.html`. The demo uses only synthetic audio and plays nothing.
+
+For automatic selection on Windows, [inspect the QC and preview a sweep](docs/sweep.md). Review the exact setlists, slots, scenes and reference. A rehearsal exercises temporary routing and restoration without opening ASIO. A measurement uses the same signal on every pass, closes the stream between passes and checks the return to the starting state. Both live modes require explicit confirmation. Physical mutes stay in place.
+
+`audio measure` previews by default. Windows ASIO playback is experimental and requires `--execute` and a separate confirmation per pass. **Isolate speakers and headphones first.** Route USB Input 5 through the grid to USB Output 7/8 only. Rigzen never changes a mute or applies the suggested trims. On any platform, use `audio prepare` and `audio import` with externally recorded WAVs.
+
 ## Plan from verified captures
 
 **New in 0.2 development builds.** Open existing capture folders directly or keep their paths and MIDI settings in a [private rig profile](docs/profiles.md). The example uses a QC working capture and a full H90 playlist. Choose your own slot, MIDI channel and program offset.
@@ -148,12 +156,13 @@ rigzen links --qc one.pb --qc two.json --sysex playlist.syx --channel 7 --first-
 | [`--h90`](docs/h90.md) | A native `.pgm90` file. Shows side labels and embedded algorithm settings. |
 | [`--sysex`](docs/h90.md) | Recorded H90 replies. Distinguishes playlist, working state and saved programs. Use `rigzen extract --sysex saved.syx --out copy.pgm90` for one saved reply. |
 | [`--hid`](docs/qc-usb.md) | Recorded QC HID reports. Shows frame counts, commands and lengths. |
+| [`--audio`](docs/audio.md) | A private reamp session or full sweep folder for `inspect`, `summary` or MCP. Rechecks WAVs, routing evidence when available and measured levels offline. |
 
 `summary` gives a compact inventory. `inspect` returns the decoded data. `compare` checks two scenes of one preset. `diff qc|h90|sysex|hid BEFORE AFTER` compares two files of one kind and reports SHA-256 hashes and changed JSON paths. `inputs_equal` compares bytes. `projection_equal` compares the fields Rigzen decodes. Unknown metadata, identifiers and native encodings can change without appearing in the field list.
 
 `links` groups possible references by H90 program identity across the supplied QC snapshots. Supply your actual MIDI channel and the raw PC number that selects slot 1. Check unresolved messages and custom maps before drawing conclusions. An active preset may contain unsaved edits. Two files alone cannot prove a live connection or a successful recall.
 
-The [recipe guide](docs/recipes.md) covers three-way previews and creating new H90 Room, Spring or Rotary + Spring program files. Output is JSON except for source and recipe YAML, optional TOML configuration, help and MCP traffic. Diagnostics go to stderr. Files are limited to 4 MiB each, with smaller limits for specific formats.
+The [recipe guide](docs/recipes.md) covers three-way previews and creating new H90 Room, Spring or Rotary + Spring program files. Output is JSON except for source and recipe YAML, optional TOML configuration, help and MCP traffic. Diagnostics go to stderr. WAVs are limited to 25 MiB each. Other files have a 4 MiB limit, with smaller limits for specific formats.
 
 ## Use an AI assistant
 
@@ -174,6 +183,7 @@ For personal material, replace `--demo` with one or more input flags above and a
 | --- | --- |
 | `inspect_rig` | Start with `compact: true` to find scenes, block addresses and effects. For a source session add `rehearse_installation: true` for the [offline simulation](docs/install.md#start-with-the-collection-alone). |
 | `compare_scenes` | Supply `from` and `to` as letters A–H. Reports changes missing from continuous recipes. |
+| `plan_qc_recall` | Preview MIDI bytes for a numeric setlist, bank, slot and optional scene and channel. This tool never sends MIDI. |
 | `draft_h90_patch` | Read-only saved H90 settings, routing and assignment evidence. Use `{}`. |
 | `draft_qc_patch` | Read-only QC patch with coverage and gaps. Optional `scene` A–H. |
 | `inspect_links` | Use an empty argument object with a profile. Otherwise supply `channel` and `first_pc` with a QC snapshot and H90 playlist. |
@@ -184,7 +194,7 @@ Try asking “Compare A and B. Draft a change to the final Gain on B only, targe
 
 ## Experimental live inspection
 
-**Hardware access requires [explicit `tone` device mode](docs/source.md#work-on-one-authorized-qc-grid), `devices`, `read`, `qc-catalog capture`, `monitor`, `rig-survey --read`, `rig-install --execute`, `qc-select --execute`, `qc-discard --execute`, `qc-build --execute`, `qc-trial --execute`, `qc-study --execute`, `qc-ports --execute`, `qc-on-load --execute`, `qc-finish --execute`, `qc-install --execute`, `qc-copy --execute`, `qc-edit --execute`, `h90-create --execute`, `h90-select --execute`, `h90-install --execute` or `rig-observe --observe`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
+**Hardware access requires [explicit `tone` device mode](docs/source.md#work-on-one-authorized-qc-grid), `devices`, `read`, `qc-catalog capture`, `qc-catalog preflight`, `qc-catalog verify --execute`, `monitor`, `audio measure --execute`, `rig-survey --read`, `rig-install --execute`, `qc-select --execute`, `qc-discard --execute`, `qc-build --execute`, `qc-trial --execute`, `qc-study --execute`, `qc-ports --execute`, `qc-on-load --execute`, `qc-finish --execute`, `qc-install --execute`, `qc-copy --execute`, `qc-edit --execute`, `h90-create --execute`, `h90-select --execute`, `h90-install --execute` or `rig-observe --observe`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
 
 ```sh
 rigzen devices
@@ -232,4 +242,4 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
-Tests use synthetic inputs. They never open USB or MIDI ports.
+Tests use synthetic inputs. They never open USB, MIDI or audio devices.

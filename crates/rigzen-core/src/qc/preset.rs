@@ -212,6 +212,11 @@ enum Scalar {
 }
 
 impl ParamValue {
+    pub(super) fn from_text(text: String) -> Self {
+        Self {
+            value: Some(Scalar::Text(text)),
+        }
+    }
     pub(super) fn normalized(&self) -> Result<f32> {
         if let Some(Scalar::Float(n)) = self.value
             && (0.0..=1.0).contains(&n)

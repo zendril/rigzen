@@ -464,6 +464,7 @@ impl Rig {
             } else {
                 "verified_captures"
             },
+            audio: None,
             input_sha256: BTreeMap::from([("capture", capture_id.clone())]),
             qc: snapshots.into_iter().next(),
             h90: program,

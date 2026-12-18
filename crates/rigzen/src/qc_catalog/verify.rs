@@ -1,0 +1,132 @@
+use super::*;
+use rigzen_core::qc::{sweep::Isolation, wire::VerificationPlan};
+
+#[derive(clap::Args)]
+pub struct Options {
+    /// Exact private backup of a selected vacant QC position, from read qc --target --vacant-position.
+    #[arg(long)]
+    capture: PathBuf,
+    /// Second zero-based blank slot in the same local setlist.
+    #[arg(long)]
+    spare: u8,
+    /// One or more catalog IDs, comma-separated. Omit for eligible model classes.
+    #[arg(long, value_delimiter = ',')]
+    id: Vec<u32>,
+    /// Test a complete serial tone on the disconnected row of a clean blank.
+    #[arg(long, conflicts_with_all = ["id", "per_model", "discard_existing"])]
+    tone: Option<PathBuf>,
+    /// Private local capture and IR metadata. Rechecked against the QC before any insertion.
+    #[arg(long, requires = "tone")]
+    library: Option<PathBuf>,
+    /// Original hardware catalog when the draft was pinned by a separate QC handshake.
+    #[arg(long, requires = "tone")]
+    catalog: Option<PathBuf>,
+    /// Require a fresh exact match to the measured insertion values for this QC.
+    #[arg(long, requires = "tone")]
+    evidence: Vec<PathBuf>,
+    /// Full revised tone with the same blocks and numeric keys. Repeat in order.
+    #[arg(long, requires = "tone")]
+    revision: Vec<PathBuf>,
+    /// Maximum number of eligible numeric controls to exercise per model. Zero includes all.
+    #[arg(long, default_value_t = 0)]
+    per_model: usize,
+    /// Permanently lose only the exact unsaved starting buffer in the supplied archive.
+    #[arg(long)]
+    discard_existing: bool,
+    /// Only clear the exact archived unsaved test grid and finish on --spare.
+    #[arg(long,requires="discard_existing",conflicts_with_all=["id","tone","per_model"])]
+    clear_only: bool,
+    /// Confirm both XLR cables are disconnected.
+    #[arg(long)]
+    xlr_disconnected: bool,
+    /// Confirm headphones cannot produce sound.
+    #[arg(long)]
+    headphones_off: bool,
+    /// Run a single batch with monitored outputs muted. No audio or preset writes.
+    #[arg(long,requires_all=["out","muted","approve"])]
+    execute: bool,
+    /// Confirm all monitoring is isolated, editors closed and the rig will stay untouched.
+    #[arg(long, requires = "execute")]
+    muted: bool,
+    /// Exact plan ID from the offline preview.
+    #[arg(long, requires = "execute")]
+    approve: Option<String>,
+    /// New private run folder for the journal and readbacks.
+    #[arg(long, requires = "execute")]
+    out: Option<PathBuf>,
+}
+
+impl Options {
+    pub(super) fn run(self) -> Result<serde_json::Value> {
+        let backup = archive::checked(&self.capture)?;
+        let isolation = Isolation {
+            xlr_disconnected: self.xlr_disconnected,
+            headphones_off: self.headphones_off,
+            h90_slot: None,
+        };
+        let plan = if self.clear_only {
+            VerificationPlan::clear_test(backup.vacant()?, self.spare, isolation)?
+        } else if let Some(tone) = self.tone {
+            ensure!(self.revision.len() < 32, "too many tone revisions");
+            let docs = std::iter::once(&tone)
+                .chain(&self.revision)
+                .map(|path| read(path))
+                .collect::<Result<Vec<_>>>()?;
+            let base = match self.catalog {
+                Some(path) => load(&path)?,
+                None => Catalog::from_target(backup.qc_catalog()?)?,
+            };
+            let book = with_evidence(base, self.evidence)?;
+            let book = if let Some(path) = self.library {
+                book.with_library(&read(&path)?)?
+            } else {
+                book
+            };
+            VerificationPlan::for_tone(backup.vacant()?, self.spare, &docs, isolation, Some(&book))?
+        } else {
+            VerificationPlan::new(
+                backup.vacant()?,
+                self.spare,
+                &self.id,
+                self.per_model,
+                self.discard_existing,
+                isolation,
+            )?
+        };
+        if !self.execute {
+            return Ok(plan.review().clone());
+        }
+        #[cfg(not(windows))]
+        anyhow::bail!("QC verification execution requires Windows");
+        #[cfg(windows)]
+        {
+            use std::io::Write;
+            let review = serde_json::to_vec_pretty(plan.review())?;
+            let permit = plan.approve(self.approve.as_deref().context("missing plan ID")?)?;
+            let dir = self.out.context("missing private run directory")?;
+            std::fs::create_dir(&dir).context("use a new private QC verification folder")?;
+            write_new(&dir.join("plan.json"), &review)?;
+            backup.duplicate(&dir.join("before"))?;
+            let mut log = std::fs::File::create_new(dir.join("events.jsonl"))?;
+            let mut sequence = 0u32;
+            let result = crate::live::quad::verify_models(permit, |mut entry, grid| {
+                sequence += 1;
+                entry["sequence"] = sequence.into();
+                if let Some(data) = grid {
+                    let file = format!("grid-{sequence:06}.pb");
+                    write_new(&dir.join(&file), data)?;
+                    entry["file"] = file.into();
+                }
+                writeln!(log, "{entry}")?;
+                log.sync_all()?;
+                Ok(())
+            });
+            let result = result.context("verification stopped. Inspect the private journal and current QC state before any further action. Never repeat a possible delivery")?;
+            write_new(
+                &dir.join("result.json"),
+                &serde_json::to_vec_pretty(&result)?,
+            )?;
+            Ok(result)
+        }
+    }
+}

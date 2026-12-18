@@ -1,12 +1,40 @@
-//! Private QC model declarations. Live mode uses just the identity and catalog handshake.
+//! Private QC model declarations, offline checks and separately gated device trials.
 use crate::{archive, read, write_new};
 use anyhow::{Context, Result, ensure};
 use clap::Subcommand;
 use rigzen_core::qc::Catalog;
 use std::path::{Path, PathBuf};
 
+mod verify;
+
 #[derive(Subcommand)]
 pub enum Action {
+    /// Read local QC capture and IR library metadata to a new private file.
+    Assets {
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Search a private local file inventory by loader ID and/or part of a name.
+    Library {
+        file: PathBuf,
+        #[arg(long)]
+        id: Option<u32>,
+        #[arg(long)]
+        search: Option<String>,
+        #[arg(long)]
+        after: Option<u32>,
+    },
+    /// Rehearse numeric changes offline on copies of archived native QC grids.
+    Rehearse {
+        #[arg(long)]
+        catalog: PathBuf,
+        #[arg(required = true)]
+        grids: Vec<PathBuf>,
+    },
+    /// Preview a batch of reversible QC model trials. Only --execute opens hardware.
+    Verify(verify::Options),
+    /// Inspect the selected QC grid, vacancy and output isolation without changing anything.
+    Preflight,
     /// Create a private snapshot from one verified target archive, ModelRepo file or HID recording.
     Import {
         #[arg(long, conflicts_with_all=["repo","hid","firmware"], required_unless_present_any=["repo","hid"])]
@@ -30,6 +58,9 @@ pub enum Action {
     /// Show coverage, search model or category names, or inspect one model by ID.
     Show {
         file: PathBuf,
+        /// Check private model trial journals and show measured settings. Repeat for multiple runs.
+        #[arg(long)]
+        evidence: Vec<PathBuf>,
         #[arg(long)]
         id: Option<u32>,
         #[arg(long)]
@@ -43,6 +74,25 @@ pub enum Action {
 
 fn load(path: &Path) -> Result<Catalog> {
     Catalog::load(&read(path)?)
+}
+
+pub(crate) fn with_evidence(mut book: Catalog, paths: Vec<PathBuf>) -> Result<Catalog> {
+    use std::io::Read;
+    ensure!(paths.len() <= 1024, "too many QC trial folders");
+    for dir in paths {
+        let before = archive::checked(&dir.join("before"))?;
+        let log = std::fs::File::open(dir.join("events.jsonl"))?;
+        ensure!(log.metadata()?.is_file(), "expected a QC journal file");
+        let mut journal = vec![];
+        log.take(16 * 1024 * 1024 + 1).read_to_end(&mut journal)?;
+        book = book.with_trials(
+            before.vacant()?,
+            &read(&dir.join("plan.json"))?,
+            &journal,
+            |n| read(&dir.join(format!("grid-{n:06}.pb"))),
+        )?;
+    }
+    Ok(book)
 }
 
 fn save(out: &Path, catalog: Catalog) -> Result<serde_json::Value> {
@@ -72,6 +122,38 @@ fn capture(_: &Path) -> Result<serde_json::Value> {
 impl Action {
     pub fn run(self) -> Result<()> {
         let value = match self {
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Assets { out } => {
+                ensure!(!out.try_exists()?, "choose a new private output file");
+                let library = crate::live::quad::asset_inventory()?;
+                let data = library.encode()?;
+                write_new(&out, &data)?;
+                ensure!(
+                    rigzen_core::qc::AssetLibrary::load(&read(&out)?)? == library,
+                    "QC library file changed during verification"
+                );
+                library.summary()
+            }
+            Self::Library {
+                file,
+                id,
+                search,
+                after,
+            } => rigzen_core::qc::AssetLibrary::load(&read(&file)?)?.query(
+                id,
+                search.as_deref(),
+                after,
+            )?,
+            #[cfg(not(any(windows, target_os = "macos")))]
+            Self::Assets { .. } => anyhow::bail!("live QC inventory requires Windows or macOS"),
+            Self::Rehearse { catalog, grids } => {
+                load(&catalog)?.rehearse_grids(grids.iter().map(|p| read(p)))?
+            }
+            Self::Verify(options) => options.run()?,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Preflight => crate::live::quad::verification_status()?,
+            #[cfg(not(any(windows, target_os = "macos")))]
+            Self::Preflight => anyhow::bail!("live QC preflight requires Windows or macOS"),
             Self::Import {
                 capture,
                 repo,
@@ -95,10 +177,11 @@ impl Action {
             Self::Capture { out } => capture(&out)?,
             Self::Show {
                 file,
+                evidence,
                 id,
                 search,
                 after,
-            } => load(&file)?.query(id, search.as_deref(), after)?,
+            } => with_evidence(load(&file)?, evidence)?.query(id, search.as_deref(), after)?,
             Self::Diff { before, after } => load(&before)?.diff(&load(&after)?)?,
         };
         println!("{}", serde_json::to_string_pretty(&value)?);

@@ -9,6 +9,8 @@ use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+mod verification;
+pub(crate) use verification::Trial;
 
 #[derive(Serialize)]
 struct Field<'a> {
@@ -359,25 +361,34 @@ impl Catalog {
 
     /// Intentionally distinct from the registry and target-backed discovery.
     pub fn tone_models(&self, id: Option<u32>) -> Result<Value> {
+        let row = |key: u32, spec: Spec<'_>| -> Result<Value> {
+            let mut row = spec.row(key, id.map(|_| &self.0.definitions))?;
+            self.annotate(&mut row, key, id.is_some());
+            Ok(row)
+        };
         let rows = if let Some(id) = id {
-            vec![self.spec(id)?.row(id, Some(&self.0.definitions))?]
+            vec![row(id, self.spec(id)?)?]
         } else {
             self.0
                 .definitions
                 .models
                 .keys()
-                .filter_map(|&id| self.classify(id).ok().map(|s| s.row(id, None)))
+                .filter_map(|&id| self.classify(id).ok().map(|s| row(id, s)))
                 .collect::<Result<Vec<_>>>()?
         };
-        Ok(
-            json!({"format":"rigzen.tone.models","version":1,"mode":"catalog_draft",
+        let mut report = json!({"format":"rigzen.tone.models","version":1,"mode":"catalog_draft",
             "firmware":self.0.firmware,"catalog_sha256":self.draft_sha(),"models":rows,
             "authoring":{"format":"rigzen.tone","version":1,"blocks":"R1C1..R1C8, optionally linked R3 and parallel R4",
                 "catalog":"Only the listed shared settings. Use exact choice labels. Required switches appear in normalized YAML.",
                 "assets":"If required_assets is present, provide that many private names in the block's assets list. No paths. Availability is unverified.",
                 "defaults":"Unspecified settings remain inherited. Catalog defaults are declarations only.",
                 "reviewed":"Use registered settings and scene scopes. No latches or microphone selection in a catalog draft."},
-            "device_access":false,"device_write_allowed":false,"licenses_confirmed":false,"installed_assets_verified":false}),
-        )
+            "device_access":false,"device_write_allowed":false,"licenses_confirmed":false,"installed_assets_verified":false});
+        self.observed_coverage(&mut report);
+        if let Some(library) = self.library() {
+            report["library"] = library.summary();
+            report["authoring"]["assets"]="Use exact names in channel order. Search the private library with tone_catalog assets=true and the loader ID. Current availability is rechecked before isolated trials.".into();
+        }
+        Ok(report)
     }
 }
