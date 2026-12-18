@@ -251,6 +251,10 @@ fn describe(step: &Action, values: &Value) -> Result<Value> {
             .context("invalid microphone level")?;
             let mut change = json!({"operation":"set","at":position(*at),"control":control,"scene":null,
                 "from":from,"value":to});
+            if level::exact_preview(*model) {
+                change["mic_preview_required"] = true.into();
+                change["hardware_verified"] = false.into();
+            }
             if level::working_level(*model, &to) {
                 change["status"] = "shared_working_level".into();
             } else {

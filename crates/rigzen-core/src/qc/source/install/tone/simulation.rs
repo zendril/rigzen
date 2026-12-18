@@ -267,6 +267,7 @@ impl Simulation {
         summary["mode"] = json!("simulation");
         summary["defaults"] = json!("synthetic");
         summary["device_access"] = json!(false);
+        summary["device_write_allowed"] = json!(false);
         summary["revision"] = json!(self.0.as_ref().map_or(0, |s| s.revision));
         summary["placement"] = json!(structure);
         summary["request_count"] = json!(structure.len() + delta.steps.len());

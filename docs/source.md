@@ -77,7 +77,15 @@ Use `tone models 11000` for the mixer's level, pan and scene permissions. `tone 
 
 ### Set cabinet microphone levels
 
-Run `rigzen tone models 12025`. In the returned controls, `working_level` gives the exact YAML key, unit and shared interval for working edits. This permission applies to model 12025 on the full-size QC with CorOS 4.1.0. Both microphone levels support −6 through 0 dB on the same authorized grid. The target catalog must agree. The native fields remain protected outside this tone path.
+Use `rigzen tone models ID` to find a cabinet's `working_level` keys. On the full-size QC with CorOS 4.1.0, both shared levels can use −6 through 0 dB on the same working grid for the models below. The target declarations must match before a change. The original native fields remain protected outside this tone path.
+
+| Cabinet ID | Evidence | Approval for later dB revisions |
+| --- | --- | --- |
+| 12025 | Both native readbacks and one observed panel value per channel | Existing session |
+| 12036, 12081, 32078 | Both native readbacks and the same declared scale. Display conversion checked offline | Fresh `preview_id` when a level changes, including reversal |
+| 12033, 12079 | Conversion checked offline only | Simulation only |
+
+Check `working_level.requires_exact_preview` for CLI revisions. If true, pass the latest `tone preview --device` result's `preview_id` to `tone apply` with `--approve`. The assistant already uses one preview per revision. An unchanged level needs no separate approval.
 
 ```yaml
 format: rigzen.tone
@@ -92,7 +100,7 @@ blocks:
 
 For a darker blend when mic 2 is brighter, lower just `LEVEL [10] (dB)` in the definition. Use [the same session](#work-on-one-authorized-qc-grid) for preview and apply, or propose it with `tone_adjust`. Repeating the applied definition produces zero requests. Removing a level override restores the original insertion float. Re-entering its display value rounded to hundredths preserves that float. Manual changes use the same conflict checks as other controls.
 
-On Windows the player confirmed −3 dB on mic 1 and −6 dB on mic 2. Independent readback verified the two working changes, then the exact original grid and setlist after reversal. This verifies the shared operation at those points. Persistence after saving, scene and expression assignments, other cabinets and selector writes are separate.
+For 12025 on Windows, the player confirmed −3 dB on mic 1 and −6 dB on mic 2. Independent readback verified the two working changes, then the exact original grid and setlist after reversal. `working_level.observed_display_db` holds that channel's observed point or null. No full display range, save, scene assignment, expression assignment or selector change has been verified on hardware through this workflow.
 
 For simulations, the `offline` entry describes the wider conversion range of −40 to +6 dB on matching declarations. A field with only `offline` has no working permission. The minimum display behavior and rounding away from the observed settings remain unverified. Use `tone check sound.yaml --capture FOLDER` to compare archived declarations. A definition outside the working scope fails before device access.
 
@@ -113,13 +121,13 @@ cabinets:
         - {label: Green, key: Example_One_Green}
 ```
 
-Supply verified factory keys for that exact mono cabinet and channel. Each menu must describe one speaker group and include the channel's catalog default, the working key and the desired key. Rigzen checks the firmware, model, declarations and observed insertion defaults. A matching group and default cannot prove that every entry is a real factory choice. The operator is responsible for the menu. Inspect `selector.scope` and `selector.choices` under the model's controls. Only `shared` permits a change.
+Supply verified factory keys for that exact cabinet and channel. For stereo model 32078, use its own model name and menus. A mono entry with a similar name supplies no choices for the stereo model. Stereo uses BALANCE where mono uses PAN. Each menu must describe one speaker group and include the channel's catalog default, the working key and the desired key. Rigzen checks the firmware, model, declarations and observed insertion defaults. A matching group and default cannot prove that every entry is a real factory choice. The operator is responsible for the menu. Inspect `selector.scope` and `selector.choices` under the model's controls. Only `shared` permits a change.
 
 In the block's `controls`, use `"IR SELECTOR [1]": {label: Green}` or `{key: Example_One_Green}`. The second channel is `"IR SELECTOR [9]"` and needs its own menu. Normalized YAML keeps the resolved key. Duplicate labels require an exact key. For MCP, `tone_adjust` accepts `{"at":"R1C3","control":"IR SELECTOR [1]","value":{"label":"Green"}}`.
 
 The initial session approval covers the starting definition. For a later **change of microphone**, use the fresh `preview_id` from `tone preview --device` as `--approve` when applying. A matching key needs no write. Removing a previously applied override restores the original insertion key. With MCP, supply the menu at launch and use the single-use preview as usual.
 
-Selector changes have **offline evidence only**. Stereo mappings, mixed speaker groups, scene or expression assignments, asset loading, paths and ordinals remain unsupported. `{custom_ir: ExampleAsset}` records a dependency and blocks application. See `microphone_dependencies` for unresolved choices. Leave the selector out of a new definition to keep its insertion default.
+Selector changes have **offline evidence only**. Mixed speaker groups, borrowing another model’s menu, scene or expression assignments, asset loading, paths and ordinals remain unsupported. `{custom_ir: ExampleAsset}` records a dependency and blocks application. See `microphone_dependencies` for unresolved choices. Leave the selector out of a new definition to keep its insertion default.
 
 ### Make conversational changes
 

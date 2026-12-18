@@ -226,6 +226,9 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
             assert_eq!(active["insertions"], 0);
             assert_eq!(active["request_count"], 1);
             assert_eq!(active["changes"][0]["control"], key);
+            if at == "R1C4" {
+                assert_eq!(active["changes"][0]["mic_preview_required"], true);
+            }
         }
         assert!(
             call("tone_apply", json!({"preview_id":preview["preview_id"]}))
@@ -268,7 +271,13 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
     assert_eq!(unchanged["request_count"], 0);
     assert_eq!(unchanged["revision"], 7);
     assert_eq!(unchanged["device_write_allowed"], false);
-    assert_eq!(unchanged["offline_controls"][0]["hardware_verified"], false);
+    assert_eq!(unchanged["device_access"], false);
+    let level = &unchanged["working_mic_levels"][0];
+    assert_eq!(level["requires_exact_preview"], true);
+    assert_eq!(level["requires_catalog_match"], true);
+    assert_eq!(level["hardware_verified"], false);
+    assert_eq!(level["persistence_verified"], false);
+    assert!(unchanged.get("offline_controls").is_none());
     assert_eq!(call("tone_status", json!({}))["yaml"], yaml);
     assert!(
         call("tone_save", json!({"definition_id":"old"}))

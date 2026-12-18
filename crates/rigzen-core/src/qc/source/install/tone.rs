@@ -196,7 +196,10 @@ pub fn discover_with_mics(
                         if let Some([low, high])=m.tone_mic_db && offline["status"]=="offline_candidate" {
                             v["working_level"]=json!({"key":level::key(id,i),"unit":"dB",
                                 "min":low,"max":high,"shared":true,"scenes":false,
-                                "requires_catalog_match":true,"scope":"tone","persistence_verified":false});
+                                "requires_catalog_match":true,"scope":"tone","persistence_verified":false,
+                                "requires_exact_preview":!m.tone_mic_session,
+                                "observed_display_db":read.and_then(|r|r.mic_panel_db).map(|p|p[usize::from(i==10)]),
+                                "hardware_range_verified":false});
                         }
                         v["offline"] = offline;
                     }
@@ -229,7 +232,7 @@ pub fn discover_with_mics(
         "numbers":"Use the exact key and a number in its declared unit. Only step_size constrains input increments. The steps field counts display positions.",
         "revisions":"controls, lane levels, bypass, scene labels and extra blocks in empty cells on the same route",
         "add_blocks":{"method":"resubmit the complete definition","preserves":"existing models, positions and assignments","requires":"unchanged routing, vacant cells and no new latch bindings","device":"separate approval of this preview, or operator-enabled insertions in a muted MCP session","defaults":"read after insertion before planning overrides"},
-        "microphones":"Inspect the cabinet ID. Use working_level for supported shared dB edits. Use offline.key for estimates in simulation. Factory selectors require a matching mono cabinet menu, channel and target default.",
+        "microphones":"Inspect the cabinet ID. Use working_level for supported shared dB edits. Use offline.key for estimates in simulation. Factory selectors require a matching model-specific cabinet menu, channel and target default.",
         "save":"separate review for one new QC preset with recall"},
         "defaults":"Omitted controls inherit observed insertion values, except switches required by explicit controls. Required switch values are shown in the normalized YAML. Catalog declarations are advisory.",
         "catalog_supplied":target.is_some(),"catalog_limits":parameters::catalog_limits(),

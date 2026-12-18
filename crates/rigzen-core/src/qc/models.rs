@@ -316,6 +316,9 @@ pub(crate) struct Readback {
     pub shared_bypass: bool,
     pub scene_bypass: bool,
     pub primary_latch: bool,
+    /// Observed pair in channel order. A single point per field, not a range.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mic_panel_db: Option<[i8; 2]>,
 }
 impl Readback {
     fn validate(&self, model: &Model, fields: &[Control]) -> Result<()> {
@@ -328,6 +331,14 @@ impl Readback {
             !self.scene_bypass || model.bypass_index.is_some(),
             "unknown scene bypass readback"
         );
+        if let Some(pair) = self.mic_panel_db {
+            ensure!(
+                [2, 10].iter().all(|i| self.shared.contains(i)
+                    && fields.get(*i).is_some_and(|c| c.replay_shared_level))
+                    && pair.iter().all(|v| (-40..=6).contains(v)),
+                "invalid microphone display observation"
+            );
+        }
         for (items, shared) in [
             (&self.shared, true),
             (&self.scene, false),
@@ -355,8 +366,13 @@ pub(crate) struct Model {
     #[serde(default)]
     pub legacy: bool,
     pub bypass_index: Option<usize>,
-    // Shared working levels in the auditioned interval only. Independent
-    // of native replay rights and of the historical readback report.
+    // Working permissions are independent of historical observations.
+    // A factory menu is always supplied for this exact model and channel.
+    #[serde(default, skip_serializing)]
+    pub tone_mic_menu: bool,
+    // New dB scopes default to exact preview approval for each revision.
+    #[serde(default, skip_serializing)]
+    pub tone_mic_session: bool,
     #[serde(default, skip_serializing)]
     pub tone_mic_db: Option<[i8; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -477,20 +493,39 @@ impl Book {
                 c.validate(fields, i, m.role, &constants)
                     .with_context(|| format!("QC model {} field {i}", m.id))?;
             }
+            ensure!(
+                !m.tone_mic_session || m.tone_mic_db.is_some(),
+                "session microphone approval needs a working interval"
+            );
+            if m.tone_mic_menu || m.tone_mic_db.is_some() {
+                ensure!(
+                    m.role == Role::Cell
+                        && matches!(m.layout, 12025 | 12079 | 32078)
+                        && [1, 9].into_iter().all(|i| {
+                            fields.get(i).is_some_and(|s| {
+                                matches!(s.domain, Domain::Mic)
+                                    && s.name == "IR SELECTOR"
+                                    && s.condition.is_none()
+                                    && !s.build
+                            }) && fields.get(i + 1).is_some_and(|c| c.replay_shared_level)
+                                && fields.get(i + 2).is_some_and(|c| {
+                                    c.name == if m.layout == 32078 { "BALANCE" } else { "PAN" }
+                                })
+                        }),
+                    "invalid cabinet channel layout"
+                );
+            }
             if let Some([lo, hi]) = m.tone_mic_db {
                 let bound = |token| match constants.get(token) {
                     Some((Some("dB"), value)) => Ok(*value),
                     _ => anyhow::bail!("missing QC mic level bound"),
                 };
                 ensure!(
-                    m.role == Role::Cell
-                        && matches!(m.layout, 12025 | 12079 | 32078)
-                        && bound("MIN_CABSIM_DB")? <= f64::from(lo)
+                    bound("MIN_CABSIM_DB")? <= f64::from(lo)
+                        && -6 <= lo
                         && lo < hi
-                        && f64::from(hi) <= bound("MAX_CABSIM_DB")?
-                        && [2, 10]
-                            .into_iter()
-                            .all(|i| fields.get(i).is_some_and(|c| c.replay_shared_level)),
+                        && hi <= 0
+                        && f64::from(hi) <= bound("MAX_CABSIM_DB")?,
                     "invalid shared cabinet mic level scope"
                 );
             }
@@ -580,8 +615,9 @@ pub(crate) fn mic_level(id: u32, index: usize) -> Option<Range> {
         })
 }
 
-pub(crate) fn mono_cabinet(id: u32) -> bool {
-    model(id).is_some_and(|m| matches!(m.layout, 12025 | 12079))
+pub(crate) fn factory_cabinet(id: u32) -> bool {
+    model(id).is_some_and(|m| m.tone_mic_menu)
+        && [2, 10].into_iter().all(|i| mic_level(id, i).is_some())
 }
 
 pub(crate) fn bypass(id: u32) -> Option<usize> {
@@ -668,6 +704,27 @@ mod tests {
         });
         reject(|v| v["layouts"][0]["controls"][0]["packet"] = json!("override"));
         reject(|v| v["models"][0]["readback"] = json!({"shared":[999]}));
+        reject(|v| v["models"][0]["tone_mic_menu"] = json!(true));
+        reject(|v| v["models"][0]["tone_mic_session"] = json!(true));
+        reject(|v| v["models"][0]["readback"] = json!({"mic_panel_db":[-5,-2]}));
+        reject(|v| {
+            let stereo = v["models"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|m| m["id"] == 32078)
+                .unwrap();
+            stereo["tone_mic_db"] = json!([-6, 1]);
+        });
+        reject(|v| {
+            let stereo = v["layouts"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|m| m["id"] == 32078)
+                .unwrap();
+            stereo["controls"][11]["name"] = json!("PAN");
+        });
         reject(|v| v["models"][0]["tone_mic_db"] = json!([-6, 7]));
         reject(|v| v["models"][0]["tone_mic_db"] = json!([-6, 0]));
         reject(|v| v["layouts"][0]["controls"][0]["replay_shared_level"] = json!(true));

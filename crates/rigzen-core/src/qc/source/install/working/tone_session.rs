@@ -64,7 +64,7 @@ fn approved(review: &Value, id: &str) -> Result<()> {
 impl Tone {
     pub fn start(&self, before: Qc, check: Qc, position: u8) -> Result<Start> {
         self.require_device_controls()?;
-        if self.has_mic_selection() {
+        if self.has_mic_controls() {
             self.check_mic_catalog(before.tone_catalog()?)?;
             self.check_mic_catalog(check.tone_catalog()?)?;
         }

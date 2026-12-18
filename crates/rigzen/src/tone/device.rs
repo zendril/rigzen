@@ -532,11 +532,11 @@ fn observe(session: Session, tone: &Tone, position: u8, access: Access) -> Resul
     // Validate the selected operator menu on reversals as well as new keys.
     let cached = session.preview_cached(tone)?;
     tone.require_mic_menu(&cached)?;
-    let exact = insert || Tone::changes_mics(&cached);
+    let exact = insert || Tone::needs_mic_preview(&cached);
     match access {
         Access::Session => ensure!(
             !exact,
-            "adding blocks or changing factory microphones needs the exact preview_id from tone preview"
+            "this insertion or cabinet change needs the exact preview_id from tone preview"
         ),
         Access::Exact => ensure!(exact, "expected the approved start_id for this session"),
         Access::Preview | Access::Assistant { .. } => {}
@@ -728,8 +728,8 @@ pub(super) fn run(options: &Iteration, task: Task, dir: &Path, tone: &Tone) -> R
         return Ok(update.review().clone());
     }
     ensure!(
-        exact || !Tone::changes_mics(update.review()),
-        "microphone selection changed. Review the new preview_id"
+        exact || !Tone::needs_mic_preview(update.review()),
+        "microphone changes need the new preview_id"
     );
     journal.commit(n + 1, tone, update, if exact { approval } else { None })
 }

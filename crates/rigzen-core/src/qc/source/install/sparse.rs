@@ -221,7 +221,7 @@ pub(super) fn factory_mic(id: u64, selection: &super::tone::FactoryMic) -> Resul
         anyhow::bail!("invalid QC microphone address")
     };
     ensure!(
-        models::mono_cabinet(*model)
+        models::factory_cabinet(*model)
             && matches!(*index, 1 | 9)
             && super::super::control_info(*model, *index).1 == "mic_selector",
         "unverified microphone channel"
