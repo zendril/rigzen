@@ -620,6 +620,15 @@ blocks:
             "R1C3.LEVEL [10] (dB)"
         );
         let adopted = amp.revise("R1C3", c, None, json!(-4.5))?;
+        let held = amp.diff(Some(&amp), &defaults, &adjusted.goal)?;
+        assert_eq!(
+            held.manual_revision(&amp, &defaults, &adjusted.goal)?
+                .id()?,
+            adopted.id()?
+        );
+        let outside = amp.revise("R1C3", c, None, json!(-9))?.resolve(&defaults)?;
+        let out = amp.diff(Some(&amp), &defaults, &outside)?;
+        assert!(out.manual_revision(&amp, &defaults, &outside).is_err());
         assert_eq!(
             adjusted.goal.encode()?,
             adopted.resolve(&defaults)?.encode()?

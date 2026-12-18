@@ -297,11 +297,18 @@ impl History {
     }
 
     fn status(&self) -> Result<Value> {
-        Ok(
-            json!({"format":"rigzen.h90.session","start_id":self.start,"session_scope":self.scope,"revisions":self.count,
+        let mut status = json!({"format":"rigzen.h90.session","start_id":self.start,
+            "session_scope":self.scope,"revisions":self.count,
             "yaml":self.tone.as_ref().map(Patch::yaml).transpose()?,
-            "saves":0,"imports":0,"device_access":false,"freshness_proven":false}),
-        )
+            "saves":0,"imports":0,"device_access":false,"freshness_proven":false});
+        if let Some(tone) = &self.tone {
+            let mut manual = self.checked.working_observation()?.manual_changes(tone)?;
+            status["pending_manual_changes"] = manual["pending_manual_changes"].take();
+            if let Some(proposal) = manual.get_mut("manual_revision") {
+                status["manual_revision"] = proposal.take();
+            }
+        }
+        Ok(status)
     }
 }
 

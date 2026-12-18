@@ -173,6 +173,9 @@ fn conditional_controls_use_named_switches_and_never_write_a_hidden_value() -> R
         let held = free.diff(Some(&free), &defaults, &manual)?;
         assert!(held.steps.is_empty());
         assert!(held.save_ready().is_err());
+        // A changed sync mode would invalidate the authored time.
+        // Never return a suggestion that silently drops the time override.
+        assert!(held.manual_revision(&free, &defaults, &manual).is_err());
         let conflict = revised.diff(Some(&free), &defaults, &manual)?;
         assert!(conflict.steps.is_empty());
         assert_eq!(
@@ -265,6 +268,8 @@ fn manual_knob_moves_are_preserved_until_explicitly_adopted() -> Result<()> {
     assert_eq!(same.report["manual_changes"][0]["control"], "R1C2.BASS");
     assert!(same.steps.is_empty());
     assert!(same.save_ready().is_err());
+    let proposed = same.manual_revision(&base, &defaults, &working)?;
+    assert_eq!(proposed.id()?, manual.id()?);
     let louder = base.revise("R1C7", "LEVEL (dB)", None, json!(-0.5))?;
     let merged = louder.diff(Some(&base), &defaults, &working)?;
     assert_eq!(merged.steps.len(), 1);
@@ -281,6 +286,20 @@ fn manual_knob_moves_are_preserved_until_explicitly_adopted() -> Result<()> {
             .diff(Some(&base), &defaults, &working)?;
     assert!(conflict.ready().is_err());
     assert_eq!(conflict.report["conflicts"][0]["control"], "R1C2.BASS");
+    assert!(
+        conflict
+            .manual_revision(&base, &defaults, &working)
+            .is_err()
+    );
+    assert!(merged.manual_revision(&base, &defaults, &working).is_err());
+    let accepted = merged.goal.clone();
+    let held = louder.diff(Some(&louder), &defaults, &accepted)?;
+    let proposal = held.manual_revision(&louder, &defaults, &accepted)?;
+    assert_eq!(proposal.id()?, expected.id()?);
+    let stale = manual
+        .revise("R1C2", "BASS", None, json!(7.1))?
+        .resolve(&defaults)?;
+    assert!(same.manual_revision(&base, &defaults, &stale).is_err());
     assert!(conflict.steps.is_empty());
     let adopted = manual.diff(Some(&base), &defaults, &working)?;
     adopted.save_ready()?;
@@ -466,6 +485,11 @@ fn manual_mix_is_preserved_and_an_empty_branch_stops_other_changes() -> Result<(
     let manual = t.revise("R3.mixer", "LEVEL A (dB)", None, json!(-4))?;
     let mut actual = manual.resolve(&baseline)?;
     let gain = t.revise("R4C2", "GAIN", None, json!(5))?;
+    let held = t.diff(Some(&t), &baseline, &actual)?;
+    assert_eq!(
+        held.manual_revision(&t, &baseline, &actual)?.id()?,
+        manual.id()?
+    );
     let merged = gain.diff(Some(&t), &baseline, &actual)?;
     assert_eq!(merged.steps.len(), 1);
     assert_eq!(

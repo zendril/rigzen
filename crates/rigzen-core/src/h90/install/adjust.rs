@@ -84,6 +84,46 @@ impl WorkingObservation {
         Ok(differences)
     }
 
+    /// Compare the accepted definition with this recorded observation.
+    /// Changes are proposed as YAML only when rechecking the entire program
+    /// produces zero messages and no remaining manual differences.
+    pub fn manual_changes(&self, accepted: &Tone) -> Result<Value> {
+        let last = Some((self, accepted));
+        let plan = self.tone_update(accepted, last)?;
+        ensure!(
+            plan.trial.is_none() && plan.review["can_apply"] == true,
+            "cannot reconcile this H90 observation"
+        );
+        let changes = plan.review["preserved"]
+            .as_array()
+            .context("missing manual H90 controls")?;
+        let mut report = json!({"pending_manual_changes":changes});
+        if !changes.is_empty() {
+            let propose = || -> Result<String> {
+                let mut next = accepted.clone();
+                for item in changes {
+                    let side = serde_json::from_value(item["side"].clone())?;
+                    let key = item["key"]
+                        .as_str()
+                        .context("unknown manual H90 parameter")?;
+                    next = next.revise(side, key, item["working"].clone())?;
+                }
+                let yaml = next.yaml()?;
+                let proof = self.tone_update(&Tone::parse(yaml.as_bytes())?, last)?;
+                ensure!(
+                    proof.review["can_apply"] == true
+                        && proof.trial.is_none()
+                        && proof.review["working_edits"] == 0
+                        && proof.review["preserved"] == json!([]),
+                    "manual revision would change other H90 settings"
+                );
+                Ok(yaml)
+            };
+            report["manual_revision"] = crate::source::manual_proposal(propose());
+        }
+        Ok(report)
+    }
+
     /// Bind the operator approval to the currently reversible controls for
     /// this program. Older approvals must never inherit newly added inputs.
     pub fn tone_start(&self, tone: &Tone) -> Result<Value> {
@@ -256,6 +296,11 @@ mod tests {
         );
         assert!(conflict.approved(&key).is_err());
         let adopt = request("Mix: 32")?;
+        let suggestion = manual.manual_changes(&first)?;
+        let yaml = suggestion["manual_revision"]["yaml"]
+            .as_str()
+            .context("missing proposal")?;
+        assert!(Tone::parse(yaml.as_bytes())? == adopt);
         assert_eq!(
             manual.tone_update(&adopt, last)?.review()["working_edits"],
             0

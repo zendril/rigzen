@@ -197,6 +197,15 @@ fn unrelated_scene_keeps_exact_native_precision_until_adopted() -> Result<()> {
     assert_eq!(changed.goal.encode()?, expected.encode_to_vec());
     let held = revision.diff(Some(&revision), &defaults, &changed.goal)?;
     assert!(held.steps.is_empty() && held.save_ready().is_err());
+    let proposal = held.manual_revision(&revision, &defaults, &changed.goal)?;
+    let emitted = Tone::parse(proposal.yaml()?.as_bytes())?;
+    assert_eq!(
+        emitted.resolve(&defaults)?.encode()?,
+        expected.encode_to_vec()
+    );
+    emitted
+        .diff(Some(&revision), &defaults, &changed.goal)?
+        .save_ready()?;
     let conflict = revision
         .revise("R1C6", LEVEL, Some('B'), json!(-7))?
         .revise("R1C2", TIME, None, json!(360))?
