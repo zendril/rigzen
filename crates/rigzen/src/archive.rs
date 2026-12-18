@@ -267,6 +267,14 @@ impl Checked {
     }
 }
 
+/// Shared by the Windows H90 writer and offline replay on every platform.
+pub(crate) fn h90_edit_proof_names(index: usize) -> [String; 2] {
+    [
+        format!("step-{index:02}-events.syx"),
+        format!("step-{index:02}-snapshot.syx"),
+    ]
+}
+
 pub(crate) fn member(folder: &Path, name: &str) -> Result<Vec<u8>> {
     let path = folder.join(name);
     ensure!(

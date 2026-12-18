@@ -252,7 +252,7 @@ impl History {
                     let edit_id = id(edit.review(), "edit_id")?.to_owned();
                     drop(edit.authorize(&edit_id, &obs)?);
                     for i in 1..=edit.intermediate_count() {
-                        let [events, snapshot] = live::edit_proof_names(i);
+                        let [events, snapshot] = archive::h90_edit_proof_names(i);
                         drop(edit.advance(
                             &archive::member(&out, &snapshot)?,
                             &archive::member(&out, &events)?,
