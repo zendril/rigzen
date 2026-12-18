@@ -4,7 +4,7 @@ mod create;
 #[cfg(windows)]
 pub(crate) use create::{h90_create, h90_role};
 mod midi;
-mod quad;
+pub(crate) mod quad;
 use crate::{
     Device,
     archive::{self, Kind},

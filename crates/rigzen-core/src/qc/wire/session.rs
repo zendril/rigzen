@@ -14,7 +14,7 @@ use std::{
 
 const READ: u32 = 3;
 const UPDATE: u32 = 1;
-const MODEL_REPO: u16 = 51;
+pub(super) const MODEL_REPO: u16 = 51;
 const HEARTBEAT: Duration = Duration::from_millis(200);
 
 /// An open, exclusively held QC interface. A timeout returns None. Short I/O
@@ -525,6 +525,31 @@ pub fn read_snapshot(transport: &mut impl Transport) -> Result<LiveSnapshot> {
     connected(transport, |session, serial, start| {
         session.snapshot(serial, start)
     })
+}
+
+/// Recorded replies only. A READ acknowledgement is not a catalog.
+pub(crate) fn recorded_catalog(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut result = None;
+    super::recording(bytes, |msg| {
+        let header = Request::decode(msg)?;
+        if header.action == READ {
+            return Ok(());
+        }
+        ensure!(
+            header.action == UPDATE && header.id == 0 && result.is_none(),
+            "ambiguous QC ModelRepo reply"
+        );
+        let reply = Catalog::decode(msg)?;
+        ensure!(!reply.payload.is_empty(), "empty QC ModelRepo reply");
+        result = Some(reply.payload);
+        Ok(())
+    })?;
+    result.context("no QC ModelRepo reply")
+}
+
+/// Only the existing handshake and ModelRepo READ. No preset or directory requests.
+pub fn read_model_repo(transport: &mut impl Transport) -> Result<Vec<u8>> {
+    connected(transport, |session, serial, _| session.catalog(serial))
 }
 
 impl<T: Transport> Session<'_, T> {
