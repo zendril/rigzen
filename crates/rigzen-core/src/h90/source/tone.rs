@@ -154,21 +154,30 @@ impl Assignment {
 }
 
 impl Model {
+    fn control_by_name(&self, name: &str) -> Result<&crate::h90::edit::Field> {
+        let mut hits = self
+            .controls
+            .iter()
+            .filter(|f| name == f.name || name == f.key || name == author::label(f));
+        let field = hits
+            .next()
+            .with_context(|| format!("unknown {} control {name}", self.name))?;
+        ensure!(
+            hits.next().is_none(),
+            "ambiguous {} control {name}",
+            self.name
+        );
+        Ok(field)
+    }
     fn resolve<'a, T>(
         &self,
         input: &'a BTreeMap<String, T>,
     ) -> Result<BTreeMap<&'static str, &'a T>> {
         let mut out = BTreeMap::new();
         for (name, val) in input {
-            let mut hits = self
-                .controls
-                .iter()
-                .filter(|f| name == f.name || name == f.key || name == &author::label(f));
-            let field = hits
-                .next()
-                .with_context(|| format!("unknown {} control {name}", self.name))?;
+            let field = self.control_by_name(name)?;
             ensure!(
-                hits.next().is_none() && out.insert(field.key, val).is_none(),
+                out.insert(field.key, val).is_none(),
                 "duplicate or ambiguous {} control {name}",
                 self.name
             );
@@ -476,6 +485,26 @@ impl Tone {
         Ok(knobs)
     }
 
+    /// Change one named knob in the same human-readable definition. Resolve
+    /// aliases with the normal parser before replacing the canonical name.
+    /// Eligibility for a device write is checked separately on the target.
+    pub fn revise(&self, side: char, control: &str, value: Value) -> Result<Self> {
+        let mut revised = self.clone();
+        let bank = match side {
+            'A' => &mut revised.a,
+            'B' => revised.b.as_mut().context("H90 side B is Thru")?,
+            _ => bail!("H90 side must be A or B"),
+        };
+        let model = BOOK
+            .named(&bank.algorithm)
+            .context("unknown H90 algorithm")?;
+        let field = model.control_by_name(control)?;
+        let change: ControlValue = serde_json::from_value(value)
+            .context("use a numeric value or an exact H90 choice label")?;
+        bank.controls.insert(field.name.into(), change);
+        Self::parse(&serde_json::to_vec(&revised)?)
+    }
+
     pub fn yaml(&self) -> Result<String> {
         let yaml = serde_saphyr::to_string(self)?;
         ensure!(
@@ -778,6 +807,35 @@ b:
             check["working"]["entry_limits"][0]["whole_percent"],
             json!([1, 100])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_sparse_revision_retains_the_other_effect_and_named_choices() -> Result<()> {
+        let doc = Tone::parse(
+            br#"format: rigzen.h90
+version: 1
+mode: working
+a: {algorithm: Rotary, controls: {Tone: 29}}
+b: {algorithm: Spring, controls: {Spring Type: Small}}
+"#,
+        )?;
+        let next = doc
+            .revise('B', "styp", json!("Large"))?
+            .revise('B', "Tension", json!(34))?;
+        let d = serde_json::to_value(&next)?;
+        assert_eq!(d["a"]["controls"], json!({"Tone":29.0}));
+        assert_eq!(
+            d["b"]["controls"],
+            json!({"Spring Type":"Large","Tension":34.0})
+        );
+        assert_eq!(
+            next.check()?["working"]["must_already_match"],
+            json!(["B.Spring Type"])
+        );
+        assert!(next.revise('A', "Spring Type", json!(1)).is_err());
+        assert!(next.revise('B', "Spring Type", json!("Huge")).is_err());
+        assert!(next.revise('C', "Mix", json!(25)).is_err());
         Ok(())
     }
 

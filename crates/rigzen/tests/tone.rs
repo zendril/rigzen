@@ -117,6 +117,49 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
     fs::write(&source, serde_json::to_vec(&built["definition"]).unwrap()).unwrap();
     let compiled = cli(&work, &["check", "sound.yaml"]);
     assert_eq!(compiled["definition"], built["definition"]);
+    let before = fs::read(&source).unwrap();
+    let mut pedal = built["yaml"].clone();
+    for (field, number) in [("size", 62.), ("Mix", 22.), ("Low Level", 41.)] {
+        let next = call(
+            "h90_adjust",
+            json!({"definition":pedal,"side":"A","control":field,"value":number}),
+        );
+        assert_eq!(next["native_roundtrip_verified"], true, "{next}");
+        assert_eq!(
+            next["definition"]["a"]["assignments"],
+            built["definition"]["a"]["assignments"]
+        );
+        if field == "size" {
+            let changed = cli(
+                &work,
+                &[
+                    "adjust",
+                    "sound.yaml",
+                    "--at",
+                    "A",
+                    "--control",
+                    "Size",
+                    "--value",
+                    "62",
+                ],
+            );
+            assert_eq!(changed, next);
+            assert_eq!(before, fs::read(&source).unwrap());
+        }
+        pedal = next["yaml"].clone();
+    }
+    let final_doc = call("h90_check", json!({"definition":pedal}));
+    for (name, value) in [("Size", 62.), ("Mix", 22.), ("Low Level", 41.)] {
+        assert_eq!(final_doc["definition"]["a"]["controls"][name], value);
+    }
+    for req in [
+        json!({"definition":pedal,"side":"B","control":"Mix","value":17}),
+        json!({"definition":pedal,"side":"A","control":"Mix","value":-1}),
+        json!({"definition":pedal,"side":"A","control":"Mix","value":"25"}),
+        json!({"side":"A","control":"Mix","value":27}),
+    ] {
+        assert!(call("h90_adjust", req).get("error").is_some());
+    }
     for bad in [
         vec!["apply", "sound.yaml"],
         vec!["save", "sound.yaml", "--simulate"],
@@ -150,6 +193,22 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
             call("tone_adjust", json!({"at":at,"control":key,"value":v}))
         };
         assert!(preview.get("error").is_none(), "{preview}");
+        if n > 0 {
+            let cli_revision = cli(
+                &work,
+                &[
+                    "adjust",
+                    file,
+                    "--at",
+                    at,
+                    "--control",
+                    key,
+                    "--value",
+                    &v.to_string(),
+                ],
+            );
+            assert_eq!(cli_revision["yaml"], preview["yaml"]);
+        }
         yaml = preview
             .as_object_mut()
             .unwrap()

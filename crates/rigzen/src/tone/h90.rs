@@ -394,6 +394,19 @@ fn run_update(
     let h = History::open(dir).context(
         "H90 history incomplete or invalid. Inspect before continuing. Do not retry a delivery",
     )?;
+    update_locked(&h, dir, tone, start_id, apply, preview_id)
+}
+
+// The same lock protects the baseline document, fresh preflight and the
+// journal. A concurrent assistant cannot swap in another prior revision.
+fn update_locked(
+    h: &History,
+    dir: &Path,
+    tone: &Patch,
+    start_id: Option<&str>,
+    apply: bool,
+    preview_id: Option<&str>,
+) -> Result<Value> {
     ensure!(!apply || start_id.is_some(), "missing H90 session approval");
     if let Some(key) = start_id {
         ensure!(key == h.start, "wrong H90 editing session");
@@ -725,6 +738,20 @@ impl Editor {
         ensure!(self.id == h.start, "H90 session changed");
         h.checked.working_observation()?.models(q)
     }
+    pub(super) fn adjust(&self, side: char, control: &str, value: Value) -> Result<(Patch, Value)> {
+        self.check()?;
+        let _lock = lock(&self.dir)?;
+        let h = History::open(&self.dir)?;
+        ensure!(self.id == h.start, "H90 session changed");
+        let base = h
+            .tone
+            .as_ref()
+            .context("apply a definition before adjusting it")?;
+        let next = base.revise(side, control, value)?;
+        let preview = update_locked(&h, &self.dir, &next, Some(&self.id), false, None)?;
+        Ok((next, preview))
+    }
+
     pub(super) fn preview(&self, tone: &Patch) -> Result<Value> {
         self.check()?;
         run_update(&self.dir, tone, Some(&self.id), false, None)

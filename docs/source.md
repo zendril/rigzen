@@ -123,6 +123,12 @@ Selector changes have **offline evidence only**. Stereo mappings, mixed speaker 
 
 ### Make conversational changes
 
+To revise one control offline, use `tone adjust`. It prints the checked definition and YAML. Use `--yaml` to print just the next definition. The source file and any session stay unchanged. For scene controls, specify `--scene` and the letter. An [H90 definition](h90.md#use-the-h90-assistant) uses an effect side in place of a grid location.
+
+```sh
+rigzen tone adjust sound.yaml --at R1C2 --control GAIN --value 4.1 --yaml
+```
+
 Keep editing the **same file**. Try these requests one at a time with the generated example.
 
 | Request | Edit | Expected working change |
@@ -169,7 +175,7 @@ Launch `rigzen tone mcp` over stdio with no arguments for a fresh in-memory rehe
 | `tone_status` | `{}` returns the current definition and YAML. |
 | `tone_save` | Simulation only. Supply the current `definition_id` to simulate save and recall. |
 
-The default assistant also offers [H90 discovery and authoring](h90.md#use-the-h90-assistant) through `h90_models` and `h90_check`. Hardware authorization applies to one device and session.
+The default assistant also offers [H90 discovery and authoring](h90.md#use-the-h90-assistant) through `h90_models`, `h90_check` and `h90_adjust`. Hardware authorization applies to one device and session.
 
 ### Work on one authorized QC grid
 

@@ -13,6 +13,7 @@ use std::{
 mod assistant;
 mod device;
 mod h90;
+mod revise;
 
 #[derive(Subcommand)]
 pub enum Action {
@@ -56,6 +57,8 @@ pub enum Action {
         #[arg(long)]
         capture: Option<PathBuf>,
     },
+    /// Revise one control in a QC or H90 definition offline. Print the result without overwriting the file.
+    Adjust(revise::Adjustment),
     /// Calculate changes without applying them. Defaults to a simulated empty QC.
     Preview(Iteration),
     /// Apply only the computed changes to a single working grid.
@@ -318,6 +321,7 @@ impl Action {
                     checked
                 }
             }
+            Self::Adjust(args) => return args.run(),
             Self::Preview(args) => args.run(Task::Preview)?,
             Self::Apply(args) => args.run(Task::Apply)?,
             Self::Save(args) => args.run(Task::Save)?,
