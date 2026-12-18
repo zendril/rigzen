@@ -1,0 +1,309 @@
+//! A synthetic ModelRepo, a recorded reply and a real offline stdio exchange.
+use flate2::{Compression, GzBuilder};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    process::{Command, Stdio},
+};
+
+fn rigzen() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_rigzen"))
+}
+
+fn repository() -> Vec<u8> {
+    let xml=br#"<?xml version="1.0" ?><Models><Category id="1" name="Test"><Model blob="opaque" id="50123" name="Demo"><Parameter defaultValue="1" max="10" min="0" name="Gain" type="float" units=""/></Model></Category></Models>"#;
+    let mut tar = vec![0u8; 2048];
+    tar[..13].copy_from_slice(b"ModelRepo.xml");
+    tar[124..135].copy_from_slice(format!("{:011o}", xml.len()).as_bytes());
+    tar[156] = b'0';
+    tar[257..265].copy_from_slice(b"ustar\x0000");
+    tar[148..156].fill(b' ');
+    let sum: usize = tar[..512].iter().map(|n| usize::from(*n)).sum();
+    tar[148..154].copy_from_slice(format!("{sum:06o}").as_bytes());
+    tar[512..512 + xml.len()].copy_from_slice(xml);
+    let mut w = GzBuilder::new()
+        .operating_system(3)
+        .write(Vec::new(), Compression::default());
+    w.write_all(&tar).unwrap();
+    w.finish().unwrap()
+}
+
+fn recording(raw: &[u8]) -> Vec<u8> {
+    assert!((128..16384).contains(&raw.len()));
+    let mut msg = vec![8, 1, 26, (raw.len() as u8) | 128, (raw.len() >> 7) as u8];
+    msg.extend(raw);
+    msg.extend([51, 0, 0, 0, 0, 0, 0, 0]);
+    let mut out = vec![];
+    for (i, part) in msg.chunks(126).enumerate() {
+        let mut r = [0u8; 129];
+        r[0] = 1;
+        r[1] = part.len() as u8;
+        if i == 0 {
+            r[2] |= 64;
+        }
+        if (i + 1) * 126 >= msg.len() {
+            r[2] |= 128;
+        }
+        r[3..3 + part.len()].copy_from_slice(part);
+        out.extend(r);
+    }
+    out
+}
+
+#[test]
+fn recorded_discovery_matches_cli_and_offline_mcp() {
+    let dir = std::env::temp_dir().join(format!("rigzen-catalog-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let raw = repository();
+    let hid = recording(&raw);
+    fs::write(dir.join("sample.hid"), &hid).unwrap();
+    fs::write(dir.join("repo"), &raw).unwrap();
+    let run = |args: &[&str]| {
+        rigzen()
+            .current_dir(&dir)
+            .arg("qc-catalog")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let import = |out: &str| {
+        run(&[
+            "import",
+            "--hid",
+            "sample.hid",
+            "--firmware",
+            "4.1.0",
+            "--out",
+            out,
+        ])
+    };
+    assert!(import("one.json").status.success());
+    assert!(!import("one.json").status.success());
+    assert!(
+        run(&[
+            "import",
+            "--repo",
+            "repo",
+            "--firmware",
+            "4.1.0",
+            "--out",
+            "two.json"
+        ])
+        .status
+        .success()
+    );
+    assert_eq!(
+        fs::read(dir.join("one.json")).unwrap(),
+        fs::read(dir.join("two.json")).unwrap()
+    );
+    assert!(
+        !fs::read_to_string(dir.join("one.json"))
+            .unwrap()
+            .contains("opaque")
+    );
+    assert!(
+        !run(&["import", "--repo", "repo", "--out", "bad"])
+            .status
+            .success()
+    );
+    let mut host = hid.clone();
+    for report in host.chunks_mut(129) {
+        report[0] = 2;
+    }
+    for bad in [host, hid.repeat(2), hid[..hid.len() - 1].to_vec()] {
+        fs::write(dir.join("sample.hid"), bad).unwrap();
+        assert!(!import("bad").status.success());
+        assert!(!dir.join("bad").exists());
+    }
+    let show = run(&["show", "one.json", "--id", "50123"]);
+    let expected: Value = serde_json::from_slice(&show.stdout).unwrap();
+    assert_eq!(expected["model"]["controls"][0]["default"], "1");
+    assert_eq!(expected["model"]["status"], "unreviewed");
+    assert!(
+        !run(&["show", "one.json", "--id", "50123", "--search", "Demo"])
+            .status
+            .success()
+    );
+    let mut child = rigzen()
+        .args(["tone", "mcp", "--catalog", "one.json"])
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut replies = Vec::new();
+    let call = |id, arguments: Value| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"tone_catalog","arguments":arguments}});
+    for msg in [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        call(2, json!({"id":50123})),
+        call(3, json!({"id":50123,"search":"Demo"})),
+        call(4, json!({"path":"two.json"})),
+    ] {
+        writeln!(input, "{msg}").unwrap();
+        if msg.get("id").is_some() {
+            replies.push(serde_json::from_str::<Value>(&lines.next().unwrap().unwrap()).unwrap());
+        }
+    }
+    let mut seq = 4;
+    let mut tool = |name: &str, args: Value, ok: bool| {
+        seq += 1;
+        let msg = json!({"jsonrpc":"2.0","id":seq,"method":"tools/call","params":{"name":name,"arguments":args}});
+        writeln!(input, "{msg}").unwrap();
+        let reply: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        assert_eq!(reply["id"], seq);
+        assert_eq!(reply["result"]["isError"] != true, ok, "{reply}");
+        reply["result"]["structuredContent"].clone()
+    };
+    let cli = |args: &[&str]| {
+        let out = rigzen()
+            .current_dir(&dir)
+            .arg("tone")
+            .args(args)
+            .args(["--catalog", "one.json"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(
+        tool("tone_models", json!({"id":50123}), true),
+        cli(&["models", "50123"])
+    );
+    let definition = "format: rigzen.tone\nversion: 1\nname: Test\nblocks:\n  R1C1: {id: 50123, controls: {Gain: 3}}";
+    let checked = tool("tone_check", json!({"definition":definition}), true);
+    fs::write(dir.join("tone.yaml"), checked["yaml"].as_str().unwrap()).unwrap();
+    let check = cli(&["check", "tone.yaml"]);
+    assert_eq!(check["definition_id"], checked["definition_id"]);
+    assert!(
+        !rigzen()
+            .current_dir(&dir)
+            .args(["tone", "check", "tone.yaml"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let preview = tool("tone_preview", json!({"definition":definition}), true);
+    assert_eq!(
+        preview["preview_id"],
+        cli(&["preview", "tone.yaml"])["preview_id"]
+    );
+    let approval = json!({"preview_id":preview["preview_id"]});
+    let applied = tool("tone_apply", approval.clone(), true);
+    assert_eq!(
+        applied,
+        cli(&["apply", "tone.yaml", "--session", "grid", "--simulate"])
+    );
+    assert_eq!(applied["mode"], "catalog_draft");
+    assert_eq!(applied["device_write_allowed"], false);
+    tool("tone_apply", approval, false);
+    let decimal = json!({"format":"rigzen.tone","version":1,"name":"Test",
+        "blocks":{"R1C1":{"id":50123,"controls":{"Gain":3.0}}}});
+    fs::write(dir.join("tone.json"), decimal.to_string()).unwrap();
+    let same = tool(
+        "tone_adjust",
+        json!({"at":"R1C1","control":"Gain","value":3.0}),
+        true,
+    );
+    assert_eq!(same["definition_id"], checked["definition_id"]);
+    assert_eq!(same["yaml"], checked["yaml"]);
+    assert_eq!(same["change_count"], 0);
+    let unchanged = tool("tone_apply", json!({"preview_id":same["preview_id"]}), true);
+    assert_eq!(
+        unchanged,
+        cli(&["apply", "tone.json", "--session", "grid", "--simulate"])
+    );
+    assert_eq!(unchanged["revision"], applied["revision"]);
+    assert_eq!(unchanged["request_count"], 0);
+    assert_eq!(fs::read_dir(dir.join("grid")).unwrap().count(), 1);
+    tool(
+        "tone_adjust",
+        json!({"at":"R1C1","control":"Gain","value":"4.5"}),
+        false,
+    );
+    let adjust = [
+        "adjust",
+        "tone.json",
+        "--at",
+        "R1C1",
+        "--control",
+        "Gain",
+        "--value",
+    ];
+    for value in ["11", r#""4.5""#] {
+        assert!(
+            !rigzen()
+                .current_dir(&dir)
+                .arg("tone")
+                .args(adjust)
+                .args([value, "--catalog", "one.json"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    tool(
+        "tone_adjust",
+        json!({"at":"R1C1","control":"Gain","value":11}),
+        false,
+    );
+    let edit = tool(
+        "tone_adjust",
+        json!({"at":"R1C1","control":"Gain","value":4.5}),
+        true,
+    );
+    assert_eq!(edit["change_count"], 1);
+    assert_eq!(edit["insertions"], 0);
+    let updated = cli(&[&adjust[..], &["4.5"]].concat());
+    assert_eq!(updated["definition_id"], edit["definition_id"]);
+    assert_eq!(updated["yaml"], edit["yaml"]);
+    assert_eq!(updated["device_write_allowed"], false);
+    assert_eq!(
+        fs::read_to_string(dir.join("tone.json")).unwrap(),
+        decimal.to_string()
+    );
+    fs::write(dir.join("tone.yaml"), edit["yaml"].as_str().unwrap()).unwrap();
+    let revision = tool("tone_apply", json!({"preview_id":edit["preview_id"]}), true);
+    let apply = ["apply", "tone.yaml", "--session", "grid", "--simulate"];
+    assert_eq!(revision, cli(&apply));
+    assert_eq!(cli(&apply)["change_count"], 0);
+    assert_eq!(fs::read_dir(dir.join("grid")).unwrap().count(), 2);
+    let status = tool("tone_status", json!({}), true);
+    assert_eq!(
+        status["definition"],
+        cli(&["status", "--session", "grid"])["definition"]
+    );
+    let saved = tool(
+        "tone_save",
+        json!({"definition_id":status["definition_id"]}),
+        true,
+    );
+    assert_eq!(saved["saved_on_device"], false);
+    assert_eq!(
+        cli(&["save", "tone.yaml", "--session", "grid", "--simulate"])["draft_roundtrip_matches"],
+        true
+    );
+    tool("tone_preview", json!({"definition":definition}), false);
+    drop(input);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let result = |id: i32| &replies.iter().find(|v| v["id"] == id).unwrap()["result"];
+    assert_eq!(result(2)["structuredContent"], expected);
+    assert_eq!(result(3)["isError"], true);
+    assert!(
+        result(4)["isError"] == true
+            || replies
+                .iter()
+                .any(|v| v["id"] == 4 && v.get("error").is_some())
+    );
+    fs::remove_dir_all(dir).unwrap();
+}

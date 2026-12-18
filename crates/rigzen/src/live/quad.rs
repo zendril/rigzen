@@ -84,6 +84,10 @@ pub(super) fn read() -> Result<LiveSnapshot> {
     exclusive_session(wire::read_snapshot)
 }
 
+pub(crate) fn model_repo() -> Result<rigzen_core::qc::Catalog> {
+    exclusive_session(rigzen_core::qc::Catalog::capture)
+}
+
 pub(super) fn leave(
     permit: &wire::LeavePermit<'_>,
     journal: impl FnMut(wire::LeaveStep<'_>) -> Result<()> + Send,

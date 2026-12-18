@@ -6,6 +6,8 @@
 *.hid
 *.syx
 *.pb
+model-repo.bin
+ModelRepo.xml
 *.pgm90
 *.lst90
 *.wav
@@ -20,6 +22,7 @@
 !/crates/rigzen-core/src/qc/source/install/tone/example.yaml
 *.yml
 !/.github/workflows/*.yml
+!/.agents/skills/qc-catalog/agents/openai.yaml
 /dist/
 /exports/
 /backups/

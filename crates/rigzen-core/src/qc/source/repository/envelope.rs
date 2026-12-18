@@ -1,6 +1,6 @@
 //! Read only the narrow, self-contained catalog representation observed on
 //! the supported QC. No paths are opened and no XML references are resolved.
-use super::{Entry, Index, Parameter, digest};
+use super::{Category, Entry, Index, Parameter, catalog, digest};
 use anyhow::{Context, Result, ensure};
 use flate2::bufread::GzDecoder;
 use std::{collections::BTreeMap, io::Read};
@@ -128,7 +128,7 @@ impl Index {
         let mut offset = 512 + DECL.len();
         let mut parent = Vec::new();
         let mut closed = false;
-        let mut categories = std::collections::BTreeSet::new();
+        let mut category = 0;
         let mut id = 0;
         let mut opaque = Vec::new();
         let mut model_ranges = BTreeMap::<u32, std::ops::Range<usize>>::new();
@@ -165,14 +165,25 @@ impl Index {
             match (parent.last().copied(), name) {
                 (None, "Models") if !empty && attrs.is_empty() => {}
                 (Some("Models"), "Category") if !empty => {
+                    category = number(attr("id")?)?;
+                    let c = Category {
+                        name: attrs.get("name").map(|v| text(v)),
+                        hidden: attrs.get("hidden").map(|v| text(v)),
+                    };
                     ensure!(
-                        categories.insert(number(attr("id")?)?),
-                        "duplicate catalog category"
+                        data.categories.len() < 512
+                            && data.categories.insert(category, c).is_none(),
+                        "duplicate or excessive catalog categories"
                     );
                 }
                 (Some("Category"), "Model") => {
                     id = number(attr("id")?)?;
                     let entry = Entry {
+                        category,
+                        metadata: catalog::MODEL_FIELDS
+                            .iter()
+                            .filter_map(|&k| attrs.get(k).map(|s| (k.to_owned(), text(s))))
+                            .collect(),
                         name: text(attr("name")?),
                         parent: opt("clones")?,
                         plugin: opt("plugin_id")?,
@@ -214,20 +225,11 @@ impl Index {
                         name: text(attr("name")?),
                         kind: attr("type")?.into(),
                         default: attrs.get("defaultValue").map(|s| text(s)),
-                        fields: [
-                            "min",
-                            "max",
-                            "units",
-                            "skew",
-                            "steps",
-                            "stepNames",
-                            "toggleOn",
-                            "toggleOff",
-                            "toggleStep",
-                        ]
-                        .into_iter()
-                        .filter_map(|k| attrs.get(k).map(|s| (k.to_owned(), text(s))))
-                        .collect(),
+                        fields: catalog::PARAM_FIELDS
+                            .iter()
+                            .copied()
+                            .filter_map(|k| attrs.get(k).map(|s| (k.to_owned(), text(s))))
+                            .collect(),
                     });
                     data.count += 1;
                 }

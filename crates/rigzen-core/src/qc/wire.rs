@@ -8,12 +8,15 @@ mod latch;
 mod session;
 pub use created::CreatedGrid;
 pub use session::read_created;
+pub(crate) use session::recorded_catalog;
 mod vacant;
 pub use super::source::install::{LeavePermit, SavePermit, SavePlan, WorkingPermit, WorkingPlan};
 pub use super::source::install::{PortPlan, PortResult, StudyLayout, StudyPlan, StudyResult};
 pub(crate) use directory::check_keys;
 pub use directory::{Binding, Directory, Slot};
-pub use session::{CopyStep, LiveSnapshot, Transport, copy_to_empty, edit_control, read_snapshot};
+pub use session::{
+    CopyStep, LiveSnapshot, Transport, copy_to_empty, edit_control, read_model_repo, read_snapshot,
+};
 pub use session::{
     DiscardStep, LeaveStep, SelectionStep, discard_trial, leave_created, read_vacant,
     select_position,
@@ -189,6 +192,10 @@ impl Fragments {
 
 /// Inspect a bounded recording. Messages are listed in completion order.
 pub fn inspect(bytes: &[u8]) -> Result<Report> {
+    recording(bytes, |_| Ok(()))
+}
+
+fn recording(bytes: &[u8], mut catalog: impl FnMut(&[u8]) -> Result<()>) -> Result<Report> {
     crate::check_size(bytes)?;
     let (reports, tail) = bytes.as_chunks::<129>();
     ensure!(tail.is_empty(), "truncated QC HID report");
@@ -204,6 +211,9 @@ pub fn inspect(bytes: &[u8]) -> Result<Report> {
         };
         if let Some(msg) = stream.feed(report, &mut budget)? {
             ensure!(messages.len() < MAX_MESSAGES, "too many QC messages");
+            if report[0] == DEVICE && msg.command == session::MODEL_REPO {
+                catalog(&msg.payload)?;
+            }
             messages.push(MessageSummary {
                 direction,
                 command: msg.command,

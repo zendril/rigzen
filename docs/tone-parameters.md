@@ -49,7 +49,7 @@ Rigzen treats `300` and `300.0` as the same number in new definitions. It preser
 
 In the reviewed registry, `steps` counts display positions. An explicit `step_size` is an input increment from the minimum. Linear and skewed ranges convert in both directions. A `linear_points` table contains pairs of display and normalized values. Both axes must increase strictly. The table replaces the skew calculation. Unknown constants, ambiguous modes and out-of-range requests have no guessed conversion.
 
-The current QC archive reader retains bounds, skew, units, display counts, choices and mode dependencies. It omits point axes and dynamic flags. See `catalog_limits` in discovery or `target_catalog.limits` in a catalog check. Validation of table curves and numeric increments has synthetic coverage. No new live control permissions follow from those tests.
+The QC archive reader retains point axes and dynamic flags alongside bounds, skew, units, display counts, choices and mode dependencies. [Catalog drafts](qc-catalog.md#create-a-catalog-draft) can estimate positions from a complete, strictly increasing table. Dynamic controls remain unavailable. A table alone cannot verify a native conversion or authorize a device edit. See `catalog_limits` in discovery or `target_catalog.limits` in a catalog check.
 
 ## H90 working observations
 

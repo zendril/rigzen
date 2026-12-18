@@ -15,7 +15,7 @@ import tomllib
 import zipfile
 
 # These are the only companion files that may ship. Never sweep the checkout.
-DOCS = ("README.md", "docs/build.md", "docs/recipes.md", "docs/qc.md",
+DOCS = ("README.md", "docs/qc-catalog.md", "docs/build.md", "docs/recipes.md", "docs/qc.md",
         "docs/qc-usb.md", "docs/h90.md", "docs/roadmap.md", "docs/profiles.md", "docs/source.md",
         "docs/install.md", "docs/tone-parameters.md")
 NOTICES = "THIRD-PARTY-NOTICES.txt"
