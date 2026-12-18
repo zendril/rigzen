@@ -14,10 +14,30 @@ impl Recipe {
             None => Ok(Self::Reviewed(Tone::parse_with_mics(bytes, mics)?)),
         }
     }
+    pub(super) fn reviewed_definition(&self) -> Result<Value> {
+        let Self::Catalog(draft) = self else {
+            anyhow::bail!("request a reviewed definition only in offline catalog mode");
+        };
+        draft.reviewed_definition()
+    }
+
     pub(super) fn reviewed(&self) -> Result<&Tone> {
         match self {
             Self::Reviewed(t) => Ok(t),
             Self::Catalog(_) => anyhow::bail!("catalog drafts are offline only"),
+        }
+    }
+    pub(super) fn revise(
+        &self,
+        edits: &[Change],
+        mics: &MicMap,
+        catalog: Option<&Catalog>,
+    ) -> Result<Self> {
+        match self {
+            Self::Reviewed(t) => Ok(Self::Reviewed(t.revise_many(edits, mics)?)),
+            Self::Catalog(d) => Ok(Self::Catalog(
+                d.revise_many(catalog.context("missing catalog")?, edits)?,
+            )),
         }
     }
     pub(super) fn yaml(&self) -> Result<String> {
@@ -93,6 +113,24 @@ impl Offline {
                 q.save(d, catalog.context("missing catalog")?)
             }
             _ => anyhow::bail!("wrong simulation mode"),
+        }
+    }
+    pub(super) fn simulate_turn(
+        &mut self,
+        at: &str,
+        key: &str,
+        scene: Option<char>,
+        value: Value,
+    ) -> Result<Value> {
+        let Self::Receiver(q) = self else {
+            anyhow::bail!("no manual adjustments in catalog draft mode")
+        };
+        q.simulate_turn(at, key, scene, value)
+    }
+    pub(super) fn status(&self) -> Result<Value> {
+        match self {
+            Self::Receiver(q) => q.status(),
+            Self::Catalog(q) => q.snapshot(),
         }
     }
     pub(super) fn snapshot(&self) -> Result<Value> {

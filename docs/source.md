@@ -78,7 +78,15 @@ Use `tone models 11000` for the mixer's level, pan and scene permissions. `tone 
 
 ### Set cabinet microphone levels
 
-Run `rigzen tone models 12025`. In the returned controls, `working_level` gives the exact YAML key, unit and shared interval for working edits. This permission applies to model 12025 on the full-size QC with CorOS 4.1.0. Both microphone levels support −6 through 0 dB on the same authorized grid. The target catalog must agree. The native fields remain protected outside this tone path.
+Use `rigzen tone models ID` to find a cabinet's `working_level` keys. On the full-size QC with CorOS 4.1.0, both shared levels can use −6 through 0 dB on the same working grid for the models below. The target declarations must match before a change. The original native fields remain protected outside this tone path.
+
+| Cabinet ID | Evidence | Approval for later dB revisions |
+| --- | --- | --- |
+| 12025 | Both native readbacks and one observed panel value per channel | Existing session |
+| 12036, 12081, 32078 | Both native readbacks and the same declared scale. Display conversion checked offline | Fresh `preview_id` when a level changes, including reversal |
+| 12033, 12079 | Conversion checked offline only | Simulation only |
+
+Check `working_level.requires_exact_preview` for CLI revisions. If true, pass the latest `tone preview --device` result's `preview_id` to `tone apply` with `--approve`. The assistant already uses one preview per revision. An unchanged level needs no separate approval.
 
 ```yaml
 format: rigzen.tone
@@ -93,7 +101,7 @@ blocks:
 
 For a darker blend when mic 2 is brighter, lower just `LEVEL [10] (dB)` in the definition. Use [the same session](#work-on-one-authorized-qc-grid) for preview and apply, or propose it with `tone_adjust`. Repeating the applied definition produces zero requests. Removing a level override restores the original insertion float. Re-entering its display value rounded to hundredths preserves that float. Manual changes use the same conflict checks as other controls.
 
-On Windows the player confirmed −3 dB on mic 1 and −6 dB on mic 2. Independent readback verified the two working changes, then the exact original grid and setlist after reversal. This verifies the shared operation at those points. Persistence after saving, scene and expression assignments, other cabinets and selector writes are separate.
+For 12025 on Windows, the player confirmed −3 dB on mic 1 and −6 dB on mic 2. Independent readback verified the two working changes, then the exact original grid and setlist after reversal. `working_level.observed_display_db` holds that channel's observed point or null. No full display range, save, scene assignment, expression assignment or selector change has been verified on hardware through this workflow.
 
 For simulations, the `offline` entry describes the wider conversion range of −40 to +6 dB on matching declarations. A field with only `offline` has no working permission. The minimum display behavior and rounding away from the observed settings remain unverified. Use `tone check sound.yaml --capture FOLDER` to compare archived declarations. A definition outside the working scope fails before device access.
 
@@ -114,15 +122,31 @@ cabinets:
         - {label: Green, key: Example_One_Green}
 ```
 
-Supply verified factory keys for that exact mono cabinet and channel. Each menu must describe one speaker group and include the channel's catalog default, the working key and the desired key. Rigzen checks the firmware, model, declarations and observed insertion defaults. A matching group and default cannot prove that every entry is a real factory choice. The operator is responsible for the menu. Inspect `selector.scope` and `selector.choices` under the model's controls. Only `shared` permits a change.
+Supply verified factory keys for that exact cabinet and channel. For stereo model 32078, use its own model name and menus. A mono entry with a similar name supplies no choices for the stereo model. Stereo uses BALANCE where mono uses PAN. Each menu must describe one speaker group and include the channel's catalog default, the working key and the desired key. Rigzen checks the firmware, model, declarations and observed insertion defaults. A matching group and default cannot prove that every entry is a real factory choice. The operator is responsible for the menu. Inspect `selector.scope` and `selector.choices` under the model's controls. Only `shared` permits a change.
 
 In the block's `controls`, use `"IR SELECTOR [1]": {label: Green}` or `{key: Example_One_Green}`. The second channel is `"IR SELECTOR [9]"` and needs its own menu. Normalized YAML keeps the resolved key. Duplicate labels require an exact key. For MCP, `tone_adjust` accepts `{"at":"R1C3","control":"IR SELECTOR [1]","value":{"label":"Green"}}`.
 
 The initial session approval covers the starting definition. For a later **change of microphone**, use the fresh `preview_id` from `tone preview --device` as `--approve` when applying. A matching key needs no write. Removing a previously applied override restores the original insertion key. With MCP, supply the menu at launch and use the single-use preview as usual.
 
-Selector changes have **offline evidence only**. Stereo mappings, mixed speaker groups, scene or expression assignments, asset loading, paths and ordinals remain unsupported. `{custom_ir: ExampleAsset}` records a dependency and blocks application. See `microphone_dependencies` for unresolved choices. Leave the selector out of a new definition to keep its insertion default.
+Selector changes have **offline evidence only**. Mixed speaker groups, borrowing another model’s menu, scene or expression assignments, asset loading, paths and ordinals remain unsupported. `{custom_ir: ExampleAsset}` records a dependency and blocks application. See `microphone_dependencies` for unresolved choices. Leave the selector out of a new definition to keep its insertion default.
 
 ### Make conversational changes
+
+To revise one or more controls offline, use `tone adjust`. It prints the checked definition and YAML. Use `--yaml` to print just the next definition. The source file and any session stay unchanged. For scene controls, specify `--scene` and the letter. An [H90 definition](h90.md#use-the-h90-assistant) uses an effect side in place of a grid location.
+
+```sh
+rigzen tone adjust sound.yaml --at R1C2 --control GAIN --value 4.1 --yaml
+```
+
+For one request spanning several controls, send `--changes` with an inline YAML or JSON list. Each entry uses `at`, `control`, `value` and optionally `scene`. Give the same list as `changes` to `tone_adjust` to get **one preview** against the accepted sound. Each new call starts from the accepted definition and replaces the pending preview.
+
+```sh
+rigzen tone adjust sound.yaml --changes '[{"at":"R1C2","control":"GAIN","value":4.1},{"at":"R1C2","control":"TREBLE","value":4.5}]' --yaml
+```
+
+Changes to distinct scenes of a control can coexist. Repeating a target or mixing shared and scene values for the same control is an error. Rigzen validates the final definition together, so a mode switch and its dependent value can change in either input order. Only settings that differ from the working grid require writes.
+
+To remove an explicit override, use `--inherit` in place of `--value`. In a list or an assistant request, use `"value":{"inherit":true}`. The resulting QC definition omits that value. The planner uses the block's original insertion readback. A scene reset leaves all other scenes intact and must retain the assignment. A switch required by another override cannot be removed alone.
 
 Keep editing the **same file**. Try these requests one at a time with the generated example.
 
@@ -141,6 +165,18 @@ rigzen tone apply sound.yaml --simulate --session rehearsal
 
 These control-only revisions leave the block list and preset selection unchanged. Reapply the unchanged file for zero writes. `rigzen tone save sound.yaml --simulate --session rehearsal` explicitly simulates one save and recall and closes the rehearsal. `rigzen tone status --session rehearsal` inspects the last checkpoint offline.
 
+#### Rehearse a manual adjustment
+
+In a regular QC simulation, model the player turning one existing knob between revisions. For the example above, run the following after the first simulated apply.
+
+```sh
+rigzen tone simulate-turn --session rehearsal --at R1C2 --control GAIN --value 4.1
+```
+
+The equivalent in the default offline assistant is `tone_simulate_turn` with `{"at":"R1C2","control":"GAIN","value":4.1}`. This invalidates a pending preview. Each actual turn updates the simulated working settings while the accepted definition stays fixed. A scene value requires an existing scene assignment. The simulation accepts only adjustments it can represent exactly in a revision.
+
+Try changing treble in the accepted definition. The new gain should survive. Requesting a different gain should report a conflict. To accept the player's values, preview and apply the [proposed YAML](#keep-the-players-manual-adjustments) with zero setting requests. The turn tool is unavailable in catalog drafts and attached sessions.
+
 ### Add an effect in place
 
 Add an entry to `blocks` in the **same definition**. For example, if the final cell on row 1 is empty, use `R1C8: {id: 16005, controls: {"LEVEL (dB)": -3}}`. Keep the current route, existing model positions and latch bindings. You can also adjust existing controls in this revision. Preview and apply with the same simulation commands or send the full revision to `tone_preview`.
@@ -154,7 +190,7 @@ rigzen tone preview sound.yaml --session SESSION --device
 rigzen tone apply sound.yaml --session SESSION --device --muted --approve PREVIEW_ID
 ```
 
-Use the normal session ID again for subsequent settings except [factory microphone changes](#select-a-factory-microphone). If insertion or verification is interrupted, preserve the device and journal and inspect `tone status`. Never repeat a possible delivery.
+Use the normal session ID again for subsequent settings except [factory microphone changes](#select-a-factory-microphone) and [levels requiring an exact preview](#set-cabinet-microphone-levels). If insertion or verification is interrupted, preserve the device and journal and inspect `tone status`. Never repeat a possible delivery.
 
 ### Use a tone assistant
 
@@ -165,12 +201,12 @@ Launch `rigzen tone mcp` over stdio with no arguments for a fresh in-memory rehe
 | `tone_models` | `{}` lists models and an example. `{"id":1139}` discovers one model. |
 | `tone_check` | `definition` is inline YAML or JSON text. Returns normalized YAML. |
 | `tone_preview` | Supply `definition` to review the requested sound or a complete revision. |
-| `tone_adjust` | Try `{"at":"R1C2","control":"GAIN","value":4.1}`. Optional `scene` is a letter A–H. Returns the revised YAML and a preview. |
+| `tone_adjust` | Try `{"at":"R1C2","control":"GAIN","value":4.1}`. Optional `scene` is a letter A–H. For a group, supply `changes` instead. Returns the revised YAML and one preview. |
 | `tone_apply` | Supply the latest `preview_id`. A preview is consumed on the first attempt. |
 | `tone_status` | `{}` returns the current definition and YAML. |
 | `tone_save` | Simulation only. Supply the current `definition_id` to simulate save and recall. |
 
-The default assistant also offers [H90 discovery and authoring](h90.md#use-the-h90-assistant) through `h90_models` and `h90_check`. Hardware authorization applies to one device and session.
+The default assistant also offers [H90 discovery and authoring](h90.md#use-the-h90-assistant) through `h90_models`, `h90_check` and `h90_adjust`. Hardware authorization applies to one device and session.
 
 ### Work on one authorized QC grid
 
@@ -196,6 +232,12 @@ rigzen tone mcp --session SESSION --device --muted --approve START_ID
 To authorize [additions to empty cells](#add-an-effect-in-place) for this session, the operator can explicitly append `--allow-inserts` at launch. Keep monitoring muted for placement because new blocks can briefly pass factory levels. Confirm `permits_insertions` via `tone_status`. The assistant cannot enable this permission through a tool argument. The same preview and single-use apply tools cover the complete revision.
 
 Rigzen compares previous intent, current readback and the new definition. If someone moves a different supported knob, that value is preserved and listed in `pending_manual_changes`. Adopt it by putting the observed value in the YAML and applying the revision. A competing change to the same knob blocks the entire request. A changed grid between MCP preview and apply requires a fresh preview. Unsupported assignment changes, unexplained drift and changes to existing model positions stop the edit. Rigzen never falls back to a full rebuild.
+
+#### Keep the player's manual adjustments
+
+After the next verified session update, `tone status --session SESSION` and the attached assistant's `tone_status` show `pending_manual_changes`. If all the observed values can be preserved together, `manual_revision.yaml` offers a complete revision of the accepted definition. Rigzen rechecks it against the last verified grid and requires zero setting requests. This includes exact scene precision, supported lane controls and microphone choices in the bound menu. An incompatible mode or control blocks the whole proposal. The accepted definition and the private files stay unchanged.
+
+Review the proposal with the player. Preview the proposed YAML against the **current** grid and confirm that it still has zero requests and no conflicts before applying it to record acceptance. If a proposal that covered all pending manual changes would now require a write, Rigzen stops even with session approval. Review the latest state using the last accepted definition before trying again. Retain the newly accepted definition in the private library. Save is a separate decision.
 
 ### Save only the accepted result
 

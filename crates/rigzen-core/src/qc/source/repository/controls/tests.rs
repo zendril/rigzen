@@ -37,6 +37,13 @@ fn matching_model_names_cannot_hide_scale_step_switch_or_selector_drift() {
                 .any(|v| v.as_str().unwrap().ends_with(issue)),
             "{report}"
         );
+        if id == 11000 {
+            let review = candidate.control_review(&source).unwrap();
+            assert_eq!(
+                review["symbols"]["R1.mixer.param[0]"]["conversion"],
+                "conflict"
+            );
+        }
     }
     let mut candidate = repo();
     candidate
@@ -116,4 +123,43 @@ fn nonzero_selector_base_is_separate_from_its_label_index_and_active_switch() {
         field.default = Some(default.into());
         assert_eq!(field.ordinal(7024, 3, notes), None);
     }
+}
+
+#[test]
+fn endpoints_and_position_count_do_not_prove_a_table_or_value_increment() {
+    let field = Parameter {
+        replace: None,
+        name: "Level".into(),
+        default: None,
+        kind: "float".into(),
+        fields: [
+            ("min".into(), "-12".into()),
+            ("max".into(), "12".into()),
+            ("skew".into(), "LIN_SKEW".into()),
+            ("units".into(), "dB".into()),
+            ("steps".into(), "25".into()),
+        ]
+        .into(),
+    };
+    let mut range = catalog::Range {
+        name: "Level",
+        unit: "dB",
+        min: -12.,
+        max: 12.,
+        skew: 1.,
+        step_size: None,
+        linear_points: None,
+    };
+    assert_eq!(field.scale_issue(range, None, Some(25)), None);
+    range.step_size = Some(1.);
+    assert_eq!(
+        field.scale_issue(range, None, Some(25)),
+        Some("unverified_step_size")
+    );
+    range.step_size = None;
+    range.linear_points = Some(&[[-12., 0.], [0., 0.25], [12., 1.]]);
+    assert_eq!(
+        field.scale_issue(range, None, Some(25)),
+        Some("unverified_point_table")
+    );
 }

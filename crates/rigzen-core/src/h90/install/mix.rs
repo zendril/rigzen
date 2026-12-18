@@ -1,7 +1,11 @@
-//! Operator-only unsaved trial. Bind the same named variation used by the
-//! offline planner to a fresh, complete working and saved observation.
+//! A revision preflights every display entry together. Dispatch is serial,
+//! with an independent working read after each one and a full inventory at
+//! both ends. The first ambiguous response terminates the revision.
 use super::*;
-use crate::h90::sysex::mix;
+use crate::h90::{
+    models::WorkingInput,
+    sysex::{Working, mix},
+};
 use crate::source::Source;
 
 pub struct ParameterWrite(Vec<u8>);
@@ -11,54 +15,58 @@ impl ParameterWrite {
     }
 }
 
-pub struct ParameterTrial<'a> {
-    before: &'a WorkingObservation,
-    review: Value,
+struct Step {
+    input: WorkingInput,
     current: u8,
     desired: u8,
-    initial: mix::Evidence,
     write: Option<ParameterWrite>,
 }
 
-impl WorkingObservation {
-    fn mix_entry(&self, source: &Definition, knob: &Knob) -> Result<(u8, u8, mix::Evidence)> {
-        self.verify_active_effects()?;
+pub struct ParameterTrial<'a> {
+    before: &'a WorkingObservation,
+    review: Value,
+    steps: Vec<Step>,
+    initial: mix::Observed,
+    // Positions actually observed after each completed delivery. Never
+    // calculate a position using a guessed taper, even for Mix.
+    completed: Vec<f32>,
+    stopped: bool,
+}
 
-        let entry = knob
-            .model
-            .working_mix_trial
-            .as_ref()
-            .context("no registered H90 Mix input")?;
-        ensure!(
-            knob.side == entry.side
-                && knob.index == 0
-                && knob.model.controls[0].key == entry.control
-                && BOOK.working_mix(knob.requested),
-            "H90 A Mix requires an exact supported whole percentage"
-        );
-        let projection = self.project(source, knob)?;
-        let row = projection.row;
-        ensure!(
-            row.address == mix::ROW
-                && row.key.as_deref() == Some(entry.control)
-                && row.object == "tjknobs-knob10"
-                && row.label.as_deref() == Some("Mix")
-                && row.value.is_f64(),
-            "missing or inconsistent H90 A Mix control"
-        );
-        let current = row.value.as_f64().context("expected Mix percentage")?;
-        ensure!(
-            BOOK.working_mix(current) && BOOK.working_mix(f64::from(knob.base)),
-            "H90 A Mix must have an exactly reversible value before editing"
-        );
-        ensure!(
-            matches!(self.working.edit_marker, None | Some(1))
-                && (projection.differences.is_empty() || self.working.edit_marker == Some(1)),
-            "inconsistent H90 edit marker"
-        );
-        let current = current as u8;
-        let evidence = mix::evidence(&self.working_data, current)?;
-        Ok((current, knob.requested as u8, evidence))
+impl WorkingObservation {
+    pub(in crate::h90::install::working) fn input_status(
+        &self,
+        input: WorkingInput,
+        row: &Control,
+        program: &crate::h90::Program,
+    ) -> Result<u8, &'static str> {
+        // A fractional saved value can round to a whole number at working
+        // precision. Never admit it based only on the f32 projection.
+        let saved = program
+            .algorithm_data
+            .get(&input.side)
+            .and_then(|a| a.get(input.field.key))
+            .and_then(Value::as_f64)
+            .ok_or("unresolved_parameter")?;
+        if self.tempo_mode(input.address()[0]) != Some(0) {
+            return Err("unverified_tempo_mode");
+        }
+        if !input.matches(row)
+            || row.has_mapping != self.working.tables.mappings.contains_key(&row.address)
+        {
+            return Err("unresolved_working_state");
+        }
+        let number = row.value.as_f64().ok_or("missing_numeric_value")?;
+        if !input.accepts(saved) || !input.accepts(number) {
+            return Err(input.limit());
+        }
+        let n = number as u8;
+        if row.display.as_deref() != Some(input.display(n).trim()) {
+            return Err("unverified_working_properties");
+        }
+        mix::observe(&self.working_data, &[(input, n)])
+            .map_err(|_| "unverified_working_properties")?;
+        Ok(n)
     }
 
     pub fn parameter_trial(&self, bytes: &[u8]) -> Result<ParameterTrial<'_>> {
@@ -69,50 +77,103 @@ impl WorkingObservation {
             .single(&source)?
             .context("expected exactly one H90 control")?;
         ensure!(
-            knob.model.name == "Room",
-            "h90-edit is scoped to Room. Use tone preview for other profiles"
+            knob.model.name == "Room" && knob.side == 'A' && knob.index == 0,
+            "h90-edit is scoped to Room A Mix. Use tone preview for other controls"
         );
-        self.control_trial(&source, &knob, &digest(bytes))
+        self.control_trial(&source, &[&knob], &digest(bytes))
     }
 
     pub(in crate::h90::install::working) fn control_trial(
         &self,
         source: &Definition,
-        knob: &Knob,
+        knobs: &[&Knob],
         binding: &str,
     ) -> Result<ParameterTrial<'_>> {
-        let (current, desired, initial) = self.mix_entry(source, knob)?;
-        let mut review = json!({"format":"rigzen.h90.mix-trial","version":1,"slot":self.slot,
-            "control":format!("Mix (%) [{}]",knob.model.controls[knob.index].key),"algorithm":knob.model.name,"side":"A",
-            "from":current,"to":desired,"edit_marker":self.working.edit_marker,
-            "working_only":true,"edit_count":usize::from(current!=desired),
-            "saves":0,"imports":0,"selections":0,"retry":false});
-        let write = if current == desired {
-            None
+        ensure!(!knobs.is_empty(), "expected an H90 working change");
+        let program = parse_native(&self.inventory.entries[&self.slot].raw)?;
+        self.checked_differences(&program)?;
+        let mut steps = Vec::new();
+        let mut reviews = Vec::new();
+        for knob in knobs {
+            let input = knob
+                .model
+                .working_input(knob.side, knob.index)
+                .context("unsupported H90 working control")?;
+            ensure!(
+                input.accepts(knob.requested),
+                "unsupported H90 working value"
+            );
+            let projection = self.project(source, knob)?;
+            ensure!(
+                matches!(self.working.edit_marker, None | Some(1))
+                    && (projection.differences.is_empty() || self.working.edit_marker == Some(1)),
+                "inconsistent H90 edit marker"
+            );
+            let current = self
+                .input_status(input, projection.row, &program)
+                .map_err(|e| {
+                    anyhow::anyhow!("cannot edit H90 {}.{}: {e}", input.side, input.field.name)
+                })?;
+            let desired = knob.requested as u8;
+            ensure!(
+                knobs.len() == 1 || current != desired,
+                "unchanged entry in H90 revision"
+            );
+            let f = input.field;
+            let mut review = json!({"format":if input.address()==mix::ROW {"rigzen.h90.mix-trial"}else{"rigzen.h90.knob-trial"},
+                "version":1,"slot":self.slot,
+                "control":format!("{} ({}) [{}]",f.name,f.unit,f.key),"algorithm":knob.model.name,"side":input.side,
+                "from":current,"to":desired,"edit_marker":self.working.edit_marker,
+                "working_only":true,"edit_count":usize::from(current!=desired),
+                "saves":0,"imports":0,"selections":0,"retry":false});
+            let write = if current == desired {
+                None
+            } else {
+                let (frame, hash) = mix::encode(input, desired)?;
+                review["property_sha256"] = hash.into();
+                review["reverse_property_sha256"] = mix::encode(input, current)?.1.into();
+                Some(ParameterWrite(frame))
+            };
+            steps.push(Step {
+                input,
+                current,
+                desired,
+                write,
+            });
+            reviews.push(review);
+        }
+        let initial = mix::observe(
+            &self.working_data,
+            &steps
+                .iter()
+                .map(|s| (s.input, s.current))
+                .collect::<Vec<_>>(),
+        )?;
+        let mut review = if reviews.len() == 1 {
+            reviews.remove(0)
         } else {
-            let (frame, hash) = mix::encode(desired)?;
-            review["property_sha256"] = hash.into();
-            // Bind the reverse operation to the same two checked encodings.
-            review["reverse_property_sha256"] = mix::encode(current)?.1.into();
-            Some(ParameterWrite(frame))
+            json!({"format":"rigzen.h90.knob-revision","version":1,"slot":self.slot,
+                "working_only":true,"edit_count":steps.len(),"edits":reviews,
+                "saves":0,"imports":0,"selections":0,"retry":false})
         };
-        let id = digest(&serde_json::to_vec(&(
+        review["edit_id"] = digest(&serde_json::to_vec(&(
             &review,
             &self.inventory.manifest,
             &self.list_body,
             &self.working_body,
             binding,
-        ))?);
-        review["edit_id"] = id.into();
+        ))?)
+        .into();
         Ok(ParameterTrial {
             before: self,
             review,
-            current,
-            desired,
+            steps,
             initial,
-            write,
+            completed: Vec::new(),
+            stopped: false,
         })
     }
+
     pub(in crate::h90::install::working) fn same_target(&self, other: &Self) -> Result<()> {
         ensure!(
             self.slot == other.slot
@@ -132,7 +193,6 @@ impl ParameterTrial<'_> {
         &self.review
     }
 
-    /// Claim one typed edit. No retry, generic sender, import or save fallback.
     pub fn authorize(&mut self, id: &str, fresh: &WorkingObservation) -> Result<ParameterWrite> {
         ensure!(self.review["edit_id"] == id, "stale H90 edit approval");
         self.before.same_target(fresh)?;
@@ -140,69 +200,170 @@ impl ParameterTrial<'_> {
             self.before.working_body == fresh.working_body,
             "H90 changed since review"
         );
-        self.write
+        self.steps[0]
+            .write
             .take()
             .context("H90 edit already claimed or no change needed")
     }
 
-    pub(in crate::h90::install::working) fn check(
-        &self,
-        after: &WorkingObservation,
-    ) -> Result<mix::Evidence> {
+    /// Number of intermediate snapshots required before the final inventory.
+    pub fn intermediate_count(&self) -> usize {
+        self.steps.len() - 1
+    }
+
+    /// Verify and consume one intermediate response before releasing the
+    /// next entry. Replaying archives follows this path without a transport.
+    pub fn advance(&mut self, snapshot: &[u8], events: &[u8]) -> Result<ParameterWrite> {
+        let next = self.completed.len() + 1;
         ensure!(
-            self.current != self.desired,
-            "unchanged trials have no delivery"
+            !self.stopped && next < self.steps.len() && self.steps[next - 1].write.is_none(),
+            "unexpected H90 revision step"
         );
-        self.before.same_target(after)?;
-        let observed = mix::evidence(&after.working_data, self.desired)?;
+        self.stopped = true;
+        let (list, bytes) = super::super::working_bodies(snapshot)?;
+        ensure!(
+            list == self.before.list_body,
+            "H90 playlist changed during revision"
+        );
+        let report = sysex::inspect(snapshot)?;
+        let saved = parse_native(&self.before.inventory.entries[&self.before.slot].raw)?;
+        let comparison = comparison::from_inputs(Some(&saved), Some(&report))
+            .context("missing intermediate H90 state")?;
+        let work = report.working.context("missing H90 working read")?;
+        let position = self.delivery(&bytes, &work, &comparison, events)?;
+        let outbound = self.steps[next]
+            .write
+            .take()
+            .context("H90 entry already claimed")?;
+        self.completed.push(position);
+        self.stopped = false;
+        Ok(outbound)
+    }
+
+    fn checked_positions(
+        &self,
+        bytes: &[u8],
+        working: &Working,
+        against: &Comparison,
+        count: usize,
+    ) -> Result<Vec<f32>> {
+        let before = &self.before.working;
+        ensure!(
+            before.slot == working.slot
+                && before.id == working.id
+                && before.preset_ids == working.preset_ids,
+            "wrong H90 working program"
+        );
+        let mut expected = before.controls.clone();
+        let mut observed_inputs = Vec::new();
+        for (i, step) in self.steps.iter().enumerate() {
+            let active = i < count;
+            let number = if active { step.desired } else { step.current };
+            observed_inputs.push((step.input, number));
+            if active {
+                let row = expected
+                    .iter_mut()
+                    .find(|r| r.address == step.input.address())
+                    .context("missing H90 working knob")?;
+                row.value = json!(f32::from(number));
+                row.display = Some(number.to_string());
+            }
+        }
+        let observed = mix::observe(bytes, &observed_inputs)?;
         ensure!(
             self.initial.rest == observed.rest
-                && (self.desired > self.current && observed.position > self.initial.position
-                    || self.desired < self.current && observed.position < self.initial.position),
-            "H90 unrelated properties changed or knob did not follow Mix"
+                && expected == working.controls
+                && before.tables.mappings == working.tables.mappings,
+            "unexpected H90 property, control or controller change"
         );
-        // Also compare the independent typed model, including CC assignments.
-        let mut expected = self.before.working.controls.clone();
-        let target = expected
-            .iter_mut()
-            .find(|r| r.address == mix::ROW)
-            .context("missing Mix")?;
-        target.value = json!(f32::from(self.desired));
-        target.display = Some(self.desired.to_string());
-        ensure!(
-            expected == after.working.controls
-                && self.before.working.tables.mappings == after.working.tables.mappings,
-            "unexpected H90 working control or controller change"
-        );
+        for (i, step) in self.steps.iter().enumerate() {
+            let first = self.initial.positions[i];
+            let now = observed.positions[i];
+            ensure!(
+                if i < count {
+                    step.input.follows(step.current, step.desired, first, now)
+                } else {
+                    first == now
+                },
+                "unexpected H90 knob position"
+            );
+        }
         let Comparison::Controls {
             differences,
             unresolved,
             performance,
             ..
-        } = &after.against_saved
+        } = against
         else {
             anyhow::bail!("unresolved H90 readback");
         };
         ensure!(
             unresolved.is_empty()
                 && performance.supported_fields_match
-                && (differences.is_empty() && after.working.edit_marker.is_none()
-                    || after.working.edit_marker == Some(1)),
+                && (differences.is_empty() && working.edit_marker.is_none()
+                    || working.edit_marker == Some(1)),
             "unexpected edit marker, routing, assignment or saved difference"
         );
-        Ok(observed)
+        Ok(observed.positions)
+    }
+
+    fn delivery(
+        &self,
+        bytes: &[u8],
+        working: &Working,
+        against: &Comparison,
+        events: &[u8],
+    ) -> Result<f32> {
+        let i = self.completed.len();
+        let positions = self.checked_positions(bytes, working, against, i + 1)?;
+        ensure!(
+            positions.starts_with(&self.completed),
+            "earlier H90 position changed"
+        );
+        let step = &self.steps[i];
+        mix::feedback(events, working, step.input, step.desired, positions[i])?;
+        Ok(positions[i])
+    }
+
+    // Verify the complete net difference between the clean session start and
+    // a candidate for an explicit save. This never authorizes a delivery.
+    pub(in crate::h90::install::working) fn check(&self, after: &WorkingObservation) -> Result<()> {
+        self.before.same_target(after)?;
+        self.checked_positions(
+            &after.working_data,
+            &after.working,
+            &after.against_saved,
+            self.steps.len(),
+        )?;
+        Ok(())
     }
 
     pub fn verify(&self, after: &WorkingObservation, events: &[u8]) -> Result<Value> {
-        let observed = self.check(after)?;
-        mix::feedback(events, &after.working, self.desired, observed.position)?;
+        ensure!(
+            !self.stopped && self.completed.len() == self.intermediate_count(),
+            "H90 revision incomplete"
+        );
+        self.before.same_target(after)?;
+        self.delivery(
+            &after.working_data,
+            &after.working,
+            &after.against_saved,
+            events,
+        )?;
         let mut result = self.review.clone();
-        result["verification"] = json!({"working_mix":self.desired,
+        result["verification"] = json!({
            "edit_marker":after.working.edit_marker,"events_matched":true,
            "working_rows_checked":after.working.controls.len(),
            "other_properties_unchanged":true,"assignments_unchanged":true,
            "saved_programs_unchanged":after.inventory.entries.len(),
            "matches_supported_saved_settings":after.inventory.working_controls.is_some()});
+        if self.steps.len() == 1 && self.steps[0].input.address() == mix::ROW {
+            result["verification"]["working_mix"] = self.steps[0].desired.into();
+        } else {
+            result["verification"]["working_controls"]=json!(self.steps.iter().map(|s|
+                json!({"side":s.input.side,"control":s.input.field.name,"value":s.desired})).collect::<Vec<_>>());
+            result["verification"]["independent_readbacks"] = self.steps.len().into();
+        }
         Ok(result)
     }
 }

@@ -47,7 +47,13 @@ rigzen tone apply private/draft.yaml --catalog private/catalog.json --simulate -
 rigzen tone status --catalog private/catalog.json --session private/draft-grid
 ```
 
-Keep the normalized `rigzen.tone` YAML from `check --yaml`. It includes the model names, required switches and `catalog_sha256`. Use the same catalog and session for revisions. A changed fingerprint, different route, replaced model or stale approval stops the revision. Omitted settings remain inherited with unknown values. Setting a control back to inherited appears as a change to `null`. A matching definition adds no checkpoint. A separate `tone save` with the same simulation options checks a YAML round trip and closes the draft.
+Keep the normalized `rigzen.tone` YAML from `check --yaml`. It includes the model names, required switches and `catalog_sha256`. To change just the plate mix in the bundled example, run the following command.
+
+```sh
+rigzen tone adjust private/draft.yaml --catalog private/catalog.json --at R1C5 --control "MIX (%)" --value 15 --yaml
+```
+
+The command prints the revised YAML and leaves the input file untouched. Keep the accepted changes in the same definition and repeat the preview and simulated apply with the same catalog and session. A changed fingerprint, different route, replaced model or stale approval stops the revision. Omitted settings remain inherited with unknown values. Setting a control back to inherited appears as a change to `null`. A matching definition adds no checkpoint, including when `15` becomes `15.0`. A separate `tone save` with the same simulation options checks a YAML round trip and closes the draft.
 
 | Scope | What the assistant can put in a definition |
 | --- | --- |
@@ -61,6 +67,20 @@ Keep the normalized `rigzen.tone` YAML from `check --yaml`. It includes the mode
 Automatic rules apply to the full-size 4.1.0 profile. Rigzen resolves clones, checks explicit units and finite bounds, validates integer displays and checks exact choice counts. It supports linear and positive skew curves and strictly increasing point tables. Float step counts describe display positions. The planner preserves the requested value without rounding it to a guessed interval. A simple shared binary dependency is included automatically. Contradictory modes fail together. Hidden, dynamic, linked, ambiguous, symbolic and unsupported controls stay protected. A registered model with conflicting declarations cannot fall back to automatic rules.
 
 **A catalog draft is offline.** `change_count` counts changed settings and `insertions` counts added blocks. `request_count` is always zero. The draft simulator cannot encode or send a QC preset. It cannot verify DSP headroom, external routing, asset availability, licenses, insertion defaults or sound. Use the [reviewed tone workflow](source.md#create-and-iterate-on-a-qc-tone) for native simulation and separately authorized hardware work.
+
+### Move a fully reviewed draft into a normal tone session
+
+When all blocks use registered controls, ask for an independent check of the whole draft.
+
+```sh
+rigzen tone check sound.yaml --catalog catalog.json --reviewed
+```
+
+The result contains standalone `yaml` and the source and reviewed definition IDs. Add `--yaml` for just the definition. In the offline catalog assistant, pass the draft as `definition` and set `reviewed` to `true` in `tone_check`. The source file, pending revision and catalog session stay unchanged.
+
+Rigzen first validates the draft against the supplied catalog. It then checks every model, setting, routing choice and scene through the regular tone compiler. A generated block, named asset requirement, unsupported control or simulation-only mic level blocks the whole request. Only the catalog fingerprint may be removed. No partial result is returned.
+
+Keep the returned YAML when ready to use the [regular tone workflow](source.md#create-and-iterate-on-a-qc-tone). Preview it without `--catalog`. Approvals and session state never transfer. The check grants no device permissions and cannot verify the target, licenses or sound.
 
 ## Discover local captures and IRs
 
@@ -100,6 +120,12 @@ blocks:
 ```
 
 Use `--library private/files.json` alongside `--catalog` for the tone CLI commands. A matched block reports `library_match`. Missing, ambiguous, wrong-generation and wrong-channel-count choices stop validation. Without a library, a draft can hold unverified names. Keep machine keys and filesystem paths out of the YAML. To swap files in a simulated session, call `tone_adjust` with `{"at":"R1C2","control":"assets","value":["Far","Near"]}`, then approve the preview with `tone_apply`.
+
+To change the IR order and gain together, supply the same list to `tone adjust --changes` or the `changes` field of `tone_adjust`. Rigzen checks the whole revision against the attached library and catalog. A missing file or invalid setting blocks both changes.
+
+```sh
+rigzen tone adjust private/combo.yaml --catalog private/catalog.json --library private/files.json --changes '[{"at":"R1C2","control":"assets","value":["Far","Near"]},{"at":"R1C1","control":"GAIN (dB)","value":-1}]' --yaml
+```
 
 ## Verify individual settings
 
@@ -175,7 +201,7 @@ On a full-size 4.1.0 QC, all **599 draft blocks** inserted on the disconnected r
 
 The amp, cab and plate chain accepted three single-setting revisions. In a second chain with a capture and dual IR, changing gain, replacing just the second IR and replacing the capture each required one update. Repeating the last definition in each trial required zero edits. The clean grid and directory matched the starting records. There were no preset saves or listening checks. These measurements do not establish license status, support for every setting or general working-grid editing permissions.
 
-Nine FX loop blocks, two Neural Capture loaders, eight IR loaders and one looper remain outside this test. Successful insertion of a plugin-dependent model does not prove activation or audible processing.
+Successful insertion of a plugin-dependent model does not prove activation or audible processing.
 
 Across 108 distinct private grid snapshots, the resolved parameter counts matched all observations for 121 of 122 models. MX Vibe has an unresolved layout. Rigzen projected and reversed 5,630 changes on copies, covering 735 distinct model and control pairs across 113 models. Of these models, 95 were outside the reviewed registry. These checks did not write to the QC.
 

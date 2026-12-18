@@ -1,7 +1,7 @@
 //! Reviewed model semantics for a specific firmware. The target catalog
 //! must agree independently. Neither a rig definition nor a catalog returned
 //! by a device can grant a new operation.
-use super::catalog::Range;
+use super::catalog::{Range, Scale};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -51,7 +51,12 @@ pub(crate) enum Domain {
         max: f64,
         skew: f64,
         unit: &'static str,
+        /// Display positions do not impose a step on numeric entry.
         steps: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        step_size: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        linear_points: Option<Vec<[f64; 2]>>,
         catalog_bounds: Option<[&'static str; 2]>,
         live_edit: Option<LiveEdit>,
         #[serde(default)]
@@ -100,23 +105,27 @@ impl Control {
     pub fn replay_shared(&self) -> bool {
         self.replay_shared_level || self.replay_shared_pitch
     }
-    pub fn range(&self) -> Option<Range> {
+    pub fn range(&self) -> Option<Scale<'_>> {
         let Domain::Continuous {
             min,
             max,
             skew,
             unit,
+            step_size,
+            ref linear_points,
             ..
         } = self.domain
         else {
             return None;
         };
-        Some(Range {
+        Some(Scale {
             name: self.name,
             unit,
             min,
             max,
             skew,
+            step_size,
+            linear_points: linear_points.as_deref(),
         })
     }
     pub fn live(&self, scene: bool) -> bool {
@@ -125,7 +134,13 @@ impl Control {
     pub fn switch_edit(&self, scene: bool) -> bool {
         matches!(self.domain,Domain::Switch{source_edit:Some(allow),..} if !scene||allow==SwitchEdit::SharedAndScenes)
     }
-    fn validate(&self, fields: &[Control], i: usize, role: Role) -> Result<()> {
+    fn validate(
+        &self,
+        fields: &[Control],
+        i: usize,
+        role: Role,
+        constants: &Constants,
+    ) -> Result<()> {
         ensure!(!self.name.trim().is_empty(), "empty control name");
         let cell = role == Role::Cell;
         ensure!(
@@ -200,23 +215,14 @@ impl Control {
         }
         match &self.domain {
             Domain::Continuous {
-                min,
-                max,
-                skew,
-                unit,
                 steps,
                 catalog_bounds,
                 live_edit,
                 ..
             } => {
+                let r = self.range().context("missing QC control scale")?;
                 ensure!(
-                    min.is_finite()
-                        && max.is_finite()
-                        && min < max
-                        && skew.is_finite()
-                        && *skew > 0.
-                        && !unit.is_empty()
-                        && steps.is_none_or(|s| s > 1),
+                    r.valid() && steps.is_none_or(|s| s > 1),
                     "invalid display scale"
                 );
                 ensure!(
@@ -225,7 +231,8 @@ impl Control {
                 );
                 if let Some([a, b]) = catalog_bounds {
                     ensure!(
-                        !a.is_empty() && !b.is_empty() && a != b,
+                        constants.get(a) == Some(&(Some(r.unit), r.min))
+                            && constants.get(b) == Some(&(Some(r.unit), r.max)),
                         "invalid catalog bounds"
                     );
                 }
@@ -309,6 +316,9 @@ pub(crate) struct Readback {
     pub shared_bypass: bool,
     pub scene_bypass: bool,
     pub primary_latch: bool,
+    /// Observed pair in channel order. A single point per field, not a range.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mic_panel_db: Option<[i8; 2]>,
 }
 impl Readback {
     fn validate(&self, model: &Model, fields: &[Control]) -> Result<()> {
@@ -321,6 +331,14 @@ impl Readback {
             !self.scene_bypass || model.bypass_index.is_some(),
             "unknown scene bypass readback"
         );
+        if let Some(pair) = self.mic_panel_db {
+            ensure!(
+                [2, 10].iter().all(|i| self.shared.contains(i)
+                    && fields.get(*i).is_some_and(|c| c.replay_shared_level))
+                    && pair.iter().all(|v| (-40..=6).contains(v)),
+                "invalid microphone display observation"
+            );
+        }
         for (items, shared) in [
             (&self.shared, true),
             (&self.scene, false),
@@ -348,8 +366,13 @@ pub(crate) struct Model {
     #[serde(default)]
     pub legacy: bool,
     pub bypass_index: Option<usize>,
-    // Shared working levels in the auditioned interval only. Independent
-    // of native replay rights and of the historical readback report.
+    // Working permissions are independent of historical observations.
+    // A factory menu is always supplied for this exact model and channel.
+    #[serde(default, skip_serializing)]
+    pub tone_mic_menu: bool,
+    // New dB scopes default to exact preview approval for each revision.
+    #[serde(default, skip_serializing)]
+    pub tone_mic_session: bool,
     #[serde(default, skip_serializing)]
     pub tone_mic_db: Option<[i8; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -372,9 +395,20 @@ pub(crate) struct Tempo {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Constant {
+    name: &'static str,
+    unit: Option<&'static str>,
+    value: f64,
+}
+
+type Constants = BTreeMap<&'static str, (Option<&'static str>, f64)>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Book {
     version: u8,
     firmware: &'static str,
+    constants: Vec<Constant>,
     tempo: Tempo,
     models: Vec<Model>,
     layouts: Vec<Layout>,
@@ -384,6 +418,7 @@ pub(crate) struct Registry {
     pub version: u8,
     pub firmware: &'static str,
     pub tempo: Tempo,
+    constants: Constants,
     models: BTreeMap<u32, Model>,
     layouts: BTreeMap<u32, Vec<Control>>,
     roles: BTreeMap<Role, u32>,
@@ -397,6 +432,23 @@ impl Book {
                 && self.tempo.id > 0
                 && self.tempo.fields > 1,
             "unsupported QC registry version or profile"
+        );
+        let mut constants = BTreeMap::new();
+        for c in self.constants {
+            ensure!(
+                !c.name.is_empty()
+                    && c.name
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+                    && c.value.is_finite()
+                    && c.unit.is_none_or(|u| !u.trim().is_empty())
+                    && constants.insert(c.name, (c.unit, c.value)).is_none(),
+                "invalid or repeated QC constant"
+            );
+        }
+        ensure!(
+            constants.get("LIN_SKEW") == Some(&(None, 1.)),
+            "invalid linear skew"
         );
         let mut layouts = BTreeMap::new();
         for item in self.layouts {
@@ -438,19 +490,42 @@ impl Book {
                     !c.replay_shared_pitch || m.layout == 18001,
                     "unreviewed QC pitch layout"
                 );
-                c.validate(fields, i, m.role)
+                c.validate(fields, i, m.role, &constants)
                     .with_context(|| format!("QC model {} field {i}", m.id))?;
             }
-            if let Some([lo, hi]) = m.tone_mic_db {
+            ensure!(
+                !m.tone_mic_session || m.tone_mic_db.is_some(),
+                "session microphone approval needs a working interval"
+            );
+            if m.tone_mic_menu || m.tone_mic_db.is_some() {
                 ensure!(
                     m.role == Role::Cell
                         && matches!(m.layout, 12025 | 12079 | 32078)
-                        && -40 <= lo
+                        && [1, 9].into_iter().all(|i| {
+                            fields.get(i).is_some_and(|s| {
+                                matches!(s.domain, Domain::Mic)
+                                    && s.name == "IR SELECTOR"
+                                    && s.condition.is_none()
+                                    && !s.build
+                            }) && fields.get(i + 1).is_some_and(|c| c.replay_shared_level)
+                                && fields.get(i + 2).is_some_and(|c| {
+                                    c.name == if m.layout == 32078 { "BALANCE" } else { "PAN" }
+                                })
+                        }),
+                    "invalid cabinet channel layout"
+                );
+            }
+            if let Some([lo, hi]) = m.tone_mic_db {
+                let bound = |token| match constants.get(token) {
+                    Some((Some("dB"), value)) => Ok(*value),
+                    _ => anyhow::bail!("missing QC mic level bound"),
+                };
+                ensure!(
+                    bound("MIN_CABSIM_DB")? <= f64::from(lo)
+                        && -6 <= lo
                         && lo < hi
-                        && hi <= 6
-                        && [2, 10]
-                            .into_iter()
-                            .all(|i| fields.get(i).is_some_and(|c| c.replay_shared_level)),
+                        && hi <= 0
+                        && f64::from(hi) <= bound("MAX_CABSIM_DB")?,
                     "invalid shared cabinet mic level scope"
                 );
             }
@@ -466,6 +541,7 @@ impl Book {
         Ok(Registry {
             version: self.version,
             firmware: self.firmware,
+            constants,
             tempo: self.tempo,
             models,
             layouts,
@@ -478,6 +554,15 @@ pub(crate) static BOOK: LazyLock<Registry> = LazyLock::new(|| {
     let b: Book = serde_json::from_str(include_str!("models.json")).expect("embedded QC registry");
     b.validate().expect("invalid QC registry")
 });
+
+/// Resolve only symbols with reviewed values for this exact firmware.
+/// Unknown bounds and curves remain protected.
+pub(crate) fn constant(firmware: &str, token: &str) -> Option<f64> {
+    if firmware != BOOK.firmware {
+        return None;
+    }
+    Some(BOOK.constants.get(token)?.1)
+}
 
 pub(crate) fn all() -> impl Iterator<Item = &'static Model> {
     BOOK.models.values()
@@ -522,14 +607,17 @@ pub(crate) fn mic_level(id: u32, index: usize) -> Option<Range> {
         .then_some(Range {
             name: c.name,
             unit: "dB",
-            min: -40.,
-            max: 6.,
+            min: constant(BOOK.firmware, "MIN_CABSIM_DB")?,
+            max: constant(BOOK.firmware, "MAX_CABSIM_DB")?,
             skew: 4.9594844,
+            step_size: None,
+            linear_points: None,
         })
 }
 
-pub(crate) fn mono_cabinet(id: u32) -> bool {
-    model(id).is_some_and(|m| matches!(m.layout, 12025 | 12079))
+pub(crate) fn factory_cabinet(id: u32) -> bool {
+    model(id).is_some_and(|m| m.tone_mic_menu)
+        && [2, 10].into_iter().all(|i| mic_level(id, i).is_some())
 }
 
 pub(crate) fn bypass(id: u32) -> Option<usize> {
@@ -549,6 +637,31 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn numeric_entry_rules_come_from_the_declared_domain() -> Result<()> {
+        let controls: Vec<Control> = serde_json::from_str(
+            r#"[
+            {"name":"LEVEL","build":true,"domain":{"kind":"continuous","min":-12,"max":12,
+                "skew":1,"unit":"dB","linear_points":[[-12,0],[0,0.25],[12,1]],"step_size":0.5}},
+            {"name":"TIME","build":true,"domain":{"kind":"continuous","min":7,"max":6000,
+                "skew":0.6,"unit":"ms","steps":1001}}
+        ]"#,
+        )?;
+        for (i, c) in controls.iter().enumerate() {
+            c.validate(&controls, i, Role::Cell, &BOOK.constants)?;
+            assert!(!c.live(false) && !c.live(true));
+        }
+        let level = controls[0].range().unwrap();
+        assert_eq!(level.normalize(6.), Some(0.625));
+        assert_eq!(level.display(0.625), Some(6.));
+        assert!(level.accepts(-6.5, "dB"));
+        assert!(!level.accepts(-6.25, "dB"));
+        let time = controls[1].range().unwrap();
+        assert!(time.accepts(300., "ms"));
+        assert!(!time.accepts(300., "s"));
+        Ok(())
+    }
+
+    #[test]
     fn structural_errors_and_unsafe_transport_expansions_fail_closed() {
         let reject = |mutate: fn(&mut Value)| {
             let mut v: Value = serde_json::from_str(include_str!("models.json")).unwrap();
@@ -562,12 +675,23 @@ mod tests {
             );
         };
         reject(|v| v["version"] = json!(0));
+        reject(|v| v["firmware"] = json!("4.2.0"));
+        reject(|v| v["constants"][0]["value"] = json!(2));
+        reject(|v| v["constants"][1]["name"] = json!("MAX_MIXER_DB"));
+        reject(|v| v["constants"][1]["unit"] = json!("Hz"));
+        reject(|v| v["constants"][2]["value"] = json!(9));
         reject(|v| v["models"][0]["id"] = v["models"][1]["id"].clone());
         reject(|v| v["models"][0]["layout"] = json!(0));
         reject(|v| v["models"][0]["role"] = json!("mixer"));
         reject(|v| v["models"][0]["bypass_index"] = json!(1));
         reject(|v| v["layouts"][0]["controls"][0]["domain"]["min"] = json!(100));
         reject(|v| v["layouts"][0]["controls"][0]["domain"]["skew"] = json!(0));
+        reject(|v| v["layouts"][0]["controls"][0]["domain"]["step_size"] = json!(-1));
+        reject(|v| v["layouts"][0]["controls"][0]["domain"]["steps"] = json!(1));
+        reject(|v| v["layouts"][0]["controls"][0]["domain"]["linear_points"] = json!([]));
+        reject(|v| {
+            v["layouts"][0]["controls"][0]["domain"]["catalog_bounds"] = json!(["LOW", "HIGH"])
+        });
         reject(|v| {
             v["layouts"][0]["controls"][0]["condition"] = json!({"key":"toggleOn","control":1})
         });
@@ -580,6 +704,27 @@ mod tests {
         });
         reject(|v| v["layouts"][0]["controls"][0]["packet"] = json!("override"));
         reject(|v| v["models"][0]["readback"] = json!({"shared":[999]}));
+        reject(|v| v["models"][0]["tone_mic_menu"] = json!(true));
+        reject(|v| v["models"][0]["tone_mic_session"] = json!(true));
+        reject(|v| v["models"][0]["readback"] = json!({"mic_panel_db":[-5,-2]}));
+        reject(|v| {
+            let stereo = v["models"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|m| m["id"] == 32078)
+                .unwrap();
+            stereo["tone_mic_db"] = json!([-6, 1]);
+        });
+        reject(|v| {
+            let stereo = v["layouts"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|m| m["id"] == 32078)
+                .unwrap();
+            stereo["controls"][11]["name"] = json!("PAN");
+        });
         reject(|v| v["models"][0]["tone_mic_db"] = json!([-6, 7]));
         reject(|v| v["models"][0]["tone_mic_db"] = json!([-6, 0]));
         reject(|v| v["layouts"][0]["controls"][0]["replay_shared_level"] = json!(true));

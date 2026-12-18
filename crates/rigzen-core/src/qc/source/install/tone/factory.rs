@@ -54,7 +54,7 @@ fn selected<'a>(d: &'a Definition, at: &str, id: u32, i: usize) -> Result<&'a st
         .model;
     ensure!(
         m.id == id
-            && models::mono_cabinet(id)
+            && models::factory_cabinet(id)
             && matches!(i, 1 | 9)
             && d.firmware.modified == models::BOOK.firmware,
         "unverified QC cabinet or firmware"
@@ -116,6 +116,17 @@ impl Tone {
 
     pub fn changes_mics(review: &Value) -> bool {
         Self::selections(review).next().is_some()
+    }
+
+    /// A standing CLI approval covers ordinary settings only. Bind
+    /// selectors and newly reviewed dB controls to this exact revision,
+    /// including the removal of an override back to its insertion value.
+    pub fn needs_mic_preview(review: &Value) -> bool {
+        Self::changes_mics(review)
+            || ["changes", "existing_changes"]
+                .into_iter()
+                .flat_map(|k| review[k].as_array().into_iter().flatten())
+                .any(|r| r["mic_preview_required"] == true)
     }
 
     pub fn require_mic_menu(&self, review: &Value) -> Result<()> {
@@ -258,10 +269,10 @@ impl Tone {
         crate::check_size(bytes)?;
         let value: Value = crate::source::change_document(bytes)?;
         if value.get("mic_menu").is_none() {
-            return Self::parse(bytes);
+            return Self::parse_stored(bytes, &MicMap::default());
         }
         let menus = MicMap::parse(&serde_json::to_vec(&value["mic_menu"])?)?;
-        let tone = Self::parse_with_mics(&serde_json::to_vec(&value["definition"])?, &menus)?;
+        let tone = Self::parse_stored(&serde_json::to_vec(&value["definition"])?, &menus)?;
         ensure!(
             tone.checkpoint()? == value,
             "inconsistent microphone checkpoint"
@@ -351,6 +362,71 @@ blocks:
     }
 
     #[test]
+    fn stereo_selector_binds_its_own_menu_and_preserves_balance_and_other_mic() -> Result<()> {
+        let t = Tone::parse(
+            br#"format: rigzen.tone
+version: 1
+name: Stereo Example
+blocks:
+  R1C2: {id: 32078}
+"#,
+        )?;
+        let selector = "IR SELECTOR [9]";
+        let choice = json!({"label":"B"});
+        assert!(
+            t.revise_with_mics("R1C2", selector, None, choice.clone(), &menu()?)
+                .is_err()
+        );
+        let m = json!({"format":"rigzen.mics","version":1,"firmware":models::BOOK.firmware,
+            "cabinets":[{"id":32078,"model":models::model(32078).unwrap().name,"selectors":{
+                (selector):[{"label":"A","key":"Wide_Speaker_A"},{"label":"B","key":"Wide_Speaker_B"}]}}]});
+        let map = MicMap::parse(&serde_json::to_vec(&m)?)?;
+        assert!(
+            t.revise_with_mics("R1C2", "IR SELECTOR [1]", None, choice.clone(), &map)
+                .is_err()
+        );
+        let mut meta = json!({"status":"checked_declarations","controls":vec![Value::Null;10]});
+        meta["controls"][9] =
+            json!({"index":9,"type":"string","status":"reviewed","default":"Series_Example_A"});
+        assert_eq!(
+            map.discovery(32078, 9, Some(&meta))["scope"],
+            "dependency_only"
+        );
+        meta["controls"][9]["default"] = json!("Wide_Speaker_A");
+        assert_eq!(map.discovery(32078, 9, Some(&meta))["scope"], "shared");
+        let b = t.revise_with_mics("R1C2", selector, None, choice, &map)?;
+        b.require_device_controls()?;
+        let mut defaults = placement(&t)?;
+        cab(&mut defaults).parameters[1].values = States::Shared(json!("Left_Speaker_A"));
+        cab(&mut defaults).parameters[9].values = States::Shared(json!("Wide_Speaker_A"));
+        let d = Definition::read(&defaults.encode()?)?;
+        let delta = b.diff(Some(&t), &d, &d)?;
+        assert!(Tone::needs_mic_preview(&delta.report));
+        b.require_mic_menu(&delta.report)?;
+        assert_eq!(delta.steps.len(), 1);
+        let action = &delta.steps[0];
+        let (_, bytes) = action.request(27, 'A')?;
+        assert!(bytes.windows(14).any(|k| k == b"Wide_Speaker_B"));
+        let mut want = d.clone();
+        cab(&mut want).parameters[9].values = States::Shared(json!("Wide_Speaker_B"));
+        assert_eq!(want.encode()?, delta.goal.encode()?);
+        action.compare(&d.encode()?, &want.encode()?, &delta.goal)?;
+        let mut drift = want.clone();
+        cab(&mut drift).parameters[11].values = States::Shared(json!(0.75));
+        assert!(
+            action
+                .compare(&d.encode()?, &drift.encode()?, &delta.goal)
+                .is_err()
+        );
+        let same = b.diff(Some(&b), &d, &want)?;
+        assert!(same.steps.is_empty() && !Tone::needs_mic_preview(&same.report));
+        let restore = t.diff(Some(&b), &d, &want)?;
+        assert!(Tone::needs_mic_preview(&restore.report));
+        assert_eq!(restore.goal.encode()?, d.encode()?);
+        Ok(())
+    }
+
+    #[test]
     fn manual_changes_assignments_and_foreign_speakers_cannot_be_overwritten() -> Result<()> {
         let (t, b, d) = fixture()?;
         let mut manual = d.clone();
@@ -374,6 +450,12 @@ blocks:
         assert!(removed.steps.is_empty());
         let adopt = t.revise("R1C2", "IR SELECTOR [1]", None, json!({"label":"C"}))?;
         adopt.diff(Some(&t), &d, &manual)?.save_ready()?;
+        let offered = hold.manual_revision(&t, &d, &manual)?;
+        assert_eq!(offered.id()?, adopt.id()?);
+        assert_eq!(
+            Tone::parse_with_mics(offered.yaml()?.as_bytes(), &menu()?)?.id()?,
+            adopt.id()?
+        );
         assert!(
             t.revise("R1C2", "IR SELECTOR [1]", Some('B'), json!({"label":"B"}))
                 .is_err()

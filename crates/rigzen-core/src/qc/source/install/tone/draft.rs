@@ -1,5 +1,6 @@
-//! Drafts store the player's overrides. A separate isolated verification
-//! plan can inspect a serial draft, without creating a general device Tone.
+//! Catalog drafts store the player's overrides offline. A separate isolated
+//! verification plan can inspect a serial draft. Standalone YAML must pass
+//! every reviewed registry check with exactly the same settings.
 use super::*;
 use crate::qc::Catalog;
 
@@ -62,6 +63,14 @@ impl Draft {
     }
 
     pub fn parse(bytes: &[u8], catalog: &Catalog) -> Result<Self> {
+        let mut draft = Self::parse_stored(bytes, catalog)?;
+        parameters::canonicalize(&mut draft.doc);
+        Ok(draft)
+    }
+
+    // Validate a checkpoint against the catalog before interpreting its
+    // numbers. Its digest covers the original integer/decimal representation.
+    fn parse_stored(bytes: &[u8], catalog: &Catalog) -> Result<Self> {
         let mut signal = vec![];
         let mut doc = Document::validate(bytes, |at, b| {
             let spec = catalog.spec(b.id)?;
@@ -176,23 +185,23 @@ impl Draft {
         scene: Option<char>,
         value: Value,
     ) -> Result<Self> {
-        let next = if key == "assets" {
-            ensure!(
-                catalog.library().is_some() && scene.is_none(),
-                "file revisions require a local library and shared scope"
-            );
-            let mut doc = self.doc.clone();
-            let block = doc.blocks.get_mut(at).context("missing QC loader")?;
-            ensure!(
-                !block.assets.is_empty(),
-                "expected a QC capture or IR loader"
-            );
-            block.assets = serde_json::from_value(value)
-                .context("use a list of exact file names in channel order")?;
-            doc
-        } else {
-            self.doc.edit(at, key, scene, value)?
-        };
+        self.revise_many(
+            catalog,
+            &[crate::source::Adjustment {
+                at: at.into(),
+                control: key.into(),
+                scene,
+                value,
+            }],
+        )
+    }
+
+    pub fn revise_many(
+        &self,
+        catalog: &Catalog,
+        edits: &[crate::source::Adjustment],
+    ) -> Result<Self> {
+        let next = self.doc.edited(edits, catalog.library().is_some())?;
         Self::parse(&serde_json::to_vec(&next)?, catalog)
     }
 
@@ -210,6 +219,53 @@ impl Draft {
         Ok(yaml)
     }
 
+    /// Revalidate the entire document without relying on catalog permissions.
+    /// Only the draft fingerprint may disappear. No partial definition,
+    /// session, approval, or device-capable object crosses this boundary.
+    pub fn reviewed_definition(&self) -> Result<Value> {
+        let blocked = self
+            .signal
+            .iter()
+            .filter(|row| row["catalog_derived"] != false || row.get("required_assets").is_some())
+            .map(|row| {
+                format!(
+                    "{} (model {})",
+                    row["at"].as_str().unwrap_or("?"),
+                    row["id"]
+                )
+            })
+            .collect::<Vec<_>>();
+        ensure!(
+            blocked.is_empty(),
+            "catalog-only blocks or asset dependencies at {}. Keep the draft offline or replace them in the definition",
+            blocked.join(", ")
+        );
+        let mut expected = self.comparable();
+        ensure!(
+            expected.catalog_sha256.take().is_some(),
+            "missing verified draft fingerprint"
+        );
+        let reviewed = Tone::parse(&serde_json::to_vec(&expected)?)
+            .context("the complete draft must pass reviewed QC validation")?;
+        reviewed.require_device_controls()?;
+        let yaml = reviewed.yaml()?;
+        let decoded = Tone::parse(yaml.as_bytes())?;
+        ensure!(
+            reviewed.0 == expected && decoded.0 == expected && decoded.routing() == self.route(),
+            "standalone QC validation would change the draft"
+        );
+        let mut report = decoded.check()?;
+        report["mode"] = "reviewed_definition".into();
+        report["source_definition_id"] = self.id()?.into();
+        report["source_catalog_sha256"] = json!(self.doc.catalog_sha256);
+        report["yaml"] = yaml.into();
+        report["device_write_allowed"] = false.into();
+        report["hardware_verified"] = false.into();
+        report["licenses_confirmed"] = false.into();
+        report["requires_new_preview"] = true.into();
+        Ok(report)
+    }
+
     pub fn check(&self) -> Result<Value> {
         Ok(
             json!({"format":"rigzen.tone.check","valid":true,"definition_id":self.id()?,
@@ -221,9 +277,17 @@ impl Draft {
         )
     }
 
-    fn settings(&self) -> BTreeMap<(&str, &str), Value> {
+    // Compare musical intent without rewriting an older checkpoint or
+    // changing the digest required for its separate save.
+    fn comparable(&self) -> Document {
+        let mut doc = self.doc.clone();
+        parameters::canonicalize(&mut doc);
+        doc
+    }
+
+    fn settings(doc: &Document) -> BTreeMap<(&str, &str), Value> {
         let mut values = BTreeMap::new();
-        for (at, b) in &self.doc.blocks {
+        for (at, b) in &doc.blocks {
             if !b.assets.is_empty() {
                 values.insert((at.as_str(), "assets"), json!(b.assets));
             }
@@ -234,7 +298,7 @@ impl Draft {
                 values.insert((at.as_str(), k.as_str()), v.clone());
             }
         }
-        for (at, controls) in &self.doc.lanes {
+        for (at, controls) in &doc.lanes {
             for (k, v) in controls {
                 values.insert((at.as_str(), k.as_str()), v.clone());
             }
@@ -292,12 +356,10 @@ impl DraftGrid {
                     .is_none_or(|old| !old.doc.blocks.contains_key(b["at"].as_str().unwrap()))
             })
             .collect::<Vec<_>>();
-        let before = self
-            .current
-            .as_ref()
-            .map(Draft::settings)
-            .unwrap_or_default();
-        let after = next.settings();
+        let previous = self.current.as_ref().map(Draft::comparable);
+        let proposed = next.comparable();
+        let before = previous.as_ref().map(Draft::settings).unwrap_or_default();
+        let after = Draft::settings(&proposed);
         let keys = before
             .keys()
             .chain(after.keys())
@@ -311,6 +373,9 @@ impl DraftGrid {
         report["format"] = "rigzen.tone.preview".into();
         report["revision"] = self.revision.into();
         report["base_definition_id"] = json!(self.current.as_ref().map(Draft::id).transpose()?);
+        if previous.as_ref() == Some(&proposed) {
+            report["definition_id"] = report["base_definition_id"].clone();
+        }
         report["placement"] = json!(placements);
         report["insertions"] = placements.len().into();
         report["changes"] = json!(changes);
@@ -343,14 +408,17 @@ impl DraftGrid {
     }
 
     pub fn save(&mut self, next: &Draft, catalog: &Catalog) -> Result<Value> {
-        let id = next.id()?;
+        let current = self.current()?;
         ensure!(
-            !self.saved && self.current()?.id()? == id,
+            !self.saved
+                && current.library == next.library
+                && current.comparable() == next.comparable(),
             "apply this exact draft first, and save only once"
         );
-        let recalled = Draft::parse(next.yaml()?.as_bytes(), catalog)?;
+        let id = current.id()?;
+        let recalled = Draft::parse_stored(current.yaml()?.as_bytes(), catalog)?;
         ensure!(
-            recalled.id()? == id && recalled.library == self.current()?.library,
+            recalled.id()? == id && recalled.library == current.library,
             "draft recall mismatch"
         );
         self.saved = true;
@@ -377,7 +445,7 @@ impl DraftGrid {
 
     pub fn restore(doc: &Value, catalog: &Catalog) -> Result<Self> {
         let result = Self {
-            current: Some(Draft::parse(
+            current: Some(Draft::parse_stored(
                 &serde_json::to_vec(&doc["definition"])?,
                 catalog,
             )?),

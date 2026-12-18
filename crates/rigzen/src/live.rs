@@ -348,6 +348,13 @@ pub(crate) fn h90_save_active(
     finish(dir, result)
 }
 
+pub(crate) fn edit_proof_names(index: usize) -> [String; 2] {
+    [
+        format!("step-{index:02}-events.syx"),
+        format!("step-{index:02}-snapshot.syx"),
+    ]
+}
+
 #[cfg(windows)]
 pub(crate) fn h90_edit(
     checked: &archive::Checked,
@@ -382,7 +389,7 @@ pub(crate) fn h90_edit(
     }
     let members = files.into_iter().map(|(k, v)| (k, v.to_vec())).collect();
     let fresh = WorkingObservation::from_capture(checked.fingerprint.clone(), &members)?;
-    let request = trial.authorize(id, &fresh)?;
+    let mut request = trial.authorize(id, &fresh)?;
     stage::create(&out)?;
     write_new(
         &out.join("review.json"),
@@ -391,7 +398,28 @@ pub(crate) fn h90_edit(
     write_new(&marker, crate::DELIVERY_INTENT)?;
     // Once delivery is possible, even missing or unexpected notifications
     // must lead to readback, never to another write.
-    let delivery = io.mix(request);
+    // A bounded working read between controls is sufficient. Read and
+    // preserve all saved programs once at the end of the revision.
+    for i in 1..=trial.intermediate_count() {
+        let delivery = io.edit_parameter(request);
+        let current = io.read(false, false);
+        let [events_name, snapshot_name] = edit_proof_names(i);
+        if let Ok(bytes) = &delivery {
+            write_new(&out.join(events_name), bytes)?;
+        }
+        let snapshot = current
+            .with_context(|| {
+                format!("H90 change {i} has no readback. The revision may be partial. Do not retry")
+            })?
+            .snapshot;
+        write_new(&out.join(snapshot_name), &snapshot)?;
+        let events=delivery.with_context(|| format!(
+            "H90 change {i} has ambiguous notifications. Inspect the working state. Do not retry"))?;
+        request = trial.advance(&snapshot, &events).with_context(|| {
+            format!("H90 change {i} failed verification. No remaining changes sent. Do not retry")
+        })?;
+    }
+    let delivery = io.edit_parameter(request);
     let after = io.read(true, true).and_then(|a| a.save(&out.join("after")));
     if let Ok(bytes) = &delivery {
         write_new(&out.join("events.syx"), bytes)?;

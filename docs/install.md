@@ -52,6 +52,8 @@ With a source already loaded in [MCP](../README.md#use-an-ai-assistant), call `i
 
 ## Look up models and controls
 
+For a new sound, see [how to choose and revise tone controls](tone-parameters.md) using one private definition. The queries below cover the broader source registry.
+
 ```sh
 rigzen models
 rigzen models --qc 46

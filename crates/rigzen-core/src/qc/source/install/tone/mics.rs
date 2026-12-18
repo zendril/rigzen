@@ -80,9 +80,9 @@ impl MicMap {
             ensure!(
                 seen.insert(cab.id)
                     && models::model(cab.id).is_some_and(|m| m.name == cab.model)
-                    && models::mono_cabinet(cab.id)
+                    && models::factory_cabinet(cab.id)
                     && !cab.selectors.is_empty(),
-                "expected a unique registered mono cabinet and its exact name"
+                "expected a unique registered factory cabinet and its exact name"
             );
             for (s, list) in cab.selectors {
                 let i = selector(cab.id, &s).context("unknown microphone channel")?;
@@ -110,8 +110,8 @@ impl MicMap {
                 "requires_catalog_default":true,"requires_operator_menu":true,"hardware_verified":false,
                 "by":"exact key or unique label within this cabinet and selector"});
         }
-        let status = if !models::mono_cabinet(id) {
-            "unresolved_stereo"
+        let status = if !models::factory_cabinet(id) {
+            "unsupported_cabinet"
         } else if choices.is_some() {
             "offline_candidates"
         } else {
@@ -157,7 +157,7 @@ impl MicMap {
         let list = self
             .0
             .get(&(id, i))
-            .context("no exact mono cabinet/channel match in the operator's microphone catalog")?;
+            .context("no exact cabinet/channel match in the operator's microphone catalog")?;
         let mut hits = list.iter().filter(|m| {
             if kind == "key" {
                 m.key == s
@@ -321,7 +321,7 @@ mod tests {
         assert!(dep.require_device_controls().is_err());
         assert_eq!(
             discover_with_mics(Some(32078), None, &map)?["models"][0]["controls"][1]["selector"]["status"],
-            "unresolved_stereo"
+            "no_matching_catalog"
         );
         Ok(())
     }
@@ -348,7 +348,9 @@ mod tests {
         }
         let mut bad = catalog();
         bad["cabinets"][0]["id"] = json!(32078);
-        bad["cabinets"][0]["model"] = json!(models::model(32078).unwrap().name);
+        assert!(MicMap::parse(&serde_json::to_vec(&bad).unwrap()).is_err());
+        bad["cabinets"][0]["id"] = json!(16005);
+        bad["cabinets"][0]["model"] = json!(models::model(16005).unwrap().name);
         assert!(MicMap::parse(&serde_json::to_vec(&bad).unwrap()).is_err());
     }
 }

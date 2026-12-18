@@ -287,7 +287,7 @@ impl MidiSession {
     }
 
     #[cfg(windows)]
-    pub(super) fn mix(
+    pub(super) fn edit_parameter(
         &mut self,
         request: rigzen_core::h90::install::ParameterWrite,
     ) -> Result<Vec<u8>> {

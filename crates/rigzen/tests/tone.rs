@@ -8,6 +8,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[path = "support/adjustments.rs"]
+mod adjustments;
+
 fn app() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_rigzen"));
     cmd.arg("tone");
@@ -23,13 +26,17 @@ fn cli(dir: &Path, args: &[&str]) -> Value {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
-#[test]
-fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
-    let work = std::env::temp_dir().join(format!("rigzen-tone-{}", std::process::id()));
-    fs::create_dir(&work).unwrap();
+fn start_mcp(
+    work: &Path,
+    args: &[&str],
+) -> (
+    std::process::Child,
+    impl FnMut(&str, Value) -> Value + use<>,
+) {
     let mut child = app()
         .arg("mcp")
-        .current_dir(&work)
+        .args(args)
+        .current_dir(work)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -37,7 +44,7 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
     let mut stdin = child.stdin.take().unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let mut id = 0;
-    let mut send = |method: &str, params: Value| {
+    let send = move |method: &str, params: Value| {
         id += 1;
         let mut msg = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
         if method.starts_with("notifications/") {
@@ -53,6 +60,14 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
         assert!(response.get("error").is_none(), "{response}");
         response["result"].clone()
     };
+    (child, send)
+}
+
+#[test]
+fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
+    let work = std::env::temp_dir().join(format!("rigzen-tone-{}", std::process::id()));
+    fs::create_dir(&work).unwrap();
+    let (mut child, mut send) = start_mcp(&work, &[]);
     let hello = send(
         "initialize",
         json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}),
@@ -117,6 +132,108 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
     fs::write(&source, serde_json::to_vec(&built["definition"]).unwrap()).unwrap();
     let compiled = cli(&work, &["check", "sound.yaml"]);
     assert_eq!(compiled["definition"], built["definition"]);
+    let before = fs::read(&source).unwrap();
+    let group = json!([
+        {"at":"program","control":"mix_percent","value":80},
+        {"at":"a.settings","control":"input_gain_db","value":-1.5},
+        {"at":"A","control":"Mix","value":33},
+        {"at":"a.assignments","control":"Mix","value":{"midi_cc":21,"range":[1,0]}},
+        {"at":"a.assignments","control":"Diffusion","value":{"remove":true}}
+    ]);
+    let revised = call("h90_adjust", json!({"definition":compact,"changes":group}));
+    assert_eq!(
+        revised,
+        cli(
+            &work,
+            &["adjust", "sound.yaml", "--changes", &group.to_string()]
+        )
+    );
+    assert_eq!(revised["native_roundtrip_verified"], true);
+    assert_eq!(revised["program_profile"]["program"]["mix_percent"], 80);
+    assert_eq!(revised["program_profile"]["a"]["input_gain_db"], -1.5);
+    assert_eq!(revised["definition"]["a"]["controls"]["Mix"], 33.);
+    assert_eq!(
+        revised["definition"]["a"]["assignments"],
+        json!({"Mix":{"midi_cc":21,"range":[1.,0.]}})
+    );
+    assert_eq!(revised["hardware_verified"], false);
+    for invalid in [
+        json!({"at":"program","control":"mix_percent","value":2.5}),
+        json!({"at":"a.settings","control":"tempo_bpm","value":120}),
+        json!({"at":"a.assignments","control":"Mix","value":{"midi_cc":127,"range":[0,1]}}),
+        json!({"at":"a.assignments","control":"Diffusion","value":{"remove":true}}),
+        json!({"at":"a.settings","side":"A","control":"tails","value":true}),
+    ] {
+        assert!(
+            call(
+                "h90_adjust",
+                json!({"definition":compact,"changes":[invalid]})
+            )
+            .get("error")
+            .is_some()
+        );
+    }
+    assert!(
+        !app()
+            .current_dir(&work)
+            .args([
+                "adjust",
+                "sound.yaml",
+                "--at",
+                "a.assignments",
+                "--control",
+                "Mix",
+                "--value",
+                r#"{"midi_cc":20,"midi_cc":21,"range":[1,0]}"#
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(before, fs::read(&source).unwrap());
+    let mut pedal = built["yaml"].clone();
+    for (field, number) in [("size", 62.), ("Mix", 22.), ("Low Level", 41.)] {
+        let next = call(
+            "h90_adjust",
+            json!({"definition":pedal,"side":"A","control":field,"value":number}),
+        );
+        assert_eq!(next["native_roundtrip_verified"], true, "{next}");
+        assert_eq!(
+            next["definition"]["a"]["assignments"],
+            built["definition"]["a"]["assignments"]
+        );
+        if field == "size" {
+            let changed = cli(
+                &work,
+                &[
+                    "adjust",
+                    "sound.yaml",
+                    "--at",
+                    "A",
+                    "--control",
+                    "Size",
+                    "--value",
+                    "62",
+                ],
+            );
+            assert_eq!(changed, next);
+            assert_eq!(before, fs::read(&source).unwrap());
+        }
+        pedal = next["yaml"].clone();
+    }
+    let final_doc = call("h90_check", json!({"definition":pedal}));
+    for (name, value) in [("Size", 62.), ("Mix", 22.), ("Low Level", 41.)] {
+        assert_eq!(final_doc["definition"]["a"]["controls"][name], value);
+    }
+    for req in [
+        json!({"definition":pedal,"side":"B","control":"Mix","value":17}),
+        json!({"definition":pedal,"side":"A","control":"Mix","value":-1}),
+        json!({"definition":pedal,"side":"A","control":"Mix","value":"25"}),
+        json!({"side":"A","control":"Mix","value":27}),
+    ] {
+        assert!(call("h90_adjust", req).get("error").is_some());
+    }
     for bad in [
         vec!["apply", "sound.yaml"],
         vec!["save", "sound.yaml", "--simulate"],
@@ -150,6 +267,22 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
             call("tone_adjust", json!({"at":at,"control":key,"value":v}))
         };
         assert!(preview.get("error").is_none(), "{preview}");
+        if n > 0 {
+            let cli_revision = cli(
+                &work,
+                &[
+                    "adjust",
+                    file,
+                    "--at",
+                    at,
+                    "--control",
+                    key,
+                    "--value",
+                    &v.to_string(),
+                ],
+            );
+            assert_eq!(cli_revision["yaml"], preview["yaml"]);
+        }
         yaml = preview
             .as_object_mut()
             .unwrap()
@@ -167,6 +300,9 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
             assert_eq!(active["insertions"], 0);
             assert_eq!(active["request_count"], 1);
             assert_eq!(active["changes"][0]["control"], key);
+            if at == "R1C4" {
+                assert_eq!(active["changes"][0]["mic_preview_required"], true);
+            }
         }
         assert!(
             call("tone_apply", json!({"preview_id":preview["preview_id"]}))
@@ -209,7 +345,13 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
     assert_eq!(unchanged["request_count"], 0);
     assert_eq!(unchanged["revision"], 7);
     assert_eq!(unchanged["device_write_allowed"], false);
-    assert_eq!(unchanged["offline_controls"][0]["hardware_verified"], false);
+    assert_eq!(unchanged["device_access"], false);
+    let level = &unchanged["working_mic_levels"][0];
+    assert_eq!(level["requires_exact_preview"], true);
+    assert_eq!(level["requires_catalog_match"], true);
+    assert_eq!(level["hardware_verified"], false);
+    assert_eq!(level["persistence_verified"], false);
+    assert!(unchanged.get("offline_controls").is_none());
     assert_eq!(call("tone_status", json!({}))["yaml"], yaml);
     assert!(
         call("tone_save", json!({"definition_id":"old"}))
@@ -234,7 +376,7 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
             .success()
     );
     assert_eq!(fs::read_to_string(source).unwrap(), yaml);
-    drop(stdin);
+    drop(send);
     assert!(child.wait().unwrap().success());
     fs::remove_dir_all(work).unwrap();
 }
@@ -281,6 +423,201 @@ fn status_rejects_a_concurrent_or_interrupted_session_even_with_a_claimed_succes
     assert_eq!(report["device_access"], false);
     assert_eq!(fs::read_dir(&revision).unwrap().count(), 1);
     fs::remove_dir_all(work).unwrap();
+}
+
+#[test]
+fn h90_rehearsal_keeps_one_program_and_rejects_stale_or_incomplete_steps() {
+    let work = std::env::temp_dir().join(format!("rigzen-h90-rehearsal-{}", std::process::id()));
+    fs::create_dir(&work).unwrap();
+    let doc = work.join("sound.yaml");
+    let model = cli(&work, &["models", "--h90", "--algorithm", "Room"]);
+    fs::write(&doc, model["program_yaml"].as_str().unwrap()).unwrap();
+    let run = |task: &str| {
+        cli(
+            &work,
+            &[task, "sound.yaml", "--simulate", "--session", "desk"],
+        )
+    };
+    let target = work.join("desk");
+    let (mut child, mut send) = start_mcp(&work, &["--h90", "--simulate"]);
+    let hello = send(
+        "initialize",
+        json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}),
+    );
+    assert!(
+        hello["instructions"]
+            .as_str()
+            .unwrap()
+            .starts_with("Offline H90 simulation")
+    );
+    send("notifications/initialized", json!({}));
+    let mut call = |name: &str, args: Value| {
+        send("tools/call", json!({"name":name,"arguments":args}))["structuredContent"].clone()
+    };
+    let spring = r#"{"format":"rigzen.h90","version":1,"name":"Rehearsal","a":{"algorithm":"Spring","assignments":{"Tremolo Speed":{"expression":[0,1]}}}}"#;
+    fs::write(&doc, spring).unwrap();
+    let original = cli(&work, &["check", "sound.yaml"]);
+    assert_eq!(original["working"]["eligible_for_preview"], json!([]));
+    let cli_proposal = cli(&work, &["check", "sound.yaml", "--editable-defaults"]);
+    let mut proposed = call(
+        "h90_check",
+        json!({"definition":spring,"editable_defaults":true}),
+    );
+    let yaml = proposed.as_object_mut().unwrap().remove("yaml").unwrap();
+    assert_eq!(proposed, cli_proposal);
+    assert_eq!(
+        proposed["editable_defaults"]["changes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        7
+    );
+    assert_eq!(
+        proposed["working"]["eligible_for_preview"]
+            .as_array()
+            .unwrap()
+            .len(),
+        7
+    );
+    assert_eq!(
+        proposed["definition"]["a"]["controls"]["Tremolo Intensity"],
+        1.
+    );
+    assert_eq!(
+        original["definition"]["a"]["controls"]["Tremolo Intensity"],
+        0.
+    );
+    assert_eq!(fs::read_to_string(&doc).unwrap(), spring);
+    let yaml_out = app()
+        .current_dir(&work)
+        .args(["check", "sound.yaml", "--editable-defaults", "--yaml"])
+        .output()
+        .unwrap();
+    assert!(yaml_out.status.success());
+    assert_eq!(
+        String::from_utf8(yaml_out.stdout).unwrap(),
+        yaml.as_str().unwrap()
+    );
+    fs::write(&doc, model["program_yaml"].as_str().unwrap()).unwrap();
+    let initial = run("preview");
+    assert_eq!(
+        call("h90_preview", json!({"definition":model["program_yaml"]})),
+        initial
+    );
+    let prepared = call("h90_apply", json!({"preview_id":initial["preview_id"]}));
+    assert_eq!(prepared["device_access"], false);
+    assert_eq!(prepared["revision"], 1);
+    assert!(
+        call("h90_apply", json!({"preview_id":initial["preview_id"]}))
+            .get("error")
+            .is_some()
+    );
+    assert_eq!(initial["prepares_program"], true);
+    assert!(!target.exists());
+    assert_eq!(run("apply"), prepared);
+    let sparse = model["working_yaml"].as_str().unwrap();
+    fs::write(&doc, sparse.replace("Mix: 24", "Size: 41, Mix: 26")).unwrap();
+    let next = run("preview");
+    let request = fs::read_to_string(&doc).unwrap();
+    assert_eq!(call("h90_preview", json!({"definition":request})), next);
+    assert_eq!(next["working_edits"], 2);
+    assert_eq!(next["device_writes"], 0);
+    let stale = app()
+        .current_dir(&work)
+        .args([
+            "apply",
+            "sound.yaml",
+            "--simulate",
+            "--session",
+            "desk",
+            "--approve",
+            initial["preview_id"].as_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!stale.status.success());
+    let changed = call("h90_apply", json!({"preview_id":next["preview_id"]}));
+    assert_eq!(changed, run("apply"));
+    assert_eq!(changed["revision"], 2);
+    let log = target.join("h90-rehearsal.jsonl");
+    let baseline = fs::read(&log).unwrap();
+    let same = call(
+        "h90_adjust",
+        json!({"side":"A","control":"Size","value":41}),
+    );
+    assert_eq!(same["working_edits"], 0);
+    assert_eq!(
+        call("h90_apply", json!({"preview_id":same["preview_id"]})),
+        run("apply")
+    );
+    assert_eq!(baseline, fs::read(&log).unwrap());
+    fs::write(&doc, sparse.replace("Mix: 24", "Mix: 27, Decay: 2")).unwrap();
+    let superseded = call("h90_adjust", json!({"side":"A","control":"Mix","value":27}));
+    assert_eq!(superseded["working_edits"], 1);
+    let blocked = call(
+        "h90_preview",
+        json!({"definition":fs::read_to_string(&doc).unwrap()}),
+    );
+    assert_eq!(blocked, run("preview"));
+    assert_eq!(blocked["can_apply"], false);
+    assert!(
+        call("h90_apply", json!({"preview_id":superseded["preview_id"]}))
+            .get("error")
+            .is_some()
+    );
+    assert!(
+        !app()
+            .current_dir(&work)
+            .args(["apply", "sound.yaml", "--simulate", "--session", "desk"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let report = cli(&work, &["status", "--session", "desk"]);
+    assert_eq!(report["definition"]["a"]["controls"]["Size"], 41.);
+    assert_eq!(report["definition"]["a"]["controls"]["Mix"], 26.);
+    assert_eq!(report["definition"]["a"]["controls"]["Decay"], 1.5);
+    assert_eq!(report["simulated_save"], false);
+    assert_eq!(call("h90_status", json!({})), report);
+    assert!(
+        call(
+            "h90_save",
+            json!({"definition_id":initial["definition_id"]})
+        )
+        .get("error")
+        .is_some()
+    );
+    fs::write(&doc, report["yaml"].as_str().unwrap()).unwrap();
+    let save = run("save");
+    assert_eq!(save["simulated_save"], true);
+    assert_eq!(save["hardware_verified"], false);
+    assert_eq!(save["recall_verified"], false);
+    assert_eq!(
+        call("h90_save", json!({"definition_id":report["definition_id"]})),
+        save
+    );
+    assert!(
+        call("h90_preview", json!({"definition":model["program_yaml"]}))
+            .get("error")
+            .is_some()
+    );
+    drop(send);
+    assert!(child.wait().unwrap().success());
+    assert_eq!(cli(&work, &["status", "--session", "desk"]), save);
+    let mut broken = fs::read(&log).unwrap();
+    broken.pop();
+    fs::write(log, broken).unwrap();
+    assert!(
+        !app()
+            .current_dir(&work)
+            .args(["status", "--session", "desk"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    fs::remove_dir_all(&work).unwrap();
 }
 
 #[test]
@@ -348,6 +685,20 @@ fn state_changing_commands_require_a_mode_and_reject_mixed_authority() {
             "x",
         ],
         &["mcp", "--device"],
+        &["mcp", "--simulate"],
+        &["mcp", "--h90", "--simulate", "--capture", "example"],
+        &["mcp", "--h90", "--simulate", "--catalog", "example"],
+        &[
+            "mcp",
+            "--h90",
+            "--simulate",
+            "--session",
+            "example",
+            "--muted",
+            "--device",
+            "--approve",
+            "example",
+        ],
         &["mcp", "--allow-inserts"],
         &[
             "mcp",

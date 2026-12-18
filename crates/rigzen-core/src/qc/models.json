@@ -1,6 +1,13 @@
 {
   "version": 1,
   "firmware": "4.1.0",
+  "constants": [
+    {"name":"LIN_SKEW","value":1},
+    {"name":"MIN_MIXER_DB","unit":"dB","value":-40},
+    {"name":"MAX_MIXER_DB","unit":"dB","value":12},
+    {"name":"MIN_CABSIM_DB","unit":"dB","value":-40},
+    {"name":"MAX_CABSIM_DB","unit":"dB","value":6}
+  ],
   "tempo": {"id":25000,"fields":24},
   "models": [
     {"id":8,"name":"Freeman BOD","role":"cell","layout":8,"bypass_index":8,"readback":{"insert":true,"shared":[0,2,3],"assign":[1,4,5,6],"scene":[1,4,5,6],"scene_bypass":true}},
@@ -21,18 +28,18 @@
     {"id":10002,"name":"Splitter Balance","role":"splitter","layout":10002,"legacy":true},
     {"id":10004,"name":"Splitter","role":"combined_splitter","layout":10004,"legacy":true},
     {"id":11000,"name":"Mixer","role":"mixer","layout":11000,"legacy":true,"readback":{"assign":[0,2],"scene":[0,2],"shared":[0,2,3]}},
-    {"id":12025,"name":"212 Zila Open Gold 19 (M)","role":"cell","layout":12025,"tone_mic_db":[-6,0],"bypass_index":22,"readback":{"insert":true,"shared":[2,10],"scene_bypass":true}},
-    {"id":12033,"name":"412 CA Trad S H30 15 (M)","role":"cell","layout":12025,"legacy":true,"readback":{"insert":true,"shared":[4,5,8,16,17]}},
-    {"id":12036,"name":"412 CA Stand OS A V30 03 (M)","role":"cell","layout":12025,"bypass_index":22,"readback":{"insert":true,"shared":[2,10],"primary_latch":true,"scene_bypass":true}},
-    {"id":12079,"name":"John Mayer Smooth Operator Cab (M)","role":"cell","layout":12079,"legacy":true,"readback":{"insert":true,"shared":[0,13]}},
-    {"id":12081,"name":"John Mayer Headroom Hero Cab (M)","role":"cell","layout":12079,"legacy":true,"readback":{"insert":true,"shared":[2,5,8,10,16,17]}},
+    {"id":12025,"name":"212 Zila Open Gold 19 (M)","role":"cell","tone_mic_menu":true,"layout":12025,"tone_mic_db":[-6,0],"tone_mic_session":true,"bypass_index":22,"readback":{"insert":true,"shared":[2,10],"mic_panel_db":[-3,-6],"scene_bypass":true}},
+    {"id":12033,"name":"412 CA Trad S H30 15 (M)","role":"cell","tone_mic_menu":true,"layout":12025,"legacy":true,"readback":{"insert":true,"shared":[4,5,8,16,17]}},
+    {"id":12036,"name":"412 CA Stand OS A V30 03 (M)","role":"cell","tone_mic_menu":true,"tone_mic_db":[-6,0],"layout":12025,"bypass_index":22,"readback":{"insert":true,"shared":[2,10],"primary_latch":true,"scene_bypass":true}},
+    {"id":12079,"name":"John Mayer Smooth Operator Cab (M)","role":"cell","tone_mic_menu":true,"layout":12079,"legacy":true,"readback":{"insert":true,"shared":[0,13]}},
+    {"id":12081,"name":"John Mayer Headroom Hero Cab (M)","role":"cell","tone_mic_menu":true,"tone_mic_db":[-6,0],"layout":12079,"legacy":true,"readback":{"insert":true,"shared":[2,5,8,10,16,17]}},
     {"id":13008,"name":"FX Loop 1/2","role":"cell","layout":13008,"legacy":true,"readback":{"insert":true}},
     {"id":16005,"name":"Gain","role":"cell","layout":16005,"legacy":true,"readback":{"insert":true,"assign":[0],"scene":[0],"shared":[0]}},
     {"id":18001,"name":"Pitch Shifter","role":"cell","layout":18001,"readback":{"insert":true,"shared":[0,1,2],"shared_bypass":true,"primary_latch":true}},
     {"id":23000,"name":"LaneOutputControl","role":"output","layout":23000,"legacy":true,"readback":{"shared":[0]}},
     {"id":24003,"name":"Envelope Filter","role":"cell","layout":24003,"readback":{"insert":true,"shared":[9],"shared_bypass":true,"primary_latch":true}},
     {"id":28000,"name":"Input Gate Control","role":"input","layout":28000,"legacy":true,"readback":{"assign":[3],"scene":[3],"shared":[0,1]}},
-    {"id":32078,"name":"John Mayer Smooth Operator Cab (ST)","role":"cell","layout":32078,"readback":{"insert":true,"shared":[2,10,16,17]}}
+    {"id":32078,"name":"John Mayer Smooth Operator Cab (ST)","role":"cell","tone_mic_menu":true,"tone_mic_db":[-6,0],"layout":32078,"readback":{"insert":true,"shared":[2,10,16,17]}}
   ],
   "layouts": [
     {"id":8,"controls":[

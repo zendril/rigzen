@@ -4,6 +4,7 @@ use crate::{archive, read, write_new};
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
 use rigzen_core::qc::Catalog;
+use rigzen_core::source::Adjustment as Change;
 use rigzen_core::tone::{self, MicMap, Simulation, Tone};
 use serde_json::Value;
 use std::{
@@ -15,6 +16,7 @@ mod assistant;
 mod device;
 mod h90;
 mod offline;
+mod revise;
 use offline::{Offline, Recipe};
 
 #[derive(Subcommand)]
@@ -58,12 +60,18 @@ pub enum Action {
     /// Validate YAML or JSON, including ranges, scopes, signal path and encoding.
     Check {
         file: PathBuf,
+        /// Check a whole catalog draft independently and return standalone QC YAML only if all settings pass.
+        #[arg(long, requires = "catalog")]
+        reviewed: bool,
         /// Validate a QC catalog draft without a target or native encoding.
         #[arg(long,conflicts_with_all=["capture","mic_map"])]
         catalog: Option<PathBuf>,
         /// Require exact compatible file names against the private QC library.
         #[arg(long, requires = "catalog")]
         library: Option<PathBuf>,
+        /// For a new H90 program, prefer reversible whole values only on omitted working controls.
+        #[arg(long, conflicts_with_all=["capture","mic_map","catalog"])]
+        editable_defaults: bool,
         /// Print the normalized standalone YAML instead of JSON.
         #[arg(long)]
         yaml: bool,
@@ -74,6 +82,10 @@ pub enum Action {
         #[arg(long)]
         capture: Option<PathBuf>,
     },
+    /// Revise one or more QC or H90 controls offline. Print the result without overwriting the file.
+    Adjust(revise::Adjustment),
+    /// Model one player adjustment in a QC or H90 simulation. No device access or change to accepted YAML.
+    SimulateTurn(revise::Turn),
     /// Calculate changes without applying them. Defaults to a simulated empty QC.
     Preview(Iteration),
     /// Apply only the computed changes to a single working grid.
@@ -92,6 +104,9 @@ pub enum Action {
     },
     /// Start an offline assistant, or attach to one explicitly approved editing session.
     Mcp {
+        /// Rehearse H90 edits entirely in memory with no session folder or device.
+        #[arg(long, requires="h90",conflicts_with_all=["capture","session","device","muted","approve","allow_inserts","mic_map","catalog"])]
+        simulate: bool,
         /// Attach to an H90 session or use a local H90 target for offline discovery.
         #[arg(long, conflicts_with = "mic_map")]
         h90: bool,
@@ -242,6 +257,32 @@ fn simulation(dir: &Path, catalog: Option<&Catalog>) -> Result<(Offline, usize)>
     Ok((restored, entries.len()))
 }
 
+fn record_simulation(
+    dir: &Path,
+    catalog: Option<&Catalog>,
+    count: usize,
+    before: Value,
+    after: Value,
+) -> Result<()> {
+    if before != after {
+        ensure!(count < 999999, "simulation checkpoint limit reached");
+        ensure!(
+            Offline::open(Some(&after), catalog)?.snapshot()? == after,
+            "cannot restore the simulated settings"
+        );
+        if count == 0 {
+            fs::create_dir(dir).context("creating simulation folder")?;
+        }
+        let member = dir.join(format!("sim-{:06}.json", count + 1));
+        write_new(&member, &serde_json::to_vec(&after)?)?;
+        ensure!(
+            simulation(dir, catalog)?.0.snapshot()? == after,
+            "simulation checkpoint failed verification"
+        );
+    }
+    Ok(())
+}
+
 impl Iteration {
     fn run(self, task: Task) -> Result<Value> {
         let bytes = read(&self.file)?;
@@ -286,18 +327,7 @@ impl Iteration {
             Task::Apply => qc.apply(&tone, self.approve.as_deref())?,
             Task::Save => qc.save(&tone, catalog)?,
         };
-        let after = qc.snapshot()?;
-        if before != after {
-            if count == 0 {
-                fs::create_dir(dir).context("creating simulation folder")?;
-            }
-            let member = dir.join(format!("sim-{:06}.json", count + 1));
-            write_new(&member, &serde_json::to_vec(&after)?)?;
-            ensure!(
-                simulation(dir, catalog)?.0.snapshot()? == after,
-                "simulation checkpoint failed verification"
-            );
-        }
+        record_simulation(dir, catalog, count, before, qc.snapshot()?)?;
         Ok(result)
     }
 }
@@ -350,6 +380,8 @@ impl Action {
             Self::Check {
                 file,
                 library,
+                reviewed,
+                editable_defaults,
                 catalog: book,
                 yaml,
                 mic_map,
@@ -361,26 +393,43 @@ impl Action {
                         capture.is_none() && mic_map.is_none() && book.is_none(),
                         "use tone preview --capture for H90 observations"
                     );
-                    let t = h90::Patch::parse(&bytes)?;
+                    let (t, report) = h90::Patch::check_document(&bytes, editable_defaults)?;
                     if yaml {
                         print!("{}", t.yaml()?);
                         return Ok(());
                     }
-                    t.check()?
+                    report
                 } else {
+                    ensure!(
+                        !editable_defaults,
+                        "--editable-defaults requires an H90 program"
+                    );
                     let t = Recipe::parse(
                         &bytes,
                         &microphones(mic_map.as_deref())?,
                         snapshot(book.as_deref(), library.as_deref())?.as_ref(),
                     )?;
-                    let checked = t.check(catalog(capture)?.as_deref())?;
+                    let checked = if reviewed {
+                        t.reviewed_definition()?
+                    } else {
+                        t.check(catalog(capture)?.as_deref())?
+                    };
                     if yaml {
-                        print!("{}", t.yaml()?);
+                        if reviewed {
+                            print!(
+                                "{}",
+                                checked["yaml"].as_str().context("missing reviewed YAML")?
+                            );
+                        } else {
+                            print!("{}", t.yaml()?);
+                        }
                         return Ok(());
                     }
                     checked
                 }
             }
+            Self::Adjust(args) => return args.run(),
+            Self::SimulateTurn(args) => args.run()?,
             Self::Preview(args) => args.run(Task::Preview)?,
             Self::Apply(args) => args.run(Task::Apply)?,
             Self::Save(args) => args.run(Task::Save)?,
@@ -397,7 +446,7 @@ impl Action {
                 } else if device::exists(&session)? {
                     device::status(&session)?
                 } else {
-                    simulation(&session, None)?.0.snapshot()?
+                    simulation(&session, None)?.0.status()?
                 }
             }
             Self::Mcp {
@@ -405,6 +454,7 @@ impl Action {
                 library,
                 evidence,
                 h90,
+                simulate,
                 capture,
                 mic_map,
                 session,
@@ -414,7 +464,9 @@ impl Action {
                 approve,
             } => {
                 if h90 {
-                    return assistant::serve_h90(capture, session, device, muted, approve);
+                    return assistant::serve_h90(
+                        capture, simulate, session, device, muted, approve,
+                    );
                 }
                 let mics = microphones(mic_map.as_deref())?;
                 return match (session, device, muted, approve) {
