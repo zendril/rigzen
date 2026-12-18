@@ -109,6 +109,24 @@ blocks:
     assert!(Draft::parse(d.yaml()?.as_bytes(), &changed).is_err());
     let plain = Draft::parse(&sound(json!({"id":16005})), &c)?;
     assert!(Tone::parse(plain.yaml()?.as_bytes()).is_err());
+    // Never return a smaller definition made of just the reviewed blocks.
+    assert!(d.reviewed_definition().is_err());
+    let updated = plain.revise(&c, "R1C2", "LEVEL (dB)", Some('B'), json!(-2.5))?;
+    let draft = updated.yaml()?;
+    let portable = updated.reviewed_definition()?;
+    let standalone = Tone::parse(portable["yaml"].as_str().unwrap().as_bytes())?;
+    let mut expected = crate::source::change_document::<Value>(draft.as_bytes())?;
+    assert!(
+        expected
+            .as_object_mut()
+            .unwrap()
+            .remove("catalog_sha256")
+            .is_some()
+    );
+    assert_eq!(serde_json::to_value(&standalone)?, expected);
+    assert_eq!(updated.yaml()?, draft);
+    assert_eq!(standalone.id()?, portable["definition_id"]);
+    assert_eq!(portable["hardware_verified"], false);
     let mut grid = DraftGrid::default();
     let preview = grid.preview(&d)?;
     let first_id = preview["preview_id"].as_str().unwrap();
@@ -225,5 +243,6 @@ fn asset_dependencies_are_names_only_and_never_touch_native_paths() -> Result<()
     )?;
     assert_eq!(d.check()?["installed_assets_verified"], false);
     assert_eq!(d.check()?["signal_chain"][0]["assets"][0], "Example");
+    assert!(d.reviewed_definition().is_err());
     Ok(())
 }

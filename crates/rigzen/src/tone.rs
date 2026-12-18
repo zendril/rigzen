@@ -53,6 +53,9 @@ pub enum Action {
     /// Validate YAML or JSON, including ranges, scopes, signal path and encoding.
     Check {
         file: PathBuf,
+        /// Check a whole catalog draft independently and return standalone QC YAML only if all settings pass.
+        #[arg(long, requires = "catalog")]
+        reviewed: bool,
         /// Validate a QC catalog draft without a target or native encoding.
         #[arg(long,conflicts_with_all=["capture","mic_map"])]
         catalog: Option<PathBuf>,
@@ -329,6 +332,7 @@ impl Action {
             }
             Self::Check {
                 file,
+                reviewed,
                 editable_defaults,
                 catalog: book,
                 yaml,
@@ -357,9 +361,20 @@ impl Action {
                         &microphones(mic_map.as_deref())?,
                         snapshot(book.as_deref())?.as_ref(),
                     )?;
-                    let checked = t.check(catalog(capture)?.as_deref())?;
+                    let checked = if reviewed {
+                        t.reviewed_definition()?
+                    } else {
+                        t.check(catalog(capture)?.as_deref())?
+                    };
                     if yaml {
-                        print!("{}", t.yaml()?);
+                        if reviewed {
+                            print!(
+                                "{}",
+                                checked["yaml"].as_str().context("missing reviewed YAML")?
+                            );
+                        } else {
+                            print!("{}", t.yaml()?);
+                        }
                         return Ok(());
                     }
                     checked

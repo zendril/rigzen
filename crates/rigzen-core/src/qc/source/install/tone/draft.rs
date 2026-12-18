@@ -1,5 +1,6 @@
-//! A declaration-backed sound has no conversion to a device Tone, native
-//! preset or operation. Its grid stores exactly the player's overrides.
+//! A catalog grid stores the player's overrides. It never executes a
+//! device operation. The optional standalone YAML must independently pass
+//! every reviewed registry check with exactly the same settings.
 use super::*;
 use crate::qc::Catalog;
 
@@ -155,6 +156,53 @@ impl Draft {
             "lossy catalog tone YAML conversion"
         );
         Ok(yaml)
+    }
+
+    /// Revalidate the entire document without relying on catalog permissions.
+    /// Only the draft fingerprint may disappear. No partial definition,
+    /// session, approval, or device-capable object crosses this boundary.
+    pub fn reviewed_definition(&self) -> Result<Value> {
+        let blocked = self
+            .signal
+            .iter()
+            .filter(|row| row["catalog_derived"] != false || row.get("required_assets").is_some())
+            .map(|row| {
+                format!(
+                    "{} (model {})",
+                    row["at"].as_str().unwrap_or("?"),
+                    row["id"]
+                )
+            })
+            .collect::<Vec<_>>();
+        ensure!(
+            blocked.is_empty(),
+            "catalog-only blocks or asset dependencies at {}. Keep the draft offline or replace them in the definition",
+            blocked.join(", ")
+        );
+        let mut expected = self.comparable();
+        ensure!(
+            expected.catalog_sha256.take().is_some(),
+            "missing verified draft fingerprint"
+        );
+        let reviewed = Tone::parse(&serde_json::to_vec(&expected)?)
+            .context("the complete draft must pass reviewed QC validation")?;
+        reviewed.require_device_controls()?;
+        let yaml = reviewed.yaml()?;
+        let decoded = Tone::parse(yaml.as_bytes())?;
+        ensure!(
+            reviewed.0 == expected && decoded.0 == expected && decoded.routing() == self.route(),
+            "standalone QC validation would change the draft"
+        );
+        let mut report = decoded.check()?;
+        report["mode"] = "reviewed_definition".into();
+        report["source_definition_id"] = self.id()?.into();
+        report["source_catalog_sha256"] = json!(self.doc.catalog_sha256);
+        report["yaml"] = yaml.into();
+        report["device_write_allowed"] = false.into();
+        report["hardware_verified"] = false.into();
+        report["licenses_confirmed"] = false.into();
+        report["requires_new_preview"] = true.into();
+        Ok(report)
     }
 
     pub fn check(&self) -> Result<Value> {

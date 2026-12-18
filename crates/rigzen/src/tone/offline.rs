@@ -14,6 +14,13 @@ impl Recipe {
             None => Ok(Self::Reviewed(Tone::parse_with_mics(bytes, mics)?)),
         }
     }
+    pub(super) fn reviewed_definition(&self) -> Result<Value> {
+        let Self::Catalog(draft) = self else {
+            anyhow::bail!("request a reviewed definition only in offline catalog mode");
+        };
+        draft.reviewed_definition()
+    }
+
     pub(super) fn reviewed(&self) -> Result<&Tone> {
         match self {
             Self::Reviewed(t) => Ok(t),
