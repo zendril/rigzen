@@ -34,6 +34,18 @@ mod tests;
 
 const FORMAT: &str = "rigzen.source";
 
+/// The accepted definition stays authoritative. The proposal covers every
+/// pending control or none, and grants no approval for edits or persistence.
+pub(crate) fn manual_proposal(candidate: Result<String>) -> Value {
+    match candidate {
+        Ok(yaml) => json!({"status":"proposed","yaml":yaml,"request_count":0,
+            "observation":"last_verified","requires_fresh_preview":true,
+            "applied":false,"device_access":false,"approved":false}),
+        Err(e) => json!({"status":"blocked","reason":format!("{e:#}"),
+            "observation":"last_verified","applied":false,"device_access":false,"approved":false}),
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Source {

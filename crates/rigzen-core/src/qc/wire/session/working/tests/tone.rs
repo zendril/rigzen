@@ -222,6 +222,14 @@ fn a_manual_setting_can_be_kept_and_adopted_without_writing_it_back() -> Result<
     let info = s.status()?;
     assert_eq!(info["pending_manual_changes"][0]["control"], "R1C1.BASS");
     assert_eq!(info["working"]["R1C1"]["controls"]["BASS"], 5.5);
+    let proposal = &info["manual_revision"];
+    assert_eq!(proposal["status"], "proposed");
+    assert_eq!(proposal["device_access"], false);
+    assert_eq!(proposal["requires_fresh_preview"], true);
+    let accepted = Tone::parse(proposal["yaml"].as_str().unwrap().as_bytes())?;
+    assert_eq!(accepted.id()?, requested(2)?.id()?);
+    assert_eq!(info["definition_id"], initial()?.id()?);
+    assert_eq!(s.status()?, info);
     assert!(s.save_plan(&initial()?).is_err());
 
     let different = initial()?.revise("R1C1", "BASS", None, json!(6.0))?;
@@ -233,11 +241,21 @@ fn a_manual_setting_can_be_kept_and_adopted_without_writing_it_back() -> Result<
             .is_err()
     );
 
-    let accepted = requested(2)?;
+    let cached = pending()?.preview_cached(&accepted)?;
     let adopt = pending()?.preview(&accepted, observe(16)?)?;
+    adopt.require_safe_adoption(&cached)?;
     assert_eq!(adopt.review()["request_count"], 0);
+    let key = adopt.review()["preview_id"].as_str().unwrap();
+    // The player returns the knob to its original position after the
+    // review. Never let that zero-write preview become a write permit.
+    let moved = pending()?.preview(&accepted, observation(17, true, changed(1)?, 0)?)?;
+    assert!(moved.require_preview(key).is_err());
+    assert_eq!(moved.review()["request_count"], 1);
+    assert!(moved.require_safe_adoption(&cached).is_err());
     let adopted = adopt.verify(None, |_| unreachable!(), observe(17)?)?;
-    assert_eq!(adopted.status()?["pending_manual_changes"], json!([]));
+    let status = adopted.status()?;
+    assert_eq!(status["pending_manual_changes"], json!([]));
+    assert!(status.get("manual_revision").is_none());
     adopted.save_plan(&accepted)?;
     Ok(())
 }

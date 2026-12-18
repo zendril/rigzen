@@ -450,6 +450,12 @@ blocks:
         assert!(removed.steps.is_empty());
         let adopt = t.revise("R1C2", "IR SELECTOR [1]", None, json!({"label":"C"}))?;
         adopt.diff(Some(&t), &d, &manual)?.save_ready()?;
+        let offered = hold.manual_revision(&t, &d, &manual)?;
+        assert_eq!(offered.id()?, adopt.id()?);
+        assert_eq!(
+            Tone::parse_with_mics(offered.yaml()?.as_bytes(), &menu()?)?.id()?,
+            adopt.id()?
+        );
         assert!(
             t.revise("R1C2", "IR SELECTOR [1]", Some('B'), json!({"label":"B"}))
                 .is_err()

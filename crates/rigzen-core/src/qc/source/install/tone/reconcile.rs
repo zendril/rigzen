@@ -6,6 +6,15 @@ pub(in crate::qc::source::install) struct Delta {
     pub(in crate::qc::source::install) goal: Definition,
     pub(in crate::qc::source::install) steps: Vec<Action>,
     pub(in crate::qc::source::install) report: Value,
+    // Keep typed addresses independently of the human-readable diff.
+    pending: Vec<ManualEdit>,
+}
+
+struct ManualEdit {
+    at: String,
+    control: String,
+    scene: Option<char>,
+    value: Value,
 }
 
 #[derive(Default)]
@@ -14,13 +23,14 @@ struct Merge {
     mic_menus: BTreeMap<(String, usize), MicMap>,
     manual: Vec<Value>,
     pending: Vec<Value>,
+    edits: Vec<ManualEdit>,
     conflicts: Vec<Value>,
 }
 
 impl Merge {
     fn scalar<T: PartialEq + Clone>(
         &mut self,
-        key: &str,
+        site: (&str, &str, Option<char>),
         old: &T,
         seen: &mut T,
         next: &mut T,
@@ -29,11 +39,22 @@ impl Merge {
         if old == seen {
             return;
         }
+        let (at, control, scene) = site;
+        let key = match scene {
+            Some(letter) => format!("{at}.{control}.{letter}"),
+            None => format!("{at}.{control}"),
+        };
         let detail =
             json!({"control":key,"previous":show(old),"working":show(seen),"requested":show(next)});
         self.manual.push(detail.clone());
         if next == old {
             next.clone_from(seen);
+            self.edits.push(ManualEdit {
+                at: at.into(),
+                control: control.into(),
+                scene,
+                value: detail["working"].clone(),
+            });
             self.pending.push(detail);
         } else if next != seen {
             self.conflicts.push(detail);
@@ -45,7 +66,8 @@ impl Merge {
 
     fn table<T: PartialEq + Clone>(
         &mut self,
-        key: &str,
+        at: &str,
+        control: &str,
         old: &States<T>,
         seen: &mut States<T>,
         next: &mut States<T>,
@@ -53,12 +75,12 @@ impl Merge {
     ) -> Result<()> {
         match (old, seen, next) {
             (States::Shared(a), States::Shared(b), States::Shared(c)) => {
-                self.scalar(key, a, b, c, show)
+                self.scalar((at, control, None), a, b, c, show)
             }
             (States::Scenes(a), States::Scenes(b), States::Scenes(c)) => {
                 for letter in SCENES {
                     self.scalar(
-                        &format!("{key}.{letter}"),
+                        (at, control, Some(letter)),
                         &a[&letter],
                         b.get_mut(&letter).context("missing working scene")?,
                         c.get_mut(&letter).context("missing requested scene")?,
@@ -69,14 +91,14 @@ impl Merge {
             (States::Shared(a), States::Shared(b), States::Scenes(_)) => {
                 ensure!(
                     a == b,
-                    "manual change at {key} conflicts with a new scene assignment"
+                    "manual change at {at}.{control} conflicts with a new scene assignment"
                 );
             }
             (States::Scenes(_), States::Scenes(_), States::Shared(_)) => {
-                anyhow::bail!("cannot remove the scene assignment at {key} in place")
+                anyhow::bail!("cannot remove the scene assignment at {at}.{control} in place")
             }
             _ => anyhow::bail!(
-                "manual assignment change at {key}. Preserve the working grid before continuing"
+                "manual assignment change at {at}.{control}. Preserve the working grid before continuing"
             ),
         }
         Ok(())
@@ -113,13 +135,9 @@ impl Merge {
                         "invalid or assigned microphone level at {at}"
                     );
                 }
-                self.table(
-                    &format!("{at}.{}", level::key(old.id, i)),
-                    &p.values,
-                    s,
-                    n,
-                    |v| level::display(scale, v).unwrap_or_default(),
-                )?;
+                self.table(at, &level::key(old.id, i), &p.values, s, n, |v| {
+                    level::display(scale, v).unwrap_or_default()
+                })?;
                 continue;
             }
             if matches!(c.domain, Domain::Mic)
@@ -133,21 +151,15 @@ impl Merge {
                         "unknown or assigned microphone on {at}"
                     );
                 }
-                self.table(
-                    &format!("{at}.{}", setting_key(old.id, i)),
-                    &p.values,
-                    s,
-                    n,
-                    Value::clone,
-                )?;
+                self.table(at, &setting_key(old.id, i), &p.values, s, n, Value::clone)?;
                 continue;
             }
             if !supports(c, matches!(p.values, States::Scenes(_))) || p.expression.is_some() {
                 continue;
             }
-            let key = format!("{at}.{}", setting_key(old.id, i));
             self.table(
-                &key,
+                at,
+                &setting_key(old.id, i),
                 &p.values,
                 &mut seen.parameters[i].values,
                 &mut next.parameters[i].values,
@@ -196,7 +208,8 @@ impl Merge {
                 let target_cell = target.cells[c].as_mut().context("missing tone cell")?;
                 self.model(&at, &a.model, &mut b.model, &mut target_cell.model)?;
                 self.table(
-                    &format!("{at}.bypass"),
+                    &at,
+                    "bypass",
                     &a.bypass,
                     &mut b.bypass,
                     &mut target_cell.bypass,
@@ -293,6 +306,44 @@ fn describe(step: &Action, values: &Value) -> Result<Value> {
 }
 
 impl Delta {
+    /// Only propose YAML for previously observed manual turns. Recompile
+    /// the entire suggestion, including scene tables and dependencies. A
+    /// rounded display value is insufficient if it would cause any write.
+    pub(in crate::qc::source::install) fn manual_revision(
+        &self,
+        previous: &Tone,
+        defaults: &Definition,
+        current: &Definition,
+    ) -> Result<Tone> {
+        self.ready()?;
+        ensure!(
+            self.steps.is_empty() && !self.pending.is_empty(),
+            "expected only pending manual changes"
+        );
+        let mut doc = previous.0.clone();
+        for change in &self.pending {
+            let v = if doc
+                .blocks
+                .get(&change.at)
+                .is_some_and(|b| mics::selector(b.id, &change.control).is_some())
+            {
+                json!({"key":change.value})
+            } else {
+                change.value.clone()
+            };
+            doc = doc.edit(&change.at, &change.control, change.scene, v)?;
+        }
+        let candidate = Tone::parse_with_mics(&serde_json::to_vec(&doc)?, &previous.1)?;
+        candidate.require_device_controls()?;
+        let proof = candidate.diff(Some(previous), defaults, current)?;
+        proof.save_ready()?;
+        ensure!(
+            proof.goal.encode()? == self.goal.encode()?,
+            "manual revision would change other QC settings"
+        );
+        Ok(candidate)
+    }
+
     pub(in crate::qc::source::install) fn ready(&self) -> Result<()> {
         ensure!(
             self.report["can_apply"] == true,
@@ -383,6 +434,7 @@ impl Tone {
             goal,
             steps,
             report,
+            pending: merge.edits,
         })
     }
 

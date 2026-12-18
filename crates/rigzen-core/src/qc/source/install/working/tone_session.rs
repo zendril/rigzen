@@ -240,19 +240,28 @@ impl Session {
         let [defaults, observed] =
             self.tone
                 .observed_values(&self.defaults, &current, e.current.target_data().1);
-        let pending = if self.revision > 0 {
-            self.preview_cached(&self.tone)?["pending_manual_changes"].clone()
-        } else {
-            json!([])
-        };
-        Ok(
-            json!({"format":"rigzen.tone.session","pending_manual_changes":pending,"version":1,"mode":"qc","start_id":e.install["plan_id"],
+        let mut status = json!({"format":"rigzen.tone.session","pending_manual_changes":[],"version":1,"mode":"qc","start_id":e.install["plan_id"],
             "revision":self.revision,"position":e.position,"definition_id":self.tone.id()?,
             "definition":self.tone,"working_sha256":digest(e.current.working_grid()),
             "observation_sha256":fingerprint(&e.current)?,"active_scene":e.current.scene(),
             "saved":false,"insertion_defaults":defaults,
-            "working":observed,"h90_required":false}),
-        )
+            "working":observed,"h90_required":false});
+        if self.revision > 0 {
+            let catalog = e.current.target_data().1;
+            self.tone.check_catalog(catalog)?;
+            let delta = self.tone.diff(Some(&self.tone), &self.defaults, &current)?;
+            status["pending_manual_changes"] = delta.report["pending_manual_changes"].clone();
+            if status["pending_manual_changes"] != json!([]) {
+                let proposed = delta
+                    .manual_revision(&self.tone, &self.defaults, &current)
+                    .and_then(|candidate| {
+                        candidate.check_catalog(catalog)?;
+                        candidate.yaml()
+                    });
+                status["manual_revision"] = crate::source::manual_proposal(proposed);
+            }
+        }
+        Ok(status)
     }
 
     pub fn preview_cached(&self, tone: &Tone) -> Result<Value> {
@@ -413,6 +422,32 @@ impl Session {
 }
 
 impl Update {
+    /// A revision accepting the player's observed settings must not turn
+    /// into a write if the player moves a control back to its old value.
+    /// Check fresh sessions only, without changing historical journal IDs.
+    pub fn require_safe_adoption(&self, cached: &Value) -> Result<()> {
+        let fresh = self.review();
+        ensure!(
+            fresh["definition_id"] == cached["definition_id"],
+            "different QC revisions"
+        );
+        if cached["can_apply"] == true
+            && cached["request_count"] == 0
+            && cached["pending_manual_changes"] == json!([])
+            && cached["manual_changes"]
+                .as_array()
+                .is_some_and(|m| !m.is_empty())
+        {
+            ensure!(
+                fresh["can_apply"] == true
+                    && fresh["request_count"] == 0
+                    && fresh["pending_manual_changes"] == json!([]),
+                "manual QC settings changed since the proposal. Review the last accepted definition on the current grid first. No edits sent"
+            );
+        }
+        Ok(())
+    }
+
     pub fn require_preview(&self, id: &str) -> Result<()> {
         ensure!(
             self.review()["preview_id"] == id && self.review()["can_apply"] == true,

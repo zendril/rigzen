@@ -310,7 +310,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read the latest verified H90 revision from this session and its YAML. No device access.",
+        description = "Read the last accepted H90 YAML and pending manual changes. A manual_revision proposal needs a fresh zero-edit preview. No device access.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -540,7 +540,7 @@ fn routes(attached: bool) -> ToolRouter<Server> {
         for (name, description, device_read, device_write) in [
             (
                 "tone_status",
-                "Read the last verified QC settings, insertion defaults, permits_insertions and standalone YAML offline.",
+                "Read the last verified QC settings, insertion defaults, permits_insertions and accepted YAML offline. A manual_revision proposal needs a fresh zero-write preview.",
                 false,
                 false,
             ),

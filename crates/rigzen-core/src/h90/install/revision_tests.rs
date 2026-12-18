@@ -33,6 +33,43 @@ fn dispatch(edit: &mut ParameterTrial<'_>, obs: &WorkingObservation) -> Result<V
 }
 
 #[test]
+fn a_manual_revision_is_complete_zero_write_and_bound_to_the_last_observation() -> Result<()> {
+    let first = Tone::parse(PAIR.as_bytes())?;
+    let original = first.yaml()?;
+    let p = guarded_program(&first.definition()?)?;
+    let (baseline, _) = observation(&p, None, &[])?;
+    let clean = baseline.manual_changes(&first)?;
+    assert_eq!(clean["pending_manual_changes"], json!([]));
+    assert!(clean.get("manual_revision").is_none());
+    let (actual, _) = observation(&p, Some(1), &[([0, 6, 5], 17.), ([1, 6, 0], 9.)])?;
+    let held = actual.manual_changes(&first)?;
+    let proposal = &held["manual_revision"];
+    assert_eq!(held["pending_manual_changes"].as_array().unwrap().len(), 2);
+    assert_eq!(proposal["request_count"], 0);
+    assert_eq!(proposal["requires_fresh_preview"], true);
+    assert_eq!(proposal["applied"], false);
+    assert_eq!(proposal["approved"], false);
+    assert_eq!(first.yaml()?, original);
+    let accepted = Tone::parse(proposal["yaml"].as_str().unwrap().as_bytes())?;
+    let expected = first
+        .revise('A', "Tone", json!(17))?
+        .revise('B', "Mix", json!(9))?;
+    assert!(accepted == expected);
+    let plan = actual.tone_update(&accepted, Some((&actual, &first)))?;
+    assert_eq!(plan.review()["preserved"], json!([]));
+    let id = plan.review()["preview_id"].as_str().unwrap().to_owned();
+    assert!(plan.approved(&id)?.is_none());
+    let (stale, _) = observation(&p, Some(1), &[([0, 6, 5], 20.), ([1, 6, 0], 9.)])?;
+    let conflict = stale.tone_update(&accepted, Some((&actual, &first)))?;
+    assert_eq!(conflict.review()["can_apply"], false);
+    assert_eq!(conflict.review()["working_edits"], 0);
+    let reverted = baseline.tone_update(&accepted, Some((&actual, &first)))?;
+    assert_eq!(reverted.review()["can_apply"], false);
+    assert_eq!(reverted.review()["working_edits"], 0);
+    Ok(())
+}
+
+#[test]
 fn both_banks_one_approval_and_independent_readbacks_then_separate_save() -> Result<()> {
     let first = Tone::parse(PAIR.as_bytes())?;
     let p = guarded_program(&first.definition()?)?;

@@ -545,7 +545,9 @@ fn observe(session: Session, tone: &Tone, position: u8, access: Access) -> Resul
     let revision = if insert {
         Revision::Insert(Box::new(session.insertion(tone, actual)?))
     } else {
-        Revision::Settings(Box::new(session.preview(tone, actual)?))
+        let update = session.preview(tone, actual)?;
+        update.require_safe_adoption(&cached)?;
+        Revision::Settings(Box::new(update))
     };
     tone.require_mic_menu(revision.review())?;
     Ok(revision)

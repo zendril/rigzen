@@ -168,7 +168,7 @@ rigzen tone preview sound.yaml --session SESSION --device
 rigzen tone apply sound.yaml --session SESSION --device --muted --approve PREVIEW_ID
 ```
 
-Use the normal session ID again for subsequent settings except [factory microphone changes](#select-a-factory-microphone). If insertion or verification is interrupted, preserve the device and journal and inspect `tone status`. Never repeat a possible delivery.
+Use the normal session ID again for subsequent settings except [factory microphone changes](#select-a-factory-microphone) and [levels requiring an exact preview](#set-cabinet-microphone-levels). If insertion or verification is interrupted, preserve the device and journal and inspect `tone status`. Never repeat a possible delivery.
 
 ### Use a tone assistant
 
@@ -210,6 +210,12 @@ rigzen tone mcp --session SESSION --device --muted --approve START_ID
 To authorize [additions to empty cells](#add-an-effect-in-place) for this session, the operator can explicitly append `--allow-inserts` at launch. Keep monitoring muted for placement because new blocks can briefly pass factory levels. Confirm `permits_insertions` via `tone_status`. The assistant cannot enable this permission through a tool argument. The same preview and single-use apply tools cover the complete revision.
 
 Rigzen compares previous intent, current readback and the new definition. If someone moves a different supported knob, that value is preserved and listed in `pending_manual_changes`. Adopt it by putting the observed value in the YAML and applying the revision. A competing change to the same knob blocks the entire request. A changed grid between MCP preview and apply requires a fresh preview. Unsupported assignment changes, unexplained drift and changes to existing model positions stop the edit. Rigzen never falls back to a full rebuild.
+
+#### Keep the player's manual adjustments
+
+After the next verified session update, `tone status --session SESSION` and the attached assistant's `tone_status` show `pending_manual_changes`. If all the observed values can be preserved together, `manual_revision.yaml` offers a complete revision of the accepted definition. Rigzen rechecks it against the last verified grid and requires zero setting requests. This includes exact scene precision, supported lane controls and microphone choices in the bound menu. An incompatible mode or control blocks the whole proposal. The accepted definition and the private files stay unchanged.
+
+Review the proposal with the player. Preview the proposed YAML against the **current** grid and confirm that it still has zero requests and no conflicts before applying it to record acceptance. If a proposal that covered all pending manual changes would now require a write, Rigzen stops even with session approval. Review the latest state using the last accepted definition before trying again. Retain the newly accepted definition in the private library. Save is a separate decision.
 
 ### Save only the accepted result
 
