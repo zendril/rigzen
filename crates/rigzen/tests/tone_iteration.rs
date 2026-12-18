@@ -1,12 +1,15 @@
 //! Exercise independent CLI and stdio sessions with the same musical intent.
-//! Only the CLI has a file. Neither process receives any device options.
+//! Only the CLI owns the tone file. Neither process receives device options.
 use serde_json::{Value, json};
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::{Child, Command, Output, Stdio},
 };
+
+#[path = "tone_iteration/stereo.rs"]
+mod stereo;
 
 fn tone(dir: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_rigzen"));
@@ -14,30 +17,19 @@ fn tone(dir: &Path) -> Command {
     cmd
 }
 
-#[test]
-fn yaml_and_json_share_a_plan_and_rejected_revisions_leave_the_grid_intact() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("tone-iteration-{}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
-    let file = dir.join("sound.yaml");
-    let run = |action: &str| {
-        tone(&dir)
-            .args([action, "sound.yaml", "--simulate", "--session", "work"])
-            .output()
-            .unwrap()
-    };
-    let cli = |action: &str| -> Value {
-        let result = run(action);
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        serde_json::from_slice(&result.stdout).unwrap()
-    };
+fn report(result: Output) -> Value {
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    serde_json::from_slice(&result.stdout).unwrap()
+}
 
-    let mut server = tone(&dir)
+fn assistant(dir: &Path, options: &[&str]) -> (Child, impl FnMut(&str, Value) -> Value) {
+    let mut server = tone(dir)
         .arg("mcp")
+        .args(options)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -45,7 +37,7 @@ fn yaml_and_json_share_a_plan_and_rejected_revisions_leave_the_grid_intact() {
     let mut input = server.stdin.take().unwrap();
     let mut output = BufReader::new(server.stdout.take().unwrap()).lines();
     let mut id = 0;
-    let mut request = |method: &str, params: Value| {
+    let mut request = move |method: &str, params: Value| {
         id += 1;
         let mut message = json!({"jsonrpc":"2.0","method":method,"params":params});
         if method == "notifications/initialized" {
@@ -65,10 +57,32 @@ fn yaml_and_json_share_a_plan_and_rejected_revisions_leave_the_grid_intact() {
         "clientInfo":{"name":"iteration","version":"1"}}),
     );
     request("notifications/initialized", json!({}));
-    let mut call = |tool: &str, args: Value| {
+    let call = move |tool: &str, args: Value| {
         let result = request("tools/call", json!({"name":tool,"arguments":args}));
+        assert_eq!(
+            result["isError"] == true,
+            result["structuredContent"].get("error").is_some(),
+            "{tool}: {result}"
+        );
         result["structuredContent"].clone()
     };
+    (server, call)
+}
+
+#[test]
+fn yaml_and_json_share_a_plan_and_rejected_revisions_leave_the_grid_intact() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("tone-iteration-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("sound.yaml");
+    let run = |action: &str| {
+        tone(&dir)
+            .args([action, "sound.yaml", "--simulate", "--session", "work"])
+            .output()
+            .unwrap()
+    };
+    let cli = |action: &str| report(run(action));
+    let (mut server, mut call) = assistant(&dir, &[]);
     let yaml = r#"format: rigzen.tone
 version: 1
 name: Chime
@@ -155,7 +169,7 @@ blocks:
     assert_eq!(saved["simulated_creates"], 1);
     assert_eq!(saved["saved_on_device"], false);
     assert!(!run("save").status.success());
-    drop(input);
+    drop(call);
     assert!(server.wait().unwrap().success());
     fs::remove_dir_all(dir).unwrap();
 }
