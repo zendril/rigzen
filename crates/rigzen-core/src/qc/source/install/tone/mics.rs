@@ -37,7 +37,7 @@ type Choices = BTreeMap<(u32, usize), Vec<Mic>>;
 #[derive(Clone, Default)]
 pub struct MicMap(Arc<Choices>);
 
-fn name(s: &str) -> bool {
+pub(super) fn name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 256
         && s.trim() == s

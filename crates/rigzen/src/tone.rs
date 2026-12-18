@@ -3,6 +3,7 @@
 use crate::{archive, read, write_new};
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
+use rigzen_core::qc::Catalog;
 use rigzen_core::tone::{self, MicMap, Simulation, Tone};
 use serde_json::Value;
 use std::{
@@ -13,12 +14,17 @@ use std::{
 mod assistant;
 mod device;
 mod h90;
+mod offline;
+use offline::{Offline, Recipe};
 
 #[derive(Subcommand)]
 pub enum Action {
     /// Discover QC models by ID or H90 algorithms by name and their editable controls.
     Models {
         id: Option<u32>,
+        /// Use offline draft settings from a versioned QC catalog.
+        #[arg(long,conflicts_with_all=["capture","mic_map","h90"])]
+        catalog: Option<PathBuf>,
         /// Discover H90 effects instead of QC blocks.
         #[arg(long, conflicts_with_all=["id","mic_map"])]
         h90: bool,
@@ -46,6 +52,9 @@ pub enum Action {
     /// Validate YAML or JSON, including ranges, scopes, signal path and encoding.
     Check {
         file: PathBuf,
+        /// Validate a QC catalog draft without a target or native encoding.
+        #[arg(long,conflicts_with_all=["capture","mic_map"])]
+        catalog: Option<PathBuf>,
         /// Print the normalized standalone YAML instead of JSON.
         #[arg(long)]
         yaml: bool,
@@ -66,12 +75,18 @@ pub enum Action {
     Status {
         #[arg(long)]
         session: PathBuf,
+        /// Revalidate an offline QC draft against its original catalog.
+        #[arg(long)]
+        catalog: Option<PathBuf>,
     },
     /// Start an offline assistant, or attach to one explicitly approved editing session.
     Mcp {
         /// Attach to an H90 session or use a local H90 target for offline discovery.
         #[arg(long, conflicts_with = "mic_map")]
         h90: bool,
+        /// Use the catalog draft simulator and search this private QC snapshot.
+        #[arg(long, conflicts_with_all=["session","capture","h90","device","mic_map"])]
+        catalog: Option<PathBuf>,
         /// Optional verified local catalog for simulation.
         #[arg(long, conflicts_with = "session")]
         capture: Option<PathBuf>,
@@ -100,6 +115,9 @@ pub enum Action {
 pub struct Iteration {
     /// A rigzen.tone or rigzen.h90 YAML or JSON document.
     file: PathBuf,
+    /// Work on a catalog draft. Cannot open a device or encode a native preset.
+    #[arg(long,conflicts_with_all=["device","capture","mic_map"])]
+    catalog: Option<PathBuf>,
     /// Preview against a local H90 target, without opening any devices.
     #[arg(long, conflicts_with_all=["session","device","simulate","approve","muted","mic_map"])]
     capture: Option<PathBuf>,
@@ -156,9 +174,13 @@ fn microphones(path: Option<&Path>) -> Result<MicMap> {
         .map(Option::unwrap_or_default)
 }
 
-fn simulation(dir: &Path) -> Result<(Simulation, usize)> {
+fn snapshot(path: Option<&Path>) -> Result<Option<Catalog>> {
+    path.map(|p| Catalog::load(&read(p)?)).transpose()
+}
+
+fn simulation(dir: &Path, catalog: Option<&Catalog>) -> Result<(Offline, usize)> {
     if !dir.try_exists()? {
-        return Ok((Simulation::default(), 0));
+        return Ok((Offline::open(None, catalog)?, 0));
     }
     ensure!(
         fs::symlink_metadata(dir)?.is_dir(),
@@ -184,7 +206,7 @@ fn simulation(dir: &Path) -> Result<(Simulation, usize)> {
         "expected a regular simulation checkpoint"
     );
     let doc: Value = serde_json::from_slice(&read(&last)?)?;
-    let restored = Simulation::restore(&doc)?;
+    let restored = Offline::open(Some(&doc), catalog)?;
     ensure!(
         doc["revision"].as_u64()
             == Some((entries.len() - usize::from(doc["saved"] == true)) as u64),
@@ -197,6 +219,7 @@ impl Iteration {
     fn run(self, task: Task) -> Result<Value> {
         let bytes = read(&self.file)?;
         if h90::Patch::recognizes(&bytes) {
+            ensure!(self.catalog.is_none(), "--catalog requires a QC document");
             return h90::run(&self, task, &bytes);
         }
         ensure!(
@@ -206,11 +229,13 @@ impl Iteration {
                 && self.confirm_active.is_none(),
             "H90 options require a rigzen.h90 document"
         );
-        let tone = Tone::parse_with_mics(&bytes, &microphones(self.mic_map.as_deref())?)?;
+        let book = snapshot(self.catalog.as_deref())?;
+        let catalog = book.as_ref();
+        let tone = Recipe::parse(&bytes, &microphones(self.mic_map.as_deref())?, catalog)?;
         if let Some(dir) = self.session.as_deref()
             && (self.device || (!self.simulate && device::exists(dir)?))
         {
-            return device::run(&self, task, dir, &tone);
+            return device::run(&self, task, dir, tone.reviewed()?);
         }
         ensure!(
             task == Task::Preview || self.simulate,
@@ -225,14 +250,14 @@ impl Iteration {
                 task == Task::Preview,
                 "supply --session with a private folder name"
             );
-            return Simulation::default().preview(&tone);
+            return Offline::open(None, catalog)?.preview(&tone);
         };
-        let (mut qc, count) = simulation(dir)?;
+        let (mut qc, count) = simulation(dir, catalog)?;
         let before = qc.snapshot()?;
         let result = match task {
             Task::Preview => return qc.preview(&tone),
             Task::Apply => qc.apply(&tone, self.approve.as_deref())?,
-            Task::Save => qc.save(&tone)?,
+            Task::Save => qc.save(&tone, catalog)?,
         };
         let after = qc.snapshot()?;
         if before != after {
@@ -242,7 +267,7 @@ impl Iteration {
             let member = dir.join(format!("sim-{:06}.json", count + 1));
             write_new(&member, &serde_json::to_vec(&after)?)?;
             ensure!(
-                simulation(dir)?.0.snapshot()? == after,
+                simulation(dir, catalog)?.0.snapshot()? == after,
                 "simulation checkpoint failed verification"
             );
         }
@@ -255,6 +280,7 @@ impl Action {
         let response = match self {
             Self::Models {
                 id,
+                catalog: book,
                 h90,
                 algorithm,
                 capture,
@@ -262,6 +288,8 @@ impl Action {
             } => {
                 if h90 {
                     h90::models(algorithm.as_deref(), capture.as_deref())?
+                } else if let Some(c) = snapshot(book.as_deref())? {
+                    c.tone_models(id)?
                 } else {
                     tone::discover_with_mics(
                         id,
@@ -292,6 +320,7 @@ impl Action {
             }
             Self::Check {
                 file,
+                catalog: book,
                 yaml,
                 mic_map,
                 capture,
@@ -299,7 +328,7 @@ impl Action {
                 let bytes = read(&file)?;
                 if h90::Patch::recognizes(&bytes) {
                     ensure!(
-                        capture.is_none() && mic_map.is_none(),
+                        capture.is_none() && mic_map.is_none() && book.is_none(),
                         "use tone preview --capture for H90 observations"
                     );
                     let t = h90::Patch::parse(&bytes)?;
@@ -309,8 +338,12 @@ impl Action {
                     }
                     t.check()?
                 } else {
-                    let t = Tone::parse_with_mics(&bytes, &microphones(mic_map.as_deref())?)?;
-                    let checked = t.check_against(catalog(capture)?.as_deref())?;
+                    let t = Recipe::parse(
+                        &bytes,
+                        &microphones(mic_map.as_deref())?,
+                        snapshot(book.as_deref())?.as_ref(),
+                    )?;
+                    let checked = t.check(catalog(capture)?.as_deref())?;
                     if yaml {
                         print!("{}", t.yaml()?);
                         return Ok(());
@@ -321,17 +354,23 @@ impl Action {
             Self::Preview(args) => args.run(Task::Preview)?,
             Self::Apply(args) => args.run(Task::Apply)?,
             Self::Save(args) => args.run(Task::Save)?,
-            Self::Status { session } => {
+            Self::Status {
+                session,
+                catalog: book,
+            } => {
                 ensure!(session.try_exists()?, "session does not exist");
-                if h90::exists(&session)? {
+                if let Some(c) = snapshot(book.as_deref())? {
+                    simulation(&session, Some(&c))?.0.snapshot()?
+                } else if h90::exists(&session)? {
                     h90::status(&session)?
                 } else if device::exists(&session)? {
                     device::status(&session)?
                 } else {
-                    simulation(&session)?.0.snapshot()?
+                    simulation(&session, None)?.0.snapshot()?
                 }
             }
             Self::Mcp {
+                catalog: snapshot,
                 h90,
                 capture,
                 mic_map,
@@ -346,10 +385,20 @@ impl Action {
                 }
                 let mics = microphones(mic_map.as_deref())?;
                 return match (session, device, muted, approve) {
-                    (None, false, false, None) => assistant::serve(catalog(capture)?, mics, None),
+                    (None, false, false, None) => {
+                        let target = catalog(capture)?;
+                        let discovery = match snapshot {
+                            Some(path) => Some(rigzen_core::qc::Catalog::load(&read(&path)?)?),
+                            None => target
+                                .as_deref()
+                                .map(rigzen_core::qc::Catalog::from_target)
+                                .transpose()?,
+                        };
+                        assistant::serve(target, mics, None, discovery)
+                    }
                     (Some(dir), true, true, Some(id)) if capture.is_none() => {
                         let (editor, data) = device::Editor::attach(dir, id, allow_inserts)?;
-                        assistant::serve(Some(data), mics, Some(editor))
+                        assistant::serve(Some(data), mics, Some(editor), None)
                     }
                     _ => anyhow::bail!("incomplete or mixed MCP authorization"),
                 };

@@ -1380,6 +1380,36 @@ fn checks_fresh_working_state_against_local_directory_without_disclosing_ids() {
 }
 
 #[test]
+fn catalog_read_never_requests_a_grid_or_directory() -> Result<()> {
+    let mut replay = Replay::default();
+    assert_eq!(
+        rigzen_core::qc::wire::read_model_repo(&mut replay)?,
+        vec![7; 300]
+    );
+    assert!(
+        replay
+            .sent
+            .iter()
+            .all(|cmd| matches!(cmd, 10 | 32 | 49 | 51))
+    );
+    assert_eq!(replay.sent.last(), Some(&49));
+    assert_eq!(replay.sent.iter().filter(|&&n| n == 51).count(), 1);
+    for fault in [
+        Fault::Mini,
+        Fault::Unsupported,
+        Fault::ChangedSerial,
+        Fault::EmptyCatalog,
+    ] {
+        let mut bad = Replay {
+            fault,
+            ..Default::default()
+        };
+        assert!(rigzen_core::qc::wire::read_model_repo(&mut bad).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn rejects_unsupported_devices_and_conflicting_reads() {
     for fault in [
         Fault::Mini,
