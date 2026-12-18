@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod author;
+pub(in crate::qc) use author::SessionControls;
 pub(crate) use author::Trial;
 mod domain;
 mod editor;

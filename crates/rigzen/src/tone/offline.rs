@@ -1,4 +1,4 @@
-//! Keep declaration-only drafts out of the type accepted by live editors.
+//! Keep reviewed definitions and catalog drafts on their own validation paths.
 use super::*;
 use rigzen_core::tone::{Draft, DraftGrid};
 
@@ -24,7 +24,13 @@ impl Recipe {
     pub(super) fn reviewed(&self) -> Result<&Tone> {
         match self {
             Self::Reviewed(t) => Ok(t),
-            Self::Catalog(_) => anyhow::bail!("catalog drafts are offline only"),
+            Self::Catalog(_) => anyhow::bail!("a catalog draft requires a catalog session"),
+        }
+    }
+    pub(super) fn draft(&self) -> Result<&Draft> {
+        match self {
+            Self::Catalog(draft) => Ok(draft),
+            Self::Reviewed(_) => anyhow::bail!("expected a catalog definition"),
         }
     }
     pub(super) fn revise(

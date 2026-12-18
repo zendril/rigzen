@@ -66,7 +66,7 @@ The command prints the revised YAML and leaves the input file untouched. Keep th
 
 Automatic rules apply to the full-size 4.1.0 profile. Rigzen resolves clones, checks explicit units and finite bounds, validates integer displays and checks exact choice counts. It supports linear and positive skew curves and strictly increasing point tables. Float step counts describe display positions. The planner preserves the requested value without rounding it to a guessed interval. A simple shared binary dependency is included automatically. Contradictory modes fail together. Hidden, dynamic, linked, ambiguous, symbolic and unsupported controls stay protected. A registered model with conflicting declarations cannot fall back to automatic rules.
 
-**A catalog draft is offline.** `change_count` counts changed settings and `insertions` counts added blocks. `request_count` is always zero. The draft simulator cannot encode or send a QC preset. It cannot verify DSP headroom, external routing, asset availability, licenses, insertion defaults or sound. Use the [reviewed tone workflow](source.md#create-and-iterate-on-a-qc-tone) for native simulation and separately authorized hardware work.
+**The draft simulator stays offline.** `change_count` counts changed settings and `insertions` counts added blocks. `request_count` is always zero. The draft simulator cannot verify DSP headroom, external routing, asset availability, licenses, insertion defaults or sound. Use a [connected catalog session](#edit-a-connected-catalog-tone) for separately approved work with measured models or the [registered tone workflow](source.md#create-and-iterate-on-a-qc-tone) for native simulation.
 
 ### Move a fully reviewed draft into a normal tone session
 
@@ -81,6 +81,62 @@ The result contains standalone `yaml` and the source and reviewed definition IDs
 Rigzen first validates the draft against the supplied catalog. It then checks every model, setting, routing choice and scene through the regular tone compiler. A generated block, named asset requirement, unsupported control or simulation-only mic level blocks the whole request. Only the catalog fingerprint may be removed. No partial result is returned.
 
 Keep the returned YAML when ready to use the [regular tone workflow](source.md#create-and-iterate-on-a-qc-tone). Preview it without `--catalog`. Approvals and session state never transfer. The check grants no device permissions and cannot verify the target, licenses or sound.
+
+## Check the full catalog offline
+
+Pass the expected grid count so a missing model or newly incompatible declaration fails the check. Use a private catalog from the target QC and include a matching file inventory for loaders. The first command tests drafting. The second also requires a verified change for **every** grid model. Repeat `--evidence` once per model trial folder until all models are covered. A single-tone journal cannot replace a model trial.
+
+```sh
+rigzen qc-catalog regression --catalog private/catalog.json --library private/files.json --expect-models 599
+rigzen qc-catalog regression --catalog private/catalog.json --library private/files.json --expect-models 599 --evidence private/trial-a --evidence private/trial-b
+```
+
+Rigzen exercises single blocks and mixed serial grids. It checks generated control keys, invalid values, stale approvals, a sparse revision, a repeated definition, and a YAML round trip. With evidence, it also encodes working changes on synthetic grids, checks for unintended route changes and requires a zero-request repeat. The output contains counts only. These commands never open a device, reserve a slot, or prove that a particular combination fits the QC.
+
+On the full-size 4.1.0 observation, this checked 599 individual drafts and 75 mixed grids. The measured run rehearsed one representative revision per model, including 592 numeric changes and seven bypass changes. A separate pass encoded all 4,068 advertised shared numeric settings on synthetic grids. The `rehearsed_numeric_controls` count includes settings with a measured starting value whose adjustment has only been rehearsed offline. See [isolated hardware coverage](#coverage-on-coros-410) for the smaller set of controls physically adjusted and restored.
+
+## Edit a connected catalog tone
+
+Use this workflow on a full-size QC running CorOS 4.1.0 with the Windows CLI. It starts on an **already selected, clean vacant position**, then uses a **second vacant position** in the same setlist for the tone. Keep the original available throughout. Start on Scene A with no MIDI assignments, working edits or other clients. The H90 is outside this session.
+
+1. Use `rigzen qc-catalog preflight` to inspect the current position, vacancy and output state without making changes. Keep linked outputs 3/4 muted and either mute outputs 1/2 or physically disconnect both XLR cables. Make sure headphones cannot play. If needed, add `--xlr-disconnected` or `--headphones-off` only when that physical condition is true, including for save and discard reviews. `--muted` confirms isolated monitoring. Rigzen does not change output settings.
+2. Discover supported edits with `rigzen tone models ID --catalog private/catalog.json --evidence private/trials`. Inspect `catalog_session`, especially `numeric_keys`, `shared_bypass`, and any trial or library requirements. A `session_candidate` is an example adjustment from a verified isolated trial. Use the same catalog, model evidence folders and, for loaders, `--library private/files.json` on every call. Keep all of these files private.
+3. Prepare one `rigzen.tone` definition with a unique title. Use R1C1 through R1C8 on the serial path from Input 1 to Multi Out. Omitted controls inherit the fresh insertion values. For file loaders supply exact compatible names in channel order. Keep the route, positions, models and title fixed during revisions. The connected editor supports the listed shared numeric keys, permitted bypass changes and file choices. Scene assignments, footswitches and looper transport are outside this workflow.
+
+Replace the example position and IDs below with the zero-based vacant position authorized by the player and the IDs returned by the reviews. Use a new directory for the initial preview. Review the exact tone, slot, routing, plugin requirements and request bounds before approving the selection, placement and initial settings.
+
+```sh
+rigzen tone preview private/tone.yaml --catalog private/catalog.json --evidence private/trials --session private/session --device --position POSITION
+rigzen tone apply private/tone.yaml --catalog private/catalog.json --evidence private/trials --session private/session --device --muted --approve START_ID
+```
+
+For a revision, update the same definition and omit `--position`. The live preview reads the current grid and compares it with the last accepted definition and proposed values. Review the changes, then use its exact `preview_id`. Overlapping manual edits block the revision. Unrelated supported edits survive and must be reconciled before saving. Review any `manual_revision` proposal and preview the accepted YAML again. Matching settings require zero device writes.
+
+```sh
+rigzen tone preview private/tone.yaml --catalog private/catalog.json --evidence private/trials --session private/session --device
+rigzen tone apply private/tone.yaml --catalog private/catalog.json --evidence private/trials --session private/session --device --muted --approve PREVIEW_ID
+rigzen tone status --catalog private/catalog.json --evidence private/trials --session private/session
+```
+
+Status replays private records offline. The assistant can also attach for up to one hour after the initial apply. Use `tone_status` to read the accepted YAML, `tone_adjust` or `tone_preview` to propose a change, then `tone_apply` once with the reviewed preview ID. Keep the latest accepted YAML in the private library. The assistant cannot select a position, place blocks, discard or save.
+
+```sh
+rigzen tone mcp --catalog private/catalog.json --evidence private/trials --session private/session --device --muted --approve START_ID
+```
+
+### Save and verify a recall
+
+Close the assistant and make sure the file matches the accepted definition. The first command below reviews the save offline. Check the name and destination, the separate empty position under `round_trip_via` and the isolation declarations. Only run the second command for an explicitly approved save.
+
+```sh
+rigzen tone save private/tone.yaml --catalog private/catalog.json --evidence private/trials --session private/session
+rigzen tone save private/tone.yaml --catalog private/catalog.json --evidence private/trials --session private/session --device --muted --approve SAVE_ID
+rigzen tone status --catalog private/catalog.json --evidence private/trials --session private/session
+```
+
+The CLI checks the working grid again, creates the preset once in its still-vacant slot, selects the original vacant position and returns to the new preset. Look for `persistence.persisted_across_recall`, the recalled title and settings checks, and unchanged unrelated records. A working snapshot alone provides no save evidence. Recall does not extract the independently stored preset file or assess the sound.
+
+For a temporary trial, use `tone discard` in place of `tone save` for both the review and execution. Review its own `discard_id`. This leaves the exact verified unsaved tone and checks the return to the original blank. It cannot delete a saved preset. After an interruption or uncertain delivery, keep the session directory intact, inspect status and read the device before deciding how to recover. Never repeat a possible write automatically.
 
 ## Discover local captures and IRs
 

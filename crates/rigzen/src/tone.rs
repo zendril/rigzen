@@ -13,6 +13,8 @@ use std::{
 };
 
 mod assistant;
+mod catalog_device;
+mod catalog_save;
 mod device;
 mod h90;
 mod offline;
@@ -92,15 +94,20 @@ pub enum Action {
     Apply(Iteration),
     /// Review a separate save. QC saves include recall. H90 saves never switch programs.
     Save(Iteration),
+    /// Review leaving just this verified, unsaved catalog trial for its original blank.
+    Discard(Iteration),
     /// Verify a working session or save from local evidence only.
     Status {
         #[arg(long)]
         session: PathBuf,
-        /// Revalidate an offline QC draft against its original catalog.
+        /// Revalidate a QC draft or working session against its original catalog.
         #[arg(long)]
         catalog: Option<PathBuf>,
         #[arg(long, requires = "catalog")]
         library: Option<PathBuf>,
+        /// Replay the same private model trials as the original session.
+        #[arg(long, requires = "catalog")]
+        evidence: Vec<PathBuf>,
     },
     /// Start an offline assistant, or attach to one explicitly approved editing session.
     Mcp {
@@ -110,8 +117,8 @@ pub enum Action {
         /// Attach to an H90 session or use a local H90 target for offline discovery.
         #[arg(long, conflicts_with = "mic_map")]
         h90: bool,
-        /// Use the catalog draft simulator and search this private QC snapshot.
-        #[arg(long, conflicts_with_all=["session","capture","h90","device","mic_map"])]
+        /// Search this private QC catalog and use it in a draft or attached session.
+        #[arg(long, conflicts_with_all=["capture","h90","mic_map","allow_inserts"])]
         catalog: Option<PathBuf>,
         /// Allow private capture and IR searches using tone_catalog with assets=true.
         #[arg(long, requires = "catalog")]
@@ -134,6 +141,8 @@ pub enum Action {
         /// Confirm monitoring is muted for edits.
         #[arg(long, requires = "device")]
         muted: bool,
+        #[command(flatten)]
+        isolation: Monitoring,
         /// Also authorize inserting blocks into empty QC cells on the current route.
         #[arg(long,requires_all=["device","session","muted","approve"],conflicts_with="h90")]
         allow_inserts: bool,
@@ -143,15 +152,44 @@ pub enum Action {
     },
 }
 
+#[derive(Args, Default, Clone, Copy)]
+pub struct Monitoring {
+    /// Confirm both QC XLR outputs are physically disconnected.
+    #[arg(long, requires = "catalog", conflicts_with = "simulate")]
+    xlr_disconnected: bool,
+    /// Confirm connected QC headphones cannot play.
+    #[arg(long, requires = "catalog", conflicts_with = "simulate")]
+    headphones_off: bool,
+}
+
+impl Monitoring {
+    fn declarations(self) -> rigzen_core::qc::sweep::Isolation {
+        rigzen_core::qc::sweep::Isolation {
+            xlr_disconnected: self.xlr_disconnected,
+            headphones_off: self.headphones_off,
+            h90_slot: None,
+        }
+    }
+
+    fn any(self) -> bool {
+        self.xlr_disconnected || self.headphones_off
+    }
+}
+
 #[derive(Args)]
 pub struct Iteration {
     /// A rigzen.tone or rigzen.h90 YAML or JSON document.
     file: PathBuf,
-    /// Work on a catalog draft. Cannot open a device or encode a native preset.
-    #[arg(long,conflicts_with_all=["device","capture","mic_map"])]
+    /// Use a private QC catalog. Only explicit --device can open the QC.
+    #[arg(long,conflicts_with_all=["capture","mic_map","h90_slot","confirm_active"])]
     catalog: Option<PathBuf>,
     #[arg(long, requires = "catalog")]
     library: Option<PathBuf>,
+    /// Verify settings with private model trial evidence. Repeat for multiple runs.
+    #[arg(long, requires = "catalog")]
+    evidence: Vec<PathBuf>,
+    #[command(flatten)]
+    isolation: Monitoring,
     /// Preview against a local H90 target, without opening any devices.
     #[arg(long, conflicts_with_all=["session","device","simulate","approve","muted","mic_map"])]
     capture: Option<PathBuf>,
@@ -183,7 +221,7 @@ pub struct Iteration {
     /// Confirm muted monitoring for the authorized device operation.
     #[arg(long, requires = "device")]
     muted: bool,
-    /// Session start_id for settings, preview_id for QC additions or mic changes, save_id for persistence.
+    /// Session start_id, exact preview_id for catalog revisions, save_id or discard_id.
     /// Optional preview_id in simulation.
     #[arg(long)]
     approve: Option<String>,
@@ -194,6 +232,7 @@ enum Task {
     Preview,
     Apply,
     Save,
+    Discard,
 }
 
 fn catalog(capture: Option<PathBuf>) -> Result<Option<Vec<u8>>> {
@@ -284,7 +323,11 @@ fn record_simulation(
 }
 
 impl Iteration {
-    fn run(self, task: Task) -> Result<Value> {
+    fn run(mut self, task: Task) -> Result<Value> {
+        ensure!(
+            task != Task::Discard || (self.catalog.is_some() && !self.simulate),
+            "discard requires a verified QC catalog session"
+        );
         let bytes = read(&self.file)?;
         if h90::Patch::recognizes(&bytes) {
             ensure!(self.catalog.is_none(), "--catalog requires a QC document");
@@ -297,9 +340,21 @@ impl Iteration {
                 && self.confirm_active.is_none(),
             "H90 options require a rigzen.h90 document"
         );
-        let book = snapshot(self.catalog.as_deref(), self.library.as_deref())?;
+        let book = snapshot(self.catalog.as_deref(), self.library.as_deref())?
+            .map(|c| crate::qc_catalog::with_evidence(c, std::mem::take(&mut self.evidence)))
+            .transpose()?;
         let catalog = book.as_ref();
         let tone = Recipe::parse(&bytes, &microphones(self.mic_map.as_deref())?, catalog)?;
+        if let (Some(c), Some(dir)) = (catalog, self.session.as_deref())
+            && (self.device || catalog_device::exists(dir)?)
+        {
+            ensure!(!self.simulate, "use a separate catalog simulation folder");
+            return catalog_device::run(&self, task, dir, tone.draft()?, c);
+        }
+        ensure!(
+            task != Task::Discard && !self.isolation.any(),
+            "expected a verified QC catalog session"
+        );
         if let Some(dir) = self.session.as_deref()
             && (self.device || (!self.simulate && device::exists(dir)?))
         {
@@ -326,6 +381,7 @@ impl Iteration {
             Task::Preview => return qc.preview(&tone),
             Task::Apply => qc.apply(&tone, self.approve.as_deref())?,
             Task::Save => qc.save(&tone, catalog)?,
+            Task::Discard => anyhow::bail!("cannot discard a simulation"),
         };
         record_simulation(dir, catalog, count, before, qc.snapshot()?)?;
         Ok(result)
@@ -433,14 +489,25 @@ impl Action {
             Self::Preview(args) => args.run(Task::Preview)?,
             Self::Apply(args) => args.run(Task::Apply)?,
             Self::Save(args) => args.run(Task::Save)?,
+            Self::Discard(args) => args.run(Task::Discard)?,
             Self::Status {
                 library,
                 session,
                 catalog: book,
+                evidence,
             } => {
                 ensure!(session.try_exists()?, "session does not exist");
                 if let Some(c) = snapshot(book.as_deref(), library.as_deref())? {
-                    simulation(&session, Some(&c))?.0.snapshot()?
+                    let c = crate::qc_catalog::with_evidence(c, evidence)?;
+                    if catalog_device::exists(&session)? {
+                        catalog_device::status(&session, &c)?
+                    } else {
+                        simulation(&session, Some(&c))?.0.snapshot()?
+                    }
+                } else if catalog_device::exists(&session)? {
+                    anyhow::bail!(
+                        "supply the original --catalog, library and evidence for this QC session"
+                    )
                 } else if h90::exists(&session)? {
                     h90::status(&session)?
                 } else if device::exists(&session)? {
@@ -460,6 +527,7 @@ impl Action {
                 session,
                 device,
                 muted,
+                isolation,
                 allow_inserts,
                 approve,
             } => {
@@ -471,6 +539,10 @@ impl Action {
                 let mics = microphones(mic_map.as_deref())?;
                 return match (session, device, muted, approve) {
                     (None, false, false, None) => {
+                        ensure!(
+                            !isolation.any(),
+                            "monitoring declarations require an attached QC session"
+                        );
                         let target = catalog(capture)?;
                         let discovery = match snapshot(book.as_deref(), library.as_deref())? {
                             Some(c) => Some(crate::qc_catalog::with_evidence(c, evidence)?),
@@ -482,6 +554,17 @@ impl Action {
                         assistant::serve(target, mics, None, discovery)
                     }
                     (Some(dir), true, true, Some(id)) if capture.is_none() => {
+                        if let Some(c) = snapshot(book.as_deref(), library.as_deref())? {
+                            let c =
+                                std::sync::Arc::new(crate::qc_catalog::with_evidence(c, evidence)?);
+                            let editor = catalog_device::Editor::attach(
+                                dir,
+                                id,
+                                c.clone(),
+                                isolation.declarations(),
+                            )?;
+                            return assistant::serve_catalog(editor, c);
+                        }
                         let (editor, data) = device::Editor::attach(dir, id, allow_inserts)?;
                         assistant::serve(Some(data), mics, Some(editor), None)
                     }

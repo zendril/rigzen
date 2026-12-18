@@ -696,7 +696,7 @@ impl Definition {
 // Native messages may spell PC zero explicitly or omit a default zero.
 // Canonicalize only known scalar fields. Keep the outer table position and
 // reject duplicate fields, extensions and integers that do not fit u32.
-fn midi_record(bytes: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn midi_record(bytes: &[u8]) -> Result<Vec<u8>> {
     use prost::encoding::{WireType, decode_varint};
     let mut seen = BTreeSet::new();
     for field in edit::fields(bytes, 0..bytes.len())? {
@@ -711,6 +711,10 @@ fn midi_record(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(MidiMessage::decode(bytes)?.encode_to_vec())
 }
 
+pub(super) fn personal_metadata(tag: u32) -> bool {
+    matches!(tag, 3 | 4 | 8 | 9 | 12 | 25 | 26)
+}
+
 // Requiring exact agreement at each non-personal field catches unknown
 // protobuf extensions, duplicate fields, lost flags and dropped empty cells.
 // Personal metadata never enters the definition, even as a digest.
@@ -718,7 +722,7 @@ fn compare_supported(original: &[u8], output: &[u8]) -> Result<()> {
     fn content(data: &[u8]) -> Result<Vec<(u32, prost::encoding::WireType, Vec<u8>)>> {
         let mut fields = vec![];
         for f in edit::fields(data, 0..data.len())? {
-            if matches!(f.tag, 3 | 4 | 8 | 9 | 12 | 25 | 26) {
+            if personal_metadata(f.tag) {
                 continue;
             }
             let body = &data[f.body];

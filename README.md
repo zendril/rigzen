@@ -2,7 +2,7 @@
 
 Describe a sound to an AI assistant. Rigzen gives it a catalog of Quad Cortex models and controls, validates a standalone YAML or JSON definition and turns revisions into targeted changes on one working grid. Keep the definition in your private sound library. The QC workflow needs no H90, device export or preset-specific code.
 
-**Development preview.** [Create a sound and iterate](docs/source.md#create-and-iterate-on-a-qc-tone) with the development executable. The new workflow has passed offline simulation. Its first complete hardware session and listening comparison are pending. The [feature overview](docs/roadmap.md#what-works-today) distinguishes the development branch from the public prerelease.
+**Development preview.** [Create a sound and iterate](docs/source.md#create-and-iterate-on-a-qc-tone) with the development executable. A connected catalog tone has passed placement, three live MCP revisions and an unchanged replay on the QC. Listening comparisons are still pending. The [feature overview](docs/roadmap.md#what-works-today) distinguishes the development branch from the public prerelease.
 
 ## Create a sound without a device
 
@@ -20,7 +20,7 @@ Ask for more drive, edit `GAIN` in the same file, then run the last command agai
 
 Use [`tone adjust --changes`](docs/source.md#make-conversational-changes) to propose several controls in one revision. In a rehearsal, [`tone simulate-turn`](docs/source.md#rehearse-a-manual-adjustment) lets you try a player's manual change before asking the assistant for a revision. Review `manual_revision.yaml` in session status to keep those adjustments with zero setting requests.
 
-For a wider choice of amps, cabs and effects, start `rigzen tone mcp --catalog private/catalog.json` with a [private QC catalog](docs/qc-catalog.md#create-a-catalog-draft). The 4.1.0 observation enabled 599 grid blocks for offline drafts. Catalog drafts cannot write to the QC.
+For a wider choice of amps, cabs and effects, start `rigzen tone mcp --catalog private/catalog.json` with a [private QC catalog](docs/qc-catalog.md#create-a-catalog-draft). The full-size 4.1.0 observation covers 599 grid models. [Check the catalog offline](docs/qc-catalog.md#check-the-full-catalog-offline) or [edit a connected serial tone](docs/qc-catalog.md#edit-a-connected-catalog-tone) on Windows with matching model evidence. Saving and recalling a tone need separate approval.
 
 For the H90, use `rigzen tone models --h90` to discover controls and `rigzen tone check program.yaml` to compile a [standalone H90 definition](docs/h90.md#author-a-new-h90-program). The assistant can author Room with Thru, Spring with Thru and Rotary with Spring. [Incremental editing](docs/h90.md#refine-the-selected-h90-program) covers selected knobs on both sides. Rigzen checks the whole revision and verifies each change before sending the next. Only Room A Mix at 14% and 15% has hardware evidence for working edits. You can [rehearse H90 revisions offline](docs/h90.md#try-revisions-without-a-pedal) using the same `--simulate` workflow. Creating a program or [keeping an accepted working edit](docs/h90.md#keep-an-accepted-working-change) requires separate, explicit approval.
 

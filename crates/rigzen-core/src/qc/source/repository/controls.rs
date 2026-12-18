@@ -133,7 +133,7 @@ impl Parameter {
         true
     }
     fn ordinal(&self, model: u32, i: usize, choices: &[&str]) -> Option<usize> {
-        let Domain::Selector { base, .. } = models::control(model, i)?.domain else {
+        let Domain::Selector { base, unit, .. } = models::control(model, i)?.domain else {
             return None;
         };
         let end = base + choices.len() - 1;
@@ -142,7 +142,7 @@ impl Parameter {
             && self.equal("max", end as f64)
             && self.count(Some(choices.len() as u32))
             && self.skew(1.)
-            && self.field("units").is_none_or(str::is_empty)
+            && self.field("units").unwrap_or_default() == unit.unwrap_or_default()
             && self
                 .field("stepNames")?
                 .split(',')

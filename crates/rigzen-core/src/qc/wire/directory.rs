@@ -284,6 +284,45 @@ pub(super) fn vacant(raw: &[u8], position: u8) -> Result<String> {
     ))?))
 }
 
+/// For CREATE from a vacant working grid, neither endpoint is a named
+/// starting preset. Check both visible names and hidden native file keys.
+pub(in crate::qc) fn available(raw: &[u8], position: u8, name: &str) -> Result<()> {
+    vacant(raw, position)?;
+    ensure!(
+        !records(&local(raw)?)?
+            .iter()
+            .any(|record| record.name.trim().eq_ignore_ascii_case(name)),
+        "QC preset title already exists"
+    );
+    check_keys(raw, name)
+}
+
+/// Every byte outside the destination record must survive the save,
+/// including unprojected fields and other slots with no visible name.
+pub(super) fn check_creation(before: &[u8], after: &[u8], position: u8, name: &str) -> Result<()> {
+    fn outside_record(data: &[u8], position: u8) -> Result<(&[u8], &[u8])> {
+        let mut start = 0;
+        let mut index = 0usize;
+        for field in crate::qc::edit::fields(data, 0..data.len())? {
+            if field.tag == 7 {
+                if index == usize::from(position) {
+                    return Ok((&data[..start], &data[field.body.end..]));
+                }
+                index += 1;
+            }
+            start = field.body.end;
+        }
+        anyhow::bail!("missing QC destination record")
+    }
+    available(before, position, name)?;
+    named_destination(after, position, name)?;
+    ensure!(
+        outside_record(before, position)? == outside_record(after, position)?,
+        "unrelated QC directory data changed during CREATE"
+    );
+    Ok(())
+}
+
 impl Directory {
     pub(super) fn checked(
         raw: &[u8],

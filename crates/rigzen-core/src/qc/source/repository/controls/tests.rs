@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn slope_selectors_require_the_registered_display_unit() {
+    for (i, name) in [(0, "HPF SLOPE"), (2, "LPF SLOPE")] {
+        let mut field = Parameter {
+            replace: None,
+            name: name.into(),
+            default: Some("2".into()),
+            kind: "rotarySwitch".into(),
+            fields: [
+                ("min".into(), "0".into()),
+                ("max".into(), "8".into()),
+                ("steps".into(), "9".into()),
+                (
+                    "stepNames".into(),
+                    "Flat, -6,-12,-18,-24,-30,-36,-42,-48".into(),
+                ),
+            ]
+            .into(),
+        };
+        assert_eq!(field.descriptor_issue(4003, i), Some("selector_layout"));
+        for unit in ["", "dB", "Hz"] {
+            field.fields.insert("units".into(), unit.into());
+            assert_eq!(field.descriptor_issue(4003, i), Some("selector_layout"));
+        }
+        field.fields.insert("units".into(), "dB/oct".into());
+        assert_eq!(field.descriptor_issue(4003, i), None);
+        assert_eq!(field.declared_default(4003, i), Some(json!("-12")));
+        assert!(catalog::range(4003, i).is_none());
+    }
+}
+
+#[test]
 fn matching_model_names_cannot_hide_scale_step_switch_or_selector_drift() {
     let source = Definition::read(&crate::qc::source::tests::install_grid("Voice")).unwrap();
     let repo = || Repository::read(&super::super::tests::example("abc", false));

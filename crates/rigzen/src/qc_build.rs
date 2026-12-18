@@ -150,7 +150,7 @@ fn replay(plan: WorkingPlan, dir: &Path) -> Result<WorkingPlan> {
     plan.replay(&record, |n| observation(dir, n))
 }
 
-fn members(path: &Path) -> Result<std::collections::BTreeSet<String>> {
+pub(crate) fn members(path: &Path) -> Result<std::collections::BTreeSet<String>> {
     use std::{collections::BTreeSet, fs};
     ensure!(
         fs::symlink_metadata(path)?.is_dir(),

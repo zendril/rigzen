@@ -43,25 +43,36 @@ pub(super) fn inserted(before: &[u8], after: &[u8], trial: &Trial) -> Result<()>
 }
 
 pub(super) fn inserted_at(before: &[u8], after: &[u8], trial: &Trial, column: usize) -> Result<()> {
+    insertion(before, after, trial, 2, column, (0, 0))
+}
+
+pub(in crate::qc) fn insertion(
+    before: &[u8],
+    after: &[u8],
+    trial: &Trial,
+    lane: usize,
+    column: usize,
+    ports: (u32, u32),
+) -> Result<()> {
     // The QC owns DSP layout codes. No other metadata may move.
-    let layout = |tag, i| matches!(tag, 20 | 21) || (matches!(tag, 11 | 18) && i == 2);
+    let layout = |tag, i| matches!(tag, 20 | 21) || (matches!(tag, 11 | 18) && i == lane);
     ensure!(
         unchanged_except(before, 0..before.len(), layout)?
             == unchanged_except(after, 0..after.len(), layout)?,
         "insertion changed unrelated QC lanes or metadata"
     );
     for (tag, item) in [(11, 5), (18, 1)] {
-        let a = row(before, tag, 2)?;
-        let b = row(after, tag, 2)?;
+        let a = row(before, tag, lane)?;
+        let b = row(after, tag, lane)?;
         let skip = |t, i| t == item && i == column;
         ensure!(
             unchanged_except(before, a, skip)? == unchanged_except(after, b, skip)?,
             "insertion changed neighbors or routing"
         );
     }
-    let m = fields(after, block(after, 2, column)?)?;
+    let m = fields(after, block(after, lane, column)?)?;
     ensure!(
-        number(before, &fields(before, block(before, 2, column)?)?, 1)? == 0
+        number(before, &fields(before, block(before, lane, column)?)?, 1)? == 0
             && number(after, &m, 1)? == u64::from(trial.id),
         "QC returned a different model or no insertion"
     );
@@ -72,9 +83,8 @@ pub(super) fn inserted_at(before: &[u8], after: &[u8], trial: &Trial, column: us
     let p = crate::qc::decode_binary(after)?;
     ensure!(
         p.bypass.len() == 4
-            && p.bypass[2].columns.len() == 8
-            && p.chains[2].in_portid == 0
-            && p.chains[2].out_portid == 0,
+            && p.bypass[lane].columns.len() == 8
+            && (p.chains[lane].in_portid, p.chains[lane].out_portid) == ports,
         "unexpected QC bypass or routing shape"
     );
     Ok(())
@@ -84,11 +94,20 @@ pub(super) fn inserted_at(before: &[u8], after: &[u8], trial: &Trial, column: us
 /// changes the embedded protobuf lengths. Require the original mask row to
 /// round-trip exactly and preserve everything outside its length and body.
 pub(super) fn bypass(data: &[u8], column: u8, model: u32) -> Result<(bool, Vec<u8>)> {
+    bypass_at(data, 2, column, model)
+}
+
+pub(in crate::qc) fn bypass_at(
+    data: &[u8],
+    lane: usize,
+    column: u8,
+    model: u32,
+) -> Result<(bool, Vec<u8>)> {
     let mut preset = crate::qc::decode_binary(data)?;
     let c = usize::from(column);
     let cell = preset
         .chains
-        .get(2)
+        .get(lane)
         .and_then(|r| r.models.get(c))
         .context("missing QC bypass block")?;
     ensure!(
@@ -103,8 +122,8 @@ pub(super) fn bypass(data: &[u8], column: u8, model: u32) -> Result<(bool, Vec<u
                 .all(|e| matches!(e.expression, None | Some(0))),
         "unexpected QC bypass assignment"
     );
-    let span = row(data, 18, 2)?;
-    let mask = &mut preset.bypass[2];
+    let span = row(data, 18, lane)?;
+    let mask = &mut preset.bypass[lane];
     let old = mask.encode_length_delimited_to_vec();
     let start = span
         .end
@@ -141,8 +160,18 @@ pub(super) fn selector(
     field: &crate::qc::assets::Selector,
     require_empty: bool,
 ) -> Result<Vec<u8>> {
-    let lane = row(data, 11, 2)?;
-    let cell = block(data, 2, column.into())?;
+    Ok(selector_at(data, 2, column, field, require_empty)?.1)
+}
+
+pub(in crate::qc) fn selector_at(
+    data: &[u8],
+    r: usize,
+    column: u8,
+    field: &crate::qc::assets::Selector,
+    require_empty: bool,
+) -> Result<(String, Vec<u8>)> {
+    let lane = row(data, 11, r)?;
+    let cell = block(data, r, column.into())?;
     let m = fields(data, cell.clone())?;
     ensure!(
         number(data, &m, 1)? == u64::from(field.model)
@@ -196,7 +225,7 @@ pub(super) fn selector(
         prost::encoding::encode_varint(new_len as u64, &mut new);
         out.splice(offset..body.start, new);
     }
-    Ok(out)
+    Ok((text.to_owned(), out))
 }
 
 /// Only uniform unassigned eight-scene floats. Return the exact expected
@@ -205,7 +234,7 @@ pub(super) fn scalar(data: &[u8], model: u32, index: usize, to: f32) -> Result<(
     scalar_at(data, 2, 0, model, index, to)
 }
 
-pub(super) fn scalar_at(
+pub(in crate::qc) fn scalar_at(
     data: &[u8],
     row: usize,
     col: usize,

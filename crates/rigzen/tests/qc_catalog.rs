@@ -120,6 +120,42 @@ fn recorded_discovery_matches_cli_and_offline_mcp() {
     let expected: Value = serde_json::from_slice(&show.stdout).unwrap();
     assert_eq!(expected["model"]["controls"][0]["default"], "1");
     assert_eq!(expected["model"]["status"], "unreviewed");
+    let matrix = [
+        "regression",
+        "--catalog",
+        "one.json",
+        "--expect-models",
+        "2",
+    ];
+    let result = run(&matrix);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let counts: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(counts["grid_models"], 2);
+    assert_eq!(counts["generated_controls"], 1);
+    assert_eq!(counts["device_access"], false);
+    assert_eq!(counts["working_plans"], 0);
+    assert_eq!(counts["mixed_grids"], 1);
+    assert!(
+        !run(&[
+            "regression",
+            "--catalog",
+            "one.json",
+            "--expect-models",
+            "3"
+        ])
+        .status
+        .success()
+    );
+    assert!(!run(&[&matrix[..], &["--device"]].concat()).status.success());
+    assert!(
+        !run(&[&matrix[..], &["--evidence", "unavailable"]].concat())
+            .status
+            .success()
+    );
     assert!(
         !run(&["show", "one.json", "--id", "50123", "--search", "Demo"])
             .status
@@ -352,6 +388,7 @@ fn recorded_discovery_matches_cli_and_offline_mcp() {
     assert_eq!(revision, cli(&apply));
     assert_eq!(cli(&apply)["change_count"], 0);
     assert_eq!(fs::read_dir(dir.join("grid")).unwrap().count(), 2);
+    mixed_catalog_revision(&dir, &cli, &mut tool);
     let status = tool("tone_status", json!({}), true);
     assert_eq!(
         status["definition"],
@@ -380,5 +417,167 @@ fn recorded_discovery_matches_cli_and_offline_mcp() {
                 .iter()
                 .any(|v| v["id"] == 4 && v.get("error").is_some())
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// Keep one session while adding a registered block beside the generated one.
+// Both front ends must accept or reject the complete revision atomically.
+fn mixed_catalog_revision(
+    dir: &std::path::Path,
+    cli: &impl Fn(&[&str]) -> Value,
+    tool: &mut impl FnMut(&str, Value, bool) -> Value,
+) {
+    let models = tool("tone_models", json!({}), true);
+    assert_eq!(models, cli(&["models"]));
+    assert_eq!(models["models"].as_array().unwrap().len(), 2);
+    for row in models["models"].as_array().unwrap() {
+        assert_eq!(row["catalog_session"]["eligible"], false);
+        assert!(row["catalog_session"].get("session_candidate").is_none());
+    }
+    assert_eq!(
+        tool("tone_models", json!({"id":16005}), true),
+        cli(&["models", "16005"])
+    );
+    let mixed = json!({"format":"rigzen.tone", "version":1, "name":"Test", "blocks":{
+        "R1C1":{"id":50123,"controls":{"Gain":4.5}},
+        "R1C2":{"id":16005,"controls":{"LEVEL (dB)":-4.5}}
+    }});
+    let plan = tool(
+        "tone_preview",
+        json!({"definition":mixed.to_string()}),
+        true,
+    );
+    assert_eq!(plan["insertions"], 1);
+    fs::write(dir.join("tone.yaml"), plan["yaml"].as_str().unwrap()).unwrap();
+    let preview = ["preview", "tone.yaml", "--session", "grid"];
+    let apply = [
+        "apply",
+        "tone.yaml",
+        "--session",
+        "grid",
+        "--simulate",
+        "--approve",
+    ];
+    let old = plan["preview_id"].as_str().unwrap();
+    assert_eq!(cli(&preview)["preview_id"], old);
+    let accepted = tool("tone_apply", json!({"preview_id":old}), true);
+    assert_eq!(accepted, cli(&[&apply[..], &[old]].concat()));
+
+    let blocked = |args: &[&str]| {
+        let out = rigzen()
+            .current_dir(dir)
+            .arg("tone")
+            .args(args)
+            .args(["--catalog", "one.json"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success() && out.stdout.is_empty());
+    };
+    let changes = json!([
+        {"at":"R1C1","control":"Gain","value":6.25},
+        {"at":"R1C2","control":"LEVEL (dB)","value":-7.25}
+    ]);
+    let stage = tool("tone_adjust", json!({"changes":changes}), true);
+    let mut invalid = changes.clone();
+    invalid[1]["value"] = 13.into();
+    tool("tone_adjust", json!({"changes":invalid}), false);
+    tool(
+        "tone_apply",
+        json!({"preview_id":stage["preview_id"]}),
+        false,
+    );
+    blocked(&["adjust", "tone.yaml", "--changes", &invalid.to_string()]);
+    assert_eq!(
+        tool("tone_status", json!({}), true)["definition_id"],
+        accepted["definition_id"]
+    );
+
+    let revised = tool("tone_adjust", json!({"changes":changes}), true);
+    let update = cli(&["adjust", "tone.yaml", "--changes", &changes.to_string()]);
+    assert_eq!(update["yaml"], revised["yaml"]);
+    assert_eq!(revised["change_count"], 2);
+    assert_eq!(revised["insertions"], 0);
+    fs::write(dir.join("tone.yaml"), update["yaml"].as_str().unwrap()).unwrap();
+    assert_eq!(cli(&preview)["preview_id"], revised["preview_id"]);
+    blocked(&[&apply[..], &[old]].concat());
+    assert_eq!(
+        cli(&["status", "--session", "grid"])["definition_id"],
+        accepted["definition_id"]
+    );
+    let id = revised["preview_id"].as_str().unwrap();
+    let result = tool("tone_apply", json!({"preview_id":id}), true);
+    assert_eq!(result, cli(&[&apply[..], &[id]].concat()));
+    assert_eq!(cli(&preview)["change_count"], 0);
+}
+
+#[test]
+fn catalog_journal_requires_exclusive_access_and_never_resumes_a_partial_attempt() {
+    let dir = std::env::temp_dir().join(format!("rigzen-catalog-journal-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("repo"), repository()).unwrap();
+    assert!(
+        rigzen()
+            .current_dir(&dir)
+            .args([
+                "qc-catalog",
+                "import",
+                "--repo",
+                "repo",
+                "--firmware",
+                "4.1.0",
+                "--out",
+                "catalog.json"
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let file = "format: rigzen.tone\nversion: 1\nname: Test\nblocks:\n  R1C1: {id: 50123, controls: {Gain: 3}}";
+    fs::write(dir.join("test.yaml"), file).unwrap();
+    let session = dir.join("trial");
+    fs::create_dir(&session).unwrap();
+    fs::write(session.join("session.lock"), []).unwrap();
+    fs::write(
+        session.join("catalog-start.json"),
+        r#"{"position":8,"start_id":"synthetic"}"#,
+    )
+    .unwrap();
+    fs::create_dir(session.join("switch")).unwrap();
+    let call = |args: &[&str]| {
+        rigzen()
+            .current_dir(&dir)
+            .arg("tone")
+            .args(args)
+            .args(["--catalog", "catalog.json", "--session", "trial"])
+            .output()
+            .unwrap()
+    };
+    let lock = fs::File::open(session.join("session.lock")).unwrap();
+    lock.try_lock().unwrap();
+    let blocked = call(&["status"]);
+    assert!(!blocked.status.success() && blocked.stdout.is_empty());
+    drop(lock);
+    let interrupted = call(&["status"]);
+    assert!(!interrupted.status.success());
+    let result: Value = serde_json::from_slice(&interrupted.stdout).unwrap();
+    assert_eq!(result["format"], "rigzen.tone.interrupted");
+    assert_eq!(result["phase"], "switch");
+    assert_eq!(result["current_grid_known"], false);
+    assert_eq!(result["automatic_retry"], false);
+    assert!(result["saved"].is_null());
+    for args in [
+        &["apply", "test.yaml", "--approve", "synthetic"][..],
+        &["apply", "test.yaml", "--simulate"],
+        &["save", "test.yaml"],
+        &["discard", "test.yaml"],
+        &["discard", "test.yaml", "--simulate"],
+        &["discard", "test.yaml", "--approve", "synthetic"],
+        &["preview", "test.yaml", "--headphones-off"],
+    ] {
+        assert!(!call(args).status.success(), "{args:?}");
+    }
+    assert_eq!(fs::read_dir(&session).unwrap().count(), 3);
+    assert_eq!(fs::read_dir(session.join("switch")).unwrap().count(), 0);
     fs::remove_dir_all(dir).unwrap();
 }

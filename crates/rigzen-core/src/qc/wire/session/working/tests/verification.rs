@@ -6,6 +6,7 @@ use crate::qc::{
     wire::{GRID, VerificationPlan, verification_status, verify_models},
 };
 use serde_json::Value;
+mod connected_tone;
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 enum Failure {
@@ -589,16 +590,17 @@ fn isolated_evidence_binds_backup_address_bits_and_reversal() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn measured_default_must_return_exactly_before_the_test_can_write() -> Result<()> {
-    let mut probe = Receiver::new(Failure::WrongDefault, false)?;
-    let p = plan(false)?;
+fn attach_trial(
+    book: qc::Catalog,
+    p: VerificationPlan,
+    probe: &mut Receiver,
+) -> Result<qc::Catalog> {
     let key = p.review()["plan_id"].as_str().unwrap().to_owned();
     let preview = serde_json::to_vec(p.review())?;
     let mut log = vec![];
     let mut files = std::collections::BTreeMap::new();
     let mut seq = 0;
-    verify_models(&mut probe, p.approve(&key)?, |mut e, grid| {
+    verify_models(probe, p.approve(&key)?, |mut e, grid| {
         seq += 1;
         e["sequence"] = seq.into();
         if let Some(g) = grid {
@@ -608,13 +610,48 @@ fn measured_default_must_return_exactly_before_the_test_can_write() -> Result<()
         log.push(b'\n');
         Ok(())
     })?;
-    assert_eq!(probe.edits, 1);
-    let book = qc::Catalog::from_target(&verification_catalog())?.with_trials(
-        start(false)?,
-        &preview,
-        &log,
-        |n| Ok(files[&n].clone()),
+    book.with_trials(start(false)?, &preview, &log, |n| Ok(files[&n].clone()))
+}
+
+#[test]
+fn catalog_regression_requires_replayed_measurements_for_every_discovered_cell() -> Result<()> {
+    let book = attach_trial(
+        qc::Catalog::from_target(&verification_catalog())?,
+        plan(false)?,
+        &mut Receiver::new(Failure::None, false)?,
     )?;
+    assert_eq!(book.regression(2, false)?["working_plans"], 0);
+    assert!(book.regression(2, true).is_err());
+    let book = attach_trial(
+        book,
+        VerificationPlan::new(start(false)?, 8, &[38], 0, false, Default::default())?,
+        &mut Receiver::new(Failure::SharedBypass, false)?,
+    )?;
+    let report = book.regression(2, true)?;
+    assert_eq!(report["working_plans"], 2);
+    assert_eq!(report["working_mixed_grids"], 1);
+    assert_eq!(report["numeric_working_revisions"], 1);
+    assert_eq!(report["bypass_working_revisions"], 1);
+    assert_eq!(report["device_writes"], 0);
+    assert_eq!(report["hardware_verified"], false);
+    // The exported declaration snapshot cannot substitute for the two journals.
+    assert!(
+        qc::Catalog::load(&book.encode()?)?
+            .regression(2, true)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn measured_default_must_return_exactly_before_the_test_can_write() -> Result<()> {
+    let mut probe = Receiver::new(Failure::WrongDefault, false)?;
+    let book = attach_trial(
+        qc::Catalog::from_target(&verification_catalog())?,
+        plan(false)?,
+        &mut probe,
+    )?;
+    assert_eq!(probe.edits, 1);
     assert_eq!(book.summary()["isolated_tests"]["default_disagreements"], 1);
     assert!(book.check_trial_device("different").is_err());
     let docs=[br#"{"format":"rigzen.tone","version":1,"name":"Test","blocks":{"R1C1":{"id":37,"controls":{"Level (dB)":-0.24}}}}"#.to_vec()];

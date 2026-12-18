@@ -11,7 +11,7 @@ pub enum SaveStep<'a> {
 }
 
 impl<T: Transport> Session<'_, T> {
-    fn await_created(&mut self, original: &Position, old: &[u8]) -> Result<()> {
+    pub(super) fn await_created(&mut self, original: &Position, old: &[u8]) -> Result<()> {
         let end = Instant::now() + Duration::from_secs(4);
         loop {
             let (at, scene, dirty) = self.selection()?;

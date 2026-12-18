@@ -70,6 +70,9 @@ pub(crate) enum Domain {
         choices: Vec<&'static str>,
         #[serde(default)]
         base: usize,
+        /// Display unit for the choice labels. This does not enable numeric edits.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        unit: Option<&'static str>,
     },
     Mic,
     Native {
@@ -250,10 +253,15 @@ impl Control {
                     );
                 }
             }
-            Domain::Selector { choices, base } => {
+            Domain::Selector {
+                choices,
+                base,
+                unit,
+            } => {
                 ensure!(
                     (2..=256).contains(&choices.len())
                         && *base <= 256
+                        && unit.is_none_or(|u| !u.is_empty() && u.trim() == u)
                         && choices.iter().all(|s| !s.is_empty() && !s.contains(','))
                         && choices.iter().collect::<BTreeSet<_>>().len() == choices.len(),
                     "invalid selector"

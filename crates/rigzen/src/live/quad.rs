@@ -49,20 +49,7 @@ pub(super) fn created(position: u8) -> Result<wire::CreatedGrid> {
 }
 
 pub(super) fn vacant(position: u8) -> Result<wire::VacantGrid> {
-    // Windows can report no interface immediately after closing a write
-    // handle. Refresh enumeration only, before opening a handle or sending
-    // any request. Never retry a connection, protocol operation or write.
-    let mut api = HidApi::new()?;
-    refresh_if_absent(
-        |refresh| {
-            if refresh {
-                api.refresh_devices()?;
-            }
-            Ok(candidates(&api).next().is_some())
-        },
-        std::thread::sleep,
-    )?;
-    with_api(&api, move |queue| wire::read_vacant(queue, position))
+    exclusive_session(move |queue| wire::read_vacant(queue, position))
 }
 
 fn refresh_if_absent(
@@ -70,7 +57,10 @@ fn refresh_if_absent(
     mut wait: impl FnMut(Duration),
 ) -> Result<()> {
     if !present(false)? {
-        for delay in [100, 250, 500] {
+        // On Windows a just-closed QC can remain absent for over a
+        // second, even between two read-only observations. Bound the
+        // discovery window and never retry opening or sending a request.
+        for delay in [100, 250, 500, 900, 1500, 2000] {
             wait(Duration::from_millis(delay));
             if present(true)? {
                 break;
@@ -166,8 +156,22 @@ pub(super) fn copy(
     exclusive_session(move |queue| wire::copy_to_empty(queue, permit, journal))
 }
 
-fn exclusive_session<T: Send>(run: impl FnOnce(&mut Queue) -> Result<T> + Send) -> Result<T> {
-    let api = HidApi::new()?;
+pub(crate) fn exclusive_session<T: Send>(
+    run: impl FnOnce(&mut Queue) -> Result<T> + Send,
+) -> Result<T> {
+    // Windows can report no interface immediately after closing a write
+    // handle. Refresh enumeration only, before opening a handle or sending
+    // any request. Never retry a connection, protocol operation or write.
+    let mut api = HidApi::new()?;
+    refresh_if_absent(
+        |refresh| {
+            if refresh {
+                api.refresh_devices()?;
+            }
+            Ok(candidates(&api).next().is_some())
+        },
+        std::thread::sleep,
+    )?;
     with_api(&api, run)
 }
 
@@ -185,9 +189,15 @@ type Inbox = mpsc::SyncSender<Packet>;
 trait Driver {
     fn send(&mut self, report: &Packet, inbox: &Inbox) -> Result<()>;
     fn receive(&mut self, wait: Duration) -> Result<Option<Packet>>;
+    fn close(self) -> Result<()>
+    where
+        Self: Sized,
+    {
+        Ok(())
+    }
 }
 
-struct Queue {
+pub(crate) struct Queue {
     input: mpsc::Receiver<Packet>,
     output: mpsc::SyncSender<Packet>,
     ack: mpsc::Receiver<()>,
@@ -235,8 +245,8 @@ fn buffered<T: Send>(
         let codec = scope.spawn(move || run(&mut Queue { input, output, ack }));
         // The closure owns both result channels so every early exit wakes the
         // codec. Keep the native file and its runtime on their original thread.
-        let pump = move || -> Result<()> {
-            let (mut io, inbox, done) = (io, inbox, done);
+        let pump = move |io: &mut dyn Driver| -> Result<()> {
+            let (inbox, done) = (inbox, done);
             loop {
                 match commands.try_recv() {
                     Ok(report) => {
@@ -253,12 +263,16 @@ fn buffered<T: Send>(
                 }
             }
         };
-        let result = pump();
+        let mut io = io;
+        let result = pump(&mut io);
+        let closed = io.close();
         let snapshot = codec
             .join()
             .map_err(|_| anyhow::anyhow!("QC reader thread failed"))?;
         result?;
-        snapshot
+        let snapshot = snapshot?;
+        closed?;
+        Ok(snapshot)
     })
 }
 
@@ -366,6 +380,19 @@ mod platform {
                 .ok()
                 .transpose()
         }
+
+        fn close(self) -> Result<()> {
+            let Self { pending, file, rt } = self;
+            // Dropping the read requests cancellation. Keep polling IOCP until
+            // its handle is released, or the next preflight can miss the QC.
+            rt.block_on(async move {
+                drop(pending);
+                timeout(Duration::from_secs(3), file.close())
+                    .await
+                    .context("timed out closing exclusive QC handle")??;
+                Ok(())
+            })
+        }
     }
 
     #[test]
@@ -404,7 +431,14 @@ mod platform {
         assert!(io.receive(Duration::from_millis(5))?.is_none());
         trigger.set(true);
         assert_eq!(io.receive(Duration::from_secs(2))?, Some([9; 129]));
-        drop(io);
+        let held = io.file.clone();
+        io.pending = Some(Box::pin(async move {
+            let _held = held;
+            std::future::pending().await
+        }));
+        assert!(io.receive(Duration::from_millis(5))?.is_none());
+        io.close()?;
+        std::fs::File::open(&path)?;
         std::fs::remove_file(&path)?;
         Ok(())
     }
@@ -530,20 +564,54 @@ mod tests {
     }
 
     #[test]
+    fn waits_for_exclusive_close_and_preserves_the_operation_error() {
+        struct Closing<'a>(&'a std::cell::Cell<bool>);
+        impl Driver for Closing<'_> {
+            fn send(&mut self, _: &Packet, _: &Inbox) -> Result<()> {
+                anyhow::bail!("send failed")
+            }
+            fn receive(&mut self, wait: Duration) -> Result<Option<Packet>> {
+                std::thread::sleep(wait);
+                Ok(None)
+            }
+            fn close(self) -> Result<()> {
+                self.0.set(true);
+                anyhow::bail!("close failed")
+            }
+        }
+
+        for expected in ["close failed", "codec failed", "send failed"] {
+            let closed = std::cell::Cell::new(false);
+            let result = buffered(Closing(&closed), 1, |queue| match expected {
+                "codec failed" => anyhow::bail!("codec failed"),
+                "send failed" => queue.send(&[1; 129]),
+                _ => Ok(()),
+            });
+            assert!(closed.get());
+            assert_eq!(result.unwrap_err().to_string(), expected);
+        }
+    }
+
+    #[test]
     fn discovery_only_waits_for_a_missing_interface_and_is_bounded() -> Result<()> {
-        for (found, delays) in [(0, 0), (2, 2), (usize::MAX, 3)] {
+        for (found, delays) in [(0, 0), (2, 2), (4, 4), (usize::MAX, 6)] {
             let mut checks = 0;
             let mut paused = 0;
+            let mut elapsed = Duration::ZERO;
             refresh_if_absent(
                 |refresh| {
                     assert_eq!(refresh, checks > 0);
                     checks += 1;
                     Ok(checks > found)
                 },
-                |_| paused += 1,
+                |delay| {
+                    paused += 1;
+                    elapsed += delay;
+                },
             )?;
             assert_eq!(paused, delays);
             assert_eq!(checks, delays + 1);
+            assert!(elapsed <= Duration::from_millis(5250));
         }
         assert!(refresh_if_absent(|_| anyhow::bail!("enumeration failed"), |_| panic!()).is_err());
         Ok(())

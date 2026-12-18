@@ -243,9 +243,39 @@ pub(super) fn factory_mic(id: u64, selection: &super::tone::FactoryMic) -> Resul
     Ok(data)
 }
 
+/// Catalog sessions have independently checked the address and observed
+/// control layout. Require both encoders to agree before every shared edit.
+pub(super) fn catalog_scalar(
+    id: u64,
+    column: u8,
+    index: usize,
+    normalized: f32,
+) -> Result<Vec<u8>> {
+    ensure!((0.0..=1.0).contains(&normalized), "invalid QC scalar");
+    let at = Address::Cell { row: 0, column };
+    let update = Update::new(
+        id,
+        at,
+        index,
+        Action::Set(ParamValue::from_float(normalized)),
+    )?;
+    let data = wire::check_grid_report(&update.encode_to_vec())?;
+    wire::match_scalar(&data, id, 0, column, index, normalized)?;
+    Ok(data)
+}
+
 /// Only a selector resolved from the local library can reach this encoder.
 pub(in crate::qc) fn isolated_asset(
     id: u64,
+    column: u8,
+    field: &crate::qc::assets::Selector,
+) -> Result<Vec<u8>> {
+    asset(id, 2, column, field)
+}
+
+pub(super) fn asset(
+    id: u64,
+    row: u8,
     column: u8,
     field: &crate::qc::assets::Selector,
 ) -> Result<Vec<u8>> {
@@ -256,7 +286,7 @@ pub(in crate::qc) fn isolated_asset(
         ),
         "invalid QC file key address"
     );
-    let at = Address::Cell { row: 2, column };
+    let at = Address::Cell { row, column };
     let value = field.value();
     let raw = Update::new(id, at, field.index, Action::Set(value.clone()))?.encode_to_vec();
     let data = wire::check_grid_report(&raw)?;

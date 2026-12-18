@@ -6,7 +6,7 @@ use crate::qc::{
     source::{install::test_insertion, repository::Trial},
 };
 
-fn blank() -> Preset {
+pub(in crate::qc) fn blank() -> Preset {
     Preset {
         chains: (0..4)
             .map(|_| Chain {
@@ -23,7 +23,7 @@ fn blank() -> Preset {
     }
 }
 
-fn synthetic(t: &Trial) -> Block {
+pub(in crate::qc) fn synthetic(t: &Trial) -> Block {
     let mut block = Block {
         hash: t.id,
         params: (0..=t.count)

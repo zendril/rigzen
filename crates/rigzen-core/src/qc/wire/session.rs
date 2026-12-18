@@ -1,7 +1,9 @@
 //! Single-owner QC session. A separate permit is required for native creation.
+pub(super) mod catalog;
+pub(super) mod catalog_save;
 mod library;
 pub(super) mod sweep;
-mod verification;
+pub(in crate::qc) mod verification;
 use super::{
     CONNECTION, DEVICE, DIRTY, ERROR, FILE, Fragments, KEEP_ALIVE, PAYLOAD, POSITION, PRESET,
     SCENE, VERSION, directory, directory::Directory,
