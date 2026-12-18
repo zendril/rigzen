@@ -132,11 +132,21 @@ Selector changes have **offline evidence only**. Mixed speaker groups, borrowing
 
 ### Make conversational changes
 
-To revise one control offline, use `tone adjust`. It prints the checked definition and YAML. Use `--yaml` to print just the next definition. The source file and any session stay unchanged. For scene controls, specify `--scene` and the letter. An [H90 definition](h90.md#use-the-h90-assistant) uses an effect side in place of a grid location.
+To revise one or more controls offline, use `tone adjust`. It prints the checked definition and YAML. Use `--yaml` to print just the next definition. The source file and any session stay unchanged. For scene controls, specify `--scene` and the letter. An [H90 definition](h90.md#use-the-h90-assistant) uses an effect side in place of a grid location.
 
 ```sh
 rigzen tone adjust sound.yaml --at R1C2 --control GAIN --value 4.1 --yaml
 ```
+
+For one request spanning several controls, send `--changes` with an inline YAML or JSON list. Each entry uses `at`, `control`, `value` and optionally `scene`. Give the same list as `changes` to `tone_adjust` to get **one preview** against the accepted sound. Each new call starts from the accepted definition and replaces the pending preview.
+
+```sh
+rigzen tone adjust sound.yaml --changes '[{"at":"R1C2","control":"GAIN","value":4.1},{"at":"R1C2","control":"TREBLE","value":4.5}]' --yaml
+```
+
+Changes to distinct scenes of a control can coexist. Repeating a target or mixing shared and scene values for the same control is an error. Rigzen validates the final definition together, so a mode switch and its dependent value can change in either input order. Only settings that differ from the working grid require writes.
+
+To remove an explicit override, use `--inherit` in place of `--value`. In a list or an assistant request, use `"value":{"inherit":true}`. The resulting QC definition omits that value. The planner uses the block's original insertion readback. A scene reset leaves all other scenes intact and must retain the assignment. A switch required by another override cannot be removed alone.
 
 Keep editing the **same file**. Try these requests one at a time with the generated example.
 
@@ -191,7 +201,7 @@ Launch `rigzen tone mcp` over stdio with no arguments for a fresh in-memory rehe
 | `tone_models` | `{}` lists models and an example. `{"id":1139}` discovers one model. |
 | `tone_check` | `definition` is inline YAML or JSON text. Returns normalized YAML. |
 | `tone_preview` | Supply `definition` to review the requested sound or a complete revision. |
-| `tone_adjust` | Try `{"at":"R1C2","control":"GAIN","value":4.1}`. Optional `scene` is a letter A–H. Returns the revised YAML and a preview. |
+| `tone_adjust` | Try `{"at":"R1C2","control":"GAIN","value":4.1}`. Optional `scene` is a letter A–H. For a group, supply `changes` instead. Returns the revised YAML and one preview. |
 | `tone_apply` | Supply the latest `preview_id`. A preview is consumed on the first attempt. |
 | `tone_status` | `{}` returns the current definition and YAML. |
 | `tone_save` | Simulation only. Supply the current `definition_id` to simulate save and recall. |

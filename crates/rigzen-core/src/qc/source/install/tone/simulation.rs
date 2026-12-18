@@ -266,6 +266,10 @@ impl Simulation {
         scene: Option<char>,
         value: Value,
     ) -> Result<Value> {
+        ensure!(
+            value.is_number() || value.is_boolean(),
+            "turn one numeric or boolean control"
+        );
         let s = self.0.as_ref().context("apply a simulated tone first")?;
         ensure!(!s.saved, "this tone simulation was saved and closed");
         let prior = s.manual()?.map_or_else(|| s.definition.clone(), |(t, _)| t);

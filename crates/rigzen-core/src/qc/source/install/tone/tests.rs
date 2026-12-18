@@ -184,6 +184,25 @@ fn conditional_controls_use_named_switches_and_never_write_a_hidden_value() -> R
         let normalized = serde_json::to_value(Tone::parse(free.yaml()?.as_bytes())?)?;
         assert_eq!(normalized["blocks"]["R1C3"]["controls"][gate], false);
         assert!(sync.revise("R1C3", key, None, json!(next)).is_err());
+        let pair = |base: &Tone, first: &str, one: Value, second: &str, two: Value| {
+            let changes = json!([{"at":"R1C3","control":first,"value":one},
+                {"at":"R1C3","control":second,"value":two}]);
+            let list = crate::source::Adjustment::parse_list(&serde_json::to_vec(&changes)?)?;
+            base.revise_many(&list, &MicMap::default())
+        };
+        assert_eq!(
+            pair(&sync, key, json!(next), gate, json!(false))?.id()?,
+            free.id()?
+        );
+        assert_eq!(
+            pair(&free, gate, json!(true), key, json!({"inherit":true}))?.id()?,
+            sync.id()?
+        );
+        assert!(pair(&sync, key, json!(next), gate, json!(true)).is_err());
+        assert!(
+            free.revise("R1C3", gate, None, json!({"inherit":true}))
+                .is_err()
+        );
         assert!(bare.revise("R1C3", key, Some('B'), json!(next)).is_err());
         let mut qc = Simulation::default();
         qc.apply(&sync, None)?;
@@ -356,6 +375,57 @@ fn manual_knob_moves_are_preserved_until_explicitly_adopted() -> Result<()> {
     tampered.rows[0].output_port = 19;
     tampered.rows[0].cells[2].as_mut().unwrap().model.notify = Some(true);
     assert!(base.diff(Some(&base), &defaults, &tampered).is_err());
+    Ok(())
+}
+
+#[test]
+fn scene_adjustments_restore_only_the_requested_insertion_value() -> Result<()> {
+    use crate::source::Adjustment;
+    let initial = example()?;
+    let row = |scene, value| Adjustment {
+        at: "R1C7".into(),
+        control: "LEVEL (dB)".into(),
+        scene,
+        value,
+    };
+    let reset = json!({"inherit":true});
+    let changes = |base: &Tone, edits: &[Adjustment]| base.revise_many(edits, &MicMap::default());
+    let assigned = changes(
+        &initial,
+        &[row(Some('C'), json!(-3)), row(Some('D'), json!(-5))],
+    )?;
+    let mut sim = Simulation::default();
+    sim.apply(&assigned, None)?;
+    let expected = changes(&assigned, &[row(Some('D'), reset.clone())])?;
+    let v = serde_json::to_value(&expected)?;
+    let table = &v["blocks"]["R1C7"]["controls"]["LEVEL (dB)"];
+    assert_eq!(table["A"].as_f64(), Some(-2.0));
+    assert_eq!(table["C"].as_f64(), Some(-3.0));
+    assert!(table.get("D").is_none());
+    sim.apply(&expected, None)?;
+    assert_eq!(sim.preview(&expected)?["request_count"], 0);
+    let raw = sim.snapshot()?["working_sha256"].clone();
+    let only=Tone::parse(b"format: rigzen.tone\nversion: 1\nname: Single\nblocks:\n  R1C7: {id: 16005, controls: {'LEVEL (dB)': {A: -2}}}\n")?;
+    assert!(changes(&only, &[row(Some('A'), reset.clone())]).is_err());
+    let left = changes(
+        &only,
+        &[row(Some('A'), reset.clone()), row(Some('D'), json!(-3))],
+    )?;
+    let right = changes(
+        &only,
+        &[row(Some('D'), json!(-3)), row(Some('A'), reset.clone())],
+    )?;
+    assert_eq!(left.id()?, right.id()?);
+    for group in [
+        vec![row(None, reset.clone())],
+        vec![row(Some('D'), reset.clone())],
+        vec![row(None, json!(-1)), row(Some('D'), json!(-3))],
+        vec![row(Some('C'), json!(1)), row(Some('C'), json!(-4))],
+        vec![row(Some('A'), json!(1)), row(Some('X'), json!(0))],
+    ] {
+        assert!(changes(&expected, &group).is_err());
+    }
+    assert_eq!(sim.snapshot()?["working_sha256"], raw);
     Ok(())
 }
 

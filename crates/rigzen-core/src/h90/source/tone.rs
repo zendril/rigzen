@@ -557,19 +557,79 @@ impl Tone {
     /// aliases with the normal parser before replacing the canonical name.
     /// Eligibility for a device write is checked separately on the target.
     pub fn revise(&self, side: char, control: &str, value: Value) -> Result<Self> {
+        self.revise_many(&[crate::source::Adjustment {
+            at: side.to_string(),
+            control: control.into(),
+            value,
+            scene: None,
+        }])
+    }
+
+    pub fn revise_many(&self, edits: &[crate::source::Adjustment]) -> Result<Self> {
+        ensure!(!edits.is_empty(), "supply at least one H90 adjustment");
         let mut revised = self.clone();
-        let bank = match side {
-            'A' => &mut revised.a,
-            'B' => revised.b.as_mut().context("H90 side B is Thru")?,
-            _ => bail!("H90 side must be A or B"),
-        };
-        let model = BOOK
-            .named(&bank.algorithm)
-            .context("unknown H90 algorithm")?;
-        let field = model.control_by_name(control)?;
-        let change: ControlValue = serde_json::from_value(value)
-            .context("use a numeric value or an exact H90 choice label")?;
-        bank.controls.insert(field.name.into(), change);
+        let mut seen = std::collections::BTreeSet::new();
+        for edit in edits {
+            ensure!(edit.scene.is_none(), "H90 adjustments have no QC scene");
+            let at = edit.at.as_str();
+            if !matches!(at, "A" | "B") {
+                ensure!(
+                    self.mode == Mode::Program,
+                    "only a complete H90 program can define settings or assignments"
+                );
+            }
+            if matches!(at, "program" | "a.settings" | "b.settings") {
+                let settings = match at {
+                    "program" => &mut revised.program,
+                    "a.settings" => &mut revised.a.settings,
+                    _ => &mut revised.b.as_mut().context("H90 side B is Thru")?.settings,
+                };
+                ensure!(
+                    seen.insert((at, edit.control.as_str())),
+                    "repeated H90 property {at}.{}",
+                    edit.control
+                );
+                settings.insert(edit.control.clone(), edit.value.clone());
+                continue;
+            }
+            let bank = match at {
+                "A" | "a.assignments" => &mut revised.a,
+                "B" | "b.assignments" => revised.b.as_mut().context("H90 side B is Thru")?,
+                _ => bail!(
+                    "use H90 side A or B or a declared program, settings or assignments location"
+                ),
+            };
+            let model = BOOK
+                .named(&bank.algorithm)
+                .context("unknown H90 algorithm")?;
+            let field = model.control_by_name(&edit.control)?;
+            ensure!(
+                seen.insert((at, field.key)),
+                "repeated H90 control {at}.{} in the same revision",
+                field.name
+            );
+            if matches!(at, "a.assignments" | "b.assignments") {
+                let assignments = bank
+                    .assignments
+                    .as_mut()
+                    .context("missing H90 assignments")?;
+                if edit.value == json!({"remove":true}) {
+                    ensure!(
+                        assignments.remove(field.name).is_some(),
+                        "no assignment to remove at {at}.{}",
+                        field.name
+                    );
+                } else {
+                    let value = serde_json::from_value(edit.value.clone())
+                        .context("expected a supported H90 assignment")?;
+                    assignments.insert(field.name.into(), value);
+                }
+            } else {
+                let change: ControlValue = serde_json::from_value(edit.value.clone())
+                    .context("use a numeric value or an exact H90 choice label")?;
+                bank.controls.insert(field.name.into(), change);
+            }
+        }
         Self::parse(&serde_json::to_vec(&revised)?)
     }
 
@@ -705,6 +765,9 @@ pub fn discover(algorithm: Option<&str>) -> Value {
         "default_scope":"new programs only","working_entry_required_for_changes":true,
         "editable_defaults":{"available_in":"h90_check","cli":"tone check --editable-defaults",
             "changes":"omitted program controls with reviewed working inputs only","automatic":false},
+        "adjust":{"changes":"one preview per group","knobs":["A","B"],
+            "program_authoring_only":["program","a.settings","b.settings","a.assignments","b.assignments"],
+            "remove_assignment":{"remove":true}},
         "working_revision":{"preflight_all":true,"readback_each":true,"atomic":false,"automatic_retry":false},
         "persistence":{"operator_cli_only":true,"automatic_save":false,
             "create":{"flag":"--h90-slot","requires":"inactive_init","slot_min":1,"slot_max":99},

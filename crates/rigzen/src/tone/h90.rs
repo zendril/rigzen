@@ -797,7 +797,7 @@ impl Editor {
         ensure!(self.id == h.start, "H90 session changed");
         h.checked.working_observation()?.models(q)
     }
-    pub(super) fn adjust(&self, side: char, control: &str, value: Value) -> Result<(Patch, Value)> {
+    pub(super) fn adjust(&self, changes: &[Change]) -> Result<(Patch, Value)> {
         self.check()?;
         let _lock = lock(&self.dir)?;
         let h = History::open(&self.dir)?;
@@ -806,7 +806,7 @@ impl Editor {
             .tone
             .as_ref()
             .context("apply a definition before adjusting it")?;
-        let next = base.revise(side, control, value)?;
+        let next = base.revise_many(changes)?;
         let preview = update_locked(&h, &self.dir, &next, Some(&self.id), false, None)?;
         Ok((next, preview))
     }
