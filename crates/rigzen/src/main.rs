@@ -7,6 +7,7 @@ mod h90_select;
 mod live;
 mod profile;
 mod qc_build;
+mod qc_catalog;
 mod qc_select;
 const DELIVERY_INTENT: &[u8] = br#"{"delivery":"unknown","automatic_retry":false}"#;
 mod rig_audit;
@@ -121,6 +122,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Import, search or compare versioned full-size QC catalogs. Only capture opens USB.
+    #[command(subcommand)]
+    QcCatalog(qc_catalog::Action),
+
     /// Author, validate and iterate on one QC sound from YAML or JSON.
     #[command(subcommand)]
     Tone(Box<tone::Action>),
@@ -752,6 +757,7 @@ fn dispatch(command: Command) -> Result<()> {
     match command {
         Command::Source(action) => action.run()?,
         Command::Tone(action) => action.run()?,
+        Command::QcCatalog(action) => action.run()?,
         Command::Models { qc, h90, capture } => {
             let target = capture.as_deref().map(archive::checked).transpose()?;
             let report = match target {

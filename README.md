@@ -18,6 +18,8 @@ rigzen tone apply sound.yaml --simulate --session rehearsal
 
 Ask for more drive, edit `GAIN` in the same file, then run the last command again. Rigzen shows the previous and requested values. An unchanged file produces zero writes. To [add an effect in place](docs/source.md#add-an-effect-in-place), put it in an empty cell in that same file. The definition also supports [parallel paths](docs/source.md#mix-two-parallel-paths) with independent branch levels and pan. Use `rigzen tone mcp` for an offline AI session with no startup preset. [Editing an authorized QC session and saving](docs/source.md#work-on-one-authorized-qc-grid) are separate decisions.
 
+For a wider choice of amps, cabs and effects, start `rigzen tone mcp --catalog private/catalog.json` with a [private QC catalog](docs/qc-catalog.md#create-a-catalog-draft). The 4.1.0 observation enabled 599 grid blocks for offline drafts. Catalog drafts cannot write to the QC.
+
 For the H90, use `rigzen tone models --h90` to discover controls and `rigzen tone check program.yaml` to compile a [standalone H90 definition](docs/h90.md#author-a-new-h90-program). The assistant can author Room with Thru, Spring with Thru and Rotary with Spring. [Incremental editing](docs/h90.md#refine-the-selected-h90-program) covers selected knobs on both sides. Rigzen checks the whole revision and verifies each change before sending the next. Only Room A Mix at 14% and 15% has hardware evidence for working edits. Creating a program or [keeping an accepted working edit](docs/h90.md#keep-an-accepted-working-change) requires separate, explicit approval.
 
 ## Existing presets and paired rigs
@@ -72,6 +74,8 @@ rigzen mcp-config --profile stage.json
 Repeat `--qc` for other captures or add `--reference-qc earlier.pb` to check an older binary export for shared programs. `summary --profile stage.json` includes the [H90 working and saved control comparison](docs/h90.md#compare-working-and-saved-controls) when both inputs are present. Capture-bound recipes carry the verified input fingerprint. Keep the profile and captures private. These commands are offline. The v0.1.0 download supports loose files and capture creation.
 
 ## Look up supported controls
+
+[Discover QC controls by firmware](docs/qc-catalog.md) from a private target archive. `rigzen qc-catalog import --capture qc-target --out private/catalog.json` creates a reusable snapshot. Search it with `rigzen qc-catalog show private/catalog.json --search Plate`, compare releases with `qc-catalog diff`, or start `rigzen tone mcp --catalog private/catalog.json`. Ask the assistant to find a model with `tone_catalog` and check its supported settings with `tone_models`. Catalog entries include unreviewed models. Licenses and installed assets remain unknown.
 
 Use `rigzen source capabilities rig.yaml --compact` or `rigzen source capabilities collection.json --collection --compact` to [see exactly which controls can be edited and built](docs/install.md#check-the-controls-in-one-sound). Omit `--compact` for control-level details and previous operation readbacks.
 
@@ -180,7 +184,7 @@ Try asking “Compare A and B. Draft a change to the final Gain on B only, targe
 
 ## Experimental live inspection
 
-**Hardware access requires [explicit `tone` device mode](docs/source.md#work-on-one-authorized-qc-grid), `devices`, `read`, `monitor`, `rig-survey --read`, `rig-install --execute`, `qc-select --execute`, `qc-discard --execute`, `qc-build --execute`, `qc-trial --execute`, `qc-study --execute`, `qc-ports --execute`, `qc-on-load --execute`, `qc-finish --execute`, `qc-install --execute`, `qc-copy --execute`, `qc-edit --execute`, `h90-create --execute`, `h90-select --execute`, `h90-install --execute` or `rig-observe --observe`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
+**Hardware access requires [explicit `tone` device mode](docs/source.md#work-on-one-authorized-qc-grid), `devices`, `read`, `qc-catalog capture`, `monitor`, `rig-survey --read`, `rig-install --execute`, `qc-select --execute`, `qc-discard --execute`, `qc-build --execute`, `qc-trial --execute`, `qc-study --execute`, `qc-ports --execute`, `qc-on-load --execute`, `qc-finish --execute`, `qc-install --execute`, `qc-copy --execute`, `qc-edit --execute`, `h90-create --execute`, `h90-select --execute`, `h90-install --execute` or `rig-observe --observe`.** Close vendor editors and other clients first. Keep the selection and controls unchanged during a read. See the [QC requirements](docs/qc-usb.md) and [H90 protocol notes](docs/h90.md). The QC reader targets one full-size QC on CorOS 4.1.0. The H90 reader requires one input and one output named `H90 Pedal`.
 
 ```sh
 rigzen devices

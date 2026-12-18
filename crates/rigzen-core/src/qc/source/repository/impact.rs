@@ -4,7 +4,7 @@
 use super::*;
 type Users = BTreeMap<String, Vec<String>>;
 
-fn fields(a: &Parameter, b: &Parameter) -> BTreeSet<String> {
+pub(super) fn fields(a: &Parameter, b: &Parameter) -> BTreeSet<String> {
     let mut changed = BTreeSet::new();
     for (key, different) in [
         ("name", a.name != b.name),

@@ -25,4 +25,5 @@ midir = "0.11"
 compio = { version = "0.19", default-features = false, features = ["runtime", "fs", "time", "io"] }
 
 [dev-dependencies]
+flate2 = "1"
 base64 = "0.22"
