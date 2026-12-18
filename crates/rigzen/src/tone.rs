@@ -56,6 +56,9 @@ pub enum Action {
         /// Validate a QC catalog draft without a target or native encoding.
         #[arg(long,conflicts_with_all=["capture","mic_map"])]
         catalog: Option<PathBuf>,
+        /// For a new H90 program, prefer reversible whole values only on omitted working controls.
+        #[arg(long, conflicts_with_all=["capture","mic_map","catalog"])]
+        editable_defaults: bool,
         /// Print the normalized standalone YAML instead of JSON.
         #[arg(long)]
         yaml: bool,
@@ -84,6 +87,9 @@ pub enum Action {
     },
     /// Start an offline assistant, or attach to one explicitly approved editing session.
     Mcp {
+        /// Rehearse H90 edits entirely in memory with no session folder or device.
+        #[arg(long, requires="h90",conflicts_with_all=["capture","session","device","muted","approve","allow_inserts","mic_map","catalog"])]
+        simulate: bool,
         /// Attach to an H90 session or use a local H90 target for offline discovery.
         #[arg(long, conflicts_with = "mic_map")]
         h90: bool,
@@ -323,6 +329,7 @@ impl Action {
             }
             Self::Check {
                 file,
+                editable_defaults,
                 catalog: book,
                 yaml,
                 mic_map,
@@ -334,13 +341,17 @@ impl Action {
                         capture.is_none() && mic_map.is_none() && book.is_none(),
                         "use tone preview --capture for H90 observations"
                     );
-                    let t = h90::Patch::parse(&bytes)?;
+                    let (t, report) = h90::Patch::check_document(&bytes, editable_defaults)?;
                     if yaml {
                         print!("{}", t.yaml()?);
                         return Ok(());
                     }
-                    t.check()?
+                    report
                 } else {
+                    ensure!(
+                        !editable_defaults,
+                        "--editable-defaults requires an H90 program"
+                    );
                     let t = Recipe::parse(
                         &bytes,
                         &microphones(mic_map.as_deref())?,
@@ -376,6 +387,7 @@ impl Action {
             Self::Mcp {
                 catalog: snapshot,
                 h90,
+                simulate,
                 capture,
                 mic_map,
                 session,
@@ -385,7 +397,9 @@ impl Action {
                 approve,
             } => {
                 if h90 {
-                    return assistant::serve_h90(capture, session, device, muted, approve);
+                    return assistant::serve_h90(
+                        capture, simulate, session, device, muted, approve,
+                    );
                 }
                 let mics = microphones(mic_map.as_deref())?;
                 return match (session, device, muted, approve) {

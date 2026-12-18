@@ -108,6 +108,17 @@ impl Model {
         })
     }
 
+    /// Offer a reversible starting value only for a reviewed numeric knob.
+    /// An explicit user value is never passed through this path.
+    pub(in crate::h90) fn editable_default(&'static self, side: char, index: usize) -> Option<f64> {
+        let entry = self.working_input(side, index)?;
+        let start = *self.initial.get(entry.field.key)?;
+        let [low, high] = entry.bounds().map(f64::from);
+        let nearest = start.round().clamp(low, high);
+        (entry.accepts(nearest) && crate::h90::effects::valid(entry.field, nearest))
+            .then_some(nearest)
+    }
+
     pub(in crate::h90) fn input_info(&'static self, index: usize) -> Value {
         let Some(input) = ['A', 'B']
             .into_iter()
@@ -117,6 +128,7 @@ impl Model {
         };
         let mut info = json!({"control":input.field.key,"sides":input.rule.sides,"whole_numbers":input.bounds(),
            "unit":input.field.unit,"tempo_mode":0,"requires_exact_saved_and_working":true,
+           "editable_default":self.editable_default(input.side,index),
            "hardware_readback": if input.verified.is_empty(){json!({})}else{json!({(input.side.to_string()):input.verified})}});
         // Retain the original single-side Mix discovery fields.
         if let Some(m) = self
