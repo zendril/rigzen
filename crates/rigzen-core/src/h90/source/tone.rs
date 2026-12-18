@@ -8,6 +8,12 @@ use crate::h90::{
     models::{BOOK, Kind, Model},
 };
 
+#[path = "rehearsal.rs"]
+mod rehearsal;
+#[path = "revision.rs"]
+mod revision;
+pub use rehearsal::Rehearsal;
+pub(in crate::h90) use revision::Delta;
 type Overrides = BTreeMap<String, Value>;
 
 pub(crate) const FORMAT: &str = "rigzen.h90";
@@ -485,6 +491,33 @@ impl Tone {
         Ok(knobs)
     }
 
+    /// Keep the complete accepted program across successive sparse requests.
+    /// A complete replacement still has to match the protected native profile
+    /// in requests() before any in-place change can be planned.
+    pub fn revised_by(&self, patch: &Self) -> Result<Self> {
+        if patch.mode == Mode::Program {
+            return Ok(patch.clone());
+        }
+        ensure!(
+            self.a.algorithm == patch.a.algorithm
+                && self.b.as_ref().map(|b| &b.algorithm) == patch.b.as_ref().map(|b| &b.algorithm),
+            "an H90 working revision must keep both effect identities"
+        );
+        let mut next = self.clone();
+        if let Some(name) = &patch.name {
+            ensure!(
+                self.name.as_ref().is_none_or(|n| n == name),
+                "different H90 program name"
+            );
+            next.name = Some(name.clone());
+        }
+        next.a.controls.extend(patch.a.controls.clone());
+        if let (Some(b), Some(overrides)) = (&mut next.b, &patch.b) {
+            b.controls.extend(overrides.controls.clone());
+        }
+        Self::parse(&serde_json::to_vec(&next)?)
+    }
+
     /// Change one named knob in the same human-readable definition. Resolve
     /// aliases with the normal parser before replacing the canonical name.
     /// Eligibility for a device write is checked separately on the target.
@@ -807,6 +840,36 @@ b:
             check["working"]["entry_limits"][0]["whole_percent"],
             json!([1, 100])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn sparse_requests_retain_earlier_knobs_and_the_authoritative_program() -> Result<()> {
+        let first = Tone::parse(EXAMPLE.as_bytes())?;
+        let size = Tone::parse(WORKING.replace("Mix: 24", "Size: 48").as_bytes())?;
+        let mix = Tone::parse(WORKING.replace("Mix: 24", "Mix: 31").as_bytes())?;
+        let latest = first.revised_by(&size)?.revised_by(&mix)?;
+        assert!(
+            latest
+                == first
+                    .revise('A', "Size", json!(48))?
+                    .revise('A', "Mix", json!(31))?
+        );
+        latest.definition()?.encode()?;
+        let sparse = size.revised_by(&mix)?;
+        assert!(sparse.definition().is_err());
+        assert_eq!(
+            serde_json::to_value(&sparse)?["a"]["controls"],
+            json!({"Mix":31.0,"Size":48.0})
+        );
+        let wrong = Tone::parse(WORKING.replace("Room", "Spring").as_bytes())?;
+        assert!(first.revised_by(&wrong).is_err());
+        let named = Tone::parse(
+            WORKING
+                .replace("mode: working", "mode: working\nname: Another")
+                .as_bytes(),
+        )?;
+        assert!(first.revised_by(&named).is_err());
         Ok(())
     }
 

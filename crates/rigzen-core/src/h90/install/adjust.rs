@@ -126,17 +126,17 @@ impl WorkingObservation {
         } else {
             Vec::new()
         };
-        let mut edits = Vec::new();
-        let mut blockers = Vec::new();
-        let mut pending = Vec::new();
-        let mut preserved = Vec::new();
+        use crate::h90::tone::Delta;
+        let mut delta = Delta::default();
         let wanted = tone.requests(&saved)?;
         for diff in differences {
             if !wanted
                 .iter()
                 .any(|k| k.side == diff.side && k.model.controls[k.index].key == diff.key)
             {
-                preserved.push(json!({"side":diff.side,"key":diff.key,"working":diff.working}));
+                delta
+                    .preserved
+                    .push(json!({"side":diff.side,"key":diff.key,"working":diff.working}));
             }
         }
         for knob in &wanted {
@@ -148,59 +148,27 @@ impl WorkingObservation {
                     .map_err(|e| anyhow::anyhow!("unresolved working field: {e}"))
             };
             let (address, current) = actual(self)?;
-            let requested = knob.requested as f32;
-            if requested == current {
-                continue;
-            }
             let previous = prior
                 .iter()
                 .find(|k| k.side == side && k.index == knob.index)
                 .map(|k| k.requested as f32);
-            if previous == Some(requested) {
-                preserved.push(
-                    json!({"side":side,"key":field.key,"working":current,"requested":requested}),
-                );
-                continue;
-            }
             let baseline = match last {
                 Some((obs, _)) => actual(obs)?.1,
                 None => knob.base,
             };
-            let mut change = json!({"side":side,"control":field.name,"unit":field.unit,
-                "from":current,"to":requested});
-            let input = knob.model.working_input(side, knob.index);
-            let problem = if current != baseline || previous.unwrap_or(knob.base) != current {
-                change["expected"] = json!(previous.unwrap_or(knob.base));
-                Some("manual_conflict")
-            } else if let Some(entry) = input {
-                if !entry.accepts(knob.requested) {
-                    Some(entry.limit())
-                } else {
-                    let row = self
-                        .working
-                        .controls
-                        .iter()
-                        .find(|r| r.address == address)
-                        .context("missing H90 control")?;
-                    self.input_status(entry, row, &program).err()
-                }
-            } else {
-                Some("unsupported_working_control")
-            };
-            if let Some(entry) = input
-                && entry.verified.is_empty()
-            {
-                change["hardware_verified"] = false.into();
-                change["evidence"] = "shared_entry_format_only".into();
-            }
-            if let Some(reason) = problem {
-                change["reason"] = reason.into();
-                blockers.push(change);
-            } else {
-                pending.push(knob);
-                edits.push(change);
-            }
+            delta.consider(knob, current, baseline, previous, |entry| {
+                let Some(row) = self.working.controls.iter().find(|r| r.address == address) else {
+                    return Some("missing_working_row");
+                };
+                self.input_status(entry, row, &program).err()
+            });
         }
+        let Delta {
+            edits,
+            blockers,
+            pending,
+            preserved,
+        } = delta;
         let source = digest(&serde_json::to_vec(tone)?);
         let trial = if blockers.is_empty() && !pending.is_empty() {
             Some(self.control_trial(&saved, &pending, &source)?)

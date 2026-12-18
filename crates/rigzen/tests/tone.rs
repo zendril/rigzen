@@ -343,6 +343,85 @@ fn status_rejects_a_concurrent_or_interrupted_session_even_with_a_claimed_succes
 }
 
 #[test]
+fn h90_rehearsal_keeps_one_program_and_rejects_stale_or_incomplete_steps() {
+    let work = std::env::temp_dir().join(format!("rigzen-h90-rehearsal-{}", std::process::id()));
+    fs::create_dir(&work).unwrap();
+    let doc = work.join("sound.yaml");
+    let model = cli(&work, &["models", "--h90", "--algorithm", "Room"]);
+    fs::write(&doc, model["program_yaml"].as_str().unwrap()).unwrap();
+    let run = |task: &str| {
+        cli(
+            &work,
+            &[task, "sound.yaml", "--simulate", "--session", "desk"],
+        )
+    };
+    let target = work.join("desk");
+    let initial = run("preview");
+    assert_eq!(initial["prepares_program"], true);
+    assert!(!target.exists());
+    assert_eq!(run("apply")["revision"], 1);
+    let sparse = model["working_yaml"].as_str().unwrap();
+    fs::write(&doc, sparse.replace("Mix: 24", "Size: 41, Mix: 26")).unwrap();
+    let next = run("preview");
+    assert_eq!(next["working_edits"], 2);
+    assert_eq!(next["device_writes"], 0);
+    let stale = app()
+        .current_dir(&work)
+        .args([
+            "apply",
+            "sound.yaml",
+            "--simulate",
+            "--session",
+            "desk",
+            "--approve",
+            initial["preview_id"].as_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!stale.status.success());
+    assert_eq!(run("apply")["revision"], 2);
+    let log = target.join("h90-rehearsal.jsonl");
+    let baseline = fs::read(&log).unwrap();
+    assert_eq!(run("apply")["working_edits"], 0);
+    assert_eq!(baseline, fs::read(&log).unwrap());
+    fs::write(&doc, sparse.replace("Mix: 24", "Mix: 27, Decay: 2")).unwrap();
+    assert_eq!(run("preview")["can_apply"], false);
+    assert!(
+        !app()
+            .current_dir(&work)
+            .args(["apply", "sound.yaml", "--simulate", "--session", "desk"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let report = cli(&work, &["status", "--session", "desk"]);
+    assert_eq!(report["definition"]["a"]["controls"]["Size"], 41.);
+    assert_eq!(report["definition"]["a"]["controls"]["Mix"], 26.);
+    assert_eq!(report["definition"]["a"]["controls"]["Decay"], 1.5);
+    assert_eq!(report["simulated_save"], false);
+    fs::write(&doc, report["yaml"].as_str().unwrap()).unwrap();
+    let save = run("save");
+    assert_eq!(save["simulated_save"], true);
+    assert_eq!(save["hardware_verified"], false);
+    assert_eq!(save["recall_verified"], false);
+    assert_eq!(cli(&work, &["status", "--session", "desk"]), save);
+    let mut broken = fs::read(&log).unwrap();
+    broken.pop();
+    fs::write(log, broken).unwrap();
+    assert!(
+        !app()
+            .current_dir(&work)
+            .args(["status", "--session", "desk"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    fs::remove_dir_all(&work).unwrap();
+}
+
+#[test]
 fn h90_status_never_accepts_a_receipt_or_retries_an_incomplete_save() {
     let dir = std::env::temp_dir().join(format!("rigzen-h90-status-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();

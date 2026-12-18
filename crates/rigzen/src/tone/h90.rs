@@ -11,6 +11,9 @@ use rigzen_core::{
 };
 use serde_json::json;
 
+#[path = "h90_sim.rs"]
+mod simulation;
+
 const START: &str = "h90-start.json";
 const SAVE: &str = "h90-save.json";
 const ACTIVE: &str = "active-save";
@@ -92,7 +95,10 @@ fn save_files(dir: &Path) -> Result<bool> {
 }
 
 pub(super) fn exists(dir: &Path) -> Result<bool> {
-    Ok(dir.join(START).try_exists()? || save_files(dir)? || active_attempt(dir)?)
+    Ok(simulation::exists(dir)?
+        || dir.join(START).try_exists()?
+        || save_files(dir)?
+        || active_attempt(dir)?)
 }
 
 fn start(dir: &Path, tone: &Patch) -> Result<Value> {
@@ -150,6 +156,13 @@ struct History {
 }
 
 impl History {
+    fn revision(&self, tone: &Patch) -> Result<Patch> {
+        match self.tone.as_ref() {
+            Some(previous) => previous.revised_by(tone),
+            None => Ok(tone.clone()),
+        }
+    }
+
     fn previous<'a>(
         &'a self,
         obs: &'a WorkingObservation,
@@ -300,6 +313,9 @@ fn interrupted(phase: &str, reason: &str) -> Value {
 }
 
 pub(super) fn status(dir: &Path) -> Result<Value> {
+    if simulation::exists(dir)? {
+        return simulation::status(dir);
+    }
     let _lock = lock(dir)?;
     let (phase, result) = if save_files(dir)? {
         ("save", save_status(dir))
@@ -345,7 +361,7 @@ fn save_active(opts: &Iteration, dir: &Path, tone: &Patch) -> Result<Value> {
     let h = History::open(dir)?;
     ensure!(
         h.tone.as_ref() == Some(tone),
-        "apply the accepted definition in this H90 session before saving"
+        "use the complete accepted YAML from tone status for this H90 session before saving"
     );
     let before = h.checked.working_observation()?;
     let plan = h.save_review(&before)?;
@@ -411,6 +427,8 @@ fn update_locked(
     if let Some(key) = start_id {
         ensure!(key == h.start, "wrong H90 editing session");
     }
+    let revision = h.revision(tone)?;
+    let tone = &revision;
     let prior = h.checked.working_observation()?;
     let fresh = current()?;
     let obs = fresh.working_observation()?;
@@ -621,9 +639,19 @@ fn save(opts: &Iteration, dir: &Path, tone: &Patch, slot: u8) -> Result<Value> {
 pub(super) fn run(opts: &Iteration, task: Task, bytes: &[u8]) -> Result<Value> {
     let tone = Patch::parse(bytes)?;
     ensure!(
-        opts.mic_map.is_none() && opts.position.is_none() && !opts.simulate,
+        opts.mic_map.is_none() && opts.position.is_none(),
         "QC options do not apply to H90 programs"
     );
+    if opts.simulate
+        || opts
+            .session
+            .as_deref()
+            .map(simulation::exists)
+            .transpose()?
+            .unwrap_or(false)
+    {
+        return simulation::run(opts, task, &tone);
+    }
     if let Some(folder) = &opts.capture {
         ensure!(
             task == Task::Preview,
@@ -642,9 +670,33 @@ pub(super) fn run(opts: &Iteration, task: Task, bytes: &[u8]) -> Result<Value> {
     if task == Task::Save && opts.h90_slot.is_none() {
         return save_active(opts, dir, &tone);
     }
+    if task == Task::Preview && !opts.device {
+        ensure!(
+            opts.approve.is_none() && opts.confirm_active.is_none() && opts.h90_slot.is_none(),
+            "an offline H90 session preview takes no device or save approvals"
+        );
+        let _lock = lock(dir)?;
+        let h = History::open(dir)?;
+        ensure!(
+            h.count > 0,
+            "apply the first H90 definition before previewing revisions"
+        );
+        let prior = h.checked.working_observation()?;
+        let next = h.revision(&tone)?;
+        let mut review = prior
+            .tone_update(&next, h.previous(&prior))?
+            .review()
+            .clone();
+        within_scope(&h.scope, &review)?;
+        review["session_scope"] = h.scope;
+        review["device_access"] = false.into();
+        review["freshness_proven"] = false.into();
+        review["source"] = "last_verified_session_revision".into();
+        return Ok(review);
+    }
     ensure!(
         opts.device && cfg!(windows),
-        "preview offline with --capture, or use --device on Windows"
+        "preview offline with --capture or an applied --session, or use --device on Windows"
     );
     if task == Task::Save
         && let Some(slot) = opts.h90_slot
