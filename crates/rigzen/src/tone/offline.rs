@@ -124,6 +124,24 @@ impl Offline {
             _ => anyhow::bail!("wrong simulation mode"),
         }
     }
+    pub(super) fn simulate_turn(
+        &mut self,
+        at: &str,
+        key: &str,
+        scene: Option<char>,
+        value: Value,
+    ) -> Result<Value> {
+        let Self::Receiver(q) = self else {
+            anyhow::bail!("no manual adjustments in catalog draft mode")
+        };
+        q.simulate_turn(at, key, scene, value)
+    }
+    pub(super) fn status(&self) -> Result<Value> {
+        match self {
+            Self::Receiver(q) => q.status(),
+            Self::Catalog(q) => q.snapshot(),
+        }
+    }
     pub(super) fn snapshot(&self) -> Result<Value> {
         match self {
             Self::Receiver(q) => q.snapshot(),

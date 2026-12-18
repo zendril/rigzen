@@ -155,6 +155,18 @@ rigzen tone apply sound.yaml --simulate --session rehearsal
 
 These control-only revisions leave the block list and preset selection unchanged. Reapply the unchanged file for zero writes. `rigzen tone save sound.yaml --simulate --session rehearsal` explicitly simulates one save and recall and closes the rehearsal. `rigzen tone status --session rehearsal` inspects the last checkpoint offline.
 
+#### Rehearse a manual adjustment
+
+In a regular QC simulation, model the player turning one existing knob between revisions. For the example above, run the following after the first simulated apply.
+
+```sh
+rigzen tone simulate-turn --session rehearsal --at R1C2 --control GAIN --value 4.1
+```
+
+The equivalent in the default offline assistant is `tone_simulate_turn` with `{"at":"R1C2","control":"GAIN","value":4.1}`. This invalidates a pending preview. Each actual turn updates the simulated working settings while the accepted definition stays fixed. A scene value requires an existing scene assignment. The simulation accepts only adjustments it can represent exactly in a revision.
+
+Try changing treble in the accepted definition. The new gain should survive. Requesting a different gain should report a conflict. To accept the player's values, preview and apply the [proposed YAML](#keep-the-players-manual-adjustments) with zero setting requests. The turn tool is unavailable in catalog drafts and attached sessions.
+
 ### Add an effect in place
 
 Add an entry to `blocks` in the **same definition**. For example, if the final cell on row 1 is empty, use `R1C8: {id: 16005, controls: {"LEVEL (dB)": -3}}`. Keep the current route, existing model positions and latch bindings. You can also adjust existing controls in this revision. Preview and apply with the same simulation commands or send the full revision to `tone_preview`.

@@ -462,6 +462,24 @@ impl Server {
     }
 
     #[tool(
+        description = "SIMULATION ONLY. Model the player turning one existing QC control between revisions. Leaves the accepted YAML unchanged, invalidates any preview and returns status with pending manual changes. No device access.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    fn tone_simulate_turn(&self, Parameters(edit): Parameters<Adjust>) -> Response {
+        Ok(self.update(|s| {
+            s.pending = None;
+            let Engine::Offline(qc) = &mut s.qc else {
+                anyhow::bail!("simulations only")
+            };
+            qc.simulate_turn(&edit.at, &edit.control, edit.scene, edit.value)
+        }))
+    }
+
+    #[tool(
         description = "Apply just the current preview to the in-memory QC. No hardware, file writes or permanent save.",
         annotations(
             read_only_hint = false,
@@ -493,7 +511,7 @@ impl Server {
     fn tone_status(&self) -> Response {
         Ok(self.update(|s| {
             let mut data = match &s.qc {
-                Engine::Offline(qc) => qc.snapshot()?,
+                Engine::Offline(qc) => qc.status()?,
                 Engine::Attached(editor) => editor.status()?,
             };
             if let Ok(tone) = s.current() {
@@ -533,6 +551,7 @@ fn routes(attached: bool) -> ToolRouter<Server> {
     }
     if attached {
         router.remove_route("tone_catalog");
+        router.remove_route("tone_simulate_turn");
         router.remove_route("h90_models");
         router.remove_route("h90_check");
         router.remove_route("h90_adjust");
@@ -713,6 +732,9 @@ pub(super) async fn serve(
     if discovery.is_none() {
         tool_router.remove_route("tone_catalog");
     }
+    if discovery.is_some() || catalog.is_some() {
+        tool_router.remove_route("tone_simulate_turn");
+    }
     let qc = match editor {
         Some(x) => Engine::Attached(Box::new(x)),
         None => Engine::Offline(Offline::open(
@@ -788,6 +810,7 @@ fn attached_routes_offer_only_reviewed_setting_changes() {
     let router = routes(true);
     let tools = router.list_all();
     assert!(!router.has_route("tone_save"));
+    assert!(!router.has_route("tone_simulate_turn"));
     assert_eq!(tools.len(), 6);
     for tool in tools {
         let schema = &tool.input_schema;
