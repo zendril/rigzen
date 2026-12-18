@@ -106,6 +106,14 @@ All 30 registered models passed the existing declaration checks. Of their 329 co
 
 On the same observation, the draft planner accepted **599 grid blocks**. These comprised 25 reviewed blocks, 560 automatically editable blocks, ten editable loaders requiring named assets and four placement-only blocks. The remaining entries were three lanes, two routing helpers, 27 hidden or internal entries and two unresolved layouts. Of the grid blocks, 176 declared a direct or inherited plugin dependency. The offline check exercised 4,936 generated control keys. Across 38 simulated grids, each block took a revision, then the complete definitions reapplied without changes and round-tripped through YAML. Recompute the counts with `qc-catalog show` under `coverage.offline_authoring`.
 
-Cortex Control 4.1.0 on Windows contained 13 plugin import mapping documents for 12 families. All 211 distinct model references counted per family matched unique names in that catalog. Common utility blocks also appear in mappings. The [editor helper](https://github.com/zendril/rigzen/blob/main/.agents/skills/qc-catalog/scripts/editor_mapping.py) reports tentative plugin associations using exact unique model names and explicit plugin metadata. It preserves separate SKUs. Run the helper against an already validated catalog. It neither executes the editor nor checks accounts.
+Cortex Control 4.1.0 on Windows contained 13 plugin import mapping documents for 12 families. All 211 distinct model references counted per family matched unique names in that catalog. Common utility blocks also appear in mappings.
+
+From the workspace root, compare an existing editor file with a private catalog. Supply the editor's exact release separately from CorOS.
+
+```sh
+cargo xtask editor-mapping --editor PATH --version X.Y.Z --catalog FILE
+```
+
+The helper validates the catalog checksum and reads the mapping documents without running the editor or checking accounts. It reports tentative plugin associations from exact unique model names and explicit plugin metadata. It preserves separate SKUs and leaves conflicting associations unresolved. Keep the output private.
 
 Use Neural DSP's [device list](https://neuraldsp.com/device-list) for public model names, release introductions and plugin requirements. [Plugin activation](https://neuraldsp.com/getting-started/activating-plugins-on-quad-cortex) is a separate device and account check. Installed IRs, user captures, ownership, current settings and DSP availability need separate evidence. The repository [QC catalog skill](https://github.com/zendril/rigzen/blob/main/.agents/skills/qc-catalog/SKILL.md) covers follow-up investigation.

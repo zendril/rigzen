@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod author;
 mod domain;
+mod editor;
 
 const FORMAT: &str = "rigzen.qc-catalog";
 const VERSION: u8 = 1;
