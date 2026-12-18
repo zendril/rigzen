@@ -348,13 +348,6 @@ pub(crate) fn h90_save_active(
     finish(dir, result)
 }
 
-pub(crate) fn edit_proof_names(index: usize) -> [String; 2] {
-    [
-        format!("step-{index:02}-events.syx"),
-        format!("step-{index:02}-snapshot.syx"),
-    ]
-}
-
 #[cfg(windows)]
 pub(crate) fn h90_edit(
     checked: &archive::Checked,
@@ -403,7 +396,7 @@ pub(crate) fn h90_edit(
     for i in 1..=trial.intermediate_count() {
         let delivery = io.edit_parameter(request);
         let current = io.read(false, false);
-        let [events_name, snapshot_name] = edit_proof_names(i);
+        let [events_name, snapshot_name] = archive::h90_edit_proof_names(i);
         if let Ok(bytes) = &delivery {
             write_new(&out.join(events_name), bytes)?;
         }
