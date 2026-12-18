@@ -7,13 +7,16 @@ mod directory;
 mod latch;
 mod session;
 pub use created::CreatedGrid;
+pub use session::read_asset_inventory;
 pub use session::read_created;
 pub(crate) use session::recorded_catalog;
+pub use session::{VerificationPermit, VerificationPlan, verification_status, verify_models};
 mod vacant;
 pub use super::source::install::{LeavePermit, SavePermit, SavePlan, WorkingPermit, WorkingPlan};
 pub use super::source::install::{PortPlan, PortResult, StudyLayout, StudyPlan, StudyResult};
 pub(crate) use directory::check_keys;
 pub use directory::{Binding, Directory, Slot};
+pub use session::sweep::{Checkpoint, SweepIo, SweepReport, Watchdog, inspect_sweep, run_sweep};
 pub use session::{
     CopyStep, LiveSnapshot, Transport, copy_to_empty, edit_control, read_model_repo, read_snapshot,
 };

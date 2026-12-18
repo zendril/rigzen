@@ -2,6 +2,53 @@
 
 The [v0.1.0 prerelease](https://github.com/zendril/rigzen/releases/tag/v0.1.0) supports offline tone planning and experimental device reads. It cannot write to a device.
 
+## AI tone creation and iteration
+
+The primary goal is to let a player describe a new sound to an AI assistant, play it on a Quad Cortex (QC) and refine it by ear. One private, version-controlled YAML or JSON definition follows the sound from the first request through the final save. The QC workflow must work without an H90, a native preset export or custom code for each sound.
+
+Use the [parameter requirements](#parameter-requirements-for-yaml-and-json) when adding a model or changing how a setting is applied.
+
+### Interactive acceptance test
+
+Use one new sound on one explicitly authorized QC working grid. The following is an example of what the player should be able to do.
+
+| Player request | Required result |
+| --- | --- |
+| “Give me a warm clean amp with a little plate reverb.” | The assistant discovers supported models, controls, ranges, units, defaults and scene capabilities. It writes a standalone definition. Rigzen validates it, previews the plan and applies it to the authorized grid for audition. |
+| “Give it a little more drive.” | Revise the same definition and change only the amp gain. Verify the resulting working settings. |
+| “Soften the top end.” | Lower the treble in place. Keep the previous gain change and preserve unrelated controls. |
+| “Bring up the plate.” | Adjust the reverb mix. All three edits use the same grid without another preset, manual export or rebuild. |
+| “Keep this one.” | After separate save approval, save once, switch away and recall. Compare the recalled name and settings with the final definition and check unrelated directory records. |
+
+Before saving, reapply the matching definition and require **zero device writes**. Check that a manual adjustment to a different control survives a revision. If the player and assistant change the same control differently, stop before writing and show the conflict. Resolve any manual differences in the definition before saving.
+
+The CLI and MCP should share discovery, validation and planning. Keep hardware access explicitly scoped to the authorized operation. Report simulation, working readback, persistence after recall and listening results separately. The full hardware test remains open until demonstrated.
+
+Prioritize this workflow and the blockers it exposes. Extend it to the H90 separately. Use existing presets for regression coverage. Collection deployment, [complete rig recovery](#acceptance-test-for-rebuilding-a-complete-rig) and broader device coverage are separate milestones.
+
+### Parameter requirements for YAML and JSON
+
+A player can ask for “6 dB less output” or “a 300 ms delay” and keep the result in one editable definition. Store the intended setting in the control’s declared units. Rigzen owns the conversion to and from device values. The assistant should never have to calculate a knob position.
+
+Use one implementation in `rigzen-core` for discovery, validation, preview and readback across CLI and MCP. Resolve the device, firmware, model, control, mode and scene scope. Expose the unit, range, steps or choices, defaults when known, and whether a control can be inspected, authored or edited live. A known default does not establish the current value or permission to write.
+
+#### Quad Cortex
+
+- For ordinary continuous controls, parse numbers locally and send the supported numeric representation. Reserve strings for declared string controls such as compatible cabinet selectors.
+- Validate the unit, finite value, bounds, step rules and mode before conversion. For a standard range, use `raw = ((value - min) / (max - min)) ^ skew` and `value = min + (max - min) * raw ^ (1 / skew)`. Linear controls use skew 1. Resolve named constants from versioned metadata.
+- For a declared linear point table, interpolate between adjacent points in the requested direction. Require finite, strictly increasing axes and an in-range input. Apply the table once. Handle switches, choices and tempo sync according to their own rules.
+- A new model using supported rules should need only catalog data. Block an unsupported or ambiguous change before sending any part of the revision. Never guess a curve or silently clamp a request.
+
+#### Eventide H90
+
+Resolve the active effect, side and parameter from working metadata. Keep the numeric value, knob position and display text distinct. Allow direct numeric text entry only for verified control and firmware combinations. Room A Mix is the reference case. A numeric display alone cannot establish accepted input syntax. Verify the returned numeric value at the correct address. Stop on a mismatch without trying a second representation.
+
+#### Offline acceptance checks
+
+- With a synthetic −12 to +12 dB control, 0 dB maps to 0.5 at skew 1 and 0.25 at skew 2. Both must decode to 0 dB. Exercise endpoints, intermediate table points and rejection of malformed tables.
+- Equivalent YAML and JSON produce the same CLI and MCP plan. A one-control revision changes only that target. Preserve full precision for untouched controls. Reapplying a matching definition, including after display rounding, produces zero writes.
+- Simulate a manual edit, a conflict, an unsupported control and wrong-address readback. Preserve independent edits, block conflicts before writing and report unverified results. Keep audition and save separate. Hardware acceptance still requires the [interactive test](#interactive-acceptance-test).
+
 ## Current priority
 
 Measure progress by the sounds an assistant can create and the adjustments it can safely make in one session. Existing sounds are regression inputs. Defer additional reconstruction trials, packaging and unrelated device coverage until they remove a specific blocker.
@@ -12,9 +59,17 @@ For the first clean amp and plate request, search the models declared by the tar
 
 - [x] [Create and compare versioned QC catalogs](qc-catalog.md) from existing observations. Verify inheritance, parameter changes, unknown versions, read-only discovery and shared CLI and MCP queries offline. Two 4.1.0 archives agreed on all projected declarations.
 - [x] [Create offline tones from the catalog](qc-catalog.md#create-a-catalog-draft). Check 599 grid models and 4,936 generated control keys on the 4.1.0 observation. Verify mixed grids, revisions, no-ops and draft round trips via CLI and MCP.
-- [ ] Verify insertion defaults, native encodings and working readbacks for additional models before enabling device use. Start with the amp and effect requested for audition.
-- [ ] Verify the isolated catalog read on authorized hardware and compare a second CorOS release. Keep the transport gated until separately validated.
-- [ ] Resolve remaining overrides, symbolic scales, dynamic controls and scene behavior. Verify installed IR, capture and plugin availability separately before selecting dependent blocks.
+- [x] Verify the standalone catalog read on an authorized full-size 4.1.0 QC and compare it with both archives. Check vacancy, unsaved work and output state with a read-only preflight.
+- [x] [Rehearse numeric edits](qc-catalog.md#verify-individual-settings) on 108 distinct private grid snapshots. Confirm 735 model and control pairs across 113 models reverse exactly on copies. Rehearse 579 insertions, 3,971 numeric adjustments and four shared bypass changes on synthetic grids from the 4.1.0 catalog.
+- [x] Verify isolated insertions, changes and exact reversals for 24 numeric settings on Brit 900 Clean, 212 US A-type 00s (M) and Plate on a full-size 4.1.0 QC. Return to a clean vacant working position without saving.
+- [x] Apply a catalog amp, cab and plate together on a disconnected QC row. Change gain, treble and reverb mix separately. Verify one write per revision and zero for an identical replay. Confirm exact recovery of all nine starting values and return to a clean blank.
+- [x] Confirm four microphone position and distance defaults that differed from the declarations. Check the same unit and insertion bits again before changing them. Verify the four exact reversals.
+- [x] Test all 579 eligible 4.1.0 models on a disconnected QC row. Verify 741 distinct shared numeric controls across 575 models, plus exact shared bypass reversals on the other four. Recheck the clean starting grid and unchanged setlist. Expose model trial evidence in CLI and MCP.
+- [x] [Discover installed captures and IRs](qc-catalog.md#discover-local-captures-and-irs) by unit and firmware. Use name-based selection in CLI and MCP drafts and verify file swaps on the QC for both capture generations and all eight IR loaders. Confirm one write each for gain, second IR and capture revisions and zero for an identical repeat.
+- [x] Extend [isolated hardware coverage](qc-catalog.md#coverage-on-coros-410) to all 599 draft models. The final 20 added 97 verified numeric controls across 17 blocks and shared bypass on three sends. Looper X accepted three numeric edits. Its bypass did not change.
+- [ ] Extend live audition and editing beyond isolated trials. Test additional controls and scene scopes, external signal flow, looper behavior and persistence of loaded files after an approved save and recall.
+- [ ] Compare a second CorOS release. Keep the transport gated until separately validated.
+- [ ] Resolve remaining overrides, symbolic scales, dynamic controls and scene behavior. Verify plugin availability independently of model declarations and insertion tests.
 
 ### P0 Create and refine a new QC sound
 
@@ -129,6 +184,17 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 - [x] Pin historical QC binary exports for protected dependency checks without assigning them a current slot or active scene.
 - [ ] Establish stable physical device identities and check complete dependency coverage before live edits.
 
+## Reamp level comparison
+
+- [x] [Prepare a common DI and compare stereo returns](audio.md) in offline CLI and MCP sessions. Check loudness, full-take peaks, section changes, withheld trims, incomplete files and changed hashes with synthetic inputs.
+- [x] Test isolated channel mapping, malformed buffers and shutdown on unexpected signal in synthetic duplex callbacks. Check preview and refusal of noninteractive live requests offline.
+- [x] Verify a Windows ASIO session on an isolated full-size QC with the physical monitor outputs muted. Send the same DI to USB 5, capture stereo USB 7/8 with the external loop bypassed and engaged, and cross-check loudness and true peaks offline with FFmpeg.
+- [x] Check lane volume and pan across a manual Multi Out to USB 7/8 change on a full-size QC. Verify the effect of a temporary final output cut on the stereo return and check normal routing after manual recall. Cortex Control performed the edits. Rigzen handled measurement and offline checks.
+- [x] Verify [automatic recall and temporary routing](sweep.md) on Windows with full-size CorOS 4.1.0 hardware. Rehearse two user presets and one factory preset, check one- and two-row paths and H90 selection, measure over ASIO, verify the exact starting state and compare against the same DI run manually. Recover a partial output edit without playback.
+- [x] Test cancellation, stale state, transport failure, unsupported routes and refusal to discard external changes on a synthetic transport. Verify saved grid readbacks and measurement WAVs offline.
+- [ ] Test cancellation during an active hardware stream and repeated runs on more devices.
+- [ ] Check results by ear at a controlled listening level and compare a player's own DI against the reference.
+
 ## Guarded local edits (0.2 development)
 
 - [x] Show candidate and original file hashes or a staging blocker in CLI and MCP plans. Recheck the reviewed ID against fresh file inputs before staging.
@@ -138,6 +204,12 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 - [x] [Check a proposed QC destination](qc-usb.md#check-a-proposed-copy) against a pinned plan, a later capture, private identity fingerprints, protected positions and blank record evidence offline.
 - [x] Confirm matching identity, working bytes and directory fingerprints across repeated Windows QC reads. Observe explicit false read-only flags on otherwise unmarked records and test this encoding with synthetic reports.
 - [x] Confirm the revised classification with two further Windows QC reads. Check a proposed destination offline and reject occupied positions, a name collision and a reused capture. No device copy was attempted.
+
+## Firmware compatibility and rig migration
+
+- [ ] Track compatibility by device, firmware, file layout and operation. Start with the CorOS 4.1.0 handshake and H90 program and assignment layouts. Test old and new codecs and transports in `rigzen-core`, share CLI and MCP validation and keep unverified live operations blocked.
+- [ ] Preview migrations of older sources, collections, recipes and native exports to an explicit target. Version Rigzen schemas separately from device firmware. Report changed defaults, missing assets and unsupported mappings. Block lossy conversions and write only to new files.
+- [ ] Verify synthetic migrations by rebuilding and comparing scenes, routing, controls, MIDI, assignments and shared program references. Check repeat migration and recovery from untouched originals. Require separate authorized save, recall and independent readback before claiming hardware compatibility.
 
 ## Device changes and recovery
 

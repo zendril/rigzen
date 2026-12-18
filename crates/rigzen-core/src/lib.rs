@@ -1,4 +1,5 @@
 //! Rigzen's offline analysis layer. Callers supply bytes, never paths or device handles.
+pub mod audio;
 pub mod capture;
 pub mod diff;
 pub mod firmware;
@@ -31,6 +32,9 @@ pub struct Rig {
     #[serde(skip)]
     input_sha256: std::collections::BTreeMap<&'static str, String>,
     pub source: &'static str,
+    /// Independent session. User labels never establish a preset or device identity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio: Option<Box<audio::Comparison>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub captures: Option<capture::Evidence>,
     #[serde(serialize_with = "qc::inspect")]
@@ -46,6 +50,20 @@ pub struct Rig {
 }
 
 impl Rig {
+    pub fn audio_only(report: audio::Comparison) -> Self {
+        Self {
+            source: "audio_session",
+            audio: Some(Box::new(report)),
+            captures: None,
+            input_sha256: Default::default(),
+            qc: None,
+            h90: None,
+            h90_comparison: None,
+            sysex: None,
+            hid: None,
+        }
+    }
+
     pub fn inspect(qc: Option<&[u8]>, h90: Option<&[u8]>) -> Result<Self> {
         Self::from_files(qc, h90, None, None)
     }
@@ -70,6 +88,7 @@ impl Rig {
             .context("invalid H90 SysEx")?;
         Ok(Self {
             source: "offline_exports",
+            audio: None,
             captures: None,
             input_sha256: [("qc", qc), ("h90", h90), ("sysex", sysex), ("hid", hid)]
                 .into_iter()
@@ -135,12 +154,16 @@ impl Rig {
         if let Some(comparison) = &self.h90_comparison {
             summary["h90_comparison"] = json!(comparison);
         }
+        if let Some(report) = &self.audio {
+            summary["audio"] = report.summary();
+        }
         summary
     }
 
     pub fn demo() -> Self {
         Self {
             source: "synthetic_demo",
+            audio: None,
             captures: None,
             input_sha256: Default::default(),
             qc: Some(qc::demo()),

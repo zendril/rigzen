@@ -222,6 +222,21 @@ pub fn devices() -> Result<Value> {
         "h90_pedal_inputs":inputs,"h90_pedal_outputs":outputs}))
 }
 
+#[cfg(windows)]
+pub(crate) fn h90_check(slot: u8) -> Result<String> {
+    let observation = midi::MidiSession::open()?.read(false, false)?;
+    let program = observation
+        .collection
+        .report
+        .working
+        .context("missing H90 working program")?;
+    ensure!(
+        program.slot == u32::from(slot) && program.edit_marker.is_none(),
+        "H90 selection differs or contains edits"
+    );
+    Ok(rigzen_core::digest(&observation.snapshot))
+}
+
 pub fn read(
     device: Device,
     folder: Option<&Path>,

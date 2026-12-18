@@ -22,8 +22,12 @@ hidapi = { version = "2.6", default-features = false, features = ["windows-nativ
 midir = "0.11"
 
 [target."cfg(windows)".dependencies]
+# This revision provides a native duplex ASIO callback without a build-time SDK download.
+cpal = { git = "https://github.com/RustAudio/cpal", rev = "55607e502dbfcf6f80aaef114836fb83b5850978", default-features = false, features = ["asio-new"] }
+azo = "0.6.1"
+ctrlc = "3.5"
 compio = { version = "0.19", default-features = false, features = ["runtime", "fs", "time", "io"] }
 
 [dev-dependencies]
-flate2 = "1"
 base64 = "0.22"
+flate2 = "1"

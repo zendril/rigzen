@@ -42,7 +42,7 @@ pub(super) fn fields(data: &[u8], range: Range<usize>) -> Result<Vec<Field>> {
     Ok(out)
 }
 
-fn messages(fields: &[Field], tag: u32) -> Result<Vec<Range<usize>>> {
+pub(super) fn messages(fields: &[Field], tag: u32) -> Result<Vec<Range<usize>>> {
     fields
         .iter()
         .filter(|f| f.tag == tag)
@@ -56,7 +56,7 @@ fn messages(fields: &[Field], tag: u32) -> Result<Vec<Range<usize>>> {
         .collect()
 }
 
-fn number(data: &[u8], fields: &[Field], tag: u32) -> Result<u64> {
+pub(super) fn number(data: &[u8], fields: &[Field], tag: u32) -> Result<u64> {
     let mut found = fields.iter().filter(|f| f.tag == tag);
     let Some(f) = found.next() else { return Ok(0) };
     ensure!(
@@ -110,7 +110,7 @@ fn addresses(data: &[u8]) -> Result<BTreeMap<String, Param>> {
     Ok(params)
 }
 
-fn float_span(data: &[u8], value: Range<usize>) -> Result<Range<usize>> {
+pub(super) fn float_span(data: &[u8], value: Range<usize>) -> Result<Range<usize>> {
     let value = fields(data, value)?;
     let mut leaves = value.iter().filter(|f| matches!(f.tag, 1..=3));
     let leaf = leaves.next().context("missing QC scalar")?;

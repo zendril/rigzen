@@ -31,7 +31,7 @@ impl LiveSnapshot {
 }
 
 impl<T: Transport> Session<'_, T> {
-    fn change_position(
+    pub(super) fn change_position(
         &mut self,
         folder: &str,
         from: u32,

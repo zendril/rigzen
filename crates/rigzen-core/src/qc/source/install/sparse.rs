@@ -243,6 +243,33 @@ pub(super) fn factory_mic(id: u64, selection: &super::tone::FactoryMic) -> Resul
     Ok(data)
 }
 
+/// Only a selector resolved from the local library can reach this encoder.
+pub(in crate::qc) fn isolated_asset(
+    id: u64,
+    column: u8,
+    field: &crate::qc::assets::Selector,
+) -> Result<Vec<u8>> {
+    ensure!(
+        matches!(
+            (field.model, field.index),
+            (14000 | 14001, 5) | (29001..=29008, 2) | (29003 | 29004 | 29007 | 29008, 10)
+        ),
+        "invalid QC file key address"
+    );
+    let at = Address::Cell { row: 2, column };
+    let value = field.value();
+    let raw = Update::new(id, at, field.index, Action::Set(value.clone()))?.encode_to_vec();
+    let data = wire::check_grid_report(&raw)?;
+    let Action::Set(actual) = Update::unpack(&data, id, at, field.index)? else {
+        anyhow::bail!("QC asset request changed type")
+    };
+    ensure!(
+        data == raw && actual.encode_to_vec() == value.encode_to_vec(),
+        "QC asset request changed"
+    );
+    Ok(data)
+}
+
 pub(super) fn support(at: Address, model: u32, index: usize) -> bool {
     let role = match at {
         Address::Cell { .. } => Role::Cell,

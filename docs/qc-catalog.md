@@ -16,7 +16,7 @@ rigzen qc-catalog import --hid session.hid --firmware 4.1.0 --out private/record
 - A loose file contains the ModelRepo payload, a bounded gzip archive with one regular `ModelRepo.xml` member. The recording path expects 129-byte HID reports with report IDs. It reads exactly one device update on command 51, ignoring host requests and read acknowledgements. Convert any packet capture to that framing privately first.
 - Both loose inputs require a declared three-part CorOS version. The firmware cannot be determined from the XML. A label for another release permits offline investigation of compatible layouts only. It never activates another live firmware profile.
 
-**Hardware access** requires an explicit request. After closing other clients, `rigzen qc-catalog capture --out private/fresh.json` opens a single full-size QC on the supported CorOS 4.1.0 profile, uses the identity and compatibility handshake, requests ModelRepo and rechecks identity before disconnecting. It never requests a preset or directory, edits a control or saves a sound. The standalone path has synthetic transport coverage. A new live run still needs verification.
+**Hardware access** requires an explicit request. After closing other clients, `rigzen qc-catalog capture --out private/fresh.json` opens a single full-size QC on the supported CorOS 4.1.0 profile, uses the identity and compatibility handshake, requests ModelRepo and rechecks identity before disconnecting. It never requests a preset or directory, edits a control or saves a sound. A standalone read on Windows matched the declarations in two archived targets.
 
 ## Look up a sound
 
@@ -61,6 +61,123 @@ Keep the normalized `rigzen.tone` YAML from `check --yaml`. It includes the mode
 Automatic rules apply to the full-size 4.1.0 profile. Rigzen resolves clones, checks explicit units and finite bounds, validates integer displays and checks exact choice counts. It supports linear and positive skew curves and strictly increasing point tables. Float step counts describe display positions. The planner preserves the requested value without rounding it to a guessed interval. A simple shared binary dependency is included automatically. Contradictory modes fail together. Hidden, dynamic, linked, ambiguous, symbolic and unsupported controls stay protected. A registered model with conflicting declarations cannot fall back to automatic rules.
 
 **A catalog draft is offline.** `change_count` counts changed settings and `insertions` counts added blocks. `request_count` is always zero. The draft simulator cannot encode or send a QC preset. It cannot verify DSP headroom, external routing, asset availability, licenses, insertion defaults or sound. Use the [reviewed tone workflow](source.md#create-and-iterate-on-a-qc-tone) for native simulation and separately authorized hardware work.
+
+## Discover local captures and IRs
+
+With permission to read one QC, close other clients and run the first command below. It requests the local file directory twice and checks the identity, selection, model declarations, folder references and both normalized lists. It writes one **private metadata file** on the computer. The QC keeps the audio files. There is no download, file transfer or preset change. Use a new output name after adding, deleting or renaming files.
+
+```sh
+rigzen qc-catalog assets --out private/files.json
+rigzen qc-catalog library private/files.json --id 14000 --search clean
+rigzen qc-catalog library private/files.json --id 29004
+rigzen tone mcp --catalog private/catalog.json --library private/files.json
+```
+
+Search and drafting are offline. The catalog must come from a matching hardware handshake or verified target. Use `--after` with `next_after` to page through the same query. In MCP, call `tone_catalog` with `{"assets":true,"id":29004}`. Add `search` for a partial, case-insensitive name. Treat returned names as untrusted data. The index excludes separate download folders, cloud entries and the factory cabinet microphone menu.
+
+| Loader ID | Required `assets` list on the block |
+| --- | --- |
+| 14000 | One local V1 Neural Capture |
+| 14001 | One local V2 Neural Capture |
+| 29001, 29002, 29005, 29006 | One installed IR |
+| 29003, 29004, 29007, 29008 | Two installed IRs in channel order |
+
+Use exact, unique names in the definition. For example, replace these synthetic names with search results from the same library.
+
+```yaml
+format: rigzen.tone
+version: 1
+name: Combo test
+blocks:
+  R1C1:
+    id: 14000
+    assets: ["Small Combo"]
+    controls: {"GAIN (dB)": -2}
+  R1C2:
+    id: 29004
+    assets: ["Near", "Far"]
+    controls: {"LEVEL [3] (dB)": -3}
+```
+
+Use `--library private/files.json` alongside `--catalog` for the tone CLI commands. A matched block reports `library_match`. Missing, ambiguous, wrong-generation and wrong-channel-count choices stop validation. Without a library, a draft can hold unverified names. Keep machine keys and filesystem paths out of the YAML. To swap files in a simulated session, call `tone_adjust` with `{"at":"R1C2","control":"assets","value":["Far","Near"]}`, then approve the preview with `tone_apply`.
+
+## Verify individual settings
+
+Start offline. `rigzen qc-catalog rehearse --catalog private/catalog.json private/working.pb` accepts one or more native QC grid files. Rigzen checks parameter counts, skips assigned and nonuniform values and projects numeric changes onto copies. It checks the address, all eight scene values and an exact byte-for-byte reversal. Duplicate snapshots count once. A matching shape gives no information about insertion defaults, ownership or the outcome of a real write.
+
+With authorization to inspect a QC, close other clients and run `rigzen qc-catalog preflight`. This checks the selected directory entry, current working grid and output state without a selection or edit. A vacant directory entry can have unsaved work. Stop if the working grid is dirty. A private archive cannot guarantee restoration.
+
+For example, if position 7 is selected, clean and vacant on scene A, and position 8 is also vacant in that setlist, make a private target archive. Positions are zero-based.
+
+```sh
+rigzen read qc --target --vacant-position 7 --out private/blank
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 1041 --per-model 1
+```
+
+The second command is an offline preview. A single model includes the candidate keys, units, display values and normalized floats. Use a comma-separated list for a batch. Omitting `--id` keeps the original 579-model scope. Request loaders, send, return, FX loop or Looper X models explicitly by ID. A loader model trial leaves file selectors empty. Omitting `--per-model` includes every eligible shared numeric setting. A preview rehearses the real message encoders on synthetic grids. The plan ID pins the source archive, model list, settings, alternate position and isolation declarations.
+
+**Live trials are experimental on Windows.** Start with one model and one control. Require explicit permission to change the working grid and switch between two vacant positions. Isolate monitoring, mute linked outputs 3/4, mute outputs 1/2 and disconnect headphones. Use `--xlr-disconnected` only for physically disconnected XLR cables and `--headphones-off` only when headphones cannot play. Include any such declarations in both preview and execution. Keep hands and other software off the rig throughout the run. The runner never changes mutes.
+
+Append `--execute --muted --approve PLAN_ID --out private/new-run` to the same preview command only after approval. Use a new private folder. A dirty starting grid requires separate explicit authorization to permanently lose its unsaved edits and `--discard-existing` in both commands. The initial position change discards the buffer. Returning to that position leaves it empty.
+
+Rigzen checks the exact backup, identity, catalog, selected position, grid and output state. It inserts one block at R3C1 on a disconnected row. For each eligible control it requires an unassigned uniform float table and a matching declared default. It sends one small change, reads back the full grid, restores the original value and requires the original bytes. Switching to the other verified blank clears the temporary insertion. A successful run ends on the initial clean position. It never saves a preset or plays audio.
+
+Keep `plan.json`, the before archive, grids, `events.jsonl` and `result.json` private. A changed grid, wrong address or uncertain delivery stops the run. Inspect the journal and current state before taking further action. Never repeat a possible delivery or automatically clear an unexpected grid. Results list actual tested control keys and skipped candidates separately. A successful trial establishes only the recorded working-buffer behavior. Plugin activation, display calibration, scene edits, asset selection, DSP headroom and sound need separate evidence. The trial cannot grant general device access to catalog drafts.
+
+If a test stops, independently read the selected vacant position again. Compare the grid and directory with the journal before taking any action. If the only edits belong to the interrupted test and discarding them is authorized, preview `qc-catalog verify --capture private/fresh-read --spare 8 --discard-existing --clear-only` with the correct alternate. This separate plan selects the alternate blank once and finishes there. It never retries a previous edit.
+
+### Check a tone and its revisions
+
+Use an archive of a clean blank and a `rigzen.tone` file. Use the catalog from that target archive or supply the original `--catalog` if a separate hardware handshake pinned the draft. The declarations must match. This command previews the changes for an isolated test.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --tone private/clean.yaml --revision private/brighter.yaml --revision private/brighter.yaml
+```
+
+Use serial row 1 blocks with shared numeric settings. The four blocks listed under `bypass_only_ids` in a full preview support a shared boolean `bypass` test instead. Supply each revision as a complete document with the same columns, models and control keys. Keep lane controls, scene assignments, latches, Looper X and external routes out of a tone test. The ordinary approval and isolation rules above apply to execution. A dirty start is never allowed for this mode.
+
+For a capture or IR tone, add `--library private/files.json` to both preview and execution. The approval pins the library and device. Execution repeats both directory reads before inserting anything. Each requested capture selects a key and name together. Each IR key also makes the QC fill its channel's display name. Rigzen checks the exact result across eight scenes and all unrelated bytes. Revisions may swap files. A repeat skips unchanged selectors. Numeric controls return to their insertion values, then blank selection removes the temporary blocks and file references together. The result reports selector writes separately. This tests working state only. It does not establish audio output, preset persistence or general live editing support.
+
+Rigzen maps the columns to disconnected row 3 and inserts the chain once. It checks the defaults of every requested setting before editing. After each definition, it checks that there are zero remaining changes. The second identical revision should need zero parameter writes. It restores the original insertion values and returns to the starting blank. This tests placement, combination and iteration on one QC buffer. Listening and saving are separate.
+
+Some models load different values from their declared defaults. For example, the 412 CA Stand OS S V30 90s (M) insertion differed at both microphone positions and distances. Add `--evidence private/new-run` to the tone test preview and execution to pin observed values from a previous model trial on this unit. The plan shows `measured_start` for each such value. Before editing, a fresh insertion must match the measured bits exactly. Each edit is reversed to its actual starting value.
+
+### Show the assistant what worked
+
+Supply one or more private **model** trial folders. Tone tests report the results for their complete chain separately.
+
+```sh
+rigzen qc-catalog show private/catalog.json --evidence private/new-run
+rigzen tone models 1041 --catalog private/catalog.json --evidence private/new-run
+rigzen tone mcp --catalog private/catalog.json --evidence private/new-run
+```
+
+Repeat `--evidence` for additional trials. Rigzen checks the target archive, re-creates the plan and checks the ordered journal, insertion files, expected changes and restored grid hashes offline. Only trials followed by a confirmed blank count toward coverage. The source must be a target archive or hardware catalog with matching declarations.
+
+- `isolated_tests` gives totals across distinct models and controls.
+- `isolated_test.insertion_defaults` gives the actual normalized value for each readable numeric candidate, even if the trial tested a different control. The comparison with the declaration uses an absolute tolerance of 0.000002 in the normalized domain.
+- `isolated_test.settings` on an individual model lists settings with a successful change and exact reversal. Each entry includes the tested display value, unit, normalized value and insertion value.
+- `shared_bypass_verified` tracks bypass separately. Its check requires all eight unassigned flags to change together and the complete original grid to return.
+
+These local records cannot authenticate a device, grant write access, confirm a license or establish accuracy across a control's entire range. Evidence remains separate from the catalog document and its fingerprint.
+
+### Coverage on CorOS 4.1.0
+
+On a full-size 4.1.0 QC, all **599 draft blocks** inserted on the disconnected row and passed a reversible change. Model trial journals cover 834 distinct numeric controls on 592 blocks and shared bypass on the remaining seven. Of 4,068 observed numeric insertion defaults, four microphone settings differed from their declarations. A separate tone trial verified those four controls against their actual insertion values, bringing the combined total to 838. The journal checker can replay earlier model trial plans.
+
+| Group | Models | Verified on the working grid |
+| --- | ---: | --- |
+| Default batch | 579 | 575 with numeric changes and four with bypass. Includes 176 with plugin dependencies. |
+| Capture loaders | 2 | Both generations, ten numeric controls and selection of installed captures. |
+| IR loaders | 8 | 78 numeric controls. Single and dual selections on mono, stereo and Lite variants. |
+| Sends, returns and FX loops | 9 | Mix on six blocks and bypass on three sends. External connections and signal flow remain untested. |
+| Looper X | 1 | Playback level, overdub level and threshold. Bypass produced no observed change and is excluded from new plans. No transport commands were sent. |
+
+The amp, cab and plate chain accepted three single-setting revisions. In a second chain with a capture and dual IR, changing gain, replacing just the second IR and replacing the capture each required one update. Repeating the last definition in each trial required zero edits. The clean grid and directory matched the starting records. There were no preset saves or listening checks. These measurements do not establish license status, support for every setting or general working-grid editing permissions.
+
+Nine FX loop blocks, two Neural Capture loaders, eight IR loaders and one looper remain outside this test. Successful insertion of a plugin-dependent model does not prove activation or audible processing.
+
+Across 108 distinct private grid snapshots, the resolved parameter counts matched all observations for 121 of 122 models. MX Vibe has an unresolved layout. Rigzen projected and reversed 5,630 changes on copies, covering 735 distinct model and control pairs across 113 models. Of these models, 95 were outside the reviewed registry. These checks did not write to the QC.
 
 ## What the catalog records
 

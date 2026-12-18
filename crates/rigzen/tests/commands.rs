@@ -84,7 +84,8 @@ fn stdio_negotiates_and_serves_only_snapshot_tools() {
             "draft_recipe",
             "inspect_links",
             "inspect_rig",
-            "plan_changes"
+            "plan_changes",
+            "plan_qc_recall"
         ]
     );
     for tool in tools {
@@ -93,6 +94,38 @@ fn stdio_negotiates_and_serves_only_snapshot_tools() {
         assert!(tool["inputSchema"]["properties"].get("capture").is_none());
     }
     let call = |id: u8, name: &str, args: Value| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":args}});
+    let valid = send(call(
+        91,
+        "plan_qc_recall",
+        json!({"setlist":0, "bank":17, "slot":"A", "scene":"H"}),
+    ));
+    let mapping = rigzen()
+        .args([
+            "audio",
+            "recall-plan",
+            "--setlist",
+            "0",
+            "--bank",
+            "17",
+            "--slot",
+            "A",
+            "--scene",
+            "H",
+        ])
+        .output()
+        .unwrap();
+    assert!(mapping.status.success());
+    assert_eq!(
+        valid["structuredContent"],
+        serde_json::from_slice::<Value>(&mapping.stdout).unwrap()
+    );
+    let bad = send(call(
+        92,
+        "plan_qc_recall",
+        json!({"setlist":13, "bank":17, "slot":"A"}),
+    ));
+    assert_eq!(bad["isError"], true);
+
     for (index, args, query) in [
         (60, vec!["models"], json!({"models":true})),
         (61, vec!["models", "--qc", "46"], json!({"qc_model":46})),

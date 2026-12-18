@@ -25,6 +25,12 @@ pub enum Action {
         /// Use offline draft settings from a versioned QC catalog.
         #[arg(long,conflicts_with_all=["capture","mic_map","h90"])]
         catalog: Option<PathBuf>,
+        /// Include a compatible local QC file inventory.
+        #[arg(long, requires = "catalog")]
+        library: Option<PathBuf>,
+        /// Overlay measured settings from private QC model trials. Repeat for multiple runs.
+        #[arg(long, requires = "catalog")]
+        evidence: Vec<PathBuf>,
         /// Discover H90 effects instead of QC blocks.
         #[arg(long, conflicts_with_all=["id","mic_map"])]
         h90: bool,
@@ -55,6 +61,9 @@ pub enum Action {
         /// Validate a QC catalog draft without a target or native encoding.
         #[arg(long,conflicts_with_all=["capture","mic_map"])]
         catalog: Option<PathBuf>,
+        /// Require exact compatible file names against the private QC library.
+        #[arg(long, requires = "catalog")]
+        library: Option<PathBuf>,
         /// Print the normalized standalone YAML instead of JSON.
         #[arg(long)]
         yaml: bool,
@@ -78,6 +87,8 @@ pub enum Action {
         /// Revalidate an offline QC draft against its original catalog.
         #[arg(long)]
         catalog: Option<PathBuf>,
+        #[arg(long, requires = "catalog")]
+        library: Option<PathBuf>,
     },
     /// Start an offline assistant, or attach to one explicitly approved editing session.
     Mcp {
@@ -87,6 +98,12 @@ pub enum Action {
         /// Use the catalog draft simulator and search this private QC snapshot.
         #[arg(long, conflicts_with_all=["session","capture","h90","device","mic_map"])]
         catalog: Option<PathBuf>,
+        /// Allow private capture and IR searches using tone_catalog with assets=true.
+        #[arg(long, requires = "catalog")]
+        library: Option<PathBuf>,
+        /// Overlay measured settings from private QC model trials. Repeat for multiple runs.
+        #[arg(long, requires = "catalog")]
+        evidence: Vec<PathBuf>,
         /// Optional verified local catalog for simulation.
         #[arg(long, conflicts_with = "session")]
         capture: Option<PathBuf>,
@@ -118,6 +135,8 @@ pub struct Iteration {
     /// Work on a catalog draft. Cannot open a device or encode a native preset.
     #[arg(long,conflicts_with_all=["device","capture","mic_map"])]
     catalog: Option<PathBuf>,
+    #[arg(long, requires = "catalog")]
+    library: Option<PathBuf>,
     /// Preview against a local H90 target, without opening any devices.
     #[arg(long, conflicts_with_all=["session","device","simulate","approve","muted","mic_map"])]
     capture: Option<PathBuf>,
@@ -174,8 +193,16 @@ fn microphones(path: Option<&Path>) -> Result<MicMap> {
         .map(Option::unwrap_or_default)
 }
 
-fn snapshot(path: Option<&Path>) -> Result<Option<Catalog>> {
-    path.map(|p| Catalog::load(&read(p)?)).transpose()
+fn snapshot(path: Option<&Path>, library: Option<&Path>) -> Result<Option<Catalog>> {
+    path.map(|p| {
+        let c = Catalog::load(&read(p)?)?;
+        if let Some(file) = library {
+            c.with_library(&read(file)?)
+        } else {
+            Ok(c)
+        }
+    })
+    .transpose()
 }
 
 fn simulation(dir: &Path, catalog: Option<&Catalog>) -> Result<(Offline, usize)> {
@@ -229,7 +256,7 @@ impl Iteration {
                 && self.confirm_active.is_none(),
             "H90 options require a rigzen.h90 document"
         );
-        let book = snapshot(self.catalog.as_deref())?;
+        let book = snapshot(self.catalog.as_deref(), self.library.as_deref())?;
         let catalog = book.as_ref();
         let tone = Recipe::parse(&bytes, &microphones(self.mic_map.as_deref())?, catalog)?;
         if let Some(dir) = self.session.as_deref()
@@ -279,8 +306,10 @@ impl Action {
     pub fn run(self) -> Result<()> {
         let response = match self {
             Self::Models {
+                library,
                 id,
                 catalog: book,
+                evidence,
                 h90,
                 algorithm,
                 capture,
@@ -288,8 +317,8 @@ impl Action {
             } => {
                 if h90 {
                     h90::models(algorithm.as_deref(), capture.as_deref())?
-                } else if let Some(c) = snapshot(book.as_deref())? {
-                    c.tone_models(id)?
+                } else if let Some(c) = snapshot(book.as_deref(), library.as_deref())? {
+                    crate::qc_catalog::with_evidence(c, evidence)?.tone_models(id)?
                 } else {
                     tone::discover_with_mics(
                         id,
@@ -320,6 +349,7 @@ impl Action {
             }
             Self::Check {
                 file,
+                library,
                 catalog: book,
                 yaml,
                 mic_map,
@@ -341,7 +371,7 @@ impl Action {
                     let t = Recipe::parse(
                         &bytes,
                         &microphones(mic_map.as_deref())?,
-                        snapshot(book.as_deref())?.as_ref(),
+                        snapshot(book.as_deref(), library.as_deref())?.as_ref(),
                     )?;
                     let checked = t.check(catalog(capture)?.as_deref())?;
                     if yaml {
@@ -355,11 +385,12 @@ impl Action {
             Self::Apply(args) => args.run(Task::Apply)?,
             Self::Save(args) => args.run(Task::Save)?,
             Self::Status {
+                library,
                 session,
                 catalog: book,
             } => {
                 ensure!(session.try_exists()?, "session does not exist");
-                if let Some(c) = snapshot(book.as_deref())? {
+                if let Some(c) = snapshot(book.as_deref(), library.as_deref())? {
                     simulation(&session, Some(&c))?.0.snapshot()?
                 } else if h90::exists(&session)? {
                     h90::status(&session)?
@@ -370,7 +401,9 @@ impl Action {
                 }
             }
             Self::Mcp {
-                catalog: snapshot,
+                catalog: book,
+                library,
+                evidence,
                 h90,
                 capture,
                 mic_map,
@@ -387,8 +420,8 @@ impl Action {
                 return match (session, device, muted, approve) {
                     (None, false, false, None) => {
                         let target = catalog(capture)?;
-                        let discovery = match snapshot {
-                            Some(path) => Some(rigzen_core::qc::Catalog::load(&read(&path)?)?),
+                        let discovery = match snapshot(book.as_deref(), library.as_deref())? {
+                            Some(c) => Some(crate::qc_catalog::with_evidence(c, evidence)?),
                             None => target
                                 .as_deref()
                                 .map(rigzen_core::qc::Catalog::from_target)

@@ -88,6 +88,35 @@ pub(crate) fn model_repo() -> Result<rigzen_core::qc::Catalog> {
     exclusive_session(rigzen_core::qc::Catalog::capture)
 }
 
+pub(crate) fn verification_status() -> Result<serde_json::Value> {
+    exclusive_session(wire::verification_status)
+}
+
+pub(crate) fn asset_inventory() -> Result<rigzen_core::qc::AssetLibrary> {
+    exclusive_session(wire::read_asset_inventory)
+}
+
+#[cfg(windows)]
+pub(crate) fn verify_models(
+    permit: wire::VerificationPermit,
+    journal: impl FnMut(serde_json::Value, Option<&[u8]>) -> Result<()> + Send,
+) -> Result<serde_json::Value> {
+    exclusive_session(move |queue| wire::verify_models(queue, permit, journal))
+}
+
+pub(crate) fn inspect_sweep() -> Result<(rigzen_core::qc::sweep::Inventory, Vec<u8>)> {
+    exclusive_session(wire::inspect_sweep)
+}
+
+#[cfg(windows)]
+pub(crate) fn sweep(
+    permit: rigzen_core::qc::sweep::Permit,
+    io: &mut impl wire::SweepIo,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<wire::SweepReport> {
+    exclusive_session(move |queue| wire::run_sweep(queue, permit, io, cancel))
+}
+
 pub(super) fn leave(
     permit: &wire::LeavePermit<'_>,
     journal: impl FnMut(wire::LeaveStep<'_>) -> Result<()> + Send,

@@ -11,6 +11,7 @@ ModelRepo.xml
 *.pgm90
 *.lst90
 *.wav
+rigzen-levels.html
 *.aiff
 *.flac
 *.pcap*
@@ -26,6 +27,7 @@ ModelRepo.xml
 /dist/
 /exports/
 /backups/
+/.codex-attachments/
 /rigs/
 /captures/
 /private/

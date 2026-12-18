@@ -40,6 +40,29 @@ fn sample(body: &str, t: u32) -> Repository {
     Repository::read(&zip(&member(&xml(body)), t))
 }
 
+pub(crate) fn loader_catalog() -> Vec<u8> {
+    let mut params = String::new();
+    for n in 0..5 {
+        params.push_str(&format!(r#"<Parameter defaultValue="0" max="12" min="-12" name="Level{n}" type="float" units="dB"/>"#));
+    }
+    zip(
+        &member(&format!(
+            r#"<?xml version="1.0" ?><Models><Category id="14" name="Test"><Model id="14000" name="Test loader">{params}<Parameter hidden="true" name="file_name" type="string"/></Model></Category></Models>"#
+        )),
+        0,
+    )
+}
+pub(crate) fn verification_catalog() -> Vec<u8> {
+    zip(
+        &member(&xml(concat!(
+            r#"<Model id="37" name="Test"><Parameter defaultValue="0" max="12" min="-12" name="Level" skew="2" type="float" units="dB"/>"#,
+            r#"<Parameter defaultValue="5" hidden="true" max="10" min="0" name="Hidden" type="float" units=""/></Model>"#,
+            r#"<Model id="38" name="Bypass Only"><Parameter defaultValue="5" max="10" min="0" name="Threshold" type="float"/></Model>"#
+        ))),
+        0,
+    )
+}
+
 #[test]
 fn private_catalog_roundtrip_inheritance_scope_and_drift() -> Result<()> {
     let data = |name: &str, level: &str, token: &str, time| {

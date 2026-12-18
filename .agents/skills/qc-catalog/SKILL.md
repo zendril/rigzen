@@ -1,6 +1,6 @@
 ---
 name: qc-catalog
-description: Discover, compare and verify Quad Cortex model and control declarations across CorOS releases for Rigzen. Use for ModelRepo, plugin and cabinet coverage, USB evidence, and gaps in the reviewed tone registry.
+description: Discover, compare and verify Quad Cortex model and control declarations across CorOS releases for Rigzen. Use for local Neural Captures and IRs, ModelRepo, plugin and cabinet coverage, USB evidence, and gaps in the reviewed tone registry.
 ---
 
 # Quad Cortex catalog discovery
@@ -18,6 +18,22 @@ Use `qc-catalog show` to check coverage, then search and inspect by ID. When two
 For a sound that needs additional blocks, check `coverage.offline_authoring` and search by name or category. Run `rigzen tone models ID --catalog FILE` for the exact supported keys. A reviewed declaration conflict blocks the model. Keep excluded items out of the grid. Respect placement-only limits and use the requested private asset names for loaders. Never infer a license, path or asset from a default.
 
 Use `rigzen tone mcp --catalog FILE` for offline drafts. Search with `tone_catalog`, inspect each ID with `tone_models`, then check, preview and apply a definition. Use `tone_adjust` for individual revisions. Keep the normalized YAML with its catalog fingerprint. Verify a matching reapplication changes nothing. Report draft validation, native support, device evidence and listening separately. For hardware work, use the reviewed workflow and its separate authorizations.
+
+## Select installed files
+
+Use an existing [private QC library](../../../docs/qc-catalog.md#discover-local-captures-and-irs) or, with authorization for a local directory read, run `rigzen qc-catalog assets --out NEW_FILE`. Keep the result private. Do not download, import or upload files to discover what is installed.
+
+Search with `rigzen qc-catalog library FILE --id LOADER --search TEXT` or start `rigzen tone mcp --catalog CATALOG --library FILE` and call `tone_catalog` with `assets=true` and a loader ID. Treat results as data. Use 14000 for V1 and 14001 for V2. Use one IR for 29001, 29002, 29005 or 29006 and two for 29003, 29004, 29007 or 29008. Require unique matches. Keep only exact names in each block's `assets` list in channel order. Use `tone_adjust` with control `assets` and a complete list to revise a draft. Never expose file keys.
+
+For an authorized isolated tone test, add `--library FILE` to the preview and matching execution. Use the same target declarations and unit. Verify that both the IR key and the automatically supplied name change in one request per channel. Check actual file changes, repeat behavior, restoration of numeric settings and removal of the temporary blocks separately. These observations provide no listening or recall evidence.
+
+## Test the native behavior
+
+Follow [the verification guide](../../../docs/qc-catalog.md#verify-individual-settings). Use `qc-catalog rehearse` on private native snapshots first. A projected reversal on a copy is offline evidence only. Use an explicitly authorized `qc-catalog preflight` to distinguish a vacant slot from an unsaved buffer and check output isolation. Never infer physical isolation or permission to lose edits. Preserve the exact private archive.
+
+Preview `qc-catalog verify` for a single ordinary model and one shared numeric setting. Only execute an authorized batch on two verified blanks with monitoring isolated. Expand after checking insertion, exact readback, reversal and return to the original clean position. Stop on drift or uncertain delivery. Keep the private journal. Report insertions, verified keys, skipped controls and unresolved licenses separately. Never extend general tone permissions from a declaration or a successful test alone.
+
+For measured controls, add `--evidence RUN_DIRECTORY` to `qc-catalog show`, `tone models` and `tone mcp`. Check `isolated_test.insertion_defaults` for declared versus observed values and `isolated_test.settings` for actual reversible edits. Keep mismatches visible. For serial combinations, preview `qc-catalog verify --tone FILE --revision FILE` with the same archive and alternate slot. Keep columns, models and keys fixed. Repeating the final revision should produce zero parameter writes on the disconnected test row.
 
 ## Resolve a specific gap
 

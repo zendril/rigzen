@@ -1,16 +1,21 @@
 //! Single-owner QC session. A separate permit is required for native creation.
+mod library;
+pub(super) mod sweep;
+mod verification;
 use super::{
     CONNECTION, DEVICE, DIRTY, ERROR, FILE, Fragments, KEEP_ALIVE, PAYLOAD, POSITION, PRESET,
     SCENE, VERSION, directory, directory::Directory,
 };
 use crate::capture::{CopyCheck, CopyPermit, EditCheck, EditPermit, Qc};
 use anyhow::{Context, Result, bail, ensure};
+pub use library::read_asset_inventory;
 use prost::Message;
 use serde::Serialize;
 use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+pub use verification::{VerificationPermit, VerificationPlan, verification_status, verify_models};
 
 const READ: u32 = 3;
 const UPDATE: u32 = 1;
@@ -144,7 +149,7 @@ struct Version {
     #[prost(bool, optional, tag = "14")]
     compatible: Option<bool>,
 }
-#[derive(Message, PartialEq)]
+#[derive(Clone, Message, PartialEq)]
 struct Position {
     #[prost(string, tag = "3")]
     folder: String,
@@ -270,7 +275,19 @@ impl<T: Transport> Session<'_, T> {
         &mut self,
         command: u16,
         expected: u64,
-        select: impl Fn(&[u8]) -> Result<Option<M>>,
+        mut select: impl FnMut(&[u8]) -> Result<Option<M>>,
+    ) -> Result<M> {
+        self.receive_stream(command, expected, |part| match part {
+            Some(bytes) => select(bytes),
+            None => Ok(None),
+        })
+    }
+
+    fn receive_stream<M>(
+        &mut self,
+        command: u16,
+        expected: u64,
+        mut select: impl FnMut(Option<&[u8]>) -> Result<Option<M>>,
     ) -> Result<M> {
         let timeout = Duration::from_secs(match command {
             PRESET => 6,
@@ -301,7 +318,14 @@ impl<T: Transport> Session<'_, T> {
             if Instant::now() >= deadline {
                 break;
             }
-            let Some(report) = report else { continue };
+            let Some(report) = report else {
+                if self.fragments.0.is_empty()
+                    && let Some(result) = select(None)?
+                {
+                    return Ok(result);
+                }
+                continue;
+            };
             reports += 1;
             ensure!(report[0] == DEVICE, "unexpected input report ID");
             let Some(msg) = self.fragments.feed(&report, &mut budget)? else {
@@ -326,7 +350,7 @@ impl<T: Transport> Session<'_, T> {
                 continue;
             }
             ensure!(header.action == UPDATE, "unexpected QC response action");
-            if let Some(result) = select(&msg.payload)? {
+            if let Some(result) = select(Some(&msg.payload))? {
                 return Ok(result);
             }
             unmatched += 1;
@@ -359,13 +383,20 @@ impl<T: Transport> Session<'_, T> {
     }
 
     fn selection(&mut self) -> Result<(Position, u32, bool)> {
+        let state = self.current()?;
+        ensure!(!state.0.factory, "unverified local QC slot");
+        Ok(state)
+    }
+
+    fn current(&mut self) -> Result<(Position, u32, bool)> {
         let p: Position = self.request(POSITION)?;
         ensure!(
             !p.folder.is_empty()
                 && p.index.is_some_and(|i| i < 256)
-                && !p.factory
                 && !p.downloads
-                && !p.plugin,
+                && !p.plugin
+                && p.plugin_key.is_empty()
+                && p.download_key.is_empty(),
             "unverified local QC slot"
         );
         let state: Selected = self.request(SCENE)?;

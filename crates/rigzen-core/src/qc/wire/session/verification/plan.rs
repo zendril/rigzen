@@ -1,0 +1,308 @@
+use super::*;
+use crate::qc::source::repository::Trial;
+use std::collections::BTreeMap;
+
+#[derive(Serialize)]
+pub(super) struct Revision {
+    pub id: String,
+    pub blocks: BTreeMap<u8, Trial>,
+}
+
+pub struct VerificationPlan {
+    pub(super) source: VacantGrid,
+    pub(super) spare: u8,
+    pub(super) isolation: Isolation,
+    pub(super) trials: Vec<Trial>,
+    pub(super) revisions: Vec<Revision>,
+    pub(super) approval: String,
+    review: Value,
+}
+
+impl VerificationPlan {
+    pub fn new(
+        source: VacantGrid,
+        spare: u8,
+        ids: &[u32],
+        per_model: usize,
+        discard_existing: bool,
+        isolation: Isolation,
+    ) -> Result<Self> {
+        Self::for_schema(
+            source,
+            spare,
+            ids,
+            per_model,
+            discard_existing,
+            isolation,
+            4,
+        )
+    }
+
+    pub(super) fn for_schema(
+        source: VacantGrid,
+        spare: u8,
+        ids: &[u32],
+        per_model: usize,
+        discard_existing: bool,
+        isolation: Isolation,
+        version: u8,
+    ) -> Result<Self> {
+        ensure!(
+            source.position() != spare && source.scene() == 'A',
+            "select a distinct blank alternate and start on scene A"
+        );
+        ensure!(
+            source.dirty() == discard_existing,
+            "resolve unsaved edits or explicitly authorize their loss with --discard-existing for this exact backup only"
+        );
+        ensure!(
+            isolation.h90_slot.is_none(),
+            "no external gear in a QC verification"
+        );
+        ensure!(per_model <= 128, "invalid per-model limit");
+        let (listing, raw) = source.target_data();
+        directory::vacant(listing, spare)?;
+        let initial = source.report(false)?;
+        ensure!(
+            initial["nonempty_midi_records"] == 0 && initial["stomp_mappings"] == 0,
+            "starting QC grid has assignments"
+        );
+        if !discard_existing {
+            require_blank(&source)?;
+        }
+        let catalog = crate::qc::Catalog::from_target(raw)?;
+        let selected = if ids.is_empty() {
+            catalog.grid_candidates()
+        } else {
+            ids.to_vec()
+        };
+        ensure!(
+            !selected.is_empty()
+                && selected.len() <= 1024
+                && selected
+                    .iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    == selected.len(),
+            "use a bounded list of distinct QC model IDs"
+        );
+        let mut trials = vec![];
+        for &id in &selected {
+            let mut trial = catalog.trial_for_schema(id, version)?;
+            if per_model != 0 {
+                trial.probes.truncate(per_model);
+            }
+            trials.push(trial);
+        }
+        let controls = trials.iter().map(|t| t.probes.len()).sum::<usize>();
+        let mut review = json!({"format":"rigzen.qc.verification","version":version,"firmware":crate::firmware::COROS,
+            "rehearsal":rehearse::check(&trials)?,
+            "start":initial,"alternate":spare,"discard_existing":discard_existing,
+            "isolation":isolation,"cell":"R3C1","disconnected_row":true,"models":trials.len(),
+            "catalog_sha256":catalog.draft_sha(),"max_control_tests":controls,
+            "plugin_models":trials.iter().filter(|t|t.plugin).count(),
+            "max_parameter_writes":2*controls,"model_ids":selected,"per_model":per_model,
+            "saved_preset_writes":0,"audio_playback":false,
+            "method":"Insert on an isolated row, check shared numeric settings, restore them and clear only this test grid by selecting a vacant slot. Return to the initial blank position."});
+        if version >= 2 {
+            let ids = trials
+                .iter()
+                .filter(|t| t.bypass_test)
+                .map(|t| t.id)
+                .collect::<Vec<_>>();
+            review["max_bypass_writes"] = (2 * ids.len()).into();
+            review["bypass_only_ids"] = json!(ids);
+        }
+        if version >= 3 {
+            review["asset_selection"] = false.into();
+            review["looper_transport"] = false.into();
+            review["port_writes"] = 0.into();
+        }
+        if trials.len() == 1 {
+            review["trial"] = serde_json::to_value(&trials[0])?;
+        }
+        let approval = crate::digest(&serde_json::to_vec(&(
+            &review,
+            &trials,
+            source.report(true)?,
+        ))?);
+        review["plan_id"] = approval.clone().into();
+        Ok(Self {
+            source,
+            spare,
+            isolation,
+            trials,
+            revisions: vec![],
+            approval,
+            review,
+        })
+    }
+
+    /// After an interrupted test, select a vacant slot without repeating
+    /// any edit. The approval binds the exact newly read unsaved grid.
+    pub fn clear_test(source: VacantGrid, spare: u8, isolation: Isolation) -> Result<Self> {
+        ensure!(
+            source.dirty()
+                && source.position() != spare
+                && source.scene() == 'A'
+                && isolation.h90_slot.is_none(),
+            "expected the unsaved test buffer and a distinct vacant destination"
+        );
+        directory::vacant(source.target_data().0, spare)?;
+        let start = source.report(false)?;
+        ensure!(
+            start["nonempty_midi_records"] == 0 && start["stomp_mappings"] == 0,
+            "starting QC grid has assignments"
+        );
+        let catalog = crate::qc::Catalog::from_target(source.target_data().1)?;
+        let mut review = json!({"format":"rigzen.qc.clear-test","version":1,"start":start,
+            "alternate":spare,"discard_existing":true,"isolation":isolation,"catalog_sha256":catalog.draft_sha(),
+            "models":0,"saved_preset_writes":0,"audio_playback":false,
+            "method":"Discard the exact archived unsaved grid and finish on the alternate blank. No model edits."});
+        let approval = crate::digest(&serde_json::to_vec(&(&review, source.report(true)?))?);
+        review["plan_id"] = approval.clone().into();
+        Ok(Self {
+            source,
+            spare,
+            isolation,
+            trials: vec![],
+            revisions: vec![],
+            approval,
+            review,
+        })
+    }
+
+    pub fn review(&self) -> &Value {
+        &self.review
+    }
+
+    /// Independently revalidate each complete definition against the pinned
+    /// repository. The physical signal path is never touched by this test.
+    pub fn for_tone(
+        source: VacantGrid,
+        spare: u8,
+        docs: &[Vec<u8>],
+        isolation: Isolation,
+        measurements: Option<&crate::qc::Catalog>,
+    ) -> Result<Self> {
+        use crate::qc::source::install::tone::Draft;
+        ensure!(
+            (1..=32).contains(&docs.len()),
+            "expected one to 32 tone definitions"
+        );
+        let target = crate::qc::Catalog::from_target(source.target_data().1)?;
+        let catalog = measurements.unwrap_or(&target);
+        ensure!(
+            catalog.target_sha()? == target.draft_sha(),
+            "measurements differ from the target catalog"
+        );
+        catalog.check_trial_device(source.device())?;
+        let mut revisions: Vec<Revision> = vec![];
+        let mut settings = 0;
+        let mut selectors = 0;
+        for bytes in docs {
+            let draft = Draft::parse(bytes, catalog)?;
+            let mut blocks = BTreeMap::new();
+            for (column, (id, controls, bypass, assets)) in draft.isolated_settings()? {
+                ensure!(
+                    !matches!(id, 13000..=13008 | 27000),
+                    "test external routes and Looper X individually with --id"
+                );
+                let mut t = catalog.requested_trial(id, &controls, bypass)?;
+                selectors += catalog.bind_assets(&mut t, &assets)?;
+                if let Some(first) = revisions.first() {
+                    let original = first
+                        .blocks
+                        .get(&column)
+                        .context("QC revision added a column")?;
+                    ensure!(
+                        original.id == id
+                            && original.bypass.is_some() == t.bypass.is_some()
+                            && original
+                                .probes
+                                .iter()
+                                .map(|p| p.index)
+                                .eq(t.probes.iter().map(|p| p.index)),
+                        "QC revisions must keep the same models and setting keys"
+                    );
+                }
+                settings += t.probes.len() + usize::from(t.bypass.is_some());
+                blocks.insert(column, t);
+            }
+            ensure!(
+                revisions
+                    .first()
+                    .is_none_or(|first| first.blocks.len() == blocks.len()),
+                "QC revision removed blocks"
+            );
+            revisions.push(Revision {
+                id: draft.id()?,
+                blocks,
+            });
+        }
+        let first = &revisions[0];
+        let ids = first
+            .blocks
+            .values()
+            .map(|t| t.id)
+            .collect::<std::collections::BTreeSet<_>>();
+        let ids = ids.into_iter().collect::<Vec<_>>();
+        let mut plan = Self::new(source, spare, &ids, 0, false, isolation)?;
+        let rehearsal = rehearse::tone(&revisions)?;
+        plan.review = json!({"format":"rigzen.qc.tone-verification","version":1,
+            "start":plan.source.report(false)?,"alternate":spare,
+            "firmware":crate::firmware::COROS,"catalog_sha256":target.draft_sha(),
+            "isolation":isolation,"disconnected_row":3,"rehearsal":rehearsal,
+            "models":first.blocks.len(),"max_parameter_writes":settings+first.blocks.values().map(|t|t.probes.len()+usize::from(t.bypass.is_some())).sum::<usize>(),
+            "revisions":revisions,"saved_preset_writes":0,"audio_playback":false,
+            "method":"Test row 1 on disconnected row 3. Insert once, apply only requested differences, verify each replay is a no-op, reverse settings and return to the original blank."});
+        if catalog.draft_sha() != target.draft_sha() {
+            plan.review["authoring_catalog_sha256"] = catalog.draft_sha().into();
+        }
+        if selectors > 0 {
+            plan.review["version"] = 4.into();
+            plan.review["library_sha256"] = json!(
+                catalog
+                    .library()
+                    .context("missing QC asset library")?
+                    .sha256
+            );
+            plan.review["max_selector_writes"] = selectors.into();
+            plan.review["library_writes"] = 0.into();
+            plan.review["method"]="Apply resolved local files and shared controls on disconnected row 3. Check each change, reverse controls and remove temporary blocks by returning to a clean blank.".into();
+        }
+        plan.approval = crate::digest(&serde_json::to_vec(&(
+            &plan.review,
+            plan.source.report(true)?,
+        ))?);
+        plan.review["plan_id"] = plan.approval.clone().into();
+        plan.revisions = revisions;
+        Ok(plan)
+    }
+
+    pub fn approve(self, id: &str) -> Result<VerificationPermit> {
+        ensure!(id == self.approval, "wrong QC verification plan ID");
+        Ok(VerificationPermit(self))
+    }
+}
+
+pub struct VerificationPermit(pub(super) VerificationPlan);
+
+pub(super) fn require_blank(grid: &VacantGrid) -> Result<()> {
+    let review = blank_review(grid, grid.report(false)?);
+    ensure!(
+        review["structural_checks_passed"] == true,
+        "unusable blank: {}",
+        review["blockers"]
+    );
+    let p = crate::qc::decode_binary(grid.working_grid())?;
+    ensure!(
+        p.chains[2].in_portid == 0
+            && p.chains[2].out_portid == 0
+            && p.chains
+                .iter()
+                .all(|r| r.models.iter().all(|m| m.hash == 0)),
+        "verification requires a disconnected row 3 and no blocks"
+    );
+    Ok(())
+}

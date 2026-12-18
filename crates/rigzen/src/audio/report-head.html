@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Rigzen · Level comparison</title>
+<style>
+:root{color-scheme:dark;--ink:#edf3ee;--muted:#adbbb8;--rule:#344443;--accent:#76e4c1;--warn:#ffd08c;--surface:#182322}
+*{box-sizing:border-box}
+body{background:#101716;color:var(--ink);margin:auto;padding:2rem 4%;max-width:76rem;font:16px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header,footer{display:flex;align-items:baseline;flex-wrap:wrap;justify-content:space-between;gap:.6rem 2rem;color:var(--muted);font-size:.88rem}
+header b{color:var(--accent);text-transform:uppercase;letter-spacing:.16em}
+h1{letter-spacing:-.045em;line-height:1.1;font-size:clamp(2rem,5vw,3.3rem);margin:1.6rem 0 .5rem}
+h2,summary{font-size:1.15rem;font-weight:650;margin:2rem 0 .3rem;letter-spacing:-.015em}
+summary{cursor:pointer}
+p{margin:.4rem 0 1.1rem;color:var(--muted)}
+strong{color:var(--accent)}
+.note{background:var(--surface);color:var(--ink);border-left:3px solid var(--accent);padding:.85rem 1.1rem;margin:1rem 0}
+.warn{color:var(--warn);border-color:var(--warn)}
+.scroll{overflow:auto;padding-bottom:.3rem}
+table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:.93rem}
+th,td{border-bottom:1px solid var(--rule);text-align:right;padding:.78rem .7rem}
+thead th{font-weight:500;color:var(--muted);font-size:.82rem}
+tbody th,thead th:first-child{text-align:left;padding-left:0;white-space:normal;overflow-wrap:anywhere;min-width:9rem;max-width:21rem}
+tbody tr:hover{background:var(--surface)}
+td:last-child,thead th:last-child{padding-right:0}
+.meter{display:flex;align-items:center;justify-content:flex-end;gap:.8rem}
+.meter span{width:3.5rem}
+.track{background:var(--rule);width:clamp(7rem,19vw,15rem);height:.55rem;overflow:hidden;border-radius:.1rem}
+.fill{background:var(--accent);height:100%}
+details .track{width:clamp(4rem,11vw,9rem)}
+@media(max-width:920px){details .track{display:none}}
+footer{margin:2.2rem 0 .8rem;border-top:1px solid var(--rule);padding-top:1.1rem}
+code{color:var(--ink)}
+@media(max-width:640px){body{padding:1rem}th,td{padding:.7rem .4rem}.track{display:none}tbody th,thead th:first-child{min-width:6rem}thead th{white-space:normal}table{font-size:.86rem}thead th{font-size:.73rem}}
+@media print{ :root{color-scheme:light;--ink:#111;--muted:#333;--accent:#066b57;--warn:#803900;--rule:#ccc;--surface:#fff}body{background:white;padding:0}.scroll{overflow:visible}.track{display:none}tr{break-inside:avoid}table{font-size:9pt}}
+</style>
+<body>
