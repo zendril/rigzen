@@ -132,6 +132,7 @@
       ]
     }
   ],
+  "series_creation_trials": [["Room","Spring"],["Rotary","Thru"]],
   "layouts": [
     {
       "recipe": "room_v3",

@@ -6,7 +6,7 @@ use crate::{
     qc::{
         AssetLibrary,
         sweep::{Isolation, Outputs},
-        wire::{GRID, VacantGrid},
+        wire::{GRID, SCENE, SCENE_LABEL, VacantGrid},
     },
     tone::catalog_session::{Permit, SelectionPermit},
 };
@@ -176,23 +176,23 @@ pub fn build_catalog(
         for n in 1..=count {
             let mut step = || -> Result<()> {
                 let old = permit.current();
-                ensure!(
-                    old.scene() == 'A' && permit.next_scene()? == 'A',
-                    "serial catalog changes require Scene A"
-                );
+                let next = permit.next_scene()?;
                 journal(WorkingStep::Intent(n))?;
                 let pointer = s.working_guard(serial, pos, old)?;
                 unchanged(s, &outputs)?;
                 s.id += 1;
                 let (command, data) = permit.request(s.id)?;
                 ensure!(
-                    command == GRID,
+                    matches!(
+                        command,
+                        GRID | SCENE | SCENE_LABEL | crate::qc::wire::catalog_structure::GRID_MOVE
+                    ),
                     "unexpected command for QC catalog settings"
                 );
                 s.send(command, &data)?;
                 // Poll state only. A slow response can never resend a command.
                 std::thread::sleep(Duration::from_millis(90));
-                s.wait_for_working(&pointer, 'A', 'A', old.dirty())?;
+                s.wait_for_working(&pointer, old.scene(), next, old.dirty())?;
                 let after = s.vacant(serial, now_us()?, pos, raw.clone())?;
                 journal(WorkingStep::Readback(n, &after))?;
                 unchanged(s, &outputs)?;

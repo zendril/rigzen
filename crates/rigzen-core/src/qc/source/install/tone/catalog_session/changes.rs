@@ -6,15 +6,28 @@ use super::*;
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Key {
     File(usize),
-    Bypass,
-    Numeric(String),
+    Mic(usize),
+    Bypass(Option<char>),
+    Numeric(String, Option<char>),
+    Label(char),
+}
+
+impl Key {
+    pub(super) fn active_scene(&self) -> Option<char> {
+        match self {
+            Self::Bypass(s) | Self::Numeric(_, s) => *s,
+            Self::File(_) | Self::Mic(_) | Self::Label(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Raw {
     File(Option<Selection>),
+    Mic(String),
     Bypass(bool),
     Number(u32),
+    Label(String),
 }
 
 pub(super) type Addressed = (u8, Key);
@@ -23,10 +36,55 @@ pub(super) type Settings = BTreeMap<Addressed, Raw>;
 pub(super) enum Step {
     Route,
     Insert(u8),
+    Structure {
+        operation: wire::catalog_structure::Change,
+        before: Vec<u8>,
+    },
+    Assign(Addressed),
+    Select {
+        from: char,
+        to: char,
+    },
+    Microphone {
+        column: u8,
+        index: usize,
+        from: String,
+        to: String,
+    },
     Edit(Addressed, Raw),
 }
 
 impl Step {
+    fn edit(address: &Addressed, before: &Raw, after: &Raw) -> Result<Self> {
+        if let (column, Key::Mic(index)) = address {
+            let (Raw::Mic(from), Raw::Mic(to)) = (before, after) else {
+                anyhow::bail!("changed QC microphone setting type")
+            };
+            return Ok(Self::Microphone {
+                column: *column,
+                index: *index,
+                from: from.clone(),
+                to: to.clone(),
+            });
+        }
+        Ok(Self::Edit(address.clone(), after.clone()))
+    }
+
+    pub fn active_scene(&self) -> char {
+        match self {
+            Self::Select { from, .. } => *from,
+            Self::Edit((_, key), _) => key.active_scene().unwrap_or('A'),
+            _ => 'A',
+        }
+    }
+
+    pub fn next_scene(&self) -> char {
+        match self {
+            Self::Select { to, .. } => *to,
+            _ => self.active_scene(),
+        }
+    }
+
     pub fn request(&self, bound: &Binding, id: u64, ordinal: usize) -> Result<(u16, Vec<u8>)> {
         let action = match self {
             Self::Route => Action::Ports {
@@ -39,15 +97,48 @@ impl Step {
                 column: *column,
                 model: bound.blocks[column].id,
             },
-            Self::Edit((c, Key::Bypass), Raw::Bypass(v)) => Action::Setting {
+            Self::Structure { operation, before } => {
+                return wire::catalog_structure::request(id, 0, *operation, before);
+            }
+            Self::Assign(address) => Action::Setting {
+                change: scenes::operation(bound, address)?,
+            },
+            Self::Select { to, .. } => Action::Setting {
+                change: Operation::SelectScene { scene: *to },
+            },
+            Self::Microphone {
+                column,
+                index,
+                from,
+                to,
+            } => {
+                let menu = bound.microphones.menu(*column, *index)?;
+                return Ok((wire::GRID, menu.packet(id, 0, *column, from, to)?));
+            }
+            Self::Edit((_, Key::Label(scene)), Raw::Label(name)) => Action::Setting {
+                change: Operation::Label {
+                    scene: *scene,
+                    label: name.clone(),
+                },
+            },
+            Self::Edit((c, Key::Bypass(scene)), Raw::Bypass(v)) => Action::Setting {
                 change: Operation::Bypass {
                     at: Address::Cell { row: 0, column: *c },
                     model: bound.blocks[c].id,
-                    scene: None,
+                    scene: *scene,
                     bypassed: *v,
                 },
             },
-            Self::Edit((c, Key::Numeric(key)), Raw::Number(bits)) => {
+            Self::Edit((c, Key::Numeric(key, Some(scene))), Raw::Number(bits)) => Action::Setting {
+                change: Operation::Value {
+                    at: Address::Cell { row: 0, column: *c },
+                    model: bound.blocks[c].id,
+                    index: bound.controls[c].numeric[key].index,
+                    scene: Some(*scene),
+                    value: crate::qc::preset::ParamValue::from_float(f32::from_bits(*bits)),
+                },
+            },
+            Self::Edit((c, Key::Numeric(key, None)), Raw::Number(bits)) => {
                 let index = bound.controls[c].numeric[key].index;
                 return Ok((
                     wire::GRID,
@@ -66,18 +157,55 @@ impl Step {
             }
             _ => anyhow::bail!("unsupported QC setting type"),
         };
-        let (command, body) = action.request(id, 'A')?;
-        ensure!(command == wire::GRID, "unexpected catalog session command");
+        let (command, body) = action.request(id, self.active_scene())?;
+        let expected = match self {
+            Self::Select { .. } => wire::SCENE,
+            Self::Edit((_, Key::Label(_)), _) => wire::SCENE_LABEL,
+            _ => wire::GRID,
+        };
+        ensure!(command == expected, "unexpected catalog session command");
         Ok((command, body))
     }
 
     pub fn project(&self, bound: &Binding, grid: &[u8]) -> Result<Vec<u8>> {
+        match self {
+            Self::Select { .. } => return Ok(grid.to_vec()),
+            Self::Assign(address) => return scenes::assign(bound, address, grid),
+            Self::Microphone {
+                column,
+                index,
+                from,
+                to,
+            } => {
+                let menu = bound.microphones.menu(*column, *index)?;
+                let (actual, next) = menu.project(grid, 0, *column, to)?;
+                ensure!(
+                    actual == *from && from != to && next != grid,
+                    "QC microphone selection changed before the approved edit"
+                );
+                return Ok(next);
+            }
+            Self::Edit((_, Key::Label(s)), Raw::Label(name)) => {
+                let next = scenes::rename(grid, *s, name)?;
+                ensure!(next != grid, "redundant QC label");
+                return Ok(next);
+            }
+            _ => {}
+        }
         let Self::Edit((c, key), raw) = self else {
             anyhow::bail!("an insertion requires device defaults")
         };
         let model = bound.blocks[c].id;
         let next = match (key, raw) {
-            (Key::Numeric(key), Raw::Number(bits)) => {
+            (Key::Numeric(key, Some(scene)), Raw::Number(bits)) => {
+                let index = bound.controls[c].numeric[key].index;
+                let table = compare::numeric_table(grid, 0, (*c).into(), model, index, true)?;
+                let mut changed = grid.to_vec();
+                changed[table.leaves[scenes::index(*scene)?].clone()]
+                    .copy_from_slice(&bits.to_le_bytes());
+                changed
+            }
+            (Key::Numeric(key, None), Raw::Number(bits)) => {
                 let index = bound.controls[c].numeric[key].index;
                 compare::scalar_at(
                     grid,
@@ -89,7 +217,15 @@ impl Step {
                 )?
                 .1
             }
-            (Key::Bypass, Raw::Bypass(bypass)) => {
+            (Key::Bypass(Some(scene)), Raw::Bypass(bypass)) => {
+                compare::with_bypass(grid, 0, *c, model, |b| {
+                    ensure!(b.scene_mode == Some(true), "missing QC bypass assignment");
+                    b.scenes[scenes::index(*scene)?].bypass = *bypass;
+                    Ok(())
+                })?
+                .1
+            }
+            (Key::Bypass(None), Raw::Bypass(bypass)) => {
                 let (old, next) = compare::bypass_at(grid, 0, *c, model)?;
                 ensure!(old != *bypass, "redundant QC bypass");
                 next
@@ -117,9 +253,33 @@ impl Step {
             }
             .compare_placement(old, new, &Value::Null),
             Step::Insert(c) => {
-                compare::insertion(old, new, &bound.blocks[c], 0, usize::from(*c), (1, 19))
+                compare::insertion(old, new, &bound.blocks[c], 0, usize::from(*c), (1, 19))?;
+                // Stop before placing another block if the new model has
+                // unexpected defaults or cannot accept its assignments.
+                bound.inspect_columns(new, true, |column| column == *c)?;
+                for table in bound.assignments.iter().filter(|t| t.column == *c) {
+                    scenes::assign(bound, &table.key(None), new)?;
+                }
+                Ok(())
             }
-            Step::Edit(..) => {
+            Step::Structure { operation, before } => {
+                ensure!(
+                    before == old,
+                    "QC structural change started on a different grid"
+                );
+                let replacement = match operation {
+                    wire::catalog_structure::Change::Replace { column, .. } => {
+                        Some(&bound.blocks[column])
+                    }
+                    _ => None,
+                };
+                wire::catalog_structure::compare(0, *operation, old, new, replacement)?;
+                if let wire::catalog_structure::Change::Replace { column, .. } = operation {
+                    bound.inspect_columns(new, true, |col| col == *column)?;
+                }
+                Ok(())
+            }
+            Step::Edit(..) | Step::Assign(..) | Step::Select { .. } | Step::Microphone { .. } => {
                 ensure!(
                     self.project(bound, old)? == new,
                     "QC readback differs from the exact approved change"
@@ -155,7 +315,7 @@ impl Delta {
         let mut restored = before.to_vec();
         for (key, value) in &read {
             if *value != prior[key] {
-                restored = Step::Edit(key.clone(), value.clone()).project(bound, &restored)?;
+                restored = Step::edit(key, &prior[key], value)?.project(bound, &restored)?;
             }
         }
         ensure!(
@@ -174,17 +334,37 @@ impl Delta {
         catalog: Option<&Catalog>,
     ) -> Result<Self> {
         let requested = next.requested(defaults);
+        let mut old = old.clone();
+        let mut actual = actual.clone();
+        let mut steps = vec![];
+        let mut assigned = vec![];
+        for table in &next.assignments {
+            let address = table.key(None);
+            if old.contains_key(&address) {
+                // Promote the prior and the observed values independently,
+                // so manual edits still participate in the three-way check.
+                table.expand(&mut old);
+                table.expand(&mut actual);
+                let (column, key) = &address;
+                let name = match key {
+                    Key::Numeric(name, _) => name.as_str(),
+                    Key::Bypass(_) => "bypass",
+                    _ => anyhow::bail!("unsupported QC assignment"),
+                };
+                assigned.push(json!({"at":binding::at(*column),"model":next.blocks[column].id,"control":name}));
+                steps.push(Step::Assign(address));
+            }
+        }
         ensure!(
             requested.keys().eq(old.keys()) && actual.keys().eq(old.keys()),
             "QC requested an unsupported control"
         );
         let mut changes = vec![];
-        let mut steps = vec![];
+        let mut edits = BTreeMap::<char, Vec<Step>>::new();
         let mut manual = vec![];
         let mut pending = vec![];
         let mut conflicts = vec![];
         let mut result = actual.clone();
-        let mut projected = current.to_vec();
         for (key, value) in &requested {
             let previous = &old[key];
             let now = &actual[key];
@@ -204,23 +384,53 @@ impl Delta {
                 }
                 continue;
             }
-            let step = Step::Edit(key.clone(), value.clone());
-            step.request(next, u64::MAX, steps.len())?;
-            projected = step.project(next, &projected)?;
+            let step = Step::edit(key, now, value)?;
+            edits.entry(step.active_scene()).or_default().push(step);
             *result.get_mut(key).context("missing QC control")? = value.clone();
             changes.push(change);
-            steps.push(step);
+        }
+        let mut active = 'A';
+        let mut visits = vec![];
+        for (scene, mut group) in edits {
+            next.order_modes(&mut group, &actual, &result, &requested)?;
+            if scene != active {
+                steps.push(Step::Select {
+                    from: active,
+                    to: scene,
+                });
+                visits.push(scene);
+                active = scene;
+            }
+            steps.extend(group);
+        }
+        if active != 'A' {
+            steps.push(Step::Select {
+                from: active,
+                to: 'A',
+            });
+            visits.push('A');
         }
         ensure!(
             steps.len() <= 998,
             "catalog tone exceeds QC journal capacity"
         );
+        let mut projected = current.to_vec();
+        for (i, step) in steps.iter().enumerate() {
+            step.request(next, u64::MAX, i)?;
+            projected = step.project(next, &projected)?;
+        }
         let can_apply = conflicts.is_empty();
         let mut review = json!({"format":"rigzen.tone.catalog.update","version":1,"mode":"qc_catalog",
             "definition_id":next.draft.id()?,"changes":changes,"can_apply":can_apply,
             "manual_changes":manual,"conflicts":conflicts,"pending_manual_changes":pending,
             "request_count":if can_apply {steps.len()} else {0},"working_sha256":digest(current),
             "before_sha256":digest(current),"saved":false,"includes_save":false,"working_only":true});
+        next.pin_mic_scope(&mut review)?;
+        if next.has_scenes() {
+            review["scene_assignments"] = json!(assigned);
+            review["scene_selections"] = json!(visits);
+            review["final_scene"] = json!('A');
+        }
         if can_apply {
             ensure!(
                 next.inspect(&projected, false)? == result,

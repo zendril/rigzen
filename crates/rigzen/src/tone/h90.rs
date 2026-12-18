@@ -4,9 +4,10 @@
 //! edit in place requires separate approval of the current slot.
 use super::*;
 use crate::{Device, live, stage};
+pub(super) use rigzen_core::h90::install::References;
 pub(super) use rigzen_core::h90::tone::{self as format, Tone as Patch};
 use rigzen_core::{
-    h90::install::{ActiveSave, Creation, Policy, WorkingObservation},
+    h90::install::{ActiveSave, Creation, PairTrial, Policy, WorkingObservation},
     source::{Installer, Source},
 };
 use serde_json::json;
@@ -19,6 +20,16 @@ const SAVE: &str = "h90-save.json";
 const ACTIVE: &str = "active-save";
 const ATTEMPT: &str = "active-save.attempt.json";
 
+pub(super) fn references(paths: Vec<PathBuf>) -> Result<References> {
+    let mut references = References::default();
+    for (i, path) in paths.iter().enumerate() {
+        references
+            .add(read(path)?)
+            .with_context(|| format!("checking H90 reference {}", i + 1))?;
+    }
+    Ok(references)
+}
+
 pub(super) fn models(algorithm: Option<&str>, path: Option<&Path>) -> Result<Value> {
     match path {
         Some(p) => archive::checked(p)?
@@ -26,6 +37,45 @@ pub(super) fn models(algorithm: Option<&str>, path: Option<&Path>) -> Result<Val
             .models(algorithm),
         None => Ok(format::discover(algorithm)),
     }
+}
+
+fn target_observation(path: Option<&Path>) -> Result<Option<WorkingObservation>> {
+    path.map(|p| archive::checked(p)?.working_observation())
+        .transpose()
+}
+
+pub(super) fn draft(
+    bytes: &[u8],
+    path: Option<&Path>,
+    changes: Option<&str>,
+    reviewed: bool,
+    trial_slot: Option<u8>,
+    simulate_clean: bool,
+) -> Result<Value> {
+    if let Some(slot) = trial_slot {
+        let checked = target(path.context("H90 trial rehearsal needs a target archive")?)?;
+        let trial = PairTrial::parse(bytes)?;
+        let playlist = checked.installation_playlist()?;
+        let result = if simulate_clean {
+            trial.simulate_clean(&playlist, slot)?
+        } else {
+            trial.rehearse(&playlist, slot)?
+        };
+        return Ok(json!({"format":"rigzen.h90.trial_rehearsal","version":1,
+            "trial":result,
+            "simulated":true,"device_access":false,"device_writes":0,"saved":false,
+            "hardware_verified":false,"recall_verified":false}));
+    }
+    let observation = target_observation(path)?;
+    let edits = changes
+        .map(|s| Change::parse_list(s.as_bytes()))
+        .transpose()?;
+    format::draft(bytes, observation.as_ref(), edits.as_deref(), reviewed)
+}
+
+pub(super) fn regression(path: Option<&Path>, expected: Option<usize>) -> Result<Value> {
+    let observation = target_observation(path)?;
+    format::regression(observation.as_ref(), expected)
 }
 
 fn id<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
@@ -508,20 +558,26 @@ fn deliver(
 
 fn preview_creation(
     dir: &Path,
-    source: &Source,
+    yaml: &str,
     baseline: &archive::Checked,
     slot: u8,
     new: bool,
+    trial: bool,
 ) -> Result<Creation> {
     let playlist = baseline.installation_playlist()?;
-    let installer = Installer::source(source, &Default::default(), Some(slot))?;
     // Bind the exact checked INIT bytes into the approval the operator
     // will see. The execution call never chooses a new digest or stage.
-    let policy = Policy {
-        allowed: [slot].into(),
-        init_sha256: Some(playlist.init_digest(slot)?),
+    let plan = if trial {
+        PairTrial::parse(yaml.as_bytes())?.plan(&playlist, slot)?
+    } else {
+        let source = Source::parse(yaml.as_bytes())?;
+        let installer = Installer::source(&source, &Default::default(), Some(slot))?;
+        let policy = Policy {
+            allowed: [slot].into(),
+            init_sha256: Some(playlist.init_digest(slot)?),
+        };
+        installer.h90_plan(&playlist, &policy)?
     };
-    let plan = installer.h90_plan(&playlist, &policy)?;
     let stage = dir.join("candidate");
     if new {
         let staged = plan.stage(&playlist, id(plan.report(), "plan_id")?)?;
@@ -529,6 +585,9 @@ fn preview_creation(
         crate::source::install::write_stage(&stage, &staged)?;
     }
     let staged = crate::source::read_stage(&stage, plan.report())?;
+    if trial {
+        plan.simulate_import(&staged, &playlist, &plan.stage_id(&staged)?)?;
+    }
     plan.creation(staged)
 }
 
@@ -548,10 +607,10 @@ fn save_status(dir: &Path) -> Result<Value> {
     let header: Value = serde_json::from_slice(&archive::member(dir, SAVE)?)?;
     let slot: u8 = serde_json::from_value(header["slot"].clone())?;
     ensure!((1..=99).contains(&slot), "invalid H90 save destination");
-    let yaml = stored(dir)?.yaml()?;
-    let source = Source::parse(yaml.as_bytes())?;
+    let trial = header.get("pair_trial").is_some();
+    let yaml = saved_yaml(dir, trial)?;
     let baseline = target(&dir.join("baseline"))?;
-    let creation = preview_creation(dir, &source, &baseline, slot, false)?;
+    let creation = preview_creation(dir, &yaml, &baseline, slot, false, trial)?;
     let review = review_save(&creation);
     same(dir, SAVE, &review)?;
     let key = id(&review, "save_id")?;
@@ -561,6 +620,12 @@ fn save_status(dir: &Path) -> Result<Value> {
         "slot":slot,"save_id":key,"yaml":yaml,"saved":null,"state":"reviewed",
         "device_access":false,"freshness_proven":false,"recall_verified":false,
         "automatic_retry":false,"saved_readback_verified":false,"device_write_proven":false});
+    if trial {
+        data.as_object_mut()
+            .context("invalid trial status")?
+            .remove("yaml");
+        data["pair_trial"] = review["pair_trial"].clone();
+    }
     if !delivery.try_exists()? {
         ensure!(
             !dir.join(attempt).try_exists()?,
@@ -585,9 +650,30 @@ fn save_status(dir: &Path) -> Result<Value> {
     Ok(data)
 }
 
-fn save(opts: &Iteration, dir: &Path, tone: &Patch, slot: u8) -> Result<Value> {
-    let yaml = tone.yaml()?;
-    let source = Source::parse(yaml.as_bytes())?;
+fn saved_yaml(dir: &Path, trial: bool) -> Result<String> {
+    if trial {
+        return Ok(PairTrial::parse(&archive::member(dir, "definition.yaml")?)?
+            .yaml()
+            .to_owned());
+    }
+    stored(dir)?.yaml()
+}
+
+pub(super) fn trial_save(opts: &Iteration, bytes: &[u8]) -> Result<Value> {
+    ensure!(
+        opts.device && cfg!(windows) && opts.trial_h90_pair && opts.confirm_active.is_none(),
+        "H90 pair trials require an explicit Windows INIT save"
+    );
+    let slot = opts.h90_slot.context("supply --h90-slot")?;
+    let dir = opts
+        .session
+        .as_deref()
+        .context("supply a new H90 trial session")?;
+    let trial = PairTrial::parse(bytes)?;
+    save(opts, dir, trial.yaml(), slot)
+}
+
+fn save(opts: &Iteration, dir: &Path, yaml: &str, slot: u8) -> Result<Value> {
     let new = !dir.try_exists()?;
     if opts.approve.is_some() {
         ensure!(
@@ -616,8 +702,11 @@ fn save(opts: &Iteration, dir: &Path, tone: &Patch, slot: u8) -> Result<Value> {
     } else {
         target(&dir.join("baseline"))?
     };
-    ensure!(stored(dir)? == *tone, "H90 definition changed after review");
-    let creation = preview_creation(dir, &source, &baseline, slot, new)?;
+    ensure!(
+        saved_yaml(dir, opts.trial_h90_pair)? == yaml,
+        "H90 definition changed after review"
+    );
+    let creation = preview_creation(dir, yaml, &baseline, slot, new, opts.trial_h90_pair)?;
     let review = review_save(&creation);
     if new {
         write_new(&dir.join(SAVE), &serde_json::to_vec_pretty(&review)?)?;
@@ -712,7 +801,9 @@ pub(super) fn run(opts: &Iteration, task: Task, bytes: &[u8]) -> Result<Value> {
             opts.confirm_active.is_none(),
             "cannot combine active save and import"
         );
-        return save(opts, dir, &tone, slot);
+        let yaml = tone.yaml()?;
+        Source::parse(yaml.as_bytes())?;
+        return save(opts, dir, &yaml, slot);
     }
     ensure!(
         opts.h90_slot.is_none() && !opts.confirm_clean && opts.confirm_active.is_none(),
@@ -733,6 +824,48 @@ pub(super) fn run(opts: &Iteration, task: Task, bytes: &[u8]) -> Result<Value> {
         "H90 changes require --muted and --approve START_ID"
     );
     run_update(dir, &tone, opts.approve.as_deref(), true, None)
+}
+
+#[test]
+fn assumed_clean_state_and_approval_are_exclusive() {
+    use clap::Parser;
+    let parse = |action: &str, args: &[&str]| {
+        crate::Cli::try_parse_from(
+            ["rigzen", "tone", action, "pair.yaml"]
+                .into_iter()
+                .chain(args.iter().copied()),
+        )
+    };
+    let draft = [
+        "--capture",
+        "target",
+        "--trial-slot",
+        "8",
+        "--simulate-clean",
+    ];
+    assert!(parse("h90-draft", &draft).is_ok());
+    assert!(parse("h90-draft", &["--simulate-clean"]).is_err());
+    for flag in ["--device", "--reviewed", "--yaml", "--trial-h90-pair"] {
+        assert!(parse("h90-draft", &[&draft[..], &[flag]].concat()).is_err());
+    }
+    let save = [
+        "--device",
+        "--session",
+        "review",
+        "--h90-slot",
+        "8",
+        "--trial-h90-pair",
+    ];
+    assert!(parse("save", &save).is_ok());
+    assert!(parse("save", &[&save[..], &["--simulate-clean"]].concat()).is_err());
+    assert!(
+        parse(
+            "save",
+            &["--trial-h90-pair", "--device", "--session", "review"]
+        )
+        .is_err()
+    );
+    assert!(parse("save", &[&save[..], &["--confirm-clean"]].concat()).is_err());
 }
 
 #[test]

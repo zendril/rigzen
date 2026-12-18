@@ -15,10 +15,8 @@ fn bypass(value: &Value, scenes: bool) -> bool {
     value.is_boolean()
         || (scenes
             && value.as_object().is_some_and(|map| {
-                !map.is_empty()
-                    && map
-                        .iter()
-                        .all(|(k, v)| matches!(k.as_bytes(), [b'A'..=b'H']) && v.is_boolean())
+                map.iter()
+                    .all(|(k, v)| matches!(k.as_bytes(), [b'A'..=b'H']) && v.is_boolean())
             }))
 }
 
@@ -32,10 +30,59 @@ fn active(block: &Block, scene: char) -> bool {
 
 type IsolatedBlocks = BTreeMap<u8, (u32, Controls, Option<bool>, Vec<String>)>;
 
+fn scene_changes(changes: &mut Vec<Value>, previous: Option<&Document>, proposed: &Document) {
+    for scene in SCENES {
+        let before = previous.and_then(|doc| doc.scenes.get(&scene));
+        let after = proposed.scenes.get(&scene);
+        if before != after {
+            changes.push(json!({"at":"scenes","control":"label","scene":scene,
+                               "before":before,"after":after}));
+        }
+    }
+}
+
+/// Copy only assigned settings, including an inherited source value. The
+/// destination keeps its name. Individual edits can refine it in this batch.
+fn copy_scene(doc: &mut Document, source: char, target: char) -> Result<()> {
+    ensure!(
+        SCENES.contains(&source) && source != target,
+        "copy from a different QC scene A through H"
+    );
+    let from = source.to_string();
+    let to = target.to_string();
+    let blocks = doc.blocks.values_mut().flat_map(|block| {
+        let id = block.id;
+        block
+            .controls
+            .iter_mut()
+            .filter_map(move |(key, value)| mics::selector(id, key).is_none().then_some(value))
+            .chain(block.bypass.iter_mut())
+    });
+    for table in blocks
+        .chain(doc.lanes.values_mut().flat_map(|lane| lane.values_mut()))
+        .filter_map(Value::as_object_mut)
+    {
+        if let Some(value) = table.get(&from).cloned() {
+            table.insert(to.clone(), value);
+        } else {
+            table.remove(&to);
+        }
+        // An empty table retains the assignment, with every scene using
+        // the insertion default. Standalone definitions reject that form.
+    }
+    Ok(())
+}
+
 impl Draft {
     pub(in crate::qc) fn isolated_settings(&self) -> Result<IsolatedBlocks> {
+        self.serial_settings(false)
+    }
+
+    pub(super) fn serial_settings(&self, scenes: bool) -> Result<IsolatedBlocks> {
         ensure!(
-            self.doc.parallel.is_none() && self.doc.lanes.is_empty() && self.doc.scenes.is_empty(),
+            self.doc.parallel.is_none()
+                && self.doc.lanes.is_empty()
+                && (scenes || self.doc.scenes.is_empty()),
             "use serial blocks without lanes or scenes for this operation"
         );
         self.doc
@@ -45,15 +92,21 @@ impl Draft {
                 let (row, col) = grid_address(at)?;
                 ensure!(
                     row == 0
-                        && b.bypass.as_ref().is_none_or(Value::is_boolean)
+                        && (scenes
+                            || (b.bypass.as_ref().is_none_or(Value::is_boolean)
+                                && !b.controls.values().any(Value::is_object)))
                         && b.latch.is_none(),
-                    "use row 1 without scenes or latch assignments for this operation"
+                    "use row 1 without scene assignments, microphone selectors or latches for this operation"
                 );
                 Ok((
                     col.try_into()?,
                     (
                         b.id,
-                        b.controls.clone(),
+                        b.controls
+                            .iter()
+                            .filter(|(_, v)| !v.is_object())
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect(),
                         b.bypass.as_ref().and_then(Value::as_bool),
                         b.assets.clone(),
                     ),
@@ -114,14 +167,20 @@ impl Draft {
             if spec.generated() {
                 row["estimated_positions"] = spec.bind(at, &mut b.controls)?;
             } else {
-                ensure!(
-                    b.controls
-                        .keys()
-                        .all(|key| mics::selector(b.id, key).is_none()),
-                    "microphone selection requires a verified menu outside catalog drafts"
-                );
+                let menus = catalog.verified_mics(b.id);
+                for (name, value) in &mut b.controls {
+                    if let Some(index) = mics::selector(b.id, name) {
+                        let menu = menus.get(&index).with_context(|| {
+                            format!("{at}.{name} requires verified microphone trial evidence for this cabinet and channel")
+                        })?;
+                        let key = menu
+                            .resolve(value)
+                            .with_context(|| format!("{at}.{name}"))?;
+                        *value = json!({"key":key});
+                    }
+                }
                 conditions::bind(at, b)?;
-                verify_controls(at, b.id, &b.controls)?;
+                verify_controls(at, b.id, &b.controls, true)?;
             }
             signal.push(row);
             Ok(())
@@ -201,7 +260,51 @@ impl Draft {
         catalog: &Catalog,
         edits: &[crate::source::Adjustment],
     ) -> Result<Self> {
-        let next = self.doc.edited(edits, catalog.library().is_some())?;
+        ensure!(!edits.is_empty(), "supply at least one QC adjustment");
+        let mut next = self.doc.clone();
+        let mut labels = BTreeSet::new();
+        let mut copied = false;
+        let mut controls = Vec::new();
+        for edit in edits {
+            if edit.at != "scenes" {
+                controls.push(crate::source::Adjustment {
+                    at: edit.at.clone(),
+                    control: edit.control.clone(),
+                    value: edit.value.clone(),
+                    scene: edit.scene,
+                });
+                continue;
+            }
+            let scene = edit
+                .scene
+                .filter(|s| SCENES.contains(s))
+                .context("choose a destination QC scene A through H")?;
+            match edit.control.as_str() {
+                "label" => {
+                    ensure!(labels.insert(scene), "duplicate QC scene label edit");
+                    if edit.value == json!({"inherit":true}) {
+                        ensure!(
+                            next.scenes.remove(&scene).is_some(),
+                            "no label override in this scene"
+                        );
+                        continue;
+                    }
+                    let label = edit.value.as_str().context("use a QC scene label string")?;
+                    next.scenes.insert(scene, label.to_owned());
+                }
+                "copy" => {
+                    ensure!(!copied, "copy one QC scene per revision");
+                    let source = serde_json::from_value(edit.value.clone())
+                        .context("use a source QC scene A through H")?;
+                    copy_scene(&mut next, source, scene)?;
+                    copied = true;
+                }
+                _ => anyhow::bail!("choose label or copy for QC scenes"),
+            }
+        }
+        if !controls.is_empty() {
+            next = next.edited(&controls, catalog.library().is_some())?;
+        }
         Self::parse(&serde_json::to_vec(&next)?, catalog)
     }
 
@@ -223,6 +326,13 @@ impl Draft {
     /// Only the draft fingerprint may disappear. No partial definition,
     /// session, approval, or device-capable object crosses this boundary.
     pub fn reviewed_definition(&self) -> Result<Value> {
+        ensure!(
+            self.doc.blocks.values().all(|b| b
+                .controls
+                .keys()
+                .all(|key| mics::selector(b.id, key).is_none())),
+            "catalog microphone evidence cannot be transferred to a standalone tone"
+        );
         let blocked = self
             .signal
             .iter()
@@ -267,14 +377,16 @@ impl Draft {
     }
 
     pub fn check(&self) -> Result<Value> {
-        Ok(
-            json!({"format":"rigzen.tone.check","valid":true,"definition_id":self.id()?,
+        let mut report = json!({"format":"rigzen.tone.check","valid":true,"definition_id":self.id()?,
             "name":self.doc.name,"firmware":crate::firmware::COROS,"catalog_sha256":self.doc.catalog_sha256,
             "mode":"catalog_draft","routing":self.route(),"signal_chain":self.signal,
             "device_access":false,"device_write_allowed":false,"target_checked":false,
             "licenses_confirmed":false,"dsp_capacity_confirmed":false,"installed_assets_verified":false,
-            "defaults":"inherited_unknown","native_encoding_verified":false}),
-        )
+            "defaults":"inherited_unknown","native_encoding_verified":false});
+        if !self.doc.scenes.is_empty() {
+            report["scenes"] = json!(self.doc.scenes);
+        }
+        Ok(report)
     }
 
     // Compare musical intent without rewriting an older checkpoint or
@@ -314,6 +426,11 @@ pub struct DraftGrid {
     saved: bool,
 }
 
+mod chain;
+#[cfg(test)]
+mod microphones;
+mod structure;
+
 impl DraftGrid {
     pub fn current(&self) -> Result<&Draft> {
         self.current.as_ref().context("apply a tone first")
@@ -328,36 +445,20 @@ impl DraftGrid {
                 "different QC catalog for this simulation"
             );
             ensure!(
-                old.library.is_none() || old.library == next.library,
+                old.library.is_none()
+                    || old.library == next.library
+                    || next.doc.blocks.values().all(|b| b.assets.is_empty()),
                 "different QC library for this simulation"
             );
             ensure!(
-                old.route() == next.route()
-                    && old.doc.parallel == next.doc.parallel
-                    && old
-                        .doc
-                        .blocks
-                        .iter()
-                        .all(|(at, b)| next
-                            .doc
-                            .blocks
-                            .get(at)
-                            .is_some_and(|n| n.id == b.id
-                                && (n.assets == b.assets || next.library.is_some()))),
-                "keep the same routing and existing model positions. File changes require a compatible local library"
+                old.route() == next.route() && old.doc.parallel == next.doc.parallel,
+                "keep the same QC draft routing"
             );
+            structure::check_files(old, next)?;
         }
-        let placements = next
-            .signal
-            .iter()
-            .filter(|b| {
-                self.current
-                    .as_ref()
-                    .is_none_or(|old| !old.doc.blocks.contains_key(b["at"].as_str().unwrap()))
-            })
-            .collect::<Vec<_>>();
         let previous = self.current.as_ref().map(Draft::comparable);
         let proposed = next.comparable();
+        structure::review(&mut report, previous.as_ref(), next);
         let before = previous.as_ref().map(Draft::settings).unwrap_or_default();
         let after = Draft::settings(&proposed);
         let keys = before
@@ -365,19 +466,18 @@ impl DraftGrid {
             .chain(after.keys())
             .copied()
             .collect::<BTreeSet<_>>();
-        let changes = keys.into_iter()
+        let mut changes = keys.into_iter()
             .filter(|key| before.get(key) != after.get(key))
             .map(|key| {
                 json!({"at":key.0,"control":key.1,"before":before.get(&key),"after":after.get(&key)})
             }).collect::<Vec<_>>();
+        scene_changes(&mut changes, previous.as_ref(), &proposed);
         report["format"] = "rigzen.tone.preview".into();
         report["revision"] = self.revision.into();
         report["base_definition_id"] = json!(self.current.as_ref().map(Draft::id).transpose()?);
         if previous.as_ref() == Some(&proposed) {
             report["definition_id"] = report["base_definition_id"].clone();
         }
-        report["placement"] = json!(placements);
-        report["insertions"] = placements.len().into();
         report["changes"] = json!(changes);
         report["change_count"] = changes.len().into();
         report["scenes"] = json!(next.doc.scenes);

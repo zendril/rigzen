@@ -59,6 +59,27 @@ Only the command with `--execute` contacts hardware. It requires exclusive acces
 
 If the attempt stops, preserve the run folder and inspect the current selection. An intent marker alone cannot prove delivery. Do not resend automatically. If needed, obtain a separate authorized observation of the current state. There is no device-side lock against a front-panel change.
 
+### Leave a clean vacant position
+
+When the QC is already on an empty local position, use `--from-vacant` with two separate reads of that position. The example starts at position 47 and previews a return to the named preset at position 12. Keep monitoring muted and check the destination's on-load MIDI before approving the switch.
+
+A return from a clean vacant position to a named preset on a full-size 4.1.0 QC restored the original scene A working grid byte for byte. All 256 directory records matched across the switch. Offline replay confirmed the same result.
+
+```sh
+rigzen read qc --target --vacant-position 47 --out first-blank
+rigzen read qc --target --vacant-position 47 --out second-blank
+rigzen qc-select --from-vacant --before first-blank --check second-blank --position 12 --expect-name "Example"
+```
+
+Both reads must show an untitled, structurally empty, clean grid on scene A. Rigzen checks the device, observation order, exact working bytes, all 256 local directory records and the model catalog. For another blank position in the same setlist, use `--position 48 --vacant` in place of `--position 12 --expect-name "Example"` throughout. Each target requires its own preview and selection ID.
+
+```sh
+rigzen qc-select --from-vacant --before first-blank --check second-blank --position 12 --expect-name "Example" --execute --muted --selection-id REVIEWED_ID --out return-run
+rigzen qc-select --from-vacant --before first-blank --check second-blank --position 12 --expect-name "Example" --verify return-run --selection-id REVIEWED_ID
+```
+
+Execution checks a fresh backup and rechecks the source after recording intent. It sends one position change. A successful readback requires a clean destination with the exact reviewed name or a structurally empty, clean, untitled grid on scene A for `--vacant`. The directory must be unchanged. Verification checks the archived evidence offline. If the switch cannot be verified, inspect the current position and journal. Rigzen never saves, retries or returns automatically. Both selection modes refuse dirty sources.
+
 ## Discard an unnamed trial
 
 **This permanently loses the selected working changes.** Keep the trial if you need to listen, save or inspect it. An archive records what was observed and cannot restore the buffer. Ordinary `qc-select` continues to refuse dirty sources.

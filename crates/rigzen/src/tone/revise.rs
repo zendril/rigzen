@@ -41,10 +41,10 @@ impl Turn {
 pub struct Adjustment {
     /// An existing rigzen.tone or rigzen.h90 YAML or JSON document.
     file: PathBuf,
-    /// QC block or lane, H90 side (A or B), program, a.settings, b.settings, a.assignments or b.assignments.
+    /// QC block, lane or scenes. H90 side (A or B), program, a.settings, b.settings, a.assignments or b.assignments.
     #[arg(long, required_unless_present = "changes")]
     at: Option<String>,
-    /// Exact name from tone models. H90 also accepts the parameter key.
+    /// Exact name from tone models. At scenes, use label or copy with a source letter as the value. H90 also accepts the parameter key.
     #[arg(long, required_unless_present = "changes")]
     control: Option<String>,
     /// Display number, boolean, choice label, microphone choice, QC asset list or H90 assignment object.
@@ -53,7 +53,7 @@ pub struct Adjustment {
     /// Restore the original insertion value for an explicit QC override.
     #[arg(long, conflicts_with = "value")]
     inherit: bool,
-    /// For a scene-specific QC control only.
+    /// QC scene A through H. For label and copy this is the destination.
     #[arg(long)]
     scene: Option<char>,
     /// Inline YAML or JSON list of changes with at, control, value and optional scene.
@@ -65,12 +65,15 @@ pub struct Adjustment {
     /// Optional QC declaration checks against an archived target.
     #[arg(long)]
     capture: Option<PathBuf>,
-    /// Use the original QC catalog for an offline draft.
+    /// Check a QC catalog definition offline, including scene labels and copies.
     #[arg(long, conflicts_with_all = ["capture", "mic_map"])]
     catalog: Option<PathBuf>,
     /// Resolve capture and IR names against the private QC library for this catalog.
     #[arg(long, requires = "catalog")]
     library: Option<PathBuf>,
+    /// Verify private model or microphone trials against this catalog.
+    #[arg(long, requires = "catalog")]
+    evidence: Vec<PathBuf>,
     /// Return only the revised YAML.
     #[arg(long)]
     yaml: bool,
@@ -105,7 +108,11 @@ impl Adjustment {
             (revised.check()?, revised.yaml()?)
         } else {
             let mics = microphones(self.mic_map.as_deref())?;
-            let book = snapshot(self.catalog.as_deref(), self.library.as_deref())?;
+            let book = verified_snapshot(
+                self.catalog.as_deref(),
+                self.library.as_deref(),
+                self.evidence,
+            )?;
             let revised = Recipe::parse(&bytes, &mics, book.as_ref())?.revise(
                 &changes,
                 &mics,

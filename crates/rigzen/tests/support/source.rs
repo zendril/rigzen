@@ -34,8 +34,15 @@ fn grid_with_bypass(assigned: bool) -> Vec<u8> {
 }
 
 fn fixture_grid(assigned: bool, name: &[u8], full: bool) -> Vec<u8> {
+    let blank = name.is_empty();
     let model_bytes = |id, scene| {
-        let mut b = block(id, scene);
+        // Empty-grid lane and tempo controls have a full, unassigned
+        // expression range on every parameter, including the first.
+        let mut b = if blank && id != 0 {
+            value(1, id)
+        } else {
+            block(id, scene)
+        };
         if full && id != 0 {
             let count = match id {
                 16005 => 4,
@@ -43,7 +50,7 @@ fn fixture_grid(assigned: bool, name: &[u8], full: bool) -> Vec<u8> {
                 25000 => 24,
                 _ => 1,
             };
-            for _ in 1..count {
+            for _ in usize::from(!blank)..count {
                 let mut p = value(1, 0);
                 for (tag, bound) in [(0x15, 0_f32), (0x1d, 1.)] {
                     p.push(tag);
@@ -68,11 +75,11 @@ fn fixture_grid(assigned: bool, name: &[u8], full: bool) -> Vec<u8> {
     }
     g.extend(bytes(31, &[5; 8]));
     for row in 0..4 {
-        let mut lane = value(1, row);
-        lane.extend(value(2, row + 1));
+        let mut lane = value(1, if blank { 0 } else { row });
+        lane.extend(value(2, if blank { 0 } else { row + 1 }));
         let mut bypass = vec![];
         for column in 0..8 {
-            let used = (row, column) == (1, 2);
+            let used = !blank && (row, column) == (1, 2);
             lane.extend(bytes(5, &model_bytes(if used { 16005 } else { 0 }, used)));
             let mut flags = bytes(1, &[]).repeat(8);
             if used {
@@ -96,11 +103,124 @@ fn fixture_grid(assigned: bool, name: &[u8], full: bool) -> Vec<u8> {
         g.extend(bytes(field, &[1]));
     }
     for field in 22..=24 {
-        g.extend(bytes(field, b"4.0.0"));
+        g.extend(bytes(field, if blank { b"4.1.0" } else { b"4.0.0" }));
     }
     g.extend(value(36, 0));
     g.extend(value(37, 0));
     g
+}
+
+#[test]
+fn qc_select_from_vacant_reviews_two_reads_and_replays_a_single_switch_offline() {
+    use super::{digest, manifest};
+    let f = Fixture::empty();
+    let grid = fixture_grid(false, b"", true);
+    let mut listing = [bytes(1, b"test-key"), bytes(3, b"Test")].concat();
+    listing.extend(bytes(
+        7,
+        &[bytes(1, b"hidden-key"), bytes(3, b"Example")].concat(),
+    ));
+    listing.extend(bytes(7, &[]).repeat(255));
+    let archive = |folder: &str, t: u64, position: u8, dirty: bool| {
+        let path = f.0.join(folder);
+        fs::create_dir(&path).unwrap();
+        save(
+            &path.join("report.json"),
+            json!({
+                "source":"qc_vacant_working_grid","firmware":"4.1.0","position":position,
+                "active_scene":"A","dirty":dirty,"directory_record_blank":true,
+                "occupied_working_cells":0,"nonempty_midi_records":0,"stomp_mappings":0,
+                "has_working_title":false,"saved_preset_identity":false,"clean_blank_proven":false,
+                "write_allowed":false,"binding":{"device":digest(b"unit"),"observed_us":t,
+                "position":position,"active_scene":0,"dirty":dirty},
+                "setlist_sha256":digest(br#"["qc-setlist-v1","test-key"]"#),
+                "directory_sha256":digest(&listing),"catalog_sha256":digest(b"opaque"),
+                "working_sha256":digest(&grid)
+            }),
+        );
+        fs::write(path.join("working.pb"), &grid).unwrap();
+        fs::write(path.join("setlist.pb"), &listing).unwrap();
+        fs::write(path.join("model-repo.bin"), b"opaque").unwrap();
+        manifest(&path, "qc_vacant");
+    };
+    archive("first", 1, 7, false);
+    archive("second", 2, 7, false);
+    archive("dirty", 3, 7, true);
+    let select = [
+        "qc-select",
+        "--from-vacant",
+        "--before",
+        "first",
+        "--check",
+        "second",
+        "--position",
+    ];
+    let vacant = [&select[..], &["8", "--vacant"]].concat();
+    let preview = f.ok(&vacant);
+    let review: serde_json::Value = serde_json::from_str(&preview).unwrap();
+    let id = review["selection_id"].as_str().unwrap();
+    assert_eq!(review["review"]["source"], 7);
+    assert_eq!(review["review"]["position"], 8);
+    assert_eq!(review["review"]["sends_save"], false);
+    assert_eq!(review["review"]["automatic_return"], false);
+    assert_eq!(review["review"]["muted_required"], true);
+    let named = f.json(&[&select[..], &["0", "--expect-name", "Example"]].concat());
+    assert_ne!(named["selection_id"], id);
+    assert!(!named.to_string().contains("hidden-key"));
+    f.fail(
+        &[&select[..], &["0", "--expect-name", "example"]].concat(),
+        "exact name",
+    );
+    f.fail(
+        &[&select[..], &["7", "--vacant"]].concat(),
+        "already on requested",
+    );
+    let mut wrong = vacant.clone();
+    wrong.remove(1);
+    f.fail(&wrong, "expected a QC capture");
+    let mut dirty = vacant.clone();
+    dirty[5] = "dirty";
+    f.fail(&dirty, "clean, empty");
+    f.fail(
+        &[
+            &vacant[..],
+            &["--selection-id", id, "--execute", "--out", "run"],
+        ]
+        .concat(),
+        "requires --muted",
+    );
+    f.fail(
+        &[
+            &vacant[..],
+            &[
+                "--selection-id",
+                "stale",
+                "--execute",
+                "--muted",
+                "--out",
+                "run",
+            ],
+        ]
+        .concat(),
+        "selection ID mismatch",
+    );
+    let run = f.0.join("run");
+    fs::create_dir(&run).unwrap();
+    archive("run/before", 3, 7, false);
+    archive("run/after", 4, 8, false);
+    fs::write(run.join("selection.json"), preview.trim_end()).unwrap();
+    let verify = [&vacant[..], &["--selection-id", id, "--verify", "run"]].concat();
+    fs::write(run.join("intent.json"), b"{}").unwrap();
+    f.fail(&verify, "review or intent mismatch");
+    fs::write(
+        run.join("intent.json"),
+        br#"{"delivery":"unknown","automatic_retry":false}"#,
+    )
+    .unwrap();
+    let result = f.json(&verify);
+    assert_eq!(result["position_verified"], true);
+    assert_eq!(result["saved_bytes_verified"], false);
+    assert_eq!(result["all_directory_records_unchanged"], 256);
 }
 
 #[test]

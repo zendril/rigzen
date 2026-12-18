@@ -128,7 +128,7 @@ In the block's `controls`, use `"IR SELECTOR [1]": {label: Green}` or `{key: Exa
 
 The initial session approval covers the starting definition. For a later **change of microphone**, use the fresh `preview_id` from `tone preview --device` as `--approve` when applying. A matching key needs no write. Removing a previously applied override restores the original insertion key. With MCP, supply the menu at launch and use the single-use preview as usual.
 
-Selector changes have **offline evidence only**. Mixed speaker groups, borrowing another model’s menu, scene or expression assignments, asset loading, paths and ordinals remain unsupported. `{custom_ir: ExampleAsset}` records a dependency and blocks application. See `microphone_dependencies` for unresolved choices. Leave the selector out of a new definition to keep its insertion default.
+For connected **catalog** tones, [verify the cabinet menu](qc-catalog.md#verify-a-cabinet-menu) on the target QC. Both channels on cabinets 12079 and 12081 passed isolated tests on CorOS 4.1.0. The separate standalone workflow above has offline evidence only. Mixed speaker groups, borrowing another model’s menu, scene or expression assignments, asset loading, paths and ordinals remain unsupported. `{custom_ir: ExampleAsset}` records a dependency and blocks application. See `microphone_dependencies` for unresolved choices. Leave the selector out of a new definition to keep its insertion default.
 
 ### Make conversational changes
 

@@ -46,6 +46,44 @@ pub(super) fn inserted_at(before: &[u8], after: &[u8], trial: &Trial, column: us
     insertion(before, after, trial, 2, column, (0, 0))
 }
 
+pub(in crate::qc) fn unchanged_outside_cells(
+    before: &[u8],
+    after: &[u8],
+    lane: usize,
+    columns: &[usize],
+) -> Result<()> {
+    // The QC owns DSP layout codes. No other metadata may move.
+    let layout = |tag, i| matches!(tag, 20 | 21) || (matches!(tag, 11 | 18) && i == lane);
+    ensure!(
+        unchanged_except(before, 0..before.len(), layout)?
+            == unchanged_except(after, 0..after.len(), layout)?,
+        "structural change affected unrelated QC lanes or metadata"
+    );
+    for (tag, item) in [(11, 5), (18, 1)] {
+        let a = row(before, tag, lane)?;
+        let b = row(after, tag, lane)?;
+        let skip = |t, i| t == item && columns.contains(&i);
+        ensure!(
+            unchanged_except(before, a, skip)? == unchanged_except(after, b, skip)?,
+            "structural change affected neighbors or routing"
+        );
+    }
+    Ok(())
+}
+
+pub(in crate::qc) fn cell_bytes(data: &[u8], column: usize) -> Result<(&[u8], &[u8])> {
+    cell_at(data, 0, column)
+}
+
+pub(super) fn cell_at(data: &[u8], lane: usize, column: usize) -> Result<(&[u8], &[u8])> {
+    let masks = messages(&fields(data, row(data, 18, lane)?)?, 1)?;
+    ensure!(masks.len() == 8 && column < 8, "invalid QC bypass row");
+    Ok((
+        &data[block(data, lane, column)?],
+        &data[masks[column].clone()],
+    ))
+}
+
 pub(in crate::qc) fn insertion(
     before: &[u8],
     after: &[u8],
@@ -54,22 +92,7 @@ pub(in crate::qc) fn insertion(
     column: usize,
     ports: (u32, u32),
 ) -> Result<()> {
-    // The QC owns DSP layout codes. No other metadata may move.
-    let layout = |tag, i| matches!(tag, 20 | 21) || (matches!(tag, 11 | 18) && i == lane);
-    ensure!(
-        unchanged_except(before, 0..before.len(), layout)?
-            == unchanged_except(after, 0..after.len(), layout)?,
-        "insertion changed unrelated QC lanes or metadata"
-    );
-    for (tag, item) in [(11, 5), (18, 1)] {
-        let a = row(before, tag, lane)?;
-        let b = row(after, tag, lane)?;
-        let skip = |t, i| t == item && i == column;
-        ensure!(
-            unchanged_except(before, a, skip)? == unchanged_except(after, b, skip)?,
-            "insertion changed neighbors or routing"
-        );
-    }
+    unchanged_outside_cells(before, after, lane, &[column])?;
     let m = fields(after, block(after, lane, column)?)?;
     ensure!(
         number(before, &fields(before, block(before, lane, column)?)?, 1)? == 0
@@ -103,6 +126,25 @@ pub(in crate::qc) fn bypass_at(
     column: u8,
     model: u32,
 ) -> Result<(bool, Vec<u8>)> {
+    with_bypass(data, lane, column, model, |b| {
+        ensure!(b.scene_mode == Some(false), "unverified QC bypass scope");
+        let from = b.scenes[0].bypass;
+        ensure!(
+            b.scenes.iter().all(|x| x.bypass == from),
+            "nonuniform QC bypass"
+        );
+        b.scenes.fill(crate::qc::preset::Flag { bypass: !from });
+        Ok(from)
+    })
+}
+
+pub(in crate::qc) fn with_bypass<T>(
+    data: &[u8],
+    lane: usize,
+    column: u8,
+    model: u32,
+    edit: impl FnOnce(&mut crate::qc::preset::Bypass) -> Result<T>,
+) -> Result<(T, Vec<u8>)> {
     let mut preset = crate::qc::decode_binary(data)?;
     let c = usize::from(column);
     let cell = preset
@@ -137,16 +179,8 @@ pub(in crate::qc) fn bypass_at(
         "unknown QC bypass fields"
     );
     let b = &mut mask.columns[c];
-    ensure!(
-        b.scene_mode == Some(false) && b.scenes.len() == 8,
-        "unverified QC bypass scope"
-    );
-    let from = b.scenes[0].bypass;
-    ensure!(
-        b.scenes.iter().all(|x| x.bypass == from),
-        "nonuniform QC bypass"
-    );
-    b.scenes.fill(crate::qc::preset::Flag { bypass: !from });
+    ensure!(b.scenes.len() == 8, "unverified QC bypass scope");
+    let from = edit(b)?;
     let mut next = data.to_vec();
     next.splice(start..span.end, mask.encode_length_delimited_to_vec());
     Ok((from, next))
@@ -170,17 +204,37 @@ pub(in crate::qc) fn selector_at(
     field: &crate::qc::assets::Selector,
     require_empty: bool,
 ) -> Result<(String, Vec<u8>)> {
+    project_selector(
+        data,
+        r,
+        column,
+        field.model,
+        field.index,
+        field.value(),
+        require_empty,
+    )
+}
+
+pub(in crate::qc) fn project_selector(
+    data: &[u8],
+    r: usize,
+    column: u8,
+    model: u32,
+    index: usize,
+    value: crate::qc::preset::ParamValue,
+    require_empty: bool,
+) -> Result<(String, Vec<u8>)> {
     let lane = row(data, 11, r)?;
     let cell = block(data, r, column.into())?;
     let m = fields(data, cell.clone())?;
     ensure!(
-        number(data, &m, 1)? == u64::from(field.model)
+        number(data, &m, 1)? == u64::from(model)
             && number(data, &m, 7)? == 0
             && number(data, &m, 8)? == 0,
         "QC loader or sidechain changed"
     );
     let span = messages(&m, 2)?
-        .get(field.index)
+        .get(index)
         .context("missing QC file parameter")?
         .clone();
     let mut p = crate::qc::preset::Param::decode(&data[span.clone()])?;
@@ -203,7 +257,7 @@ pub(in crate::qc) fn selector_at(
                 .all(|v| v.encode_to_vec() == first.encode_to_vec()),
         "nonuniform or preselected QC file"
     );
-    p.param_values.fill(field.value());
+    p.param_values.fill(value);
     let mut out = data.to_vec();
     out.splice(span.clone(), p.encode_to_vec());
     for body in [span, cell, lane] {
@@ -246,6 +300,31 @@ pub(in crate::qc) fn scalar_at(
         index < 128 && (0.0..=1.0).contains(&to),
         "invalid QC probe target"
     );
+    let table = numeric_table(data, row, col, model, index, false)?;
+    let mut changed = data.to_vec();
+    for leaf in table.leaves {
+        changed[leaf].copy_from_slice(&to.to_le_bytes());
+    }
+    Ok((table.values[0], changed))
+}
+
+pub(in crate::qc) struct NumericTable {
+    pub mode: Option<Range<usize>>,
+    pub values: [f32; 8],
+    pub leaves: Vec<Range<usize>>,
+}
+
+/// Only a shared table may be promoted to scene mode. Revisions of an
+/// assigned table can touch one float at a time.
+pub(in crate::qc) fn numeric_table(
+    data: &[u8],
+    row: usize,
+    col: usize,
+    model: u32,
+    index: usize,
+    assigned: bool,
+) -> Result<NumericTable> {
+    ensure!(index < 128, "invalid QC control index");
     let m = fields(data, block(data, row, col)?)?;
     ensure!(
         number(data, &m, 1)? == u64::from(model)
@@ -260,24 +339,28 @@ pub(in crate::qc) fn scalar_at(
     let table = fields(data, span)?;
     ensure!(
         number(data, &table, 1)? == 0
-            && number(data, &table, 4)? == 0
+            && number(data, &table, 4)? == u64::from(assigned)
             && table.iter().all(|f| matches!(f.tag, 1..=6))
             && (!table.iter().any(|f| f.tag == 6) || number(data, &table, 6)? == index as u64),
         "unverified QC parameter assignment"
     );
     let values = messages(&table, 5)?;
     ensure!(values.len() == 8, "incomplete QC scene table");
-    let mut changed = data.to_vec();
-    let mut previous = None;
-    for value in values {
+    let mut result = NumericTable {
+        mode: table.iter().find(|f| f.tag == 4).map(|f| f.body.clone()),
+        values: [0.; 8],
+        leaves: Vec::with_capacity(8),
+    };
+    for (i, value) in values.into_iter().enumerate() {
         let leaf = float_span(data, value)?;
         let from = f32::from_le_bytes(data[leaf.clone()].try_into()?);
+        result.values[i] = from;
         ensure!(
             (0.0..=1.0).contains(&from)
-                && *previous.get_or_insert(from.to_bits()) == from.to_bits(),
-            "nonuniform QC value"
+                && (assigned || result.values[0].to_bits() == from.to_bits()),
+            "invalid or nonuniform QC value"
         );
-        changed[leaf].copy_from_slice(&to.to_le_bytes());
+        result.leaves.push(leaf);
     }
-    Ok((f32::from_bits(previous.context("empty QC table")?), changed))
+    Ok(result)
 }

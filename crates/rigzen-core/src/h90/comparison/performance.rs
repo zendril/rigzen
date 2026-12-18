@@ -226,7 +226,13 @@ impl Performance {
 }
 
 pub(super) fn compare(program: &Program, work: &Working) -> Performance {
-    let saved = assignments::performance(program);
+    let saved = if let Some(codes) = super::trial_codes(program) {
+        assignments::performance_with(program, |side| {
+            crate::h90::models::BOOK.code(codes[usize::from(side == 'B')])
+        })
+    } else {
+        assignments::performance(program)
+    };
     let mut result = Performance {
         routing: work.tables.routing,
         ..Default::default()

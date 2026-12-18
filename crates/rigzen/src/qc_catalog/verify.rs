@@ -27,7 +27,16 @@ pub struct Options {
     /// Full revised tone with the same blocks and numeric keys. Repeat in order.
     #[arg(long, requires = "tone")]
     revision: Vec<PathBuf>,
-    /// Maximum number of eligible numeric controls to exercise per model. Zero includes all.
+    /// Separately test switches, named choices and dependent controls on an isolated row.
+    #[arg(long, conflicts_with_all = ["tone","discard_existing","clear_only"])]
+    extended: bool,
+    /// Verify structural edits on a disconnected test row using a fixed sequence.
+    #[arg(long, value_parser = ["remove","replace","move"], conflicts_with_all = ["tone","id","per_model","extended","discard_existing","clear_only"])]
+    structure: Option<String>,
+    /// Verify both factory mic menus on a single reviewed cabinet specified with --id.
+    #[arg(long, requires="id", conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only"])]
+    mic_map: Option<PathBuf>,
+    /// Maximum number of eligible controls to exercise per model. Zero includes all.
     #[arg(long, default_value_t = 0)]
     per_model: usize,
     /// Permanently lose only the exact unsaved starting buffer in the supplied archive.
@@ -83,6 +92,28 @@ impl Options {
                 book
             };
             VerificationPlan::for_tone(backup.vacant()?, self.spare, &docs, isolation, Some(&book))?
+        } else if let Some(operation) = self.structure {
+            let kind = serde_json::from_value(operation.into())?;
+            VerificationPlan::structure(backup.vacant()?, self.spare, kind, isolation)?
+        } else if let Some(path) = self.mic_map {
+            let [model] = self.id.as_slice() else {
+                anyhow::bail!("select exactly one QC cabinet with --id for a microphone trial");
+            };
+            VerificationPlan::microphones(
+                backup.vacant()?,
+                self.spare,
+                *model,
+                &read(&path)?,
+                isolation,
+            )?
+        } else if self.extended {
+            VerificationPlan::extended(
+                backup.vacant()?,
+                self.spare,
+                &self.id,
+                self.per_model,
+                isolation,
+            )?
         } else {
             VerificationPlan::new(
                 backup.vacant()?,

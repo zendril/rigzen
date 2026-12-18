@@ -10,6 +10,11 @@ pub(in crate::qc) struct Scale {
     pub observed: Option<f32>,
     pub declared: f32,
     pub verified_edit: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extended: Option<extended::Extended>,
+    // Derived from this catalog's pinned single-switch requirement.
+    #[serde(skip)]
+    gate: Option<verification::Gate>,
     min: f64,
     max: f64,
     integer: bool,
@@ -17,6 +22,54 @@ pub(in crate::qc) struct Scale {
 }
 
 impl Scale {
+    /// A current shared switch trial and independent registered scene
+    /// readbacks are both required. A two-position selector is insufficient.
+    pub(in crate::qc) fn scene_switch(&self, id: u32) -> bool {
+        self.verified_edit
+            && self.gate.is_none()
+            && self.observed.is_some_and(|v| {
+                v.to_bits() == self.declared.to_bits()
+                    && (v.to_bits() == 0 || v.to_bits() == 1f32.to_bits())
+            })
+            && self.extended.as_ref().is_some_and(|e| {
+                e.mode.is_none() && e.labels == [Value::Bool(false), Value::Bool(true)]
+            })
+            && models::scene_switch(id, self.index)
+    }
+
+    pub(in crate::qc) fn scene_switch_value(&self, id: u32, value: &Value) -> Result<f32> {
+        ensure!(self.scene_switch(id), "unverified QC scene switch");
+        self.extended
+            .as_ref()
+            .context("missing QC switch domain")?
+            .encode(value)
+    }
+
+    pub(in crate::qc) fn mode(&self) -> Option<(&str, f32)> {
+        self.gate.as_ref().map(|g| (g.key.as_str(), g.required))
+    }
+
+    pub(in crate::qc) fn check_step(&self, raw: f32) -> Result<()> {
+        if let Some(extra) = &self.extended
+            && !extra.labels.is_empty()
+        {
+            ensure!(
+                !raw.is_sign_negative() && extra.decode(raw).is_some(),
+                "QC switch or choice is between supported positions"
+            );
+        }
+        Ok(())
+    }
+
+    pub(in crate::qc) fn value(&self, value: f32) -> Value {
+        if let Some(extra) = &self.extended
+            && !extra.labels.is_empty()
+        {
+            return extra.decode(value).unwrap_or(Value::Null);
+        }
+        json!(self.display(value))
+    }
+
     /// A suggested manual adjustment must encode back to the same f32.
     /// Display rounding is never a change detector.
     pub(in crate::qc) fn display(&self, value: f32) -> Option<f64> {
@@ -45,6 +98,63 @@ pub(in crate::qc) struct SessionControls {
 }
 
 impl Catalog {
+    pub(in crate::qc) fn bind_session_values(
+        &self,
+        all: &mut Trial,
+        scope: &SessionControls,
+        values: &BTreeMap<String, Value>,
+    ) -> Result<()> {
+        let id = all.id;
+        for key in values.keys() {
+            ensure!(
+                scope.numeric.contains_key(key),
+                "unsupported catalog session control {id} {key}. Use a shared numeric key or an edit verified with --extended from tone models"
+            );
+        }
+        let ordinary = values
+            .iter()
+            .filter(|(k, _)| scope.numeric[*k].extended.is_none())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let requested = self.requested_trial(id, &ordinary, None)?;
+        // Keep every eligible observed field for three-way comparison,
+        // including settings not yet overridden by the definition.
+        all.probes.retain(|p| scope.numeric.contains_key(&p.key));
+        for p in &mut all.probes {
+            p.measured_start = scope.numeric[&p.key].observed;
+            if let Some(setting) = requested.probes.iter().find(|q| q.index == p.index) {
+                p.target = setting.target;
+                p.display = setting.display;
+            }
+        }
+        if scope.numeric.values().any(|s| s.extended.is_some()) {
+            let params = self.0.definitions.layout(id, &mut vec![])?;
+            for mut p in self.extended_trial(id)?.probes {
+                let Some(scale) = scope.numeric.get(&p.key) else {
+                    continue;
+                };
+                let extra = scale
+                    .extended
+                    .as_ref()
+                    .context("duplicate extended QC control")?;
+                p.measured_start = scale.observed;
+                if let Some(value) = values.get(&p.key) {
+                    let position = Domain::parse(params[p.index])
+                        .context("missing extended domain")?
+                        .validate(value)?;
+                    if let Some(raw) = position {
+                        p.target = raw as f32;
+                        p.display = value.as_f64().context("expected QC number")?;
+                    } else {
+                        p.target = extra.encode(value)?;
+                    }
+                }
+                all.probes.push(p);
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::qc) fn has_model_trials(&self) -> bool {
         !self.1.is_empty()
     }
@@ -76,6 +186,8 @@ impl Catalog {
                 continue;
             }
             let scale = Scale {
+                extended: None,
+                gate: None,
                 index: p.index,
                 unit: p.unit.clone(),
                 observed,
@@ -90,6 +202,61 @@ impl Catalog {
                 numeric.insert(p.key.clone(), scale).is_none(),
                 "duplicate QC setting name"
             );
+        }
+        if let Some(evidence) = evidence {
+            for p in self.gated_trial(id)?.probes {
+                let Some(receipt) = evidence.settings.get(&p.key) else {
+                    continue;
+                };
+                let extra = p.extended.context("missing QC test domain")?;
+                if extra
+                    .mode
+                    .as_ref()
+                    .is_some_and(|k| !numeric.contains_key(k))
+                {
+                    continue;
+                }
+                let observed = receipt["insertion_normalized"]
+                    .as_f64()
+                    .context("missing extended default")? as f32;
+                ensure!(
+                    receipt["index"] == p.index
+                        && receipt["tested_display"] == extra.to
+                        && receipt["tested_normalized"]
+                            .as_f64()
+                            .is_some_and(|v| v as f32 == p.target)
+                        && (extra.labels.is_empty()
+                            || extra.decode(observed).as_ref() == Some(&extra.from)),
+                    "wrong extended QC test"
+                );
+                let (min, max, integer, skew) = match Domain::parse(params[p.index]) {
+                    Some(Domain::Continuous {
+                        min,
+                        max,
+                        integer,
+                        curve: Curve::Power { skew },
+                        ..
+                    }) => (min, max, integer, skew),
+                    _ => (0., 1., false, 1.),
+                };
+                let scale = Scale {
+                    index: p.index,
+                    unit: p.unit,
+                    observed: Some(observed),
+                    declared: p.expected,
+                    verified_edit: true,
+                    min,
+                    max,
+                    integer,
+                    skew,
+                    extended: Some(extra),
+                    gate: p.gate,
+                };
+                ensure!(
+                    numeric.insert(p.key, scale).is_none(),
+                    "duplicate QC setting name"
+                );
+            }
         }
         let bypass = id != 27000
             && (models::bypass(id).is_some()
@@ -108,15 +275,58 @@ impl Catalog {
             );
         };
         let controls = self.session_controls(&trial)?;
+        let keys: Vec<_> = controls
+            .numeric
+            .iter()
+            .filter_map(|(k, s)| s.extended.is_none().then_some(k))
+            .collect();
+        let extra: Vec<_> = controls
+            .numeric
+            .iter()
+            .filter_map(|(k, s)| s.extended.is_some().then_some(k))
+            .collect();
+        let tests = self.extended_trial(id)?;
         let needs_library = self.spec(id)?.assets.is_some() && self.library().is_none();
+        let scene_bypass = controls.bypass && models::bypass(id).is_some();
+        let scene_switches: Vec<_> = controls
+            .numeric
+            .iter()
+            .filter_map(|(key, scale)| scale.scene_switch(id).then_some(key))
+            .collect();
+        let scene_keys: Vec<_> = controls
+            .numeric
+            .iter()
+            .filter_map(|(key, scale)| {
+                models::control(id, scale.index)
+                    .is_some_and(|c| c.build && c.condition.is_none() && c.range().is_some())
+                    .then_some(key)
+            })
+            .collect();
         let mut info = json!({
             "eligible":!controls.requires_trial && !needs_library && self.0.firmware_source != super::super::Origin::Declared,
             "requires_model_trial":controls.requires_trial, "requires_library":needs_library,
-            "shared_numeric":controls.numeric.len(), "shared_bypass":controls.bypass, "scenes":false,
+            "shared_numeric":keys.len(), "shared_bypass":controls.bypass,
+            "shared_extended":extra.len(), "extended_candidates":tests.probes.len(),
+            "scenes":scene_bypass || !scene_keys.is_empty() || !scene_switches.is_empty(), "scene_bypass":scene_bypass,
+            "scene_switches":scene_switches.len(),
+            "scene_numeric":scene_keys.len(),
             "requires_fresh_insertion":true, "working_only":true
         });
         if detail {
-            info["numeric_keys"] = json!(controls.numeric.keys().collect::<Vec<_>>());
+            info["numeric_keys"] = json!(keys);
+            info["extended_keys"] = json!(extra);
+            info["extended_trials"] = json!(
+                tests
+                    .probes
+                    .iter()
+                    .map(|p| json!({
+                        "key":p.key,"value":p.tested_value(),"unit":p.unit,
+                        "verified_edit":controls.numeric.contains_key(&p.key)
+                    }))
+                    .collect::<Vec<_>>()
+            );
+            info["scene_numeric_keys"] = json!(scene_keys);
+            info["scene_switch_keys"] = json!(scene_switches);
         }
         if info["eligible"] == true
             && let Ok(candidate) = self.candidate(&trial, &controls)

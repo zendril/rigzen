@@ -49,6 +49,16 @@ impl Playlist {
         observed: &Playlist,
         slot: Option<u8>,
     ) -> Result<Value> {
+        self.check_selection_for(expected, observed, slot, None)
+    }
+
+    pub(super) fn check_selection_for(
+        &self,
+        expected: &str,
+        observed: &Playlist,
+        slot: Option<u8>,
+        trial_slot: Option<u8>,
+    ) -> Result<Value> {
         ensure!(
             self.manifest.is_some()
                 && self.profile.is_some()
@@ -57,7 +67,7 @@ impl Playlist {
             "H90 reference differs from the reviewed target"
         );
         let active = observed.working.context("missing H90 active position")?;
-        let mut result = self.recalled(observed, slot.unwrap_or(active))?;
+        let mut result = self.recalled_for(observed, slot.unwrap_or(active), trial_slot)?;
         ensure!(
             self.aliases(active) == [active],
             "ambiguous H90 working program identity"
@@ -68,6 +78,10 @@ impl Playlist {
     }
 
     pub(super) fn recalled(&self, observed: &Playlist, slot: u8) -> Result<Value> {
+        self.recalled_for(observed, slot, None)
+    }
+
+    fn recalled_for(&self, observed: &Playlist, slot: u8, trial_slot: Option<u8>) -> Result<Value> {
         ensure!(
             self.profile == observed.profile
                 && self.list == observed.list
@@ -83,7 +97,11 @@ impl Playlist {
             observed.edit_marker.is_none(),
             "possible working edits after recall"
         );
-        let count=observed.checked_working().context("working controls, routing, assignments, properties or identities disagree with saved H90 program")?;
+        ensure!(
+            observed.active_trial() == trial_slot,
+            "active H90 trial requires its separately verified recall and return"
+        );
+        let count=observed.checked_working_for(trial_slot).context("working controls, routing, assignments, properties or identities disagree with saved H90 program")?;
         Ok(
             json!({"slot":slot,"saved_playlist_unchanged":true,"working_controls_matched":count,
             "working_performance":observed.working_performance,

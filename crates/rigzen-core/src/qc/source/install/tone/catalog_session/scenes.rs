@@ -1,0 +1,303 @@
+//! Resolve A-H assignments through the reviewed registry. The catalog
+//! normalizer and the registered scale must agree on every requested value.
+use super::*;
+use crate::qc::{
+    edit::{fields, messages},
+    models,
+};
+use std::collections::BTreeSet;
+
+pub(super) struct Assignment {
+    pub column: u8,
+    // None is the registered bypass address for the model.
+    control: Option<String>,
+    pub values: BTreeMap<char, Raw>,
+}
+
+impl Assignment {
+    pub fn bind(
+        draft: &Draft,
+        catalog: &Catalog,
+        column: u8,
+        scope: &SessionControls,
+    ) -> Result<Vec<Self>> {
+        let block = &draft.doc.blocks[&binding::at(column)];
+        let id = block.id;
+        let mut tables = vec![];
+        if let Some(map) = block.bypass.as_ref().and_then(Value::as_object) {
+            ensure!(
+                scope.bypass && models::bypass(id).is_some(),
+                "unverified bypass scene assignment on model {id}"
+            );
+            let mut values = BTreeMap::new();
+            for (scene, value) in map {
+                values.insert(
+                    scene.parse()?,
+                    Raw::Bypass(value.as_bool().context("expected scene bypass flag")?),
+                );
+            }
+            tables.push(Self {
+                column,
+                control: None,
+                values,
+            });
+        }
+        let mut controls = BTreeMap::new();
+        let mut scenes = BTreeMap::<char, BTreeMap<String, Value>>::new();
+        for (name, value) in &block.controls {
+            // The microphone binder separately validates the exact shared
+            // key and its channel. A factory choice is never a scene table.
+            if mics::selector(id, name).is_some() {
+                continue;
+            }
+            let Some(map) = value.as_object() else {
+                continue;
+            };
+            let scale = scope
+                .numeric
+                .get(name)
+                .with_context(|| format!("unverified scene control {id} {name}"))?;
+            if scale.scene_switch(id) {
+                let mut values = BTreeMap::new();
+                for (scene, value) in map {
+                    let position = scale.scene_switch_value(id, value)?;
+                    values.insert(scene.parse()?, Raw::Number(position.to_bits()));
+                }
+                controls.insert(name, values);
+                continue;
+            }
+            ensure!(
+                models::control(id, scale.index)
+                    .is_some_and(|c| c.build && c.condition.is_none() && c.range().is_some()),
+                "unsupported scene control {id} {name}"
+            );
+            controls.insert(name, BTreeMap::new());
+            for (scene, v) in map {
+                scenes
+                    .entry(scene.parse()?)
+                    .or_default()
+                    .insert(name.clone(), v.clone());
+            }
+        }
+        // Normalize all overrides on the model together. Each scene
+        // requires at most one catalog layout and registry comparison.
+        for (scene, values) in scenes {
+            for p in catalog.requested_trial(id, &values, None)?.probes {
+                ensure!(
+                    scope.numeric[&p.key].index == p.index,
+                    "QC scene control index changed"
+                );
+                controls
+                    .get_mut(&p.key)
+                    .context("unexpected QC scene control")?
+                    .insert(scene, Raw::Number(p.target.to_bits()));
+            }
+        }
+        tables.extend(controls.into_iter().map(|(name, values)| Self {
+            column,
+            control: Some(name.clone()),
+            values,
+        }));
+        Ok(tables)
+    }
+
+    pub fn key(&self, scene: Option<char>) -> Addressed {
+        (
+            self.column,
+            match &self.control {
+                None => Key::Bypass(scene),
+                Some(name) => Key::Numeric(name.clone(), scene),
+            },
+        )
+    }
+
+    pub fn expand(&self, settings: &mut Settings) {
+        // Native assignment starts with the currently shared value in all
+        // eight slots. An inherited override still refers to insertion time.
+        if let Some(value) = settings.remove(&self.key(None)) {
+            for scene in SCENES {
+                settings.insert(self.key(Some(scene)), value.clone());
+            }
+        }
+    }
+
+    pub fn read(&self, bound: &Binding, data: &[u8], settings: &mut Settings) -> Result<()> {
+        let c = self.column;
+        let id = bound.blocks[&c].id;
+        if let Some(name) = &self.control {
+            let scale = &bound.controls[&c].numeric[name];
+            let table = compare::numeric_table(data, 0, c.into(), id, scale.index, true)?;
+            for (scene, value) in SCENES.into_iter().zip(table.values) {
+                scale.check_step(value)?;
+                settings.insert(self.key(Some(scene)), Raw::Number(value.to_bits()));
+            }
+        } else {
+            compare::with_bypass(data, 0, c, id, |b| {
+                ensure!(b.scene_mode == Some(true), "missing QC bypass assignment");
+                for (scene, value) in SCENES.into_iter().zip(&b.scenes) {
+                    settings.insert(self.key(Some(scene)), Raw::Bypass(value.bypass));
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+}
+
+impl Binding {
+    pub(super) fn has_scenes(&self) -> bool {
+        !self.assignments.is_empty() || !self.draft.doc.scenes.is_empty()
+    }
+
+    pub(super) fn assigned(&self, key: &Addressed) -> bool {
+        let control = match &key.1 {
+            Key::Numeric(name, None) => Some(name),
+            Key::Bypass(None) => None,
+            _ => return false,
+        };
+        self.assignments
+            .iter()
+            .any(|a| a.column == key.0 && a.control.as_ref() == control)
+    }
+
+    pub(super) fn max_settings_requests(&self) -> usize {
+        self.max_column_requests(|_| true) + self.draft.doc.scenes.len()
+    }
+
+    pub(super) fn max_column_requests(&self, includes: impl Fn(u8) -> bool) -> usize {
+        let settings: usize = self
+            .blocks
+            .keys()
+            .copied()
+            .filter(|&c| includes(c))
+            .map(|c| &self.draft.doc.blocks[&binding::at(c)])
+            .map(|b| b.controls.len() + usize::from(b.bypass.is_some()) + b.assets.len())
+            .sum();
+        // Each table counted above is one assignment. Add only its explicit
+        // overrides and one round through the applicable non-A scenes.
+        let mut overrides = 0;
+        let mut visits = BTreeSet::new();
+        for table in self.assignments.iter().filter(|a| includes(a.column)) {
+            overrides += table.values.len();
+            visits.extend(table.values.keys().copied().filter(|s| *s != 'A'));
+        }
+        settings + overrides + visits.len() + usize::from(!visits.is_empty())
+    }
+}
+
+pub(super) fn operation(bound: &Binding, address @ (column, key): &Addressed) -> Result<Operation> {
+    ensure!(bound.assigned(address), "unapproved QC scene assignment");
+    let model = bound.blocks[column].id;
+    let at = Address::Cell {
+        row: 0,
+        column: *column,
+    };
+    Ok(match key {
+        Key::Numeric(name, None) => Operation::Parameter {
+            at,
+            model,
+            index: bound.controls[column].numeric[name].index,
+            scene_assigned: true,
+            expression: crate::qc::source::plain_expression(),
+        },
+        Key::Bypass(None) => Operation::AssignBypass {
+            at,
+            model,
+            scene_assigned: true,
+        },
+        _ => anyhow::bail!("unsupported QC scene assignment"),
+    })
+}
+
+pub(super) fn assign(
+    bound: &Binding,
+    address @ (column, key): &Addressed,
+    data: &[u8],
+) -> Result<Vec<u8>> {
+    let op = operation(bound, address)?;
+    let model = bound.blocks[column].id;
+    // Check the same native address, trailer and expression requirements
+    // as registered tones before projecting the exact changed bytes.
+    ensure!(
+        crate::qc::source::install::checkpoint::apply(&mut crate::qc::decode_binary(data)?, &op)?,
+        "unexpected QC scene assignment"
+    );
+    match key {
+        Key::Numeric(name, None) => {
+            let index = bound.controls[column].numeric[name].index;
+            let table = compare::numeric_table(data, 0, (*column).into(), model, index, false)?;
+            let mode = table.mode.context("missing QC scene assignment field")?;
+            ensure!(
+                data[mode.clone()] == [0],
+                "noncanonical QC scene assignment"
+            );
+            let mut next = data.to_vec();
+            next[mode.start] = 1;
+            Ok(next)
+        }
+        Key::Bypass(None) => Ok(compare::with_bypass(data, 0, *column, model, |b| {
+            ensure!(
+                b.scene_mode == Some(false)
+                    && b.scenes.iter().all(|f| f.bypass == b.scenes[0].bypass),
+                "unverified shared QC bypass"
+            );
+            b.scene_mode = Some(true);
+            Ok(())
+        })?
+        .1),
+        _ => anyhow::bail!("unsupported QC scene assignment"),
+    }
+}
+
+pub(super) fn index(scene: char) -> Result<usize> {
+    SCENES
+        .iter()
+        .position(|s| *s == scene)
+        .context("choose a QC scene A through H")
+}
+
+// Scene labels live at preset scope, outside the eight grid columns.
+pub(super) fn label(scene: char) -> Addressed {
+    (u8::MAX, Key::Label(scene))
+}
+
+pub(super) fn read_labels(data: &[u8], settings: &mut Settings, required: bool) -> Result<()> {
+    let labels = messages(&fields(data, 0..data.len())?, 15)?;
+    if labels.is_empty() && !required {
+        return Ok(());
+    }
+    ensure!(labels.len() == SCENES.len(), "incomplete QC scene labels");
+    for (s, span) in SCENES.into_iter().zip(labels) {
+        settings.insert(
+            label(s),
+            Raw::Label(std::str::from_utf8(&data[span])?.to_owned()),
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn rename(data: &[u8], scene: char, name: &str) -> Result<Vec<u8>> {
+    ensure!(
+        name.len() <= 32 && !name.chars().any(char::is_control),
+        "invalid QC scene label"
+    );
+    let labels = messages(&fields(data, 0..data.len())?, 15)?;
+    ensure!(labels.len() == SCENES.len(), "incomplete QC scene labels");
+    let span = &labels[index(scene)?];
+    let mut old_len = vec![];
+    prost::encoding::encode_varint(span.len() as u64, &mut old_len);
+    let start = span
+        .start
+        .checked_sub(old_len.len())
+        .context("missing QC scene label length")?;
+    ensure!(
+        data[start..span.start] == old_len,
+        "noncanonical QC scene label length"
+    );
+    let mut next = Vec::with_capacity(data.len() + name.len());
+    next.extend_from_slice(&data[..start]);
+    prost::encoding::encode_varint(name.len() as u64, &mut next);
+    next.extend_from_slice(name.as_bytes());
+    next.extend_from_slice(&data[span.end..]);
+    Ok(next)
+}

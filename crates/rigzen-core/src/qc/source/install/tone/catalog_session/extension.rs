@@ -1,0 +1,226 @@
+//! Edit the same dirty row. First check every change against the
+//! existing cells. Only the QC can supply the new insertion defaults,
+//! so settings form a separate, bounded phase after verified placement.
+use super::*;
+mod evidence;
+mod restructure;
+
+pub struct Extension {
+    previous: Session,
+    phase: Phase,
+}
+
+impl Binding {
+    pub(super) fn extension(
+        &self,
+        draft: &Draft,
+        catalog: &Catalog,
+        purpose: Purpose,
+    ) -> Result<(Self, Self)> {
+        self.draft.check_retained(draft)?;
+        let mut retained = draft.doc.clone();
+        let original = &self.draft.doc.blocks;
+        ensure!(
+            retained.blocks.len() > original.len(),
+            "add at least one model to an empty QC cell for this operation"
+        );
+        let expanded = Self::new(draft, catalog, purpose)?;
+        // Project the revision onto the old cells for the same catalog,
+        // inventory, measured-control and three-way checks as a normal edit.
+        retained.blocks.retain(|at, _| original.contains_key(at));
+        let retained = Draft::parse(&serde_json::to_vec(&retained)?, catalog)?;
+        let existing = self.continuation(&retained, catalog, purpose)?;
+        Ok((existing, expanded))
+    }
+
+    pub(super) fn added_defaults(&self, previous: &Self, bytes: &[u8]) -> Result<Settings> {
+        self.inspect_columns(bytes, true, |col| !previous.blocks.contains_key(&col))
+    }
+}
+
+impl Session {
+    pub fn changes_existing_block(&self, draft: &Draft) -> bool {
+        self.bound.draft.doc.blocks.iter().any(|(at, block)| {
+            draft
+                .doc
+                .blocks
+                .get(at)
+                .is_none_or(|next| next.id != block.id)
+        })
+    }
+
+    /// Route structural differences through a separate placement review,
+    /// including attempted deletions or overwrites.
+    pub fn needs_extension(&self, draft: &Draft) -> bool {
+        let prior = &self.bound.draft.doc.blocks;
+        prior.len() != draft.doc.blocks.len() || self.changes_existing_block(draft)
+    }
+
+    pub(super) fn plan_extension(
+        &self,
+        draft: &Draft,
+        catalog: &Catalog,
+        observed: &VacantGrid,
+    ) -> Result<(Value, Binding, Vec<Step>)> {
+        ensure!(
+            self.history.revision > 0,
+            "verify initial catalog tone settings first"
+        );
+        catalog.check_trial_device(self.current.device())?;
+        if self.changes_existing_block(draft) {
+            return self.plan_restructure(draft, catalog, observed);
+        }
+        let (retained, expanded) = self.bound.extension(draft, catalog, Purpose::Working)?;
+        let existing = self.delta(&retained, observed, None)?;
+        let mut steps = vec![];
+        let mut placement = vec![];
+        for (&column, block) in &expanded.blocks {
+            if !self.bound.blocks.contains_key(&column) {
+                let step = Step::Insert(column);
+                step.request(&expanded, u64::MAX, steps.len())?;
+                steps.push(step);
+                placement.push(json!({"at":binding::at(column),"id":block.id}));
+            }
+        }
+        // A new scene assignment may require visiting B even if an
+        // unchanged existing assignment already uses B. Count the new
+        // visits separately from the checked edits to the retained row.
+        let max_settings = existing.steps.len()
+            + expanded.max_column_requests(|col| !self.bound.blocks.contains_key(&col));
+        ensure!(
+            max_settings <= 998,
+            "catalog tone exceeds QC journal capacity"
+        );
+        let r = existing.review;
+        let allowed = r["can_apply"] == true;
+        let insertions = if allowed { steps.len() } else { 0 };
+        let mut review = json!({
+            "format":"rigzen.tone.catalog.extension","version":1,"mode":"qc_catalog","phase":"extension",
+            "revision":r["revision"],"start_id":r["start_id"],"position":self.position(),"destination":self.position(),
+            "previous_definition_id":r["previous_definition_id"],"definition_id":draft.id()?,
+            "requested":draft.doc,"grid":expanded.grid(),"placement":placement,"insertions":steps.len(),
+            "library_sha256":draft.library,"control_scope_sha256":expanded.control_scope()?,
+            "working_sha256":r["working_sha256"],"working_changed_since_last_revision":r["working_changed_since_last_revision"],
+            "can_apply":allowed,"conflicts":r["conflicts"],"changes":r["changes"],
+            "manual_changes":r["manual_changes"],"pending_manual_changes":r["pending_manual_changes"],
+            "selection_requests":0,"request_count":insertions,"placement_requests":insertions,
+            "request_count_scope":"insertions_only","known_setting_requests":existing.steps.len(),
+            "min_request_count":if allowed { insertions + existing.steps.len() } else { 0 },
+            "max_request_count":if allowed { insertions + max_settings } else { 0 },
+            "max_settings_requests":if allowed { max_settings } else { 0 },
+            "new_settings_require_readback":true,"requires_insertion_approval":true,
+            "requires_muted_monitoring":true,"rebuild":false,
+            "saved":false,"includes_save":false,"working_only":true,"midi_writes":false,
+            "reads_h90":false,"dsp_capacity_confirmed":false
+        });
+        if expanded.has_scenes() {
+            let visits = expanded
+                .assignments
+                .iter()
+                .filter(|a| !self.bound.blocks.contains_key(&a.column))
+                .flat_map(|a| a.values.keys().copied())
+                .filter(|s| *s != 'A')
+                .collect::<std::collections::BTreeSet<_>>();
+            review["retained_scene_selections"] = r["scene_selections"].clone();
+            review["possible_new_scene_visits"] = json!(visits);
+            review["final_scene"] = "A".into();
+        }
+        review["preview_id"] = digest(&serde_json::to_vec(&review)?).into();
+        Ok((review, expanded, steps))
+    }
+
+    pub fn extend(
+        self,
+        draft: &Draft,
+        catalog: &Catalog,
+        observed: VacantGrid,
+    ) -> Result<Extension> {
+        successor(&self.current, &observed, self.position(), true)?;
+        let (review, bound, steps) = self.plan_extension(draft, catalog, &observed)?;
+        Ok(Extension {
+            previous: self,
+            phase: Phase::new(review, bound, observed, steps)?,
+        })
+    }
+}
+
+impl Extension {
+    pub fn review(&self) -> &Value {
+        &self.phase.review
+    }
+
+    pub fn observed(&self) -> &VacantGrid {
+        &self.phase.current
+    }
+
+    pub fn authorize(self, preview_id: &str) -> Result<Permit> {
+        ensure!(
+            self.review()["preview_id"] == preview_id,
+            "stale QC placement preview. Check the current grid again"
+        );
+        let build = self.review()["build_id"]
+            .as_str()
+            .context("missing QC build ID")?
+            .to_owned();
+        self.phase.authorize(&build)
+    }
+
+    pub fn verify(
+        self,
+        catalog: &Catalog,
+        record: &[u8],
+        receipt: &[u8],
+        read: impl FnMut(usize) -> Result<VacantGrid>,
+        independent: VacantGrid,
+    ) -> Result<Update> {
+        let mut previous = self.previous;
+        let mut actual = Delta::observed(
+            &previous.bound,
+            &previous.actual,
+            previous.current.working_grid(),
+            self.phase.current.working_grid(),
+        )?;
+        let phase = self
+            .phase
+            .verified(Some((record, receipt)), read, independent)?;
+        let current = phase.current.working_grid();
+        let mut old = previous.bound.requested(&previous.history.defaults);
+        let additions = if phase.review.get("structural_change").is_some() {
+            let operation = restructure::operation(&previous.bound, &phase.bound)?;
+            restructure::remap(operation, &mut actual)?;
+            restructure::remap(operation, &mut old)?;
+            restructure::remap(operation, &mut previous.history.defaults)?;
+            match operation {
+                wire::catalog_structure::Change::Replace { column, .. } => phase
+                    .bound
+                    .inspect_columns(current, true, |col| col == column)?,
+                _ => Settings::new(),
+            }
+        } else {
+            phase.bound.added_defaults(&previous.bound, current)?
+        };
+        old.extend(additions.clone());
+        actual.extend(additions.clone());
+        previous.history.defaults.extend(additions);
+        let defaults = &previous.history.defaults;
+        let delta = Delta::new(
+            &old,
+            &actual,
+            defaults,
+            &phase.bound,
+            current,
+            Some(catalog),
+        )?;
+        ensure!(
+            delta.review["can_apply"] == true
+                && delta.steps.len()
+                    <= serde_json::from_value::<usize>(
+                        phase.review["max_settings_requests"].clone()
+                    )?
+                && restructure::manual_matches(&phase.review, &delta.review["manual_changes"]),
+            "QC settings changed outside the reviewed placement plan"
+        );
+        let delta = previous.review_delta(delta, &phase.current)?;
+        Update::new(previous.history, phase.bound, phase.current, delta)
+    }
+}

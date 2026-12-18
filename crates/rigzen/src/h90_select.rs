@@ -17,6 +17,12 @@ pub(crate) struct Select {
     /// Inactive, non-INIT program number.
     #[arg(long,value_parser=clap::value_parser!(u8).range(1..=99))]
     slot: u8,
+    /// Select a separately trialed series pair from an exact draft and saved archive.
+    #[arg(long, conflicts_with = "return_trial")]
+    trial_h90_pair: bool,
+    /// Return to the original slot after verifying this first trial recall journal.
+    #[arg(long)]
+    return_trial: Option<PathBuf>,
     /// Replay a complete selection journal offline.
     #[arg(long, conflicts_with = "execute")]
     verify: Option<PathBuf>,
@@ -53,10 +59,34 @@ fn verify(
 
 impl Select {
     pub(crate) fn run(self) -> Result<Value> {
-        let source = Source::parse(&read(&self.source)?)?;
-        let installer = Installer::source(&source, &Default::default(), Some(self.slot))?;
+        let bytes = read(&self.source)?;
         let prior = archive::checked(&self.playlist)?.installation_playlist()?;
-        let selection = installer.h90_selection(&prior, self.slot)?;
+        let first = self
+            .return_trial
+            .as_deref()
+            .map(|dir| -> Result<_> {
+                let intent: Value = serde_json::from_slice(&archive::member(dir, "intent.json")?)?;
+                let slot: u8 = serde_json::from_value(intent["slot"].clone())?;
+                ensure!(
+                    (1..=99).contains(&slot) && intent["pair_trial"] == "recall_trial",
+                    "expected an H90 trial recall journal"
+                );
+                Ok(rig_install::recorded_recall(dir, slot)?.0)
+            })
+            .transpose()?;
+        let review = || {
+            if self.trial_h90_pair || first.is_some() {
+                let trial = rigzen_core::h90::install::PairTrial::parse(&bytes)?;
+                return match &first {
+                    Some(log) => trial.return_selection(&prior, log, self.slot),
+                    None => trial.selection(&prior, self.slot),
+                };
+            }
+            let source = Source::parse(&bytes)?;
+            Installer::source(&source, &Default::default(), Some(self.slot))?
+                .h90_selection(&prior, self.slot)
+        };
+        let selection = review()?;
         if let Some(dir) = self.verify {
             return verify(&selection, &dir, self.slot);
         }
@@ -86,7 +116,7 @@ impl Select {
                 self.confirm_pc_map,
                 |permit| crate::live::h90_role(permit, &out, &marker),
             )?;
-            let checked = installer.h90_selection(&prior, self.slot)?;
+            let checked = review()?;
             let mut observed = verify(&checked, &out, self.slot)?;
             observed["offline_verification"] = false.into();
             Ok(observed)
@@ -121,6 +151,9 @@ mod tests {
             )
         };
         assert!(parse(&[]).is_ok());
+        assert!(parse(&["--trial-h90-pair"]).is_ok());
+        assert!(parse(&["--return-trial", "journal"]).is_ok());
+        assert!(parse(&["--trial-h90-pair", "--return-trial", "journal"]).is_err());
         assert!(parse(&["--verify", "journal"]).is_ok());
         let live = [
             "--execute",

@@ -57,7 +57,7 @@ The command prints the revised YAML and leaves the input file untouched. Keep th
 
 | Scope | What the assistant can put in a definition |
 | --- | --- |
-| `reviewed` | Registered settings with their existing scopes. Drafts omit latch bindings and microphone selection. |
+| `reviewed` | Registered settings with their existing scopes. Shared factory microphone choices require [verified menus](#verify-a-cabinet-menu). Drafts omit latch bindings. |
 | `catalog` | Shared display numbers, booleans, exact choice labels and shared block bypass. Use the entire key including a unit or duplicate index. |
 | `requires_asset` | The same settings plus an `assets` list on the block. Supply the number of private names in `required_assets.count`, such as `assets: [Left, Right]` for a dual IR. Paths and direct edits of hidden selectors are rejected. |
 | `placement_only` | The block at its inherited settings with optional shared bypass. |
@@ -101,7 +101,7 @@ Use this workflow on a full-size QC running CorOS 4.1.0 with the Windows CLI. It
 
 1. Use `rigzen qc-catalog preflight` to inspect the current position, vacancy and output state without making changes. Keep linked outputs 3/4 muted and either mute outputs 1/2 or physically disconnect both XLR cables. Make sure headphones cannot play. If needed, add `--xlr-disconnected` or `--headphones-off` only when that physical condition is true, including for save and discard reviews. `--muted` confirms isolated monitoring. Rigzen does not change output settings.
 2. Discover supported edits with `rigzen tone models ID --catalog private/catalog.json --evidence private/trials`. Inspect `catalog_session`, especially `numeric_keys`, `shared_bypass`, and any trial or library requirements. A `session_candidate` is an example adjustment from a verified isolated trial. Use the same catalog, model evidence folders and, for loaders, `--library private/files.json` on every call. Keep all of these files private.
-3. Prepare one `rigzen.tone` definition with a unique title. Use R1C1 through R1C8 on the serial path from Input 1 to Multi Out. Omitted controls inherit the fresh insertion values. For file loaders supply exact compatible names in channel order. Keep the route, positions, models and title fixed during revisions. The connected editor supports the listed shared numeric keys, permitted bypass changes and file choices. Scene assignments, footswitches and looper transport are outside this workflow.
+3. Prepare one `rigzen.tone` definition with a unique title. Use R1C1 through R1C8 on the serial path from Input 1 to Multi Out. Omitted controls inherit the fresh insertion values. Supply file names in channel order. Keep the route and title. Leave a gap to [insert or move a block](qc-chain.md). Use [scene names, per-scene controls and bypass](qc-scenes.md) on the listed addresses. Shared switches and named choices require [additional trial evidence](#test-switches-and-dependent-controls). Footswitches and looper transport remain outside this workflow.
 
 Replace the example position and IDs below with the zero-based vacant position authorized by the player and the IDs returned by the reviews. Use a new directory for the initial preview. Review the exact tone, slot, routing, plugin requirements and request bounds before approving the selection, placement and initial settings.
 
@@ -118,7 +118,7 @@ rigzen tone apply private/tone.yaml --catalog private/catalog.json --evidence pr
 rigzen tone status --catalog private/catalog.json --evidence private/trials --session private/session
 ```
 
-Status replays private records offline. The assistant can also attach for up to one hour after the initial apply. Use `tone_status` to read the accepted YAML, `tone_adjust` or `tone_preview` to propose a change, then `tone_apply` once with the reviewed preview ID. Keep the latest accepted YAML in the private library. The assistant cannot select a position, place blocks, discard or save.
+Status replays private records offline. The assistant can also attach for up to one hour after the initial apply. Use `tone_status` to read the accepted YAML, `tone_adjust` or `tone_preview` to propose a change, then `tone_apply` once with the reviewed preview ID. Keep the latest accepted YAML in the private library. Include `--allow-inserts` at launch to permit new blocks in empty cells. A separate `--allow-structure` grant requires [operation-specific evidence](qc-structure.md) for moves, removals and replacements. `tone_chain` itself only proposes a definition. The assistant cannot select a preset, discard or save.
 
 ```sh
 rigzen tone mcp --catalog private/catalog.json --evidence private/trials --session private/session --device --muted --approve START_ID
@@ -147,6 +147,43 @@ rigzen tone status --catalog private/catalog.json --evidence private/trials --se
 The CLI checks the working grid again, creates the preset once in its still-vacant slot, selects the original vacant position and returns to the new preset. Look for `persistence.persisted_across_recall`, the recalled title and settings checks, and unchanged unrelated records. A working snapshot alone provides no save evidence. Recall does not extract the independently stored preset file or assess the sound.
 
 For a temporary trial, use `tone discard` in place of `tone save` for both the review and execution. Review its own `discard_id`. This leaves the exact verified unsaved tone and checks the return to the original blank. It cannot delete a saved preset. After an interruption or uncertain delivery, keep the session directory intact, inspect status and read the device before deciding how to recover. Never repeat a possible write automatically.
+
+## Collect observed factory microphones
+
+The registered tone editor can use a private [microphone menu](source.md#select-a-factory-microphone). To collect choices already present in trusted native grids, use the catalog from the same QC.
+
+```sh
+rigzen qc-catalog microphones --catalog private/catalog.json --out private/mics.json private/first/working.pb private/second/working.pb
+rigzen tone models 12079 --mic-map private/mics.json
+```
+
+Rigzen groups observations by exact cabinet and channel. Each menu needs the declared default observed on that channel. It excludes assignments, nonuniform values, dynamic menus and other speaker groups. A channel observed with only its original key has zero alternatives. Review the private menu before using it. A grid observation alone cannot verify a microphone write, a saved preset or the complete set of available microphones.
+
+### Verify a cabinet menu
+
+Choose one reviewed factory cabinet. Use a trusted private menu for **that model and each channel**. Both lists must contain the declared default and at least one alternative, all in the same speaker group as that selector's default. Exclude other cabinet variants, file paths, custom IRs and guessed keys. Keep the menu and trial folder private.
+
+Use the [isolated test setup](#verify-individual-settings) with monitoring isolated and two verified vacant positions. The first command below is offline. Check the start, spare, model, both menus, number of changes and isolation declarations. Use the corresponding plan ID only for that exact test. Substitute the correct spare and include the same monitoring flags on both calls.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 12079 --mic-map private/mics.json
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 12079 --mic-map private/mics.json --execute --muted --approve PLAN_ID --out private/mic-trial
+```
+
+The trial inserts one cabinet on disconnected row 3. It checks both inserted keys, tries each alternative on its own channel and immediately restores the default. The entire working grid must match after each change. It returns to the original clean blank without saving. Stop on any discrepancy and keep the journal. A partial trial grants no choices.
+
+### Change one microphone
+
+Include the completed folder alongside the normal model evidence on **every** call for that session. Discovery verifies both against the device and catalog. The catalog file alone carries no menu permission.
+
+```sh
+rigzen tone models 12079 --catalog private/catalog.json --evidence private/trials --evidence private/mic-trial
+rigzen tone adjust private/tone.yaml --catalog private/catalog.json --evidence private/trials --evidence private/mic-trial --at R1C5 --control "IR SELECTOR [9]" --value '{"label":"Example"}' --yaml
+```
+
+Replace `Example` with a unique label from that control's `selector.choices`, or supply the exact `{"key":"…"}` object. In the assistant, use `tone_models` and `tone_adjust` with the same control and value. The accepted YAML stores the full key. Selector 1 chooses the first microphone and selector 9 the second. Their positions and distances are separate controls. Use `--inherit` to return to the original insertion key.
+
+Review and apply the result through the [connected catalog session](#edit-a-connected-catalog-tone). The two selectors are shared across scenes. An unrelated manual change on the other channel stays pending. Conflicts on the same channel block the revision. An unchanged definition sends no writes. The catalog evidence cannot be transferred to standalone YAML.
 
 ## Discover local captures and IRs
 
@@ -218,6 +255,22 @@ Keep `plan.json`, the before archive, grids, `events.jsonl` and `result.json` pr
 
 If a test stops, independently read the selected vacant position again. Compare the grid and directory with the journal before taking any action. If the only edits belong to the interrupted test and discarding them is authorized, preview `qc-catalog verify --capture private/fresh-read --spare 8 --discard-existing --clear-only` with the correct alternate. This separate plan selects the alternate blank once and finishes there. It never retries a previous edit.
 
+### Test switches and dependent controls
+
+Some named choices change several settings at once. In separate CorOS 4.1.0 trials, changing `VOICING` or `MIDI CH` on Multivoicer (18012) also changed four other parameters. Both times, Rigzen stopped at the first unexpected readback. Independent observations confirmed the exact unsaved test state and separate discards left the directory unchanged. Both selectors remain available for offline drafting. Both discovery tools mark them with `working_edit_blocked`. The isolated scalar planner and connected editor exclude them.
+
+With the same clean starting archive and vacant alternate, preview `--extended` separately. For a particular model inspect `catalog_session.extended_trials` in `tone models`. A candidate is eligible for a test. Only `extended_keys` lists additional shared controls available in a working session with the supplied evidence.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 6001 --extended
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 6001 --extended --execute --muted --approve PLAN_ID --out private/switches
+rigzen tone models 6001 --catalog private/catalog.json --evidence private/numbers --evidence private/switches
+```
+
+Use the same isolation declarations on both commands. Supply a model ID to limit scope. Omitting it includes **every eligible model**. A trial inserts one model on a disconnected row, checks all eight shared values, applies the proposed change, reads it back and reverses it exactly. Version 6 verifies the parent switch first. When needed it activates that mode, tests and restores the dependent value and restores the original switch. A missing or mismatched switch blocks the dependent test. Older trials check storage without requiring an active mode.
+
+Use exact labels such as `"1/8D"` for a synced delay subdivision, booleans for switches and display units for shared numbers. The normalized definition includes the required switch. Mutually exclusive settings in one revision fail validation. If a manual switch change conflicts with a requested dependent edit, inspect the manual change before continuing. An identical revision sends zero requests. The regression report separates `extended_candidates` from `rehearsed_extended_controls`.
+
 ### Check a tone and its revisions
 
 Use an archive of a clean blank and a `rigzen.tone` file. Use the catalog from that target archive or supply the original `--catalog` if a separate hardware handshake pinned the draft. The declarations must match. This command previews the changes for an isolated test.
@@ -267,6 +320,10 @@ On a full-size 4.1.0 QC, all **599 draft blocks** inserted on the disconnected r
 
 The amp, cab and plate chain accepted three single-setting revisions. In a second chain with a capture and dual IR, changing gain, replacing just the second IR and replacing the capture each required one update. Repeating the last definition in each trial required zero edits. The clean grid and directory matched the starting records. There were no preset saves or listening checks. These measurements do not establish license status, support for every setting or general working-grid editing permissions.
 
+The completed [extended trials](#test-switches-and-dependent-controls) verified **1,041 additional shared controls across 404 models**. Of those, 162 required a particular mode. The tests switched modes 86 times to reach the settings and restored the original values afterward. Two Multivoicer selectors with other side effects remain blocked. Only completed trials count. The offline regression then exercised all 1,041 controls with those records, 599 individual model plans and 75 mixed grids.
+
+Separate [microphone trials](#verify-a-cabinet-menu) covered cabinets 12079 and 12081. Each channel accepted ten alternatives to its insertion choice. All 40 changes and 40 reversals passed full-grid readback. Both trials finished on the original clean blank with the directory unchanged.
+
 Successful insertion of a plugin-dependent model does not prove activation or audible processing.
 
 ### Connected coverage on CorOS 4.1.0
@@ -280,6 +337,12 @@ On a full-size QC running 4.1.0, the Windows catalog editor placed and adjusted 
 A separate trial combined a capture, dual IR and plate reverb. Changes to gain, the second IR, the capture, treble and plate mix each required one setting request and no preset switch. An identical repeat required zero writes. After a separate save review, Rigzen created the preset once in the verified vacant slot, switched to the original blank and returned. The directory had the requested name immediately. The working title refreshed on recall. The final title, settings and named file selections matched the private YAML. All 255 unrelated records stayed unchanged. An offline replay of the complete journal verified the sequence again.
 
 Monitoring was isolated. The trials did not measure audio, external signal flow, plugin activation or DSP capacity for arbitrary combinations. The Looper X trial changed only its threshold. Scene changes, recording and playback were outside the test. Recall verified the working grid after the switch. Independent extraction of the saved file remains open.
+
+Another connected trial started with drive and bypass settings in scenes A and B. A revision changed distortion on B and returned to A. Copying B to H with a new name required two visits and two settings. Adding a delay to an empty cell took one insertion and two settings, preserving the drive and scene edits. The next subdivision change took one write. An identical repeat sent zero requests. A separate single creation and recall verified the final name and settings against the accepted definition, with all 255 unrelated directory records preserved. The title refreshed on recall. This was a device readback test without audio.
+
+One unsaved session combined eight named scenes, different amp gain values, per-scene switches and a synced delay. The delay changed to 330 ms and back to a dotted eighth. Moving a drive, adjusting it, replacing it and then removing it preserved the other blocks. Cabinet 12025 accepted both microphone distances and positions, then separate changes to the second position and polarity. After removing that cabinet, inserting another scene-assigned block preserved the original scenes.
+
+In the same session, cabinet 12079 accepted a named first microphone and a position. Changing the second microphone and restoring just the first choice each took one request. After 15 revisions, reapplying the final tone sent zero requests and the attached assistant also proposed zero. Discard returned to the original blank and preserved all 256 directory records. This test verified working settings only.
 
 ### Offline checks on earlier grid snapshots
 

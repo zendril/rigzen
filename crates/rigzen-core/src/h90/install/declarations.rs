@@ -85,6 +85,15 @@ impl Buffer<'_> {
 }
 
 impl WorkingObservation {
+    pub(in crate::h90) fn draft_algorithms(&self) -> Result<std::collections::BTreeSet<&str>> {
+        Ok(self
+            .inventory
+            .profile
+            .as_ref()
+            .context("a complete H90 target is required")?
+            .algorithm_names())
+    }
+
     pub fn models(&self, query: Option<&str>) -> Result<Value> {
         let mut data = tone::discover(query);
         let profile = self
@@ -93,7 +102,40 @@ impl WorkingObservation {
             .as_ref()
             .context("a complete H90 target is required")?;
         let inventory = self.inventory.discover(query)?;
-        data["directory"] = inventory["effects"].clone();
+        let mut directory = inventory["effects"].clone();
+        let names = profile.algorithm_names();
+        let display = data["draft"]["display"]["algorithms"]
+            .as_object_mut()
+            .context("missing H90 draft display profiles")?;
+        display.retain(|name, _| names.contains(name.as_str()));
+        let draft_profiles = display.len();
+        let mut settings_only = 0usize;
+        for (name, entry) in directory.as_object_mut().context("missing H90 directory")? {
+            let scope = if name == BOOK.thru.name {
+                "thru"
+            } else if BOOK.named(name).is_some() {
+                "native"
+            } else if display.contains_key(name) {
+                "display_only"
+            } else {
+                settings_only += 1;
+                "settings_only"
+            };
+            entry["draft_controls"] = scope.into();
+        }
+        data["directory"] = directory;
+        data["saved_programs"] = inventory["saved_programs"].clone();
+        data["coverage"] = json!({
+            "effect_entries":inventory["effect_entries"],
+            "algorithms":profile.algorithm_count(),
+            "registered_algorithms":inventory["registered_algorithms"],
+            "matching_display_profiles":draft_profiles,
+            "matching_settings_only":settings_only,
+            "catalog_only":inventory["catalog_only"],
+            "saved_positions_checked":inventory["saved_positions_checked"],
+            "unmatched_saved_sides":inventory["unmatched_saved_sides"],
+            "control_values_inferred":false,"device_write_allowed":false
+        });
         let b = Buffer(&self.working_data);
         let program = b.required(b.payload(sysex::WORKING)?, 0)?;
         let meta = b.required(program, 0)?;
@@ -173,6 +215,8 @@ impl WorkingObservation {
         }
         data["current"] = json!({"source":"working_reply","slot":self.slot,
             "sides":active,"freshness_proven":false,"device_write_allowed":false,
+            "edit_marker_present":self.inventory.edit_marker.is_some(),
+            "supported_settings_match_saved":self.inventory.checked_working().is_some(),
             "untrusted_device_text":true});
         Ok(data)
     }
@@ -187,6 +231,22 @@ fn declarations_are_separate_from_registration_and_never_expose_device_reference
     assert_eq!(current["version"], "3");
     assert_eq!(current["tempo_mode"], json!({"address":[0,4,4],"code":0}));
     assert_eq!(catalog["current"]["device_write_allowed"], false);
+    assert_eq!(catalog["current"]["edit_marker_present"], false);
+    assert_eq!(catalog["current"]["supported_settings_match_saved"], true);
+    assert_eq!(catalog["coverage"]["algorithms"], 3);
+    assert_eq!(catalog["directory"]["Room"]["draft_controls"], "native");
+    let synthetic = obs.models(None)?;
+    assert_eq!(synthetic["draft"]["display"]["algorithms"], json!({}));
+    assert_eq!(synthetic["coverage"]["matching_display_profiles"], 0);
+    assert_eq!(synthetic["coverage"]["matching_settings_only"], 0);
+    let unavailable = br#"{"format":"rigzen.h90.draft","version":1,"name":"Delay","a":{"algorithm":"UltraTap","controls":{"Taps":8}}}"#;
+    assert!(tone::draft(unavailable, None, None, false).is_ok());
+    assert!(tone::draft(unavailable, Some(&obs), None, false).is_err());
+    assert_eq!(catalog["saved_programs"]["rebuilt"], 1);
+    let assignment = &catalog["algorithms"]["Room"]["controls"]["Decay"]["assignment"];
+    assert_eq!(assignment["kind"], "hot_switch");
+    assert_eq!(assignment["allowed_hot_switch"], json!([2]));
+    assert_eq!(assignment["working_write"], false);
     assert_eq!(current["matches_saved_side"], true);
     let mix = current["controls"]
         .as_array()

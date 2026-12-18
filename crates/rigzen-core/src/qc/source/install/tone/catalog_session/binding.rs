@@ -6,7 +6,9 @@ pub(super) struct Binding {
     pub draft: Draft,
     pub blocks: BTreeMap<u8, Trial>,
     pub controls: BTreeMap<u8, SessionControls>,
+    pub microphones: microphones::Microphones,
     pub library: Option<AssetLibrary>,
+    pub assignments: Vec<scenes::Assignment>,
 }
 
 #[derive(Clone, Copy)]
@@ -24,8 +26,10 @@ impl Binding {
         );
         let mut blocks = BTreeMap::new();
         let mut controls = BTreeMap::new();
+        let mut microphones = microphones::Microphones::default();
         let mut needs_library = false;
-        for (col, (id, values, bypass, assets)) in draft.isolated_settings()? {
+        let mut assignments = vec![];
+        for (col, (id, values, bypass, assets)) in draft.serial_settings(true)? {
             let mut all = catalog.trial(id)?;
             let scope = catalog.session_controls(&all)?;
             ensure!(
@@ -36,23 +40,9 @@ impl Binding {
                 bypass.is_none() || scope.bypass,
                 "unsupported shared bypass for QC model {id}"
             );
-            for key in values.keys() {
-                ensure!(
-                    scope.numeric.contains_key(key),
-                    "unsupported catalog session control {id} {key}. Use a shared numeric key from tone models"
-                );
-            }
-            let requested = catalog.requested_trial(id, &values, None)?;
-            // Keep every eligible observed field for three-way comparison,
-            // including settings not yet overridden by the definition.
-            all.probes.retain(|p| scope.numeric.contains_key(&p.key));
-            for p in &mut all.probes {
-                p.measured_start = scope.numeric[&p.key].observed;
-                if let Some(setting) = requested.probes.iter().find(|q| q.index == p.index) {
-                    p.target = setting.target;
-                    p.display = setting.display;
-                }
-            }
+            catalog.bind_session_values(&mut all, &scope, &values)?;
+            microphones.bind(draft, catalog, col, &all)?;
+            assignments.extend(scenes::Assignment::bind(draft, catalog, col, &scope)?);
             all.bypass = bypass;
             needs_library |= catalog.bind_assets(&mut all, &assets)? > 0;
             for selection in &all.assets {
@@ -77,19 +67,27 @@ impl Binding {
             draft: checked,
             blocks,
             controls,
+            microphones,
             library,
+            assignments,
         })
     }
 
     pub fn continuation(&self, draft: &Draft, catalog: &Catalog, purpose: Purpose) -> Result<Self> {
+        self.draft.check_retained(draft)?;
         let next = Self::new(draft, catalog, purpose)?;
         ensure!(
             next.grid() == self.grid()
                 && next.draft.doc.name == self.draft.doc.name
                 && next.draft.doc.catalog_sha256 == self.draft.doc.catalog_sha256
                 && self.controls == next.controls
+                && self.microphones.menus == next.microphones.menus
                 && self.library == next.library,
-            "keep the same QC name, catalog, measured defaults, library and model positions"
+            "keep the same QC name, catalog, measured defaults, microphone menus, library and model positions"
+        );
+        ensure!(
+            self.assignments.iter().all(|a| next.assigned(&a.key(None))),
+            "keep assigned QC controls in scene scope"
         );
         Ok(next)
     }
@@ -100,29 +98,55 @@ impl Binding {
 
     pub fn requested(&self, defaults: &Settings) -> Settings {
         let mut values = defaults.clone();
+        values.extend(self.microphones.requested.clone());
         for (&col, block) in &self.blocks {
             let doc = &self.draft.doc.blocks[&at(col)];
             for (channel, file) in block.assets.iter().enumerate() {
                 values.insert((col, Key::File(channel)), Raw::File(Some(file.clone())));
             }
             if let Some(bypass) = block.bypass {
-                values.insert((col, Key::Bypass), Raw::Bypass(bypass));
+                values.insert((col, Key::Bypass(None)), Raw::Bypass(bypass));
             }
             for p in &block.probes {
-                if doc.controls.contains_key(&p.key) {
+                if doc.controls.get(&p.key).is_some_and(|v| !v.is_object()) {
                     values.insert(
-                        (col, Key::Numeric(p.key.clone())),
+                        (col, Key::Numeric(p.key.clone(), None)),
                         Raw::Number(p.target.to_bits()),
                     );
                 }
             }
         }
+        for table in &self.assignments {
+            table.expand(&mut values);
+            for (&scene, value) in &table.values {
+                values.insert(table.key(Some(scene)), value.clone());
+            }
+        }
+        for (&scene, name) in &self.draft.doc.scenes {
+            values.insert(scenes::label(scene), Raw::Label(name.clone()));
+        }
         values
     }
 
     pub fn inspect(&self, bytes: &[u8], insertion: bool) -> Result<Settings> {
+        let mut values = self.inspect_columns(bytes, insertion, |_| true)?;
+        scenes::read_labels(bytes, &mut values, !self.draft.doc.scenes.is_empty())?;
+        Ok(values)
+    }
+
+    pub(super) fn inspect_columns(
+        &self,
+        bytes: &[u8],
+        insertion: bool,
+        includes: impl Fn(u8) -> bool,
+    ) -> Result<Settings> {
         let mut values = BTreeMap::new();
         for (&column, block) in &self.blocks {
+            if !includes(column) {
+                continue;
+            }
+            self.microphones
+                .read(column, bytes, insertion, &mut values)?;
             for (channel, selector) in block.assets.iter().enumerate() {
                 let key = &selector.fields()[0];
                 let (old, _) = compare::selector_at(bytes, 0, column, key, insertion)?;
@@ -147,11 +171,17 @@ impl Binding {
                 };
                 values.insert((column, Key::File(channel)), Raw::File(file));
             }
-            if self.controls[&column].bypass {
+            if self.controls[&column].bypass
+                && (insertion || !self.assigned(&(column, Key::Bypass(None))))
+            {
                 let value = compare::bypass_at(bytes, 0, column, block.id)?.0;
-                values.insert((column, Key::Bypass), Raw::Bypass(value));
+                values.insert((column, Key::Bypass(None)), Raw::Bypass(value));
             }
             for probe in &block.probes {
+                let key = (column, Key::Numeric(probe.key.clone(), None));
+                if !insertion && self.assigned(&key) {
+                    continue;
+                }
                 let (raw, _) = compare::scalar_at(
                     bytes,
                     0,
@@ -160,6 +190,7 @@ impl Binding {
                     probe.index,
                     probe.target,
                 )?;
+                self.controls[&column].numeric[&probe.key].check_step(raw)?;
                 if insertion {
                     ensure!(
                         probe.measured_start.map_or_else(
@@ -172,10 +203,12 @@ impl Binding {
                         block.id
                     );
                 }
-                values.insert(
-                    (column, Key::Numeric(probe.key.clone())),
-                    Raw::Number(raw.to_bits()),
-                );
+                values.insert(key, Raw::Number(raw.to_bits()));
+            }
+        }
+        if !insertion {
+            for table in self.assignments.iter().filter(|a| includes(a.column)) {
+                table.read(self, bytes, &mut values)?;
             }
         }
         Ok(values)
@@ -183,11 +216,13 @@ impl Binding {
 
     fn display(&self, (col, key): &Addressed, value: &Raw) -> Value {
         match (key, value) {
-            (Key::Numeric(name), Raw::Number(bits)) => {
-                json!(self.controls[col].numeric[name].display(f32::from_bits(*bits)))
+            (Key::Numeric(name, _), Raw::Number(bits)) => {
+                self.controls[col].numeric[name].value(f32::from_bits(*bits))
             }
-            (Key::Bypass, Raw::Bypass(value)) => json!(value),
+            (Key::Bypass(_), Raw::Bypass(value)) => json!(value),
+            (Key::Label(_), Raw::Label(name)) => json!(name),
             (Key::File(_), Raw::File(file)) => json!(file.as_ref().map(Selection::name)),
+            (Key::Mic(_), Raw::Mic(key)) => json!({"key":key}),
             _ => Value::Null,
         }
     }
@@ -199,12 +234,22 @@ impl Binding {
                 json!({"id":t.id,"controls":{},"assets":vec![Value::Null;t.assets.len()]});
         }
         for (address @ (column, key), value) in values {
-            let block = &mut result[at(*column)];
             let display = self.display(address, value);
+            if let Key::Label(scene) = key {
+                if self.has_scenes() {
+                    result["scenes"][scene.to_string()] = display;
+                }
+                continue;
+            }
+            let block = &mut result[at(*column)];
             match key {
-                Key::Numeric(k) => block["controls"][k] = display,
-                Key::Bypass => block["bypass"] = display,
+                Key::Numeric(k, None) => block["controls"][k] = display,
+                Key::Numeric(k, Some(s)) => block["controls"][k][s.to_string()] = display,
+                Key::Bypass(None) => block["bypass"] = display,
+                Key::Bypass(Some(s)) => block["bypass"][s.to_string()] = display,
                 Key::File(i) => block["assets"][*i] = display,
+                Key::Mic(i) => block["controls"][setting_key(self.blocks[column].id, *i)] = display,
+                Key::Label(_) => unreachable!(),
             }
         }
         result
@@ -217,19 +262,30 @@ impl Binding {
         actual: &Raw,
         next: &Raw,
     ) -> Value {
+        if let Key::Label(scene) = key {
+            return json!({"at":"scenes","control":"label","scene":scene,
+                "inherits":!self.draft.doc.scenes.contains_key(scene),
+                "previous":self.display(address,prior),"before":self.display(address,actual),
+                "after":self.display(address,next)});
+        }
         let mut row = json!({"at":at(*column),"model":self.blocks[column].id,
             "previous":self.display(address,prior),"before":self.display(address,actual),
             "after":self.display(address,next)});
         match key {
-            Key::Numeric(name) => {
+            Key::Numeric(name, _) => {
                 row["control"] = json!(name);
                 row["unit"] = json!(self.controls[column].numeric[name].unit);
             }
-            Key::Bypass => row["control"] = "bypass".into(),
+            Key::Bypass(_) => row["control"] = "bypass".into(),
+            Key::Mic(i) => row["control"] = setting_key(self.blocks[column].id, *i).into(),
             Key::File(channel) => {
                 row["control"] = "assets".into();
                 row["channel"] = json!(channel + 1);
             }
+            Key::Label(_) => unreachable!(),
+        }
+        if let Some(scene) = key.active_scene() {
+            row["scene"] = json!(scene);
         }
         row
     }
@@ -245,6 +301,10 @@ impl Binding {
             if raw == &requested[address] {
                 continue;
             }
+            if let (Key::Label(scene), Raw::Label(label)) = (key, raw) {
+                doc.scenes.insert(*scene, label.clone());
+                continue;
+            }
             let block = doc
                 .blocks
                 .get_mut(&at(*column))
@@ -255,11 +315,22 @@ impl Binding {
                 "manual control has no exact display representation"
             );
             match key {
-                Key::Numeric(name) => {
+                Key::Numeric(name, None) => {
                     block.controls.insert(name.clone(), value);
                 }
-                Key::Bypass => block.bypass = Some(value),
+                Key::Bypass(None) => block.bypass = Some(value),
+                Key::Numeric(name, Some(s)) => {
+                    block.controls.get_mut(name).context("missing QC control")?[s.to_string()] =
+                        value;
+                }
+                Key::Bypass(Some(s)) => {
+                    block.bypass.as_mut().context("missing QC bypass")?[s.to_string()] = value;
+                }
                 Key::File(channel) => block.assets[*channel] = serde_json::from_value(value)?,
+                Key::Mic(i) => {
+                    block.controls.insert(setting_key(block.id, *i), value);
+                }
+                Key::Label(_) => anyhow::bail!("invalid manual QC label"),
             }
         }
         let proposal = Draft::parse(&serde_json::to_vec(&doc)?, catalog)?;

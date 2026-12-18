@@ -2,6 +2,8 @@ use super::*;
 use crate::qc::source::repository::Trial;
 use std::collections::BTreeMap;
 
+pub(super) mod gated;
+
 #[derive(Serialize)]
 pub(super) struct Revision {
     pub id: String,
@@ -9,6 +11,8 @@ pub(super) struct Revision {
 }
 
 pub struct VerificationPlan {
+    pub(super) structure: Option<structure::StructuralTest>,
+    pub(super) microphones: microphones::Menus,
     pub(super) source: VacantGrid,
     pub(super) spare: u8,
     pub(super) isolation: Isolation,
@@ -19,6 +23,18 @@ pub struct VerificationPlan {
 }
 
 impl VerificationPlan {
+    /// Separately approved reversible tests for switches, exact choices
+    /// and controls with a single binary dependency. Never clear edits.
+    pub fn extended(
+        source: VacantGrid,
+        spare: u8,
+        ids: &[u32],
+        per_model: usize,
+        isolation: Isolation,
+    ) -> Result<Self> {
+        Self::for_schema(source, spare, ids, per_model, false, isolation, 6)
+    }
+
     pub fn new(
         source: VacantGrid,
         spare: u8,
@@ -71,7 +87,13 @@ impl VerificationPlan {
             require_blank(&source)?;
         }
         let catalog = crate::qc::Catalog::from_target(raw)?;
-        let selected = if ids.is_empty() {
+        ensure!(
+            matches!(version, 1..=6) && (version < 5 || !discard_existing),
+            "unsupported QC trial"
+        );
+        let selected = if ids.is_empty() && version >= 5 {
+            catalog.extended_candidates()
+        } else if ids.is_empty() {
             catalog.grid_candidates()
         } else {
             ids.to_vec()
@@ -89,6 +111,10 @@ impl VerificationPlan {
         let mut trials = vec![];
         for &id in &selected {
             let mut trial = catalog.trial_for_schema(id, version)?;
+            ensure!(
+                version < 5 || !trial.probes.is_empty(),
+                "no additional QC trial controls on model {id}"
+            );
             if per_model != 0 {
                 trial.probes.truncate(per_model);
             }
@@ -104,6 +130,14 @@ impl VerificationPlan {
             "max_parameter_writes":2*controls,"model_ids":selected,"per_model":per_model,
             "saved_preset_writes":0,"audio_playback":false,
             "method":"Insert on an isolated row, check shared numeric settings, restore them and clear only this test grid by selecting a vacant slot. Return to the initial blank position."});
+        if version == 5 {
+            review["method"] = json!(
+                "Test shared switches, exact choices and dependent settings on the disconnected row. Require insertion, change and full reversal readbacks. No asset, transport, audio or preset operations."
+            );
+        }
+        if version == 6 {
+            gated::review(&trials, &mut review)?;
+        }
         if version >= 2 {
             let ids = trials
                 .iter()
@@ -132,6 +166,8 @@ impl VerificationPlan {
             spare,
             isolation,
             trials,
+            structure: None,
+            microphones: BTreeMap::new(),
             revisions: vec![],
             approval,
             review,
@@ -166,10 +202,57 @@ impl VerificationPlan {
             spare,
             isolation,
             trials: vec![],
+            structure: None,
+            microphones: BTreeMap::new(),
             revisions: vec![],
             approval,
             review,
         })
+    }
+
+    /// One bounded, reversible edit, never an adjustment to an existing preset.
+    pub fn structure(
+        source: VacantGrid,
+        spare: u8,
+        kind: structure::StructuralTest,
+        isolation: Isolation,
+    ) -> Result<Self> {
+        let mut plan = Self::new(source, spare, kind.models(), 0, false, isolation)?;
+        plan.structure = Some(kind);
+        let review = structure::review(&plan, kind)?;
+        plan.complete_trial(review)
+    }
+
+    /// Pin one cabinet and its two channel-specific operator menus.
+    pub fn microphones(
+        source: VacantGrid,
+        spare: u8,
+        model: u32,
+        menu_bytes: &[u8],
+        isolation: Isolation,
+    ) -> Result<Self> {
+        crate::check_size(menu_bytes)?;
+        let catalog = crate::qc::Catalog::from_target(source.target_data().1)?;
+        let menus = crate::qc::catalog_mic::menus(&catalog, model, menu_bytes)?;
+        let mut plan = Self::new(source, spare, &[model], 0, false, isolation)?;
+        plan.microphones = menus;
+        let review = microphones::review(&plan)?;
+        plan.complete_trial(review)
+    }
+
+    pub(super) fn needs_complete_journal(&self) -> bool {
+        self.structure.is_some() || !self.microphones.is_empty()
+    }
+
+    fn complete_trial(mut self, mut review: Value) -> Result<Self> {
+        self.approval = crate::digest(&serde_json::to_vec(&(
+            &review,
+            &self.trials,
+            self.source.report(true)?,
+        ))?);
+        review["plan_id"] = self.approval.clone().into();
+        self.review = review;
+        Ok(self)
     }
 
     pub fn review(&self) -> &Value {

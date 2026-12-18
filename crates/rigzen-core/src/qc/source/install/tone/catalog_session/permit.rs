@@ -22,6 +22,18 @@ impl Phase {
         current: VacantGrid,
         steps: Vec<Step>,
     ) -> Result<Self> {
+        let mut scene = current.scene();
+        for step in &steps {
+            ensure!(
+                step.active_scene() == scene,
+                "QC settings require the reviewed scene"
+            );
+            scene = step.next_scene();
+        }
+        ensure!(
+            scene == 'A' && current.scene() == 'A',
+            "QC catalog phases must start and end on Scene A"
+        );
         review["initial_observation_sha256"] = json!(fingerprint(&current)?);
         review["build_id"] = digest(&serde_json::to_vec(&review)?).into();
         Ok(Self {
@@ -119,15 +131,20 @@ impl Permit {
 
     fn next(&self) -> Result<&Step> {
         ensure!(self.begun, "missing fresh QC catalog preflight");
-        self.phase
+        let step = self
+            .phase
             .steps
             .get(self.completed)
-            .context("no remaining QC catalog step")
+            .context("no remaining QC catalog step")?;
+        ensure!(
+            step.active_scene() == self.current().scene(),
+            "unexpected active QC scene"
+        );
+        Ok(step)
     }
 
     pub(crate) fn next_scene(&self) -> Result<char> {
-        self.next()?;
-        Ok('A')
+        Ok(self.next()?.next_scene())
     }
 
     pub(crate) fn request(&self, id: u64) -> Result<(u16, Vec<u8>)> {
@@ -139,7 +156,7 @@ impl Permit {
         old.require_successor(&observation)?;
         ensure!(
             observation.dirty()
-                && observation.scene() == 'A'
+                && observation.scene() == self.next_scene()?
                 && observation.working_title()?.is_empty(),
             "unexpected QC scene, dirty state or title after update"
         );
@@ -155,7 +172,7 @@ impl Permit {
 
     pub(crate) fn completed_report(&self) -> Result<Value> {
         ensure!(
-            self.begun && self.completed == self.count(),
+            self.begun && self.completed == self.count() && self.current().scene() == 'A',
             "incomplete QC catalog phase"
         );
         let review = &self.phase.review;

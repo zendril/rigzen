@@ -89,6 +89,10 @@ impl VacantGrid {
         directory::named_destination(&self.listing, position, name)
     }
 
+    pub(crate) fn review_vacant_destination(&self, position: u8) -> Result<String> {
+        directory::vacant_setlist(&self.listing, position)
+    }
+
     pub(crate) fn scene(&self) -> char {
         super::super::SCENES[self.state.active_scene as usize]
     }

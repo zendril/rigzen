@@ -10,6 +10,8 @@ use std::{
 
 #[path = "support/adjustments.rs"]
 mod adjustments;
+#[path = "tone_iteration/h90_draft.rs"]
+mod h90_draft;
 
 fn app() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_rigzen"));
@@ -700,6 +702,17 @@ fn state_changing_commands_require_a_mode_and_reject_mixed_authority() {
             "example",
         ],
         &["mcp", "--allow-inserts"],
+        &["mcp", "--allow-structure"],
+        &[
+            "mcp",
+            "--allow-structure",
+            "--session",
+            "x",
+            "--device",
+            "--muted",
+            "--approve",
+            "x",
+        ],
         &[
             "mcp",
             "--h90",

@@ -4,6 +4,10 @@ Describe a sound to an AI assistant. Rigzen gives it a catalog of Quad Cortex mo
 
 **Development preview.** [Create a sound and iterate](docs/source.md#create-and-iterate-on-a-qc-tone) with the development executable. On a full-size QC running CorOS 4.1.0, all 599 grid models passed connected placement and a setting or bypass change. A separate tone with a capture, dual IR and plate reverb passed [save and recall](docs/qc-catalog.md#connected-coverage-on-coros-410). Listening comparisons are still pending. See the [feature overview](docs/roadmap.md#what-works-today) for the scope of the development branch and public prerelease.
 
+In the same QC session, you can [name and copy scenes](docs/qc-scenes.md), [add, move, replace or remove a block](docs/qc-chain.md), [change a switch or delay subdivision](docs/qc-catalog.md#test-switches-and-dependent-controls) and [choose cabinet microphones](docs/qc-catalog.md#verify-a-cabinet-menu). Check the model and operation against the trial evidence for your QC. A connected drive and delay test verified the scene settings and a separate save and recall.
+
+For the H90, [draft an effect pair](docs/h90.md#draft-effect-pairs-and-routing) from the pedal's directory. Check each algorithm's control support before auditioning. Only reviewed native layouts can reach the pedal.
+
 ## Create a sound without a device
 
 Build the development branch with `cargo build --locked --release` and put `target/release/rigzen` or `target\release\rigzen.exe` on your PATH. Try asking for a warm clean sound with a short plate and a final level control.

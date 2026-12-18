@@ -52,6 +52,65 @@ pub(crate) fn loader_catalog() -> Vec<u8> {
         0,
     )
 }
+#[test]
+fn a_coupled_selector_is_discoverable_but_never_an_independent_write() -> Result<()> {
+    let hidden = (0..48)
+        .map(|i| format!(r#"<Parameter hidden="true" name="Unused{i}" type="string"/>"#))
+        .collect::<String>();
+    let body = format!(
+        r#"<Model id="18012" name="Synthetic">{hidden}
+        <Parameter defaultValue="1" max="1" min="0" name="View" stepNames="Off,On" steps="2" type="switch"/>
+        <Parameter defaultValue="1" max="2" min="0" name="Linked" stepNames="X,Y,Z" steps="3" type="rotarySwitch" units=""/>
+        <Parameter defaultValue="0" max="2" min="0" name="Linked Input" stepNames="First,Second,Third" steps="3" type="rotarySwitch" units=""/>
+        </Model>"#
+    );
+    let body = body.lines().map(str::trim).collect::<String>();
+    let cat = Catalog::from_target(&zip(&member(&xml(&body)), 0))?;
+    let detail = cat.tone_models(Some(18012))?;
+    let m = &detail["models"][0];
+    let linked = m["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["index"] == 49)
+        .unwrap();
+    assert_eq!(
+        linked["working_edit_blocked"]["observed_indices"],
+        json!([7, 13, 19, 25])
+    );
+    let input = m["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["index"] == 50)
+        .unwrap();
+    assert_eq!(
+        input["working_edit_blocked"]["observed_indices"],
+        json!([5, 11, 17, 23])
+    );
+    assert_eq!(m["catalog_session"]["extended_candidates"], 1);
+    for version in [5, 6] {
+        let trial = cat.trial_for_schema(18012, version)?;
+        assert_eq!(
+            trial.probes.iter().map(|p| p.index).collect::<Vec<_>>(),
+            vec![48]
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn extended_catalog() -> Vec<u8> {
+    zip(
+        &member(&xml(concat!(
+            r#"<Model id="37" name="Test"><Parameter defaultValue="0" max="1" min="0" name="Sync" stepNames="Off,On" steps="2" type="switch"/>"#,
+            r#"<Parameter defaultValue="8" max="9" min="7" name="Note" stepNames="1/8,1/4,1/2" steps="3" toggleOn="0" type="rotarySwitch" units=""/>"#,
+            r#"<Parameter defaultValue="500" max="1000" min="0" name="Time" toggleOff="0" type="float" units="ms"/>"#,
+            r#"<Parameter defaultValue="0" hidden="true" max="1" min="0" name="Secret" steps="2" type="switch"/></Model>"#
+        ))),
+        0,
+    )
+}
+
 pub(crate) fn verification_catalog() -> Vec<u8> {
     zip(
         &member(&xml(concat!(
@@ -61,6 +120,76 @@ pub(crate) fn verification_catalog() -> Vec<u8> {
         ))),
         0,
     )
+}
+
+pub(crate) fn structure_catalog() -> Vec<u8> {
+    let body = format!(
+        r#"{DRIVE}
+        <Model id="16005" name="Gain">
+          <Parameter max="12" min="-60" name="LEVEL" skew="3.8018" steps="500" type="float" units="dB"/>
+          <Parameter max="1" min="-1" name="PAN" type="float" units=""/>
+          <Parameter max="1" min="0" name="PHASE INVERT" stepNames="Normal,Inverted" steps="2" type="switch"/>
+        </Model>
+        <Model id="4003" name="Low-High Cut">
+          <Parameter defaultValue="2" max="8" min="0" name="HPF SLOPE" stepNames="Flat,-6,-12,-18,-24,-30,-36,-42,-48" steps="9" type="rotarySwitch" units="dB/oct"/>
+          <Parameter max="20000" min="20" name="HPF FREQ" skew="0.3" type="float" units="Hz"/>
+          <Parameter defaultValue="2" max="8" min="0" name="LPF SLOPE" stepNames="Flat,-6,-12,-18,-24,-30,-36,-42,-48" steps="9" type="rotarySwitch" units="dB/oct"/>
+          <Parameter max="20000" min="20" name="LPF FREQ" skew="0.3" type="float" units="Hz"/>
+          <Parameter max="20" min="-20" name="OUTPUT" steps="241" type="float" units="dB"/>
+        </Model>"#
+    );
+    let compact = body.lines().map(str::trim).collect::<String>();
+    zip(&member(&xml(&compact)), 0)
+}
+
+const DRIVE: &str = concat!(
+    r#"<Model id="10" name="Chief DS1">"#,
+    r#"<Parameter defaultValue="5" max="10" min="0" name="DISTORTION" type="float" units=""/>"#,
+    r#"<Parameter defaultValue="5" max="10" min="0" name="TONE" type="float" units=""/>"#,
+    r#"<Parameter defaultValue="5" max="10" min="0" name="LEVEL" type="float" units=""/></Model>"#
+);
+pub(crate) fn scene_catalog() -> Vec<u8> {
+    zip(&member(&xml(DRIVE)), 0)
+}
+
+pub(crate) fn scene_switch_catalog() -> Vec<u8> {
+    // Independent declarations for a verified FAT switch, two BRIGHT
+    // switches with different readback coverage, and protected neighbors.
+    let mut body = String::new();
+    for (id, model, controls) in [
+        (
+            1028,
+            "Freeman 100 Rhythm",
+            "FAT C45 GAIN VOICE SAT BASS MID TREBLE MASTER PRESENCE",
+        ),
+        (
+            1181,
+            "John Mayer Smooth Operator",
+            "VOLUME BRIGHT BASS TREBLE",
+        ),
+        (
+            1183,
+            "John Mayer Headroom Hero",
+            "INPUT BRIGHT MID GAIN BASS MIDDLE TREBLE MASTER",
+        ),
+    ] {
+        body.push_str(&format!(r#"<Model id="{id}" name="{model}">"#));
+        for name in controls.split_whitespace() {
+            if name == "INPUT" {
+                body.push_str(r#"<Parameter defaultValue="0" max="1" min="0" name="INPUT" stepNames="NORMAL,FET" steps="2" type="rotarySwitch"/>"#);
+            } else if matches!(name, "FAT" | "C45" | "VOICE" | "SAT" | "BRIGHT")
+                || (id == 1183 && name == "MID")
+            {
+                let default = u8::from(name == "BRIGHT");
+                body.push_str(&format!(r#"<Parameter defaultValue="{default}" max="1" min="0" name="{name}" steps="2" type="switch"/>"#));
+            } else {
+                let min = u8::from(id == 1181);
+                body.push_str(&format!(r#"<Parameter defaultValue="5" max="10" min="{min}" name="{name}" type="float" units=""/>"#));
+            }
+        }
+        body.push_str(r#"<Parameter defaultValue="0" max="12" min="-60" name="OUTPUT" skew="3.8018" type="float" units="dB"/></Model>"#);
+    }
+    zip(&member(&xml(&body)), 0)
 }
 
 #[test]

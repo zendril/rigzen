@@ -77,6 +77,18 @@ fn identity(frame: &[u8]) -> Result<BTreeSet<String>> {
 }
 
 impl DeviceProfile {
+    pub(super) fn algorithm_names(&self) -> BTreeSet<&str> {
+        self.algorithms
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect()
+    }
+
+    pub(super) fn algorithm_count(&self) -> usize {
+        // The checked catalog includes exactly one Thru entry.
+        self.algorithms.len() - 1
+    }
+
     pub fn decode(device: &[u8], effects: &[u8]) -> Result<Self> {
         let scopes = identity(device)?;
         let data = envelope(effects, EFFECTS, 3)?;

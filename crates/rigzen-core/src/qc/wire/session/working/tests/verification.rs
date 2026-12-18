@@ -7,6 +7,9 @@ use crate::qc::{
 };
 use serde_json::Value;
 mod connected_tone;
+mod gated;
+mod microphones;
+mod structure;
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 enum Failure {

@@ -71,7 +71,8 @@ impl<T: Transport> Run<'_, '_, T> {
         self.guard(next.working_grid(), false, false)?;
         (self.journal)(
             json!({"observed":"clean_blank","position":to,"sha256":digest(next.working_grid())}),
-            None,
+            (self.plan.review()["version"] == 6 || self.plan.needs_complete_journal())
+                .then_some(next.working_grid()),
         )?;
         Ok(next)
     }
@@ -87,7 +88,11 @@ impl<T: Transport> Run<'_, '_, T> {
         self.guard(old, dirty, !dirty)?;
         self.session.id += 1;
         let body = encode(self.session.id)?;
-        self.session.send(GRID, &body)?;
+        self.once(old, dirty, GRID, &body)
+    }
+
+    fn once(&mut self, old: &[u8], dirty: bool, command: u16, body: &[u8]) -> Result<Vec<u8>> {
+        self.session.send(command, body)?;
         let until = Instant::now() + Duration::from_secs(3);
         loop {
             std::thread::sleep(Duration::from_millis(if dirty { 25 } else { 90 }));
@@ -104,9 +109,41 @@ impl<T: Transport> Run<'_, '_, T> {
                 );
                 continue;
             }
-            self.guard(&after.preset, true, false)?;
+            self.guard(&after.preset, true, self.plan.needs_complete_journal())?;
             return Ok(after.preset);
         }
+    }
+
+    fn trial_step(
+        &mut self,
+        task: impl strict::Action,
+        position: u8,
+        grid: &[u8],
+        dirty: bool,
+    ) -> Result<Vec<u8>> {
+        ensure!(
+            self.pointer.index == Some(position.into()),
+            "QC trial position changed"
+        );
+        if let Some(to) = task.selection() {
+            let start = self.plan.source.position();
+            ensure!(
+                (position == start && to == self.plan.spare)
+                    || (position == self.plan.spare && to == start),
+                "QC trial must stay on the two reviewed blanks"
+            );
+            let blank = self.change_blank(grid, dirty)?;
+            ensure!(blank.position() == to, "unexpected QC trial selection");
+            return Ok(blank.working_grid().to_vec());
+        }
+        (self.journal)(task.intent(position, grid, dirty), None)?;
+        self.guard(grid, dirty, true)?;
+        self.session.id += 1;
+        let id = self.session.id;
+        let packet = task.packet(id, grid)?;
+        let after = self.once(grid, dirty, packet.0, &packet.1)?;
+        (self.journal)(task.receipt(position, id, &packet, &after), Some(&after))?;
+        Ok(after)
     }
 
     fn scalar(
@@ -117,7 +154,7 @@ impl<T: Transport> Run<'_, '_, T> {
         value: f32,
         expected: &[u8],
         intent: Value,
-    ) -> Result<()> {
+    ) -> Result<Vec<u8>> {
         ensure!(old != expected, "redundant parameter verification");
         (self.journal)(intent, None)?;
         let after = self.update(old, true, |id| {
@@ -134,7 +171,7 @@ impl<T: Transport> Run<'_, '_, T> {
             )?;
             anyhow::bail!("wrong QC scalar value, scene or address at index {index}");
         }
-        Ok(())
+        Ok(after)
     }
 
     fn bypass(
@@ -237,8 +274,45 @@ impl<T: Transport> Run<'_, '_, T> {
         compare::inserted(old, &grid, t)?;
         let mut verified = vec![];
         let mut skipped = vec![];
-        for probe in &t.probes {
+        let mut passed = std::collections::BTreeSet::new();
+        let mut gated_controls = 0u64;
+        let mut activations = 0u64;
+        for (ordinal, probe) in t.probes.iter().enumerate() {
             let index = probe.index;
+            if self.plan.review()["version"] == 6 {
+                use plan::gated::{Exercise, exercise};
+                match exercise(t, ordinal, &grid, &passed)? {
+                    Exercise::Skip(reason) => {
+                        (self.journal)(reason.clone(), None)?;
+                        skipped.push(reason);
+                    }
+                    Exercise::Test {
+                        initial,
+                        writes,
+                        receipt,
+                    } => {
+                        let mut previous = grid.as_slice();
+                        for w in &writes {
+                            let observed = self.scalar(
+                                previous,
+                                0,
+                                w.index,
+                                w.target,
+                                &w.expected,
+                                w.intent.clone(),
+                            )?;
+                            (self.journal)(w.readback.clone(), Some(&observed))?;
+                            previous = &w.expected;
+                        }
+                        (self.journal)(receipt, None)?;
+                        passed.insert(index);
+                        gated_controls += u64::from(probe.gate.is_some());
+                        activations += u64::from(writes.len() == 4);
+                        verified.push(json!({"probe":probe,"insertion_bits":initial.to_bits()}));
+                    }
+                }
+                continue;
+            }
             let Ok((from, expected)) = compare::scalar(&grid, t.id, index, probe.target) else {
                 let reason = json!({"skipped":"unsupported_native_field","model":t.id,"index":index,"key":probe.key});
                 (self.journal)(reason.clone(), None)?;
@@ -247,7 +321,7 @@ impl<T: Transport> Run<'_, '_, T> {
             };
             // Differences here concern declaration accuracy only. Edits
             // and reversals below require exact bits throughout the grid.
-            if (from - probe.expected).abs() > 0.000002 || from == probe.target {
+            if !probe.matches_insertion(from) || from == probe.target {
                 let reason = json!({"skipped":"default_mismatch","model":t.id,"index":index,
                     "key":probe.key,"expected":probe.expected,"read":from});
                 (self.journal)(reason.clone(), None)?;
@@ -296,9 +370,13 @@ impl<T: Transport> Run<'_, '_, T> {
             "plugin_dependency":t.plugin,"license_confirmed":false}),
             None,
         )?;
-        let result = json!({"id":t.id,"name":t.name,"plugin_dependency":t.plugin,
+        let mut result = json!({"id":t.id,"name":t.name,"plugin_dependency":t.plugin,
             "insertion_sha256":digest(&grid),"verified_shared_controls":verified,"skipped":skipped,
             "verified_shared_bypass":t.bypass_test});
+        if self.plan.review()["version"] == 6 {
+            result["gated_controls_verified"] = gated_controls.into();
+            result["gate_activations"] = activations.into();
+        }
         Ok((grid, result))
     }
 }
@@ -347,10 +425,11 @@ pub fn verify_models<T: Transport>(
             pointer.index == Some(before.position().into()),
             "QC position changed"
         );
-        journal(
-            json!({"observed":"before","output_state":outputs,"sha256":digest(before.working_grid())}),
-            Some(before.working_grid()),
-        )?;
+        let mut observed = json!({"observed":"before","output_state":outputs,"sha256":digest(before.working_grid())});
+        if plan.review()["version"] == 6 || plan.needs_complete_journal() {
+            observed["plan_id"] = json!(plan.approval);
+        }
+        journal(observed, Some(before.working_grid()))?;
         let mut run = Run {
             session,
             serial,
@@ -366,6 +445,20 @@ pub fn verify_models<T: Transport>(
             before
         };
         plan::require_blank(&blank)?;
+        if plan.needs_complete_journal() {
+            let result = if plan.structure.is_some() {
+                structure::exercise(&plan, |task, position, grid, dirty| {
+                    run.trial_step(task, position, grid, dirty)
+                })?
+            } else {
+                microphones::exercise(&plan, |task, position, grid, dirty| {
+                    run.trial_step(task, position, grid, dirty)
+                })?
+            };
+            run.guard(plan.source.working_grid(), false, true)?;
+            (run.journal)(result.clone(), None)?;
+            return Ok(result);
+        }
         if plan.trials.is_empty() {
             ensure!(
                 plan.source.dirty() && blank.position() == plan.spare,
@@ -419,6 +512,15 @@ pub fn verify_models<T: Transport>(
             "returned_to_start":true,"clean_blank":true,"directory_unchanged":true,
             "saved_preset_writes":0,"original_unsaved_discarded":plan.source.dirty(),
             "licenses_confirmed":false,"audio_playback":false});
+        if plan.review()["version"] == 6 {
+            for key in ["gated_controls_verified", "gate_activations"] {
+                result[key] = models
+                    .iter()
+                    .filter_map(|m| m[key].as_u64())
+                    .sum::<u64>()
+                    .into();
+            }
+        }
         if let Some(tone) = tone_result {
             result["format"] = "rigzen.qc.tone-verification.result".into();
             result["models_inserted"] = plan.revisions[0].blocks.len().into();

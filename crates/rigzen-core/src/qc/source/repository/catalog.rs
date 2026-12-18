@@ -3,7 +3,7 @@
 use super::{Index, impact};
 use crate::{
     firmware::COROS,
-    qc::{models, wire},
+    qc::{catalog_mic::Menu, models, wire},
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -78,6 +78,9 @@ pub struct Catalog(
     BTreeMap<u32, Measurement>,
     Option<String>,
     Option<crate::qc::AssetLibrary>,
+    std::collections::BTreeSet<crate::qc::wire::StructuralTest>,
+    // Kept outside the portable declarations and their fingerprint.
+    BTreeMap<u32, BTreeMap<usize, Menu>>,
 );
 
 #[derive(Default)]
@@ -202,14 +205,25 @@ impl Catalog {
             sha256: String::new(),
         };
         d.sha256 = d.check()?;
-        Ok(Self(d, BTreeMap::new(), None, None))
+        Ok(Self::declarations(d))
     }
 
     pub fn load(bytes: &[u8]) -> Result<Self> {
         crate::check_size(bytes)?;
         let d: Document = serde_json::from_slice(bytes).context("invalid QC catalog file")?;
         ensure!(d.sha256 == d.check()?, "QC catalog checksum mismatch");
-        Ok(Self(d, BTreeMap::new(), None, None))
+        Ok(Self::declarations(d))
+    }
+
+    fn declarations(d: Document) -> Self {
+        Self(
+            d,
+            BTreeMap::new(),
+            None,
+            None,
+            BTreeSet::new(),
+            BTreeMap::new(),
+        )
     }
 
     pub fn with_library(mut self, bytes: &[u8]) -> Result<Self> {
@@ -291,6 +305,43 @@ impl Catalog {
         Ok(())
     }
 
+    pub fn structure_verified(&self, kind: crate::qc::wire::StructuralTest) -> bool {
+        self.4.contains(&kind)
+    }
+
+    pub fn verified_structural_operations(&self) -> &BTreeSet<crate::qc::wire::StructuralTest> {
+        &self.4
+    }
+
+    pub(in crate::qc) fn accept_structure(
+        &mut self,
+        receipt: crate::qc::wire::catalog_structure::Completion<'_>,
+    ) -> Result<()> {
+        let (digest, device, kind) = receipt.binding();
+        self.record_structure(digest, device, kind)
+    }
+
+    #[cfg(test)]
+    pub(in crate::qc) fn add_structure_observation(
+        &mut self,
+        digest: &str,
+        device: &str,
+        kind: crate::qc::wire::StructuralTest,
+    ) -> Result<()> {
+        self.record_structure(digest, device, kind)
+    }
+
+    fn record_structure(
+        &mut self,
+        digest: &str,
+        device: &str,
+        kind: crate::qc::wire::StructuralTest,
+    ) -> Result<()> {
+        self.add_observations(digest, device, BTreeMap::new())?;
+        self.4.insert(kind);
+        Ok(())
+    }
+
     pub(in crate::qc) fn check_trial_device(&self, device: &str) -> Result<()> {
         ensure!(
             self.2.as_deref().is_none_or(|id| id == device)
@@ -300,7 +351,76 @@ impl Catalog {
         Ok(())
     }
 
+    /// Only the isolated trial replay supplies these two channel menus.
+    /// Check all scopes before binding either channel or changing the device.
+    pub(in crate::qc) fn add_verified_mics(
+        &mut self,
+        digest: &str,
+        device: &str,
+        menus: BTreeMap<usize, Menu>,
+    ) -> Result<()> {
+        ensure!(
+            !device.is_empty() && menus.keys().copied().eq([1, 9]),
+            "expected both verified QC microphone channels"
+        );
+        let id = menus[&1].model;
+        ensure!(
+            models::factory_cabinet(id) && !self.spec(id)?.generated(),
+            "expected a registered factory cabinet with matching QC declarations"
+        );
+        let fields = self.0.definitions.layout(id, &mut vec![])?;
+        for (&index, menu) in &menus {
+            ensure!(
+                menu.model == id
+                    && menu.index == index
+                    && models::control(id, index)
+                        .is_some_and(|c| matches!(c.domain, models::Domain::Mic))
+                    && fields.get(index).is_some_and(
+                        |p| p.kind == "string" && p.default.as_ref() == Some(&menu.default_key)
+                    )
+                    && menu.choices.contains_key(&menu.default_key)
+                    && (2..=64).contains(&menu.choices.len()),
+                "inconsistent QC microphone evidence for cabinet {id} channel {index}"
+            );
+        }
+        ensure!(
+            self.5.get(&id).is_none_or(|prior| prior == &menus),
+            "conflicting QC microphone evidence for cabinet {id}"
+        );
+        self.add_observations(digest, device, BTreeMap::new())?;
+        self.5.insert(id, menus);
+        Ok(())
+    }
+
+    pub(in crate::qc) fn verified_mics(&self, id: u32) -> BTreeMap<usize, Menu> {
+        self.5.get(&id).cloned().unwrap_or_default()
+    }
+
+    // Multivoicer VOICING and MIDI CH on 4.1.0 each change four other settings.
+    // A scalar readback or an inverse selection cannot establish that the
+    // player's original voicing survived. Keep the declaration for drafts.
+    fn coupled_settings(model: u32, index: usize) -> Option<&'static [usize]> {
+        match (model, index) {
+            (18012, 49) => Some(&[7, 13, 19, 25]),
+            (18012, 50) => Some(&[5, 11, 17, 23]),
+            _ => None,
+        }
+    }
+
     fn annotate(&self, row: &mut Value, id: u32, detail: bool) {
+        if detail && let Some(Value::Array(controls)) = row.get_mut("controls") {
+            for control in controls {
+                if let Some(index) = control["index"].as_u64()
+                    && let Some(others) = Self::coupled_settings(id, index as usize)
+                {
+                    control["working_edit_blocked"] = json!({
+                        "reason":"changes_other_settings",
+                        "observed_indices":others
+                    });
+                }
+            }
+        }
+        self.describe_mics(row, id, detail);
         if self.1.is_empty() {
             return;
         }
@@ -440,6 +560,7 @@ impl Catalog {
                     .ok()
                     .map(|v| v["models"][0].clone())
                     .unwrap_or_default();
+                self.describe_mics(&mut row["tone"], id, true);
             }
             report["model"] = row;
         } else {

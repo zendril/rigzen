@@ -148,7 +148,14 @@ blocks:
         result["changes"],
         json!([{"at":"R1C2","control":"Level (dB)","before":0,"after":-4}])
     );
-    assert!(grid.preview(&plain).is_err());
+    let restructure = grid.preview(&plain)?;
+    assert!(
+        restructure["structural_changes"]
+            .as_array()
+            .is_some_and(|ops| !ops.is_empty())
+    );
+    assert!(grid.apply(&plain, Some(first_id)).is_err());
+    assert_eq!(grid.current()?.id()?, next.id()?);
     assert_eq!(grid.save(&next, &c)?["saved_on_device"], false);
     assert!(grid.save(&next, &c).is_err() && grid.preview(&next).is_err());
     Ok(())

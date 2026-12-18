@@ -65,10 +65,14 @@ impl Plan {
                 .is_some_and(|a| a.len() == 1),
             "use a single standalone H90 source"
         );
-        ensure!(
-            creation_supported(item),
-            "H90 creation requires a reviewed algorithm pair and supported routing"
-        );
+        if self.pair_trial {
+            self.verify_pair_trial(slot)?;
+        } else {
+            ensure!(
+                creation_supported(item),
+                "H90 creation requires a reviewed algorithm pair and supported routing"
+            );
+        }
         let mut preview = json!({
             "format":"rigzen.h90-create","version":1,"experimental":true,
             "source_sha256":self.review["source_sha256"],"plan_id":self.review["plan_id"],
@@ -82,6 +86,17 @@ impl Plan {
             "auto_retry":false,"auto_recall":false,"auto_restore":false,
             "preserve_other_slots":98,"hardware_acceptance_passed":false,
         });
+        if self.pair_trial {
+            preview["pair_trial"] = self.review["pair_trial"].clone();
+            preview
+                .as_object_mut()
+                .context("invalid H90 review")?
+                .remove("program");
+            preview["previous"]
+                .as_object_mut()
+                .context("invalid H90 action")?
+                .remove("name");
+        }
         preview["create_id"] = digest(&serde_json::to_vec(&preview)?).into();
         Ok(Creation {
             plan: self,

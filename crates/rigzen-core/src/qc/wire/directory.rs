@@ -270,7 +270,7 @@ pub(super) fn title(raw: &[u8], position: u8) -> Result<String> {
     Ok(records(&local(raw)?)?[usize::from(position)].name.clone())
 }
 
-pub(super) fn vacant(raw: &[u8], position: u8) -> Result<String> {
+fn vacant_folder(raw: &[u8], position: u8) -> Result<Folder> {
     let folder = local(raw)?;
     let i = usize::from(position);
     records(&folder)?;
@@ -278,6 +278,15 @@ pub(super) fn vacant(raw: &[u8], position: u8) -> Result<String> {
         blank_record(&folder.files[i], i),
         "QC position is occupied or has unrecognized fields"
     );
+    Ok(folder)
+}
+
+pub(super) fn vacant_setlist(raw: &[u8], position: u8) -> Result<String> {
+    Ok(vacant_folder(raw, position)?.name)
+}
+
+pub(super) fn vacant(raw: &[u8], position: u8) -> Result<String> {
+    let folder = vacant_folder(raw, position)?;
     Ok(crate::digest(&serde_json::to_vec(&(
         "qc-setlist-v1",
         &folder.key,

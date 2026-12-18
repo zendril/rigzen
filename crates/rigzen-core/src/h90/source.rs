@@ -1,7 +1,6 @@
 //! A standalone saved program expressed as data, with controller targets
 //! addressed by table and side. Never retain UUIDs or encoded payloads.
 use super::{Buffer, Program, assignments::performance, builder, parse};
-use crate::recipe;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -226,18 +225,13 @@ impl Algorithm {
         let product = take("product_id")?;
         let preset_name = take("preset_name")?;
         let version = take("version")?;
-        ensure!(
-            super::models::BOOK
-                .code(code)
-                .is_some_and(|m| m.name == name && m.product == product && m.version == version),
-            "unknown H90 algorithm code"
-        );
-        let specs = recipe::effects(p)?.1;
+        let model = super::models::BOOK
+            .code(code)
+            .filter(|m| m.name == name && m.product == product && m.version == version)
+            .context("unknown H90 algorithm code")?;
         let mut controls = Settings::new();
-        for ((owner, key), spec) in specs {
-            if side != owner {
-                continue;
-            }
+        for spec in &model.controls {
+            let key = spec.key;
             let raw = alg.remove(key).context("missing H90 effect control")?;
             ensure!(
                 raw.as_f64().is_some_and(|v| super::effects::valid(spec, v)),
@@ -317,8 +311,74 @@ impl Algorithm {
 }
 
 impl Definition {
+    pub(super) fn covers_trial_side(&self, proposed: &Self, side: usize) -> bool {
+        let observed = [&self.a, &self.b][side];
+        let wanted = [&proposed.a, &proposed.b][side];
+        match (&observed.algorithm, &wanted.algorithm) {
+            (None, None) => true,
+            (Some(saved), Some(next)) if saved.code == next.code => {
+                next.assignments.iter().all(|a| {
+                    saved.assignments.iter().any(|b| {
+                        a.knob == b.knob
+                            && a.kind == b.kind
+                            && a.control == b.control
+                            && a.source_code == b.source_code
+                            && a.hot_switch == b.hot_switch
+                            && a.cc == b.cc
+                    })
+                })
+            }
+            _ => false,
+        }
+    }
+
     pub fn read(data: &[u8]) -> Result<Self> {
         let program = parse(data)?;
+        let perf = performance(&program);
+        Self::decode(&program, &perf)
+    }
+
+    // Private reference inspection accepts a composition of registered
+    // sides. Keep this separate from the saved and working readers, which
+    // require the exact layout. Nothing here extends the live registry.
+    pub(super) fn reference(data: &[u8], codes: [u32; 2]) -> Result<Self> {
+        let program = parse(data)?;
+        let book = &super::models::BOOK;
+        ensure!(
+            book.program_codes(&program) == Some(codes),
+            "H90 reference identity mismatch"
+        );
+        let perf = super::assignments::performance_with(&program, |side| {
+            book.code(codes[usize::from(side == 'B')])
+        });
+        let source = Self::decode(&program, &perf)?;
+        source.verify_composition()?;
+        Ok(source)
+    }
+
+    // Can only inspect a program just built with synthetic references.
+    // No bytes, definition, layout or permission leave this check.
+    fn verify_composition(&self) -> Result<()> {
+        self.validate()?;
+        let data = builder::build(self)?;
+        let program = parse(&data)?;
+        let perf = super::assignments::performance_with(&program, |side| {
+            let bank = match side {
+                'A' => &self.a,
+                'B' => &self.b,
+                _ => return None,
+            };
+            super::models::BOOK.code(bank.algorithm.as_ref()?.code)
+        });
+        ensure!(
+            Self::decode(&program, &perf)? == *self,
+            "H90 draft differs after native round trip"
+        );
+        Ok(())
+    }
+
+    fn decode(program: &Program, perf: &Value) -> Result<Self> {
+        let data = &program.native;
         let buf = Buffer(data);
         let root = buf.follow(0)?;
         ensure!(
@@ -326,7 +386,6 @@ impl Definition {
             "unknown H90 program envelope"
         );
         let meta = buf.required(root, 0)?;
-        let perf = performance(&program);
         ensure!(
             perf["unresolved"] == json!([]),
             "unresolved H90 source fields: {}",
@@ -349,13 +408,7 @@ impl Definition {
                     buf.has_shape(m, &[18, 28, 4, 8, 12, 16, 20, 0, 24])?,
                     "unsupported H90 algorithm metadata"
                 );
-                Some(Algorithm::read(
-                    &program,
-                    letter,
-                    b,
-                    buf.uint(m, 2)?,
-                    &perf,
-                )?)
+                Some(Algorithm::read(program, letter, b, buf.uint(m, 2)?, perf)?)
             } else {
                 ensure!(
                     letter == 'B'

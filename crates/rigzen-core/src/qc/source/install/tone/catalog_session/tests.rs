@@ -15,6 +15,11 @@ use crate::qc::{
 };
 use prost::Message;
 
+mod extension;
+mod microphones;
+mod modes;
+mod scenes;
+
 const LEVEL: &str = "Level (dB)";
 
 fn measured(device: &str, observed: f32) -> Result<Catalog> {
@@ -94,17 +99,21 @@ fn blank() -> Result<Vec<u8>> {
     Ok(g.encode_to_vec())
 }
 
-fn read(t: u64, slot: u8, dirty: bool, raw: &[u8]) -> Result<VacantGrid> {
+fn listing() -> Vec<u8> {
     let mut directory = vec![10, 5];
     directory.extend_from_slice(b"local");
     for _ in 0..256 {
         directory.extend_from_slice(&[58, 0]);
     }
+    directory
+}
+
+fn read(t: u64, slot: u8, dirty: bool, raw: &[u8]) -> Result<VacantGrid> {
     VacantGrid::example(
         t,
         slot,
         dirty,
-        directory,
+        listing(),
         &verification_catalog(),
         raw.to_vec(),
     )

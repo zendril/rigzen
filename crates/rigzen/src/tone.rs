@@ -41,12 +41,49 @@ pub enum Action {
         /// Limit H90 results to one algorithm.
         #[arg(long, requires = "h90")]
         algorithm: Option<String>,
+        /// Check an additional private .pgm90 reference file offline. Repeat for more files.
+        #[arg(long, requires = "h90")]
+        h90_reference: Vec<PathBuf>,
         /// Optional private target archive for declared defaults and active controls.
         #[arg(long)]
         capture: Option<PathBuf>,
         /// Optional operator-supplied rigzen.mics YAML or JSON for shared factory microphone choices.
         #[arg(long)]
         mic_map: Option<PathBuf>,
+    },
+    /// Check or revise a rigzen.h90.draft arrangement without device access.
+    H90Draft {
+        file: PathBuf,
+        /// Rehearse one opt-in series trial against a verified INIT in the archive.
+        #[arg(long, value_parser=clap::value_parser!(u8).range(1..=99),requires="capture",conflicts_with_all=["changes","reviewed","yaml"])]
+        trial_slot: Option<u8>,
+        /// Offline only. Rehearse on an assumed-clean copy if marker 1 is the sole blocker.
+        #[arg(long, requires = "trial_slot")]
+        simulate_clean: bool,
+        /// Allow effect choices from this private H90 target archive.
+        #[arg(long)]
+        capture: Option<PathBuf>,
+        /// Inline JSON list of at, control and value objects.
+        #[arg(long)]
+        changes: Option<String>,
+        /// Also require independent validation as a standalone H90 program.
+        #[arg(long)]
+        reviewed: bool,
+        /// Print the draft YAML, or standalone program YAML with --reviewed.
+        #[arg(long)]
+        yaml: bool,
+    },
+    /// Exercise all reviewed H90 programs and reversible controls offline.
+    H90Regression {
+        /// Include a private native .pgm90 reference. Repeat for more files.
+        #[arg(long)]
+        h90_reference: Vec<PathBuf>,
+        /// Also check a private target archive and its saved playlist.
+        #[arg(long)]
+        capture: Option<PathBuf>,
+        /// Require this many algorithms, excluding Thru. Counts the archive when supplied.
+        #[arg(long)]
+        expect_algorithms: Option<usize>,
     },
     /// Print a complete standalone YAML example, or create a new file.
     Example {
@@ -71,6 +108,9 @@ pub enum Action {
         /// Require exact compatible file names against the private QC library.
         #[arg(long, requires = "catalog")]
         library: Option<PathBuf>,
+        /// Verify private model or microphone trials against this catalog.
+        #[arg(long, requires = "catalog")]
+        evidence: Vec<PathBuf>,
         /// For a new H90 program, prefer reversible whole values only on omitted working controls.
         #[arg(long, conflicts_with_all=["capture","mic_map","catalog"])]
         editable_defaults: bool,
@@ -86,6 +126,8 @@ pub enum Action {
     },
     /// Revise one or more QC or H90 controls offline. Print the result without overwriting the file.
     Adjust(revise::Adjustment),
+    /// Propose a catalog block insertion, move, replacement or removal offline.
+    Chain(catalog_device::Chain),
     /// Model one player adjustment in a QC or H90 simulation. No device access or change to accepted YAML.
     SimulateTurn(revise::Turn),
     /// Calculate changes without applying them. Defaults to a simulated empty QC.
@@ -119,8 +161,11 @@ pub enum Action {
         /// Attach to an H90 session or use a local H90 target for offline discovery.
         #[arg(long, conflicts_with = "mic_map")]
         h90: bool,
+        /// Precheck a private .pgm90 file for offline H90 discovery. Repeat for more files.
+        #[arg(long, requires = "h90", conflicts_with_all = ["simulate", "session", "device"])]
+        h90_reference: Vec<PathBuf>,
         /// Search this private QC catalog and use it in a draft or attached session.
-        #[arg(long, conflicts_with_all=["capture","h90","mic_map","allow_inserts"])]
+        #[arg(long, conflicts_with_all=["capture","h90","mic_map"])]
         catalog: Option<PathBuf>,
         /// Allow private capture and IR searches using tone_catalog with assets=true.
         #[arg(long, requires = "catalog")]
@@ -148,6 +193,9 @@ pub enum Action {
         /// Also authorize inserting blocks into empty QC cells on the current route.
         #[arg(long,requires_all=["device","session","muted","approve"],conflicts_with="h90")]
         allow_inserts: bool,
+        /// Permit reviewed structural changes with matching isolated QC evidence.
+        #[arg(long,requires_all=["catalog","device","session","muted","approve"])]
+        allow_structure: bool,
         /// Operator-approved start_id for the same active session.
         #[arg(long, requires = "device")]
         approve: Option<String>,
@@ -198,6 +246,9 @@ pub struct Iteration {
     /// H90 save only. Review one persistent import to a verified inactive INIT.
     #[arg(long,value_parser=clap::value_parser!(u8).range(1..=99),requires="device",conflicts_with_all=["position","mic_map"])]
     h90_slot: Option<u8>,
+    /// Save only. Opt in to an independently checked H90 series-pair trial from a draft.
+    #[arg(long,requires="h90_slot",conflicts_with_all=["confirm_active","catalog","simulate","capture"])]
+    trial_h90_pair: bool,
     /// H90 save execution only. Pedal idle, editors closed and no unsaved changes.
     #[arg(long,requires_all=["h90_slot","approve","muted"])]
     confirm_clean: bool,
@@ -260,6 +311,16 @@ fn snapshot(path: Option<&Path>, library: Option<&Path>) -> Result<Option<Catalo
         }
     })
     .transpose()
+}
+
+fn verified_snapshot(
+    path: Option<&Path>,
+    library: Option<&Path>,
+    evidence: Vec<PathBuf>,
+) -> Result<Option<Catalog>> {
+    snapshot(path, library)?
+        .map(|c| crate::qc_catalog::with_evidence(c, evidence))
+        .transpose()
 }
 
 fn simulation(dir: &Path, catalog: Option<&Catalog>) -> Result<(Offline, usize)> {
@@ -341,6 +402,13 @@ impl Iteration {
             "discard requires a verified QC catalog session"
         );
         let bytes = read(&self.file)?;
+        if self.trial_h90_pair {
+            ensure!(
+                task == Task::Save,
+                "--trial-h90-pair is only available for tone save"
+            );
+            return h90::trial_save(&self, &bytes);
+        }
         if h90::Patch::recognizes(&bytes) {
             ensure!(self.catalog.is_none(), "--catalog requires a QC document");
             return h90::run(&self, task, &bytes);
@@ -352,9 +420,11 @@ impl Iteration {
                 && self.confirm_active.is_none(),
             "H90 options require a rigzen.h90 document"
         );
-        let book = snapshot(self.catalog.as_deref(), self.library.as_deref())?
-            .map(|c| crate::qc_catalog::with_evidence(c, std::mem::take(&mut self.evidence)))
-            .transpose()?;
+        let book = verified_snapshot(
+            self.catalog.as_deref(),
+            self.library.as_deref(),
+            std::mem::take(&mut self.evidence),
+        )?;
         let catalog = book.as_ref();
         let tone = Recipe::parse(&bytes, &microphones(self.mic_map.as_deref())?, catalog)?;
         if let (Some(c), Some(dir)) = (catalog, self.session.as_deref())
@@ -411,11 +481,13 @@ impl Action {
                 evidence,
                 h90,
                 algorithm,
+                h90_reference,
                 capture,
                 mic_map,
             } => {
                 if h90 {
-                    h90::models(algorithm.as_deref(), capture.as_deref())?
+                    let report = h90::models(algorithm.as_deref(), capture.as_deref())?;
+                    h90::references(h90_reference)?.include(report, algorithm.as_deref())
                 } else if let Some(c) = snapshot(book.as_deref(), library.as_deref())? {
                     crate::qc_catalog::with_evidence(c, evidence)?.tone_models(id)?
                 } else {
@@ -425,6 +497,41 @@ impl Action {
                         &microphones(mic_map.as_deref())?,
                     )?
                 }
+            }
+            Self::H90Draft {
+                file,
+                trial_slot,
+                simulate_clean,
+                capture,
+                changes,
+                reviewed,
+                yaml,
+            } => {
+                let report = h90::draft(
+                    &read(&file)?,
+                    capture.as_deref(),
+                    changes.as_deref(),
+                    reviewed,
+                    trial_slot,
+                    simulate_clean,
+                )?;
+                if yaml {
+                    let key = if reviewed { "reviewed_yaml" } else { "yaml" };
+                    print!("{}", report[key].as_str().context("missing H90 YAML")?);
+                    return Ok(());
+                }
+                report
+            }
+            Self::H90Regression {
+                capture,
+                h90_reference,
+                expect_algorithms,
+            } => {
+                let references = h90::references(h90_reference)?;
+                references.include(
+                    h90::regression(capture.as_deref(), expect_algorithms)?,
+                    None,
+                )
             }
             Self::Example { out, h90, working } => {
                 let text = if h90 {
@@ -449,6 +556,7 @@ impl Action {
             Self::Check {
                 file,
                 library,
+                evidence,
                 reviewed,
                 editable_defaults,
                 catalog: book,
@@ -476,7 +584,7 @@ impl Action {
                     let t = Recipe::parse(
                         &bytes,
                         &microphones(mic_map.as_deref())?,
-                        snapshot(book.as_deref(), library.as_deref())?.as_ref(),
+                        verified_snapshot(book.as_deref(), library.as_deref(), evidence)?.as_ref(),
                     )?;
                     let checked = if reviewed {
                         t.reviewed_definition()?
@@ -498,6 +606,7 @@ impl Action {
                 }
             }
             Self::Adjust(args) => return args.run(),
+            Self::Chain(args) => return args.run(),
             Self::SimulateTurn(args) => args.run()?,
             Self::Preview(args) => args.run(Task::Preview)?,
             Self::Apply(args) => args.run(Task::Apply)?,
@@ -535,6 +644,7 @@ impl Action {
                 library,
                 evidence,
                 h90,
+                h90_reference,
                 simulate,
                 capture,
                 mic_map,
@@ -543,11 +653,18 @@ impl Action {
                 muted,
                 isolation,
                 allow_inserts,
+                allow_structure,
                 approve,
             } => {
                 if h90 {
                     return assistant::serve_h90(
-                        capture, simulate, session, device, muted, approve,
+                        capture,
+                        simulate,
+                        session,
+                        device,
+                        muted,
+                        approve,
+                        h90::references(h90_reference)?,
                     );
                 }
                 let mics = microphones(mic_map.as_deref())?;
@@ -576,6 +693,8 @@ impl Action {
                                 id,
                                 c.clone(),
                                 isolation.declarations(),
+                                allow_inserts,
+                                allow_structure,
                             )?;
                             return assistant::serve_catalog(editor, c);
                         }

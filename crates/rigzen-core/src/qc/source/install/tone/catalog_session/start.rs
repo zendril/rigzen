@@ -103,12 +103,7 @@ impl Start {
             "QC target catalog differs from the authoring declarations"
         );
         let placements = bound.blocks.len();
-        let settings: usize = draft
-            .doc
-            .blocks
-            .values()
-            .map(|b| b.controls.len() + usize::from(b.bypass.is_some()) + b.assets.len())
-            .sum();
+        let settings = bound.max_settings_requests();
         ensure!(settings <= 998, "catalog tone exceeds QC journal capacity");
         let mut review = json!({
             "format":"rigzen.tone.catalog.start","version":1,"mode":"qc_catalog",
@@ -116,7 +111,7 @@ impl Start {
             "requested":draft.doc, "grid":bound.grid(), "routing":"single_row",
             "signal_chain":draft.check()?["signal_chain"],
             "from":before.position(),"position":position,"catalog_sha256":target,
-            "library_sha256":draft.library, "control_scope_sha256":digest(&serde_json::to_vec(&bound.controls)?),
+            "library_sha256":draft.library, "control_scope_sha256":bound.control_scope()?,
             "selection":{"source":before.position(),"position":position,"vacant":true,
                 "before_observation_sha256":fingerprint(&before)?,"check_observation_sha256":fingerprint(&check)?},
             "working_sha256":digest(check.working_grid()),"max_preset_switches":1,
@@ -176,10 +171,11 @@ impl Start {
         for (i, step) in steps.iter().enumerate() {
             step.request(&bound, u64::MAX, i)?;
         }
-        let review = json!({"format":"rigzen.tone.catalog.placement","version":1,"phase":"placement",
+        let mut review = json!({"format":"rigzen.tone.catalog.placement","version":1,"phase":"placement",
             "start_id":id,"definition_id":bound.draft.id()?,"grid":bound.grid(),"destination":selected.position(),
             "routing":"single_row","route_row_1":route,"request_count":steps.len(),"can_apply":true,
             "working_only":true,"includes_save":false});
+        bound.pin_mic_scope(&mut review)?;
         let phase = Phase::new(review, bound, selected, steps)?;
         Ok(Placement {
             baseline: source,

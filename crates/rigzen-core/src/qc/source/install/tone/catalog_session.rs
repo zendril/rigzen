@@ -1,11 +1,11 @@
 //! One connected serial row on a QC with a known empty return position.
 //! Creation and revisions have separate approvals. A session can be
 //! reconstructed only by checking every original native readback.
-use super::{Address, Draft, Operation, action::Action, blank_review, sparse};
+use super::{Address, Draft, Operation, action::Action, blank_review, mics, setting_key, sparse};
 use crate::{
     digest,
     qc::{
-        AssetLibrary, Catalog,
+        AssetLibrary, Catalog, SCENES,
         assets::Selection,
         source::repository::{Repository, SessionControls, Trial},
         wire::{self, VacantGrid, catalog_compare as compare},
@@ -17,13 +17,18 @@ use std::collections::BTreeMap;
 
 mod binding;
 mod changes;
+mod extension;
+mod microphones;
+mod modes;
 mod permit;
 mod rehearsal;
+mod scenes;
 mod start;
 #[cfg(test)]
 mod tests;
 use binding::{Binding, Purpose};
 use changes::{Addressed, Delta, Key, Raw, Settings, Step};
+pub use extension::Extension;
 pub use permit::Permit;
 use permit::Phase;
 pub use rehearsal::rehearse;
@@ -126,6 +131,7 @@ impl Session {
         if let Some(proposal) = &self.manual_revision {
             result["manual_revision"] = proposal.clone();
         }
+        self.bound.pin_mic_scope(&mut result)?;
         Ok(result)
     }
 
@@ -149,7 +155,7 @@ impl Session {
             self.current.working_grid(),
             observed.working_grid(),
         )?;
-        let mut delta = Delta::new(
+        let delta = Delta::new(
             &old,
             &actual,
             defaults,
@@ -157,6 +163,10 @@ impl Session {
             observed.working_grid(),
             catalog,
         )?;
+        self.review_delta(delta, observed)
+    }
+
+    fn review_delta(&self, mut delta: Delta, observed: &VacantGrid) -> Result<Delta> {
         let r = &mut delta.review;
         r["phase"] = if delta.steps.is_empty() {
             "inspect".into()
@@ -198,8 +208,12 @@ impl Session {
     }
 
     pub fn preview_cached(&self, draft: &Draft, catalog: &Catalog) -> Result<Value> {
-        let next = self.next(draft, catalog)?;
-        let mut review = self.delta(&next, &self.current, Some(catalog))?.review;
+        let mut review = if self.needs_extension(draft) {
+            self.plan_extension(draft, catalog, &self.current)?.0
+        } else {
+            let next = self.next(draft, catalog)?;
+            self.delta(&next, &self.current, Some(catalog))?.review
+        };
         review["mode"] = "last_verified_qc_catalog".into();
         review["device_access"] = false.into();
         Ok(review)

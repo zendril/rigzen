@@ -113,6 +113,26 @@ pub fn discard(permit: rigzen_core::capture::DiscardPermit, folder: &Path) -> Re
         .context("QC selection verified but receipt failed. Verify the archives offline")
 }
 
+pub fn select_from_vacant(
+    permit: rigzen_core::capture::VacantSelectionPermit,
+    folder: &Path,
+) -> Result<Value> {
+    use rigzen_core::qc::wire::{VacantSelectionStep, select_from_vacant};
+    prepare(folder, "selection.json", &permit.record()?)?;
+    let result = exclusive_session(move |queue| {
+        select_from_vacant(queue, permit, |step| match step {
+            VacantSelectionStep::Before(s) => save_vacant(s, &folder.join("before")),
+            VacantSelectionStep::Intent => record_intent(folder),
+            VacantSelectionStep::Named(s) => save_qc(s, &folder.join("after"), true),
+            VacantSelectionStep::Vacant(s) => save_vacant(s, &folder.join("after")),
+        })
+    })
+    .context("QC selection incomplete. Inspect the position and run records. No automatic retry")?;
+    finish(folder, result).context(
+        "QC position verified but result file failed. Verify the archives offline, do not resend",
+    )
+}
+
 pub fn select(permit: rigzen_core::capture::SelectionPermit, folder: &Path) -> Result<Value> {
     use rigzen_core::qc::wire::SelectionStep;
     prepare(folder, "selection.json", &permit.record()?)?;

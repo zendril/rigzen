@@ -2,7 +2,7 @@
 //! intent and readback. Never deserialize an executable permit from disk.
 use super::*;
 use crate::{live, qc_build};
-use rigzen_core::tone::catalog_session::Placement;
+use rigzen_core::tone::catalog_session::{Extension, Placement};
 
 pub(super) struct Journal<'a> {
     dir: &'a Path,
@@ -176,6 +176,19 @@ impl<'a> Journal<'a> {
         )
     }
 
+    fn extended(&self, previous: Session, draft: &Draft, dir: &Path) -> Result<Update> {
+        let plan = previous.extend(draft, self.catalog, vacant(&dir.join("observed"))?)?;
+        let phase = dir.join("extension");
+        check_steps(&phase, plan.review())?;
+        plan.verify(
+            self.catalog,
+            &archive::member(&phase, "build.json")?,
+            &archive::member(&phase, "result.json")?,
+            |n| qc_build::observation(&phase, n),
+            vacant(&dir.join("defaults"))?,
+        )
+    }
+
     pub(super) fn reload(&self, count: usize) -> Result<Session> {
         self.replay(count, None)
     }
@@ -213,12 +226,16 @@ impl<'a> Journal<'a> {
                 "update.json".to_owned(),
                 "verified".to_owned(),
             ]);
+            let extends = n > 1 && session.needs_extension(&draft);
             let update = if n == 1 {
                 ensure!(
                     draft.id()? == stored(self.dir, self.catalog)?.id()?,
                     "changed initial QC definition"
                 );
                 session.initial()?
+            } else if extends {
+                expected.extend(["observed".into(), "extension".into(), "defaults".into()]);
+                self.extended(session, &draft, &dir)?
             } else {
                 expected.insert("observed".into());
                 let cached = session.preview_cached(&draft, self.catalog)?;
@@ -245,11 +262,11 @@ impl<'a> Journal<'a> {
             };
             let recover = recovery.filter(|_| n == count);
             if recover.is_some() {
-                // The first revision can use every insertion default. In
-                // that case placed() already replayed all the write evidence
-                // and an unexpected changes folder still fails the layout check.
+                // Initial or added models may use every insertion default.
+                // Their placement receipts have already been replayed.
                 ensure!(
-                    (n == 1 || record.is_some()) && !dir.join("verified").try_exists()?,
+                    (n == 1 || extends || record.is_some())
+                        && !dir.join("verified").try_exists()?,
                     "confirm requires a completed placement or settings phase and a missing final read"
                 );
                 expected.remove("verified");
@@ -297,7 +314,8 @@ impl<'a> Journal<'a> {
         transport::build(&self.dir.join("placement"), plan.authorize(&id)?, isolation)?;
         self.confirm(&self.dir.join("defaults"), isolation)?;
         let update = self.placed()?.initial()?;
-        count_writes(self.apply(1, draft, update, isolation)?, structural, 1)
+        self.create_revision(1, draft, None)?;
+        count_writes(self.finish(1, draft, update, isolation)?, structural, 1)
     }
 
     fn confirm(&self, destination: &Path, isolation: Isolation) -> Result<()> {
@@ -305,7 +323,27 @@ impl<'a> Journal<'a> {
         live::save_vacant(&sample, destination)
     }
 
-    fn apply(
+    fn create_revision(
+        &self,
+        n: usize,
+        draft: &Draft,
+        observed: Option<&VacantGrid>,
+    ) -> Result<PathBuf> {
+        self.editing()?;
+        ensure!(
+            n <= 999999 && self.count()? + 1 == n,
+            "concurrent catalog update or revision limit"
+        );
+        let dir = self.revision(n);
+        stage::create(&dir)?;
+        save_draft(&dir, draft, self.catalog)?;
+        if let Some(observed) = observed {
+            live::save_vacant(observed, &dir.join("observed"))?;
+        }
+        Ok(dir)
+    }
+
+    fn finish(
         &self,
         n: usize,
         draft: &Draft,
@@ -318,17 +356,7 @@ impl<'a> Journal<'a> {
             "unresolved QC catalog conflict. No settings sent"
         );
         let writes = requests(&result)?;
-        self.editing()?;
-        ensure!(
-            n <= 999999 && self.count()? + 1 == n,
-            "concurrent catalog update or revision limit"
-        );
         let dir = self.revision(n);
-        stage::create(&dir)?;
-        save_draft(&dir, draft, self.catalog)?;
-        if n > 1 {
-            live::save_vacant(update.observed(), &dir.join("observed"))?;
-        }
         write_checked(&dir, "update.json", &serde_json::to_vec_pretty(&result)?)?;
         if writes != 0 {
             let permit = update.authorize(text_key(&result, "build_id")?)?;
@@ -353,15 +381,36 @@ impl<'a> Journal<'a> {
         session: Session,
         draft: &Draft,
         isolation: Isolation,
+        allow_inserts: bool,
+        allow_structure: bool,
     ) -> Result<Change> {
         // Validate the whole revision before even opening the explicit live preview.
         let cached = session.preview_cached(draft, self.catalog)?;
+        let extends = session.needs_extension(draft);
+        if session.changes_existing_block(draft) {
+            ensure!(
+                allow_structure,
+                "restart the catalog editor with --allow-structure to change an existing block"
+            );
+        } else {
+            ensure!(
+                !extends || allow_inserts,
+                "restart the catalog editor with --allow-inserts to add models"
+            );
+        }
         let actual = transport::observe(Some(self.position), isolation, self.catalog)?;
+        if extends {
+            return Ok(Change::Extend(Box::new(session.extend(
+                draft,
+                self.catalog,
+                actual,
+            )?)));
+        }
         let same = session.current().working_grid() == actual.working_grid()
             && session.status()?["definition_id"] == draft.id()?;
         let update = session.preview(draft, self.catalog, actual)?;
         update.require_safe_adoption(&cached)?;
-        Ok(Change { update, same })
+        Ok(Change::Settings(Box::new(update), same))
     }
 
     pub(super) fn commit(
@@ -373,27 +422,61 @@ impl<'a> Journal<'a> {
         isolation: Isolation,
     ) -> Result<Value> {
         ensure!(
-            change.update.review()["can_apply"] == true,
+            change.review()["can_apply"] == true,
             "manual QC catalog conflict: {}. No changes sent",
-            change.update.review()["conflicts"]
+            change.review()["conflicts"]
         );
-        change.update.require_preview(id)?;
-        let mut result = change.update.review().clone();
-        if change.same && requests(&result)? == 0 {
+        let (update, same) = match change {
+            Change::Settings(update, same) => (*update, same),
+            Change::Extend(plan) => return self.insert(count + 1, draft, *plan, id, isolation),
+        };
+        update.require_preview(id)?;
+        let mut result = update.review().clone();
+        if same && requests(&result)? == 0 {
             result["revision"] = count.into();
-            result["working_sha256"] =
-                rigzen_core::digest(change.update.observed().working_grid()).into();
+            result["working_sha256"] = rigzen_core::digest(update.observed().working_grid()).into();
             result["unchanged_outside_plan"] = true.into();
             result["working_grid_already_matches"] =
                 (result["pending_manual_changes"] == serde_json::json!([])).into();
             result["saved"] = false.into();
             return count_writes(result, 0, 0);
         }
-        count_writes(
-            self.apply(count + 1, draft, change.update, isolation)?,
-            0,
-            0,
-        )
+        self.create_revision(count + 1, draft, Some(update.observed()))?;
+        count_writes(self.finish(count + 1, draft, update, isolation)?, 0, 0)
+    }
+
+    fn insert(
+        &self,
+        n: usize,
+        draft: &Draft,
+        plan: Extension,
+        id: &str,
+        isolation: Isolation,
+    ) -> Result<Value> {
+        ensure!(
+            plan.review()["preview_id"] == id,
+            "stale QC placement preview"
+        );
+        let placement = plan.review()["placement"].clone();
+        let structural = plan.review().get("structural_change").cloned();
+        let requests = requests(plan.review())?;
+        let dir = self.create_revision(n, draft, Some(plan.observed()))?;
+        transport::build(&dir.join("extension"), plan.authorize(id)?, isolation)?;
+        self.confirm(&dir.join("defaults"), isolation).context(
+            "QC placement could not be confirmed. Preserve the journal and do not repeat",
+        )?;
+        let update = self.extended(self.reload(n - 1)?, draft, &dir)?;
+        let mut result = self.finish(n, draft, update, isolation)?;
+        result["settings_preview_id"] = result["preview_id"].clone();
+        result["preview_id"] = id.into();
+        result["placement"] = placement;
+        if let Some(operation) = structural {
+            result["structural_change"] = operation;
+            result["insertions"] = 0.into();
+        } else {
+            result["insertions"] = requests.into();
+        }
+        count_writes(result, requests, 0)
     }
 
     pub(super) fn discard(
@@ -510,7 +593,16 @@ fn count_writes(mut result: Value, placement: u64, selection: u64) -> Result<Val
     Ok(result)
 }
 
-pub(super) struct Change {
-    pub(super) update: Update,
-    same: bool,
+pub(super) enum Change {
+    Settings(Box<Update>, bool),
+    Extend(Box<Extension>),
+}
+
+impl Change {
+    pub(super) fn review(&self) -> &Value {
+        match self {
+            Self::Settings(update, _) => update.review(),
+            Self::Extend(plan) => plan.review(),
+        }
+    }
 }

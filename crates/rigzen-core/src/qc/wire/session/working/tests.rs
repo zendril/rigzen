@@ -1093,6 +1093,7 @@ fn linked_study_observes_every_serial_location_and_stops_at_a_late_failure() -> 
 
 mod ports;
 mod tone;
+mod vacant_selection;
 mod verification;
 #[derive(Default)]
 struct Device {
@@ -1107,6 +1108,7 @@ struct Device {
     load: Option<u8>,
     save: bool,
     leave: bool,
+    select: Option<u8>,
 }
 impl Device {
     fn reply(&mut self, command: u16, mut data: Vec<u8>) {
@@ -1150,10 +1152,12 @@ impl Transport for Device {
             }
             VERSION => reply.extend([112, 1]),
             MODEL_REPO => reply.extend(bytes(26, &working_catalog())),
-            POSITION if self.leave && head.action == UPDATE => {
+            POSITION if (self.leave || self.select.is_some()) && head.action == UPDATE => {
                 self.writes += 1;
                 assert_eq!(self.writes, 1);
-                assert_eq!(&raw[reply.len()..], b"\x1a\x05local\x20\x00\x28\x00");
+                let mut expected = *b"\x1a\x05local\x20\x00\x28\x00";
+                expected[8] = self.select.unwrap_or(0);
+                assert_eq!(&raw[reply.len()..], &expected);
                 if self.fault == Fault::UnknownDelivery {
                     anyhow::bail!("uncertain selection")
                 }
@@ -1254,8 +1258,8 @@ impl Transport for Device {
                             32,
                             if written && self.fault == Fault::WrongPointer {
                                 1
-                            } else if self.leave && written {
-                                0
+                            } else if (self.leave || self.select.is_some()) && written {
+                                self.select.unwrap_or(0)
                             } else {
                                 7
                             },
@@ -1264,7 +1268,9 @@ impl Transport for Device {
                     SCENE => reply.extend([24, 0]),
                     DIRTY => reply.extend([
                         24,
-                        u8::from(if self.leave {
+                        u8::from(if self.select.is_some() {
+                            self.fault == Fault::Collateral && written
+                        } else if self.leave {
                             false
                         } else if self.save {
                             !written
@@ -1274,18 +1280,31 @@ impl Transport for Device {
                     ]),
                     FILE => {
                         reply.extend([24, 0]);
-                        let contents = if self.leave
-                            || self.save && (written || self.fault == Fault::Occupied)
-                        {
-                            saved_listing(self.fault)
-                        } else {
-                            listing()
-                        };
+                        let contents =
+                            if self.select.is_some() && written && self.fault == Fault::Directory {
+                                saved_listing(Fault::None)
+                            } else if self.leave
+                                || self.save && (written || self.fault == Fault::Occupied)
+                            {
+                                saved_listing(self.fault)
+                            } else {
+                                listing()
+                            };
                         reply.extend(bytes(34, &contents));
                     }
                     PRESET => {
                         self.observations += 1;
-                        let mut data = if self.leave {
+                        let mut data = if let Some(destination) = self.select {
+                            if written && destination == 0 {
+                                prior()?
+                            } else {
+                                buffer(if written && self.fault == Fault::Occupied {
+                                    2
+                                } else {
+                                    0
+                                })?
+                            }
+                        } else if self.leave {
                             if written { prior()? } else { save_grid(false)? }
                         } else if self.save {
                             let mut p = save_grid(written)?;
