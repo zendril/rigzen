@@ -193,6 +193,34 @@ impl Model {
 }
 
 impl Bank {
+    fn manual_value(&self, key: &str, raw: f32) -> Result<Value> {
+        let field = BOOK
+            .named(&self.algorithm)
+            .context("unknown H90 algorithm")?
+            .control_by_name(key)?;
+        let exact = f64::from(raw);
+        ensure!(
+            effects::valid(field, exact),
+            "invalid manual H90 value for {key}"
+        );
+        if let Some(names) = field.labels
+            && let Some((_, label)) = names
+                .iter()
+                .enumerate()
+                .find(|(i, _)| (*i as f32).to_bits() == raw.to_bits())
+        {
+            return Ok(json!(label));
+        }
+        // Widening a native float directly to f64 exposes digits the player
+        // never entered. Only shorten it if the control and its bits agree.
+        let short: f64 = raw.to_string().parse()?;
+        if effects::valid(field, short) && (short as f32).to_bits() == raw.to_bits() {
+            Ok(json!(short))
+        } else {
+            Ok(json!(exact))
+        }
+    }
+
     fn normalize(
         &mut self,
         side: char,
@@ -573,10 +601,16 @@ impl Tone {
                 let key = item["key"]
                     .as_str()
                     .context("unknown manual H90 parameter")?;
+                let bank = match side {
+                    'A' => &self.a,
+                    'B' => self.b.as_ref().context("H90 side B is Thru")?,
+                    _ => bail!("unknown H90 side"),
+                };
                 Ok(crate::source::Adjustment {
                     at: side.to_string(),
                     control: key.into(),
-                    value: item["working"].clone(),
+                    value: bank
+                        .manual_value(key, serde_json::from_value(item["working"].clone())?)?,
                     scene: None,
                 })
             })
