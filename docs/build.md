@@ -57,19 +57,23 @@ Run `target/release/rigzen` or `target\release\rigzen.exe` with `compare A B --d
 
 ## Test the standalone executable
 
-The offline workflow performs the following checks on Windows, macOS and Linux. Run them from a checkout with Python 3.11 or newer.
+Run these checks from the workspace root on Windows, macOS or Linux. The workspace tests include the Rust release tools. The `cargo xtask` alias runs the development tools with the workspace lockfile. To work offline after fetching the dependencies, set `CARGO_NET_OFFLINE=true`.
 
 ```sh
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
 cargo build --locked --bin rigzen
-python -B -m unittest discover -s tools -p "test_*.py"
-python -B tools/release.py smoke
+cargo xtask smoke
 ```
 
 The last command copies only the debug executable to a temporary folder with spaces in its name. It checks the version, demo, example source files, both simulated H90 selections and QC scene paths, then regenerates the installation and checks every output. It also checks the [collection summary](install.md#find-missing-support-across-a-collection), composes both programs, applies a short YAML variation, and adds it to a separate library. One role shares the existing program and the other receives a new logical slot. A local MCP session checks the read-only tool list and compares the selected reconstruction, isolated sources and variation preview against the CLI. These checks use no device access.
 
 ## Maintainer workflow
 
-[Build packages](https://github.com/zendril/rigzen/actions/workflows/build.yml) runs on demand or when a tag beginning with `v` is pushed. The workspace version determines the filenames and the tag. A mismatched tag stops the run. Packaging uses Python 3.11 or newer. The standalone app only needs the executable.
+[Build packages](https://github.com/zendril/rigzen/actions/workflows/build.yml) runs on demand or when a tag beginning with `v` is pushed. The workspace version determines the filenames and the tag. A mismatched tag stops the run. Packaging uses Cargo and the same stable Rust toolchain. Only the Rigzen executable is needed to run the app.
+
+Run `cargo xtask plan` to see the tag and target matrix. The package job uses `cargo xtask remap` to keep build paths private. After a local release build with `--target`, run `cargo xtask notices --target TARGET` and `cargo xtask pack PLATFORM` on the matching host. Substitute the target triple and platform from the matrix. The notices come from Rigzen's normal and build dependencies. The archive and checksum go into `dist/`. The separate `cargo xtask collect` command checks all five `artifacts/PLATFORM/` directories before staging `release/`. It never runs downloaded executables.
 
 1. Update the workspace version and lockfile together. Review the source, dependency notices and release notes. Wait for the offline checks for the chosen commit.
 2. Run **Build packages** on main. Leave **Stage a GitHub prerelease draft** unchecked to test the process without creating a release. Use the `verified` artifact for all archives and checksums. Actions artifacts expire after 14 days.
