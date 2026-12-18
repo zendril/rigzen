@@ -5,6 +5,52 @@ fn example() -> Result<Tone> {
 }
 
 #[test]
+fn the_simulated_player_can_move_the_same_knob_again_without_changing_the_accepted_tone()
+-> Result<()> {
+    let tone = example()?;
+    let mut qc = Simulation::default();
+    let turn = |q: &mut Simulation, v: f64| q.simulate_turn("R1C2", "GAIN", None, json!(v));
+    assert!(turn(&mut qc, 4.1).is_err());
+    qc.apply(&tone, None)?;
+    let before = qc.status()?;
+    let first = turn(&mut qc, 4.1)?;
+    assert_eq!(first["definition_id"], before["definition_id"]);
+    assert_eq!(first["device_access"], false);
+    assert_ne!(first["working_sha256"], before["working_sha256"]);
+    assert_eq!(first["pending_manual_changes"][0]["control"], "R1C2.GAIN");
+    let once = qc.snapshot()?;
+    let mut corrupt = once.clone();
+    corrupt["manual_revision"]["yaml"] = json!(tone.yaml()?);
+    assert!(Simulation::restore(&corrupt).is_err());
+    let mut restored = Simulation::restore(&once)?;
+    assert_eq!(turn(&mut restored, 4.1)?, first);
+    let second = turn(&mut restored, 4.7)?;
+    assert_ne!(second["working_sha256"], first["working_sha256"]);
+    assert_eq!(second["definition"], before["definition"]);
+    let two = restored.simulate_turn("R1C5", "MIX (%)", None, json!(19))?;
+    assert_eq!(two["pending_manual_changes"].as_array().unwrap().len(), 2);
+    let mut check = Simulation::restore(&restored.snapshot()?)?;
+    let held = check.status()?;
+    assert!(
+        check
+            .simulate_turn("R1C2", "GAIN", Some('E'), json!(4))
+            .is_err()
+    );
+    assert!(turn(&mut check, 999.).is_err());
+    assert_eq!(check.status()?, held);
+    let single = turn(&mut check, 3.2)?;
+    assert_eq!(
+        single["pending_manual_changes"].as_array().unwrap().len(),
+        1
+    );
+    let cleared = check.simulate_turn("R1C5", "MIX (%)", None, json!(12))?;
+    assert_eq!(cleared["working_sha256"], before["working_sha256"]);
+    assert!(cleared.get("manual_revision").is_none());
+    assert_eq!(cleared["pending_manual_changes"], json!([]));
+    Ok(())
+}
+
+#[test]
 fn conversation_uses_one_grid_then_explicit_save() -> Result<()> {
     let mut tone = example()?;
     let mut qc = Simulation::default();

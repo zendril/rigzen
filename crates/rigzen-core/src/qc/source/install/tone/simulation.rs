@@ -221,12 +221,103 @@ struct State {
     saved: bool,
 }
 
+impl State {
+    // Store an exact, typed projection only when the simulated player has
+    // changed something. Old checkpoints stay valid. Never load grid bytes.
+    fn manual(&self) -> Result<Option<(Tone, Value)>> {
+        let defaults = placement(&self.definition)?;
+        if self.definition.resolve(&defaults)?.encode()? == self.working {
+            return Ok(None);
+        }
+        ensure!(
+            !self.saved,
+            "saved simulation cannot have pending manual controls"
+        );
+        let actual = Definition::read(&self.working)?;
+        let delta = self
+            .definition
+            .diff(Some(&self.definition), &defaults, &actual)?;
+        let candidate = delta.manual_revision(&self.definition, &defaults, &actual)?;
+        ensure!(
+            candidate.resolve(&defaults)?.encode()? == self.working,
+            "cannot represent these simulated manual controls exactly"
+        );
+        Ok(Some((
+            candidate,
+            delta.report["pending_manual_changes"].clone(),
+        )))
+    }
+}
+
 #[derive(Default)]
 pub struct Simulation(Option<State>);
 
 impl Simulation {
     pub fn current(&self) -> Result<&Tone> {
         Ok(&self.0.as_ref().context("apply a tone first")?.definition)
+    }
+
+    /// Simulate a player moving one existing control. The authored
+    /// definition stays unchanged. Assignment and mode changes are excluded.
+    pub fn simulate_turn(
+        &mut self,
+        at: &str,
+        control: &str,
+        scene: Option<char>,
+        value: Value,
+    ) -> Result<Value> {
+        let s = self.0.as_ref().context("apply a simulated tone first")?;
+        ensure!(!s.saved, "this tone simulation was saved and closed");
+        let prior = s.manual()?.map_or_else(|| s.definition.clone(), |(t, _)| t);
+        let next = prior.revise(at, control, scene, value)?;
+        let actual = Definition::read(&s.working)?;
+        let delta = next.diff(Some(&prior), &placement(&prior)?, &actual)?;
+        delta.ready()?;
+        let mut controls = 0;
+        for step in &delta.steps {
+            match step {
+                Action::Setting {
+                    change: Operation::SelectScene { .. },
+                } => {}
+                Action::Setting {
+                    change: Operation::Value { .. } | Operation::Bypass { .. },
+                } => controls += 1,
+                _ => anyhow::bail!(
+                    "a simulated turn must keep the existing layout, selectors and scene assignments"
+                ),
+            }
+        }
+        ensure!(controls <= 1, "a simulated turn can move only one control");
+        let working = receive(&actual, &delta)?;
+        if working == s.working {
+            return self.status();
+        }
+        let candidate = Self(Some(State {
+            definition: s.definition.clone(),
+            working,
+            revision: s
+                .revision
+                .checked_add(1)
+                .context("too many tone revisions")?,
+            saved: false,
+        }));
+        let status = candidate.status()?;
+        *self = candidate;
+        Ok(status)
+    }
+
+    pub fn status(&self) -> Result<Value> {
+        let mut status = self.snapshot()?;
+        status["device_access"] = false.into();
+        status["device_write_allowed"] = false.into();
+        if status.get("pending_manual_changes").is_none() {
+            status["pending_manual_changes"] = json!([]);
+        }
+        if let Some(s) = &self.0 {
+            status["definition_id"] = s.definition.id()?.into();
+            status["yaml"] = s.definition.yaml()?.into();
+        }
+        Ok(status)
     }
 
     pub fn preview(&self, tone: &Tone) -> Result<Value> {
@@ -317,12 +408,16 @@ impl Simulation {
         report["unchanged_outside_plan"] = json!(true);
         report["saved"] = json!(false);
         report["working_sha256"] = json!(digest(&working));
-        self.0 = Some(State {
+        let candidate = State {
             definition,
             working,
             revision,
             saved: false,
-        });
+        };
+        if report["pending_manual_changes"] != json!([]) {
+            candidate.manual()?;
+        }
+        self.0 = Some(candidate);
         Ok(report)
     }
 
@@ -358,6 +453,11 @@ impl Simulation {
         };
         let mut data = json!({"mode":"simulation","revision":s.revision,"saved":s.saved,
             "definition":s.definition,"working_sha256":digest(&s.working)});
+        if let Some((proposal, pending)) = s.manual()? {
+            data["pending_manual_changes"] = pending;
+            data["manual_revision"] = crate::source::manual_proposal(Ok(proposal.yaml()?));
+            data["manual_revision"]["observation"] = "simulation".into();
+        }
         if let Some(map) = s.definition.checkpoint()?.get("mic_menu") {
             data["mic_menu"] = map.clone();
         }
@@ -371,7 +471,18 @@ impl Simulation {
             doc["definition"].clone()
         };
         let tone = Tone::from_checkpoint(&serde_json::to_vec(&checkpoint)?)?;
-        let working = tone.resolve(&placement(&tone)?)?.encode()?;
+        let observed = match doc.get("manual_revision") {
+            Some(proposal) => {
+                let yaml = proposal["yaml"]
+                    .as_str()
+                    .context("missing simulated manual controls")?;
+                let active = Tone::parse_with_mics(yaml.as_bytes(), &tone.1)?;
+                tone.require_continuation(&active)?;
+                active
+            }
+            None => tone.clone(),
+        };
+        let working = observed.resolve(&placement(&tone)?)?.encode()?;
         let revision = serde_json::from_value::<u32>(doc["revision"].clone())?;
         let saved = doc["saved"].as_bool().context("missing simulation state")?;
         let result = Self(Some(State {

@@ -74,6 +74,8 @@ pub enum Action {
     },
     /// Revise one control in a QC or H90 definition offline. Print the result without overwriting the file.
     Adjust(revise::Adjustment),
+    /// Model one player adjustment in a QC simulation. No device access or change to accepted YAML.
+    SimulateTurn(revise::Turn),
     /// Calculate changes without applying them. Defaults to a simulated empty QC.
     Preview(Iteration),
     /// Apply only the computed changes to a single working grid.
@@ -227,6 +229,32 @@ fn simulation(dir: &Path, catalog: Option<&Catalog>) -> Result<(Offline, usize)>
     Ok((restored, entries.len()))
 }
 
+fn record_simulation(
+    dir: &Path,
+    catalog: Option<&Catalog>,
+    count: usize,
+    before: Value,
+    after: Value,
+) -> Result<()> {
+    if before != after {
+        ensure!(count < 999999, "simulation checkpoint limit reached");
+        ensure!(
+            Offline::open(Some(&after), catalog)?.snapshot()? == after,
+            "cannot restore the simulated settings"
+        );
+        if count == 0 {
+            fs::create_dir(dir).context("creating simulation folder")?;
+        }
+        let member = dir.join(format!("sim-{:06}.json", count + 1));
+        write_new(&member, &serde_json::to_vec(&after)?)?;
+        ensure!(
+            simulation(dir, catalog)?.0.snapshot()? == after,
+            "simulation checkpoint failed verification"
+        );
+    }
+    Ok(())
+}
+
 impl Iteration {
     fn run(self, task: Task) -> Result<Value> {
         let bytes = read(&self.file)?;
@@ -271,18 +299,7 @@ impl Iteration {
             Task::Apply => qc.apply(&tone, self.approve.as_deref())?,
             Task::Save => qc.save(&tone, catalog)?,
         };
-        let after = qc.snapshot()?;
-        if before != after {
-            if count == 0 {
-                fs::create_dir(dir).context("creating simulation folder")?;
-            }
-            let member = dir.join(format!("sim-{:06}.json", count + 1));
-            write_new(&member, &serde_json::to_vec(&after)?)?;
-            ensure!(
-                simulation(dir, catalog)?.0.snapshot()? == after,
-                "simulation checkpoint failed verification"
-            );
-        }
+        record_simulation(dir, catalog, count, before, qc.snapshot()?)?;
         Ok(result)
     }
 }
@@ -381,6 +398,7 @@ impl Action {
                 }
             }
             Self::Adjust(args) => return args.run(),
+            Self::SimulateTurn(args) => args.run()?,
             Self::Preview(args) => args.run(Task::Preview)?,
             Self::Apply(args) => args.run(Task::Apply)?,
             Self::Save(args) => args.run(Task::Save)?,
@@ -396,7 +414,7 @@ impl Action {
                 } else if device::exists(&session)? {
                     device::status(&session)?
                 } else {
-                    simulation(&session, None)?.0.snapshot()?
+                    simulation(&session, None)?.0.status()?
                 }
             }
             Self::Mcp {

@@ -1,5 +1,39 @@
-//! One declarative edit without a capture, live connection or file write.
+//! Revise a document or simulate a player adjusting a working control.
 use super::*;
+
+fn literal(value: String) -> Value {
+    serde_json::from_str(&value).unwrap_or(Value::String(value))
+}
+
+#[derive(Args)]
+pub struct Turn {
+    /// An applied QC simulation only.
+    #[arg(long)]
+    session: PathBuf,
+    /// Existing QC block or lane, such as R1C2.
+    #[arg(long)]
+    at: String,
+    /// Exact control name, including units.
+    #[arg(long)]
+    control: String,
+    /// Number or boolean in display units.
+    #[arg(long, allow_negative_numbers = true)]
+    value: String,
+    /// For a control already assigned to scenes.
+    #[arg(long)]
+    scene: Option<char>,
+}
+
+impl Turn {
+    pub(super) fn run(self) -> Result<Value> {
+        let dir = &self.session;
+        let (mut qc, count) = simulation(dir, None)?;
+        let before = qc.snapshot()?;
+        let status = qc.simulate_turn(&self.at, &self.control, self.scene, literal(self.value))?;
+        record_simulation(dir, None, count, before, qc.snapshot()?)?;
+        Ok(status)
+    }
+}
 
 #[derive(Args)]
 pub struct Adjustment {
@@ -34,7 +68,7 @@ pub struct Adjustment {
 impl Adjustment {
     pub(super) fn run(self) -> Result<()> {
         let bytes = read(&self.file)?;
-        let value = serde_json::from_str(&self.value).unwrap_or(Value::String(self.value));
+        let value = literal(self.value);
         let (mut report, yaml) = if h90::Patch::recognizes(&bytes) {
             ensure!(
                 self.scene.is_none()
