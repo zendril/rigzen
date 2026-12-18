@@ -258,10 +258,10 @@ impl Tone {
         crate::check_size(bytes)?;
         let value: Value = crate::source::change_document(bytes)?;
         if value.get("mic_menu").is_none() {
-            return Self::parse(bytes);
+            return Self::parse_stored(bytes, &MicMap::default());
         }
         let menus = MicMap::parse(&serde_json::to_vec(&value["mic_menu"])?)?;
-        let tone = Self::parse_with_mics(&serde_json::to_vec(&value["definition"])?, &menus)?;
+        let tone = Self::parse_stored(&serde_json::to_vec(&value["definition"])?, &menus)?;
         ensure!(
             tone.checkpoint()? == value,
             "inconsistent microphone checkpoint"

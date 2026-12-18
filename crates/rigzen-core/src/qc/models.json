@@ -1,6 +1,13 @@
 {
   "version": 1,
   "firmware": "4.1.0",
+  "constants": [
+    {"name":"LIN_SKEW","value":1},
+    {"name":"MIN_MIXER_DB","unit":"dB","value":-40},
+    {"name":"MAX_MIXER_DB","unit":"dB","value":12},
+    {"name":"MIN_CABSIM_DB","unit":"dB","value":-40},
+    {"name":"MAX_CABSIM_DB","unit":"dB","value":6}
+  ],
   "tempo": {"id":25000,"fields":24},
   "models": [
     {"id":8,"name":"Freeman BOD","role":"cell","layout":8,"bypass_index":8,"readback":{"insert":true,"shared":[0,2,3],"assign":[1,4,5,6],"scene":[1,4,5,6],"scene_bypass":true}},
