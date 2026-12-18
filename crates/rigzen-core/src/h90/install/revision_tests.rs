@@ -70,6 +70,38 @@ fn a_manual_revision_is_complete_zero_write_and_bound_to_the_last_observation() 
 }
 
 #[test]
+fn manual_yaml_uses_named_choices_and_exact_short_decimals_on_both_paths() -> Result<()> {
+    let first = Tone::parse(PAIR.as_bytes())?;
+    let p = guarded_program(&first.definition()?)?;
+    let mut rehearsal = crate::h90::tone::Rehearsal::default();
+    rehearsal.apply(&first, None)?;
+    rehearsal.simulate_turn('A', "Mod Source", json!("Triangle"))?;
+    // Adjacent native values must stay distinguishable even when they would
+    // round to the same number on a one-decimal display.
+    for mix in [29.1_f32, 29.1_f32.next_up()] {
+        let (actual, _) = observation(&p, Some(1), &[([0, 6, 9], 1.), ([1, 6, 0], mix)])?;
+        let reported = actual.manual_changes(&first)?;
+        let simulated = rehearsal.simulate_turn('B', "Mix", json!(mix))?;
+        let yaml = &reported["manual_revision"]["yaml"];
+        assert_eq!(yaml, &simulated["manual_revision"]["yaml"]);
+        let accepted = Tone::parse(yaml.as_str().context("missing proposal")?.as_bytes())?;
+        let document = serde_json::to_value(&accepted)?;
+        assert_eq!(document["a"]["controls"]["Mod Source"], "Triangle");
+        let shown = document["b"]["controls"]["Mix"].as_f64().unwrap();
+        assert_eq!((shown as f32).to_bits(), mix.to_bits());
+        if mix == 29.1_f32 {
+            assert_eq!(shown, 29.1);
+        }
+        let plan = actual.tone_update(&accepted, Some((&actual, &first)))?;
+        assert_eq!(plan.review()["working_edits"], 0);
+        assert_eq!(plan.review()["preserved"], json!([]));
+        assert_eq!(plan.review()["can_apply"], true);
+        assert_eq!(rehearsal.preview(&accepted)?["working_edits"], 0);
+    }
+    Ok(())
+}
+
+#[test]
 fn both_banks_one_approval_and_independent_readbacks_then_separate_save() -> Result<()> {
     let first = Tone::parse(PAIR.as_bytes())?;
     let p = guarded_program(&first.definition()?)?;
