@@ -92,6 +92,8 @@ pub enum Action {
     Preview(Iteration),
     /// Apply only the computed changes to a single working grid.
     Apply(Iteration),
+    /// Complete a missing final QC catalog read after fully recorded changes. Never sends edits.
+    Confirm(Iteration),
     /// Review a separate save. QC saves include recall. H90 saves never switch programs.
     Save(Iteration),
     /// Review leaving just this verified, unsaved catalog trial for its original blank.
@@ -231,6 +233,7 @@ pub struct Iteration {
 enum Task {
     Preview,
     Apply,
+    Confirm,
     Save,
     Discard,
 }
@@ -325,6 +328,15 @@ fn record_simulation(
 impl Iteration {
     fn run(mut self, task: Task) -> Result<Value> {
         ensure!(
+            task != Task::Confirm
+                || (self.catalog.is_some()
+                    && self.device
+                    && self.position.is_none()
+                    && !self.muted
+                    && self.approve.is_none()),
+            "confirm requires --catalog, --session and --device with no selection or write permissions"
+        );
+        ensure!(
             task != Task::Discard || (self.catalog.is_some() && !self.simulate),
             "discard requires a verified QC catalog session"
         );
@@ -381,6 +393,7 @@ impl Iteration {
             Task::Preview => return qc.preview(&tone),
             Task::Apply => qc.apply(&tone, self.approve.as_deref())?,
             Task::Save => qc.save(&tone, catalog)?,
+            Task::Confirm => anyhow::bail!("cannot confirm a simulated catalog revision"),
             Task::Discard => anyhow::bail!("cannot discard a simulation"),
         };
         record_simulation(dir, catalog, count, before, qc.snapshot()?)?;
@@ -488,6 +501,7 @@ impl Action {
             Self::SimulateTurn(args) => args.run()?,
             Self::Preview(args) => args.run(Task::Preview)?,
             Self::Apply(args) => args.run(Task::Apply)?,
+            Self::Confirm(args) => args.run(Task::Confirm)?,
             Self::Save(args) => args.run(Task::Save)?,
             Self::Discard(args) => args.run(Task::Discard)?,
             Self::Status {

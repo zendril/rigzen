@@ -294,6 +294,53 @@ fn measured_default_and_exact_fresh_readbacks_are_mandatory() -> Result<()> {
 }
 
 #[test]
+fn delayed_confirmation_requires_every_readback_and_an_exact_new_observation() -> Result<()> {
+    let cat = measured("device", 0.25)?;
+    let base = sound(&cat)?;
+    let next = base.revise(&cat, "R1C3", "bypass", None, json!(true))?;
+    let before = mounted(&cat, 0.25, 2)?;
+    let mut changed = Preset::decode(before.as_slice())?;
+    changed.bypass[0].columns[2]
+        .scenes
+        .fill(Flag { bypass: true });
+    let after = changed.encode_to_vec();
+    let plan = || active(&cat, &base)?.preview(&next, &cat, read(10, 7, true, &before)?);
+    let edit = plan()?;
+    let build = edit.review()["build_id"].as_str().unwrap().to_owned();
+    let mut permit = edit.authorize(&build)?;
+    let record = permit.record()?;
+    let capture = |n: usize| {
+        read(
+            11 + n as u64,
+            7,
+            true,
+            if n == 0 { &before } else { &after },
+        )
+    };
+    permit.begin(capture(0)?)?;
+    permit.accept(capture(1)?)?;
+    let receipt = serde_json::to_vec_pretty(&permit.completed_report()?)?;
+    let phase = Some((record.as_slice(), receipt.as_slice()));
+    let fresh = || read(500, 7, true, &after);
+    assert!(plan()?.verify(None, capture, fresh()?).is_err());
+    assert!(
+        plan()?
+            .verify(phase, |_| anyhow::bail!("missing"), fresh()?)
+            .is_err()
+    );
+    assert!(plan()?.verify(phase, capture, capture(1)?).is_err());
+    assert!(
+        plan()?
+            .verify(phase, capture, read(500, 7, true, &before)?)
+            .is_err()
+    );
+    let session = plan()?.verify(phase, capture, fresh()?)?;
+    assert_eq!(session.status()?["revision"], 2);
+    assert_eq!(session.preview_cached(&next, &cat)?["request_count"], 0);
+    Ok(())
+}
+
+#[test]
 fn three_way_changes_preserve_untouched_values_and_stop_on_conflict() -> Result<()> {
     let cat = measured("device", 0.25)?;
     let base = sound(&cat)?;
