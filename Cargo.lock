@@ -1332,6 +1332,7 @@ dependencies = [
  "base64",
  "clap",
  "compio",
+ "flate2",
  "hidapi",
  "midir",
  "rigzen-core",

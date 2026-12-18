@@ -6,6 +6,8 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod catalog;
+pub use catalog::Catalog;
 mod controls;
 mod discover;
 mod envelope;
@@ -13,6 +15,8 @@ mod impact;
 #[cfg(test)]
 pub(crate) mod tests;
 
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 struct Parameter {
     replace: Option<String>,
     name: String,
@@ -20,7 +24,11 @@ struct Parameter {
     default: Option<String>,
     fields: BTreeMap<String, String>,
 }
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 struct Entry {
+    category: u32,
+    metadata: BTreeMap<String, String>,
     name: String,
     parent: Option<u32>,
     plugin: Option<u32>,
@@ -28,13 +36,27 @@ struct Entry {
     params: Vec<Parameter>,
 }
 
-#[derive(Default)]
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Category {
+    name: Option<String>,
+    hidden: Option<String>,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Index {
+    categories: BTreeMap<u32, Category>,
     models: BTreeMap<u32, Entry>,
+    #[serde(skip)]
     tokens: BTreeMap<u32, String>,
+    #[serde(skip)]
     model_encodings: BTreeMap<u32, String>,
+    #[serde(skip)]
     count: usize,
+    #[serde(skip)]
     payload: String,
+    #[serde(skip)]
     definitions: String,
 }
 
@@ -142,7 +164,9 @@ impl Index {
         let mut replaced = BTreeSet::new();
         for p in &m.params {
             if let Some(s) = &p.replace {
-                let n = s.parse::<usize>()?;
+                let n = s
+                    .parse::<usize>()
+                    .context("non-numeric parameter override")?;
                 ensure!(
                     s == &n.to_string() && n < inherited && replaced.insert(n),
                     "unresolved parameter override"

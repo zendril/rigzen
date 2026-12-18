@@ -1,0 +1,4 @@
+interface:
+  display_name: "QC Catalog Discovery"
+  short_description: "Discover and compare Quad Cortex model controls"
+  default_prompt: "Use $qc-catalog to compare QC model declarations and identify controls that still need verification."

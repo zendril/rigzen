@@ -11,6 +11,8 @@ use crate::qc::{
 mod additions;
 pub(super) use additions::Additions;
 mod conditions;
+mod draft;
+pub use draft::{Draft, DraftGrid};
 mod level;
 mod mics;
 pub(super) use mics::FactoryMic;
@@ -30,6 +32,8 @@ type Controls = BTreeMap<String, Value>;
 #[serde(deny_unknown_fields)]
 struct Block {
     id: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    assets: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -69,6 +73,8 @@ struct Document {
     format: String,
     version: u8,
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    catalog_sha256: Option<String>,
     blocks: BTreeMap<String, Block>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     lanes: BTreeMap<String, Controls>,
@@ -290,12 +296,11 @@ fn verify_controls(at: &str, id: u32, controls: &Controls) -> Result<()> {
     Ok(())
 }
 
-impl Tone {
-    pub fn parse(bytes: &[u8]) -> Result<Self> {
-        Self::parse_with_mics(bytes, &MicMap::default())
-    }
-
-    pub fn parse_with_mics(bytes: &[u8], mics: &MicMap) -> Result<Self> {
+impl Document {
+    fn validate(
+        bytes: &[u8],
+        mut bind: impl FnMut(&str, &mut Block) -> Result<()>,
+    ) -> Result<Self> {
         let mut doc: Document =
             crate::source::change_document(bytes).context("invalid rigzen.tone YAML or JSON")?;
         ensure!(
@@ -331,18 +336,7 @@ impl Tone {
             );
             first |= r == 0;
             linked |= r == 2;
-            let m = models::model(b.id)
-                .filter(|m| m.role == Role::Cell)
-                .with_context(|| format!("unsupported QC block {} at {at}", b.id))?;
-            ensure!(
-                b.model.as_deref().is_none_or(|s| s == m.name),
-                "model {} at {at} is {}",
-                b.id,
-                m.name
-            );
-            mics.bind(at, b)?;
-            conditions::bind(at, b)?;
-            verify_controls(at, b.id, &b.controls)?;
+            bind(at, b)?;
         }
         ensure!(
             first || doc.parallel.is_some(),
@@ -359,6 +353,98 @@ impl Tone {
         for (at, c) in &doc.lanes {
             verify_controls(at, lane(at, linked, doc.parallel.is_some())?, c)?;
         }
+        Ok(doc)
+    }
+
+    fn edit(&self, at: &str, key: &str, scene: Option<char>, value: Value) -> Result<Self> {
+        let mut next = self.clone();
+        if let Some(block) = next.blocks.get_mut(at)
+            && mics::selector(block.id, key).is_some()
+        {
+            ensure!(
+                scene.is_none() && value.is_object(),
+                "use a shared microphone key or label"
+            );
+            block.controls.insert(key.to_string(), value);
+            return Ok(next);
+        }
+        ensure!(
+            value.is_number()
+                || value.is_boolean()
+                || (self.catalog_sha256.is_some() && value.is_string()),
+            "use a number or boolean in display units"
+        );
+        let v = if let Some(block) = next.blocks.get_mut(at) {
+            if key == "bypass" {
+                block.bypass.get_or_insert(Value::Null)
+            } else {
+                block.controls.entry(key.to_string()).or_default()
+            }
+        } else {
+            lane(
+                at,
+                self.blocks.keys().any(|s| s.starts_with("R3")),
+                self.parallel.is_some(),
+            )?;
+            next.lanes
+                .entry(at.to_string())
+                .or_default()
+                .entry(key.to_string())
+                .or_default()
+        };
+        if let Some(s) = scene {
+            ensure!(SCENES.contains(&s), "use a scene A through H");
+            if !v.is_object() {
+                // A shared override belongs to all eight scenes. A previously
+                // omitted value inherits the insertion default in other scenes.
+                *v = if v.is_null() {
+                    json!({})
+                } else {
+                    json!(
+                        SCENES
+                            .into_iter()
+                            .map(|c| (c, v.clone()))
+                            .collect::<BTreeMap<_, _>>()
+                    )
+                };
+            }
+            v[s.to_string()] = value;
+        } else {
+            ensure!(!v.is_object(), "choose a scene for this assigned control");
+            *v = value;
+        }
+        Ok(next)
+    }
+}
+
+impl Tone {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        Self::parse_with_mics(bytes, &MicMap::default())
+    }
+
+    pub fn parse_with_mics(bytes: &[u8], mics: &MicMap) -> Result<Self> {
+        let doc = Document::validate(bytes, |at, b| {
+            ensure!(
+                b.assets.is_empty(),
+                "named asset dependencies require offline --catalog"
+            );
+            let m = models::model(b.id)
+                .filter(|m| m.role == Role::Cell)
+                .with_context(|| format!("unsupported QC block {} at {at}", b.id))?;
+            ensure!(
+                b.model.as_deref().is_none_or(|s| s == m.name),
+                "model {} at {at} is {}",
+                b.id,
+                m.name
+            );
+            mics.bind(at, b)?;
+            conditions::bind(at, b)?;
+            verify_controls(at, b.id, &b.controls)
+        })?;
+        ensure!(
+            doc.catalog_sha256.is_none(),
+            "a catalog draft requires offline --catalog"
+        );
         let tone = Self(doc, mics.clone());
         // This also checks bypass, scene scope, switches, conflicts and
         // routing through the existing source editor and sparse encoders.
@@ -391,60 +477,7 @@ impl Tone {
         value: Value,
         menus: &MicMap,
     ) -> Result<Self> {
-        let mut next = self.0.clone();
-        if let Some(block) = next.blocks.get_mut(at)
-            && mics::selector(block.id, key).is_some()
-        {
-            ensure!(
-                scene.is_none() && value.is_object(),
-                "use a shared microphone key or label"
-            );
-            block.controls.insert(key.to_string(), value);
-            return Self::parse_with_mics(&serde_json::to_vec(&next)?, menus);
-        }
-        ensure!(
-            value.is_number() || value.is_boolean(),
-            "use a number or boolean in display units"
-        );
-        let v = if let Some(block) = next.blocks.get_mut(at) {
-            if key == "bypass" {
-                block.bypass.get_or_insert(Value::Null)
-            } else {
-                block.controls.entry(key.to_string()).or_default()
-            }
-        } else {
-            lane(
-                at,
-                self.layout() == StudyLayout::LinkedSerial,
-                self.0.parallel.is_some(),
-            )?;
-            next.lanes
-                .entry(at.to_string())
-                .or_default()
-                .entry(key.to_string())
-                .or_default()
-        };
-        if let Some(s) = scene {
-            ensure!(SCENES.contains(&s), "use a scene A through H");
-            if !v.is_object() {
-                // A shared override belongs to all eight scenes. A previously
-                // omitted value inherits the insertion default in other scenes.
-                *v = if v.is_null() {
-                    json!({})
-                } else {
-                    json!(
-                        SCENES
-                            .into_iter()
-                            .map(|c| (c, v.clone()))
-                            .collect::<BTreeMap<_, _>>()
-                    )
-                };
-            }
-            v[s.to_string()] = value;
-        } else {
-            ensure!(!v.is_object(), "choose a scene for this assigned control");
-            *v = value;
-        }
+        let next = self.0.edit(at, key, scene, value)?;
         Self::parse_with_mics(&serde_json::to_vec(&next)?, menus)
     }
 

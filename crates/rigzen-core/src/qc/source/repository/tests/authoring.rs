@@ -1,0 +1,203 @@
+//! Synthetic declaration layouts. Never require a developer's private catalog.
+use super::*;
+use crate::tone::{Draft, DraftGrid, Tone};
+
+const RULES: &str = concat!(
+    r#"<Model hidden="true" id="50101" name="Root" plugin_id="7" sku="9">"#,
+    r#"<Parameter defaultValue="1" max="10" min="0" name="Gain" type="float" units=""/>"#,
+    r#"<Parameter max="1" min="0" name="Sync" stepNames="Off,On" steps="2" type="switch"/>"#,
+    r#"<Parameter max="500" min="1" name="Time" showAsInteger="true" toggleOff="1" type="float" units="ms"/>"#,
+    r#"<Parameter max="5" min="4" name="Note" stepNames="Fast,Slow" steps="2" toggleOn="1" type="rotarySwitch"/>"#,
+    r#"<Parameter max="100" min="20" name="Frequency" type="float" units="Hz" xValues="0,0.25,1" yValues="20,60,100"/>"#,
+    r#"<Parameter max="10" min="0" name="Pan" type="float" units=""/>"#,
+    r#"<Parameter max="10" min="0" name="Pan" type="float" units=""/>"#,
+    r#"<Parameter max="MISSING" min="0" name="Protected" type="float" units=""/>"#,
+    r#"<Parameter hidden="true" max="10" min="0" name="Hidden" type="float" units=""/>"#,
+    r#"<Parameter dynamic="true" max="10" min="0" name="Dynamic" type="float" units=""/>"#,
+    r#"<Parameter linkedSceneMode="1" max="10" min="0" name="Linked" type="float" units=""/>"#,
+    r#"<Parameter name="Meter" type="meter"/></Model>"#,
+    r#"<Model clones="50101" id="50102" name="Example"><Parameter defaultValue="0" max="12" min="-12" name="Level" replaces="0" skew="2" steps="101" type="float" units="dB"/></Model>"#,
+    r#"<Model id="50103" name="Other"><Parameter name="Unknown" type="string"/></Model>"#,
+    r#"<Model id="16005" name="Gain"><Parameter max="12" min="-60" name="LEVEL" skew="3.8018" steps="500" type="float" units="dB"/><Parameter max="1" min="-1" name="PAN" type="float" units=""/><Parameter max="1" min="0" name="PHASE INVERT" stepNames="Normal,Inverted" steps="2" type="switch"/></Model>"#
+);
+fn catalog(input: &str) -> Result<Catalog> {
+    Catalog::import(&zip(&member(&xml(input)), 0), "4.1.0")
+}
+fn sound(block: Value) -> Vec<u8> {
+    json!({"format":"rigzen.tone","version":1,"name":"Test","blocks":{"R1C2":block}})
+        .to_string()
+        .into_bytes()
+}
+
+#[test]
+fn derives_only_supported_fields_and_resolves_simple_modes() -> Result<()> {
+    let c = catalog(RULES)?;
+    let models = c.tone_models(None)?;
+    assert_eq!(models["models"].as_array().unwrap().len(), 3);
+    assert!(c.tone_models(Some(50101)).is_err());
+    let data = c.tone_models(Some(50102))?;
+    let m = &data["models"][0];
+    assert_eq!(m["plugin_dependencies"], json!([[7, 9]]));
+    assert_eq!(m["editable"], 7);
+    assert_eq!(m["controls"][0]["catalog_default"], "0");
+    assert_eq!(m["controls"][3]["requires"]["control"], "Sync");
+    assert_eq!(m["controls"][5]["key"], "Pan [5]");
+    let input = sound(
+        json!({"id":50102,"controls":{"Level (dB)":0,"Time (ms)":250,"Frequency (Hz)":80,"Pan [6]":3.5}}),
+    );
+    let draft = Draft::parse(&input, &c)?;
+    let info = draft.check()?;
+    let pos = &info["signal_chain"][0]["estimated_positions"];
+    assert_eq!(pos["Level (dB)"], 0.25);
+    assert_eq!(pos["Frequency (Hz)"], 0.625);
+    assert!(pos.get("Sync").is_none());
+    let yaml = draft.yaml()?;
+    assert!(yaml.contains("Sync: false") && yaml.contains("catalog_sha256"));
+    assert_eq!(Draft::parse(yaml.as_bytes(), &c)?.id()?, draft.id()?);
+    assert!(Tone::parse(&input).is_err() && Tone::parse(yaml.as_bytes()).is_err());
+    assert!(
+        draft
+            .revise(&c, "R1C2", "Note", None, json!("Fast"))
+            .is_err()
+    );
+    let choice = Draft::parse(&sound(json!({"id":50102,"controls":{"Note":"Fast"}})), &c)?;
+    assert!(
+        choice
+            .revise(&c, "R1C2", "Note", None, json!("Slow"))?
+            .yaml()?
+            .contains("Sync: true")
+    );
+    for controls in [
+        json!({"Time (ms)":2.5}),
+        json!({"Time (ms)":10,"Sync":true}),
+        json!({"Time":12}),
+        json!({"Frequency (Hz)":101}),
+        json!({"Note":4}),
+        json!({"Note":"Other"}),
+        json!({"Sync":1}),
+        json!({"Pan":1}),
+        json!({"Level (dB)":-13}),
+        json!({"Level (dB)":{"A":0}}),
+        json!({"Protected":1}),
+        json!({"Hidden":1}),
+        json!({"Dynamic":1}),
+        json!({"Linked":1}),
+        json!({"Meter":1}),
+        json!({"Gain":1}),
+    ] {
+        assert!(
+            Draft::parse(&sound(json!({"id":50102,"controls":controls})), &c).is_err(),
+            "{controls}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn drafts_bind_catalog_revisions_and_roundtrip_without_native_presets() -> Result<()> {
+    let c = catalog(RULES)?;
+    let d = Draft::parse(
+        br#"format: rigzen.tone
+version: 1
+name: Test
+blocks:
+  R1C2: {id: 50102, controls: {"Level (dB)": 0}}
+  R1C3: {id: 16005, controls: {"LEVEL (dB)": -6}}"#,
+        &c,
+    )?;
+    let changed = catalog(&RULES.replace("Example", "Different"))?;
+    assert!(Draft::parse(d.yaml()?.as_bytes(), &changed).is_err());
+    let plain = Draft::parse(&sound(json!({"id":16005})), &c)?;
+    assert!(Tone::parse(plain.yaml()?.as_bytes()).is_err());
+    let mut grid = DraftGrid::default();
+    let preview = grid.preview(&d)?;
+    let first_id = preview["preview_id"].as_str().unwrap();
+    assert_eq!(preview["insertions"], 2);
+    assert_eq!(grid.apply(&d, Some(first_id))?["revision"], 1);
+    assert!(grid.apply(&d, Some(first_id)).is_err());
+    assert_eq!(grid.apply(&d, None)?["change_count"], 0);
+    let mut saved = grid.snapshot()?;
+    assert!(DraftGrid::restore(&saved, &changed).is_err());
+    let mut grid = DraftGrid::restore(&saved, &c)?;
+    saved["definition"]["blocks"]["R1C2"]["id"] = 50103.into();
+    assert!(DraftGrid::restore(&saved, &c).is_err());
+    let next = d.revise(&c, "R1C2", "Level (dB)", None, json!(-4))?;
+    assert!(grid.save(&next, &c).is_err());
+    let result = grid.apply(&next, None)?;
+    assert_eq!(result["revision"], 2);
+    assert_eq!(result["insertions"], 0);
+    assert_eq!(
+        result["changes"],
+        json!([{"at":"R1C2","control":"Level (dB)","before":0,"after":-4}])
+    );
+    assert!(grid.preview(&plain).is_err());
+    assert_eq!(grid.save(&next, &c)?["saved_on_device"], false);
+    assert!(grid.save(&next, &c).is_err() && grid.preview(&next).is_err());
+    Ok(())
+}
+
+#[test]
+fn incompatible_declarations_cannot_fall_back_to_automatic_fields() -> Result<()> {
+    let bad = RULES
+        .replace("0,0.25,1", "0,0,1")
+        .replace("Fast,Slow", "Fast,Fast")
+        .replace("steps=\"101\"", "steps=\"1\"")
+        .replace("3.8018", "1");
+    let c = catalog(&bad)?;
+    assert!(c.tone_models(Some(16005)).is_err());
+    assert_eq!(
+        c.query(Some(16005), None, None)?["model"]["offline_authoring"]["reason"],
+        "registry_conflict"
+    );
+    let detail = c.tone_models(Some(50102))?;
+    assert_eq!(detail["models"][0]["editable"], 4);
+    for control in [
+        json!({"Note":"Fast"}),
+        json!({"Frequency (Hz)":80}),
+        json!({"Level (dB)":0}),
+    ] {
+        assert!(Draft::parse(&sound(json!({"id":50102,"controls":control})), &c).is_err());
+    }
+    let future = Catalog::import(&zip(&member(&xml(RULES)), 0), "4.2.0")?;
+    assert_eq!(
+        future.summary()["coverage"]["offline_authoring"]["cells"],
+        0
+    );
+    assert!(future.tone_models(Some(50102)).is_err());
+    for block in [
+        json!({"id":50101}),
+        json!({"id":50102,"model":"Wrong"}),
+        json!({"id":50102,"latch":"A"}),
+        json!({"id":50102,"bypass":{"A":true}}),
+        json!({"id":50103,"controls":{"Unknown":"data"}}),
+    ] {
+        assert!(Draft::parse(&sound(block), &c).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn asset_dependencies_are_names_only_and_never_touch_native_paths() -> Result<()> {
+    let c = catalog(concat!(
+        r#"</Category><Category id="14"><Model id="51001" name="Demo"><Parameter hidden="true" name="file_name" type="string"/><Parameter max="1" min="0" name="Drive" type="float" units=""/></Model>"#,
+        r#"</Category><Category id="29"><Model id="51002" name="Dual example"><Parameter name="IR PATH" type="string"/><Parameter name="LEVEL" type="float"/><Parameter name="IR PATH" type="string"/><Parameter name="LEVEL" type="float"/></Model>"#
+    ))?;
+    let data = c.tone_models(Some(51002))?;
+    assert_eq!(data["models"][0]["required_assets"]["count"], 2);
+    for block in [
+        json!({"id":51001}),
+        json!({"id":51001,"assets":["../asset"]}),
+        json!({"id":51001,"assets":["asset.wav"]}),
+        json!({"id":51002,"assets":["Left"]}),
+        json!({"id":51001,"assets":["Example"],"controls":{"file_name":"fake"}}),
+    ] {
+        assert!(Draft::parse(&sound(block), &c).is_err());
+    }
+    let d = Draft::parse(
+        &sound(json!({"id":51001,"assets":["Example"],"controls":{"Drive":0.2}})),
+        &c,
+    )?;
+    assert_eq!(d.check()?["installed_assets_verified"], false);
+    assert_eq!(d.check()?["signal_chain"][0]["assets"][0], "Example");
+    Ok(())
+}
