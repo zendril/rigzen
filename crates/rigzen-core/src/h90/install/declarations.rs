@@ -4,11 +4,45 @@ use super::*;
 use crate::h90::Buffer;
 use crate::h90::{models::BOOK, tone};
 
+#[path = "declarations/metadata.rs"]
+mod metadata;
+
 impl Buffer<'_> {
-    fn declarations(&self, row: usize) -> Result<Value> {
+    fn working_tables(&self, program: usize) -> Result<BTreeMap<[u32; 3], usize>> {
+        // Join declarations by native address even when controls are
+        // reordered for presentation.
+        let mut tables = BTreeMap::new();
+        for t in self.tables(program, 1, 1024)? {
+            let address = [
+                self.byte(t, 0)?.into(),
+                self.byte(t, 1)?.into(),
+                self.uint(t, 2)?,
+            ];
+            ensure!(
+                tables.insert(address, t).is_none(),
+                "ambiguous H90 parameter address"
+            );
+        }
+        Ok(tables)
+    }
+
+    fn declarations(&self, row: usize) -> Result<(Value, Option<f32>)> {
         let mut result = serde_json::Map::new();
+        let mut position = None;
         for p in self.tables(row, 3, 128)? {
             let key = match self.uint(p, 0)? as i32 {
+                // Position is a separate observation, never computed from
+                // the numeric value or parsed from the formatted display.
+                1 => {
+                    let n = f32::from_bits(self.uint(self.required(p, 2)?, 0)?);
+                    ensure!(
+                        self.byte(p, 1)? == 1
+                            && (0.0..=1.).contains(&n)
+                            && position.replace(n).is_none(),
+                        "invalid or repeated H90 knob position"
+                    );
+                    continue;
+                }
                 -65535 => "min",
                 -65534 => "max",
                 -65533 => "resolution",
@@ -46,7 +80,7 @@ impl Buffer<'_> {
                 "invalid H90 bounds"
             );
         }
-        Ok(Value::Object(result))
+        Ok((Value::Object(result), position))
     }
 }
 
@@ -63,13 +97,15 @@ impl WorkingObservation {
         let b = Buffer(&self.working_data);
         let program = b.required(b.payload(sysex::WORKING)?, 0)?;
         let meta = b.required(program, 0)?;
-        let tables = b.tables(program, 1, 1024)?;
+        let tables = b.working_tables(program)?;
         ensure!(
             tables.len() == self.working.controls.len(),
             "inconsistent working controls"
         );
         let entry = &self.inventory.entries[&self.slot];
         let saved = parse_native(&entry.raw)?;
+        let ready = self.checked_differences(&saved).is_ok()
+            && crate::h90::source::Definition::read(&entry.raw).is_ok();
         let mut active = BTreeMap::new();
         for (i, side) in ['A', 'B'].into_iter().enumerate() {
             let preset = b.required(meta, 3 + i)?;
@@ -85,34 +121,59 @@ impl WorkingObservation {
             let model = BOOK
                 .code(entry.codes[i])
                 .filter(|m| same && name == Some(m.name));
+            let bank = i as u32;
+            let mode = self.tempo_mode(bank);
             let mut controls = Vec::new();
-            for (table, row) in tables.iter().zip(&self.working.controls) {
-                if row.address[..2] != [i as u32, 6] {
+            for row in &self.working.controls {
+                if row.address[..2] != [bank, 6] {
                     continue;
                 }
+                let table = tables
+                    .get(&row.address)
+                    .context("missing H90 parameter address")?;
                 let index = row.address[2] as usize;
                 let declaration = b.declarations(*table);
-                let field = model.and_then(|m| m.controls.get(index)).filter(|f| {
-                    comparison::checked_control(&saved, &self.working, side, index, f).is_ok()
+                let field = model.and_then(|m| m.controls.get(index)).and_then(|f| {
+                    let (target, _, _) =
+                        comparison::checked_control(&saved, &self.working, side, index, f).ok()?;
+                    (target.address == row.address).then_some(f)
                 });
-                let state = match (&declaration, field) {
+                let registered = field.filter(|f| {
+                    declaration
+                        .as_ref()
+                        .is_ok_and(|(d, _)| d["min"] == f.min && d["max"] == f.max)
+                });
+                let state = match (&declaration, registered) {
                     (Err(_), _) => "unresolved",
-                    (Ok(d), Some(f)) if d["min"] == f.min && d["max"] == f.max => "registered",
-                    (Ok(_), _) => "observed_only",
+                    (Ok(_), Some(_)) => "registered",
+                    (Ok(_), None) => "observed_only",
                 };
+                let (domain, position) = declaration.unwrap_or_default();
+                let text = self.direct_text(
+                    side,
+                    model,
+                    row,
+                    registered.is_some(),
+                    ready.then_some(&saved),
+                );
                 controls.push(
-                    json!({"index":index,"tag":row.key,"label":row.label,"display":row.display,
+                    json!({"index":index,"address":row.address,"value_property":sysex::WORKING_VALUE,
+                    "tag":row.key,"label":row.label,"display":row.display,"normalized_knob":position,
                     "value":row.value,"assignment_present":row.has_mapping,"status":state,
-                    "registered_name":field.map(|f|f.name),"declaration":declaration.ok()}),
+                    "registered_name":field.map(|f|f.name),"unit":registered.map(|f|f.unit),
+                    "declaration":domain,"direct_text":text}),
                 );
             }
             active.insert(
                 side,
-                json!({"algorithm":name,"matches_saved_side":same,"controls":controls}),
+                json!({"algorithm":name,"version":model.map(|m|m.version),
+                    "tempo_mode":{"address":[bank,4,4],"code":mode},
+                    "matches_saved_side":same,"controls":controls}),
             );
         }
         data["current"] = json!({"source":"working_reply","slot":self.slot,
-            "sides":active,"freshness_proven":false,"untrusted_device_text":true});
+            "sides":active,"freshness_proven":false,"device_write_allowed":false,
+            "untrusted_device_text":true});
         Ok(data)
     }
 }
@@ -123,6 +184,9 @@ fn declarations_are_separate_from_registration_and_never_expose_device_reference
     let catalog = obs.models(Some("room"))?;
     let current = &catalog["current"]["sides"]["A"];
     assert_eq!(current["algorithm"], "Room");
+    assert_eq!(current["version"], "3");
+    assert_eq!(current["tempo_mode"], json!({"address":[0,4,4],"code":0}));
+    assert_eq!(catalog["current"]["device_write_allowed"], false);
     assert_eq!(current["matches_saved_side"], true);
     let mix = current["controls"]
         .as_array()
@@ -134,7 +198,15 @@ fn declarations_are_separate_from_registration_and_never_expose_device_reference
     assert_eq!(mix["declaration"]["max"], 100.);
     assert_eq!(mix["declaration"]["default"], 32.);
     assert_eq!(mix["status"], "registered");
+    assert_eq!(mix["address"], json!([0, 6, 0]));
+    assert_eq!(mix["value_property"], 0);
     assert_eq!(mix["value"], 14.);
+    assert_eq!(mix["unit"], "%");
+    assert_eq!(mix["display"], "14");
+    assert_eq!(mix["normalized_knob"], 14. / 128.);
+    assert_eq!(mix["direct_text"]["eligible_for_preview"], true);
+    assert_eq!(mix["direct_text"]["format"], "whole_percent");
+    assert_eq!(mix["direct_text"]["verified_percent"], json!([14, 15]));
     assert_eq!(
         catalog["algorithms"]["Room"]["controls"]["Mix"]["default"],
         32.42

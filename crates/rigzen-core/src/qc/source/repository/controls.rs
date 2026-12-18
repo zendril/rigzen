@@ -10,6 +10,7 @@ use crate::qc::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod compatibility;
 #[cfg(test)]
 mod tests;
 
@@ -61,9 +62,50 @@ impl Parameter {
     }
     fn skew(&self, wanted: f64) -> bool {
         match self.field("skew") {
-            Some("LIN_SKEW") | None => wanted == 1.,
+            // The reviewed profile also permits omission for a linear control.
+            Some("LIN_SKEW") | None => {
+                catalog::constant(models::BOOK.firmware, "LIN_SKEW") == Some(wanted)
+            }
             _ => self.equal("skew", wanted),
         }
+    }
+    fn scale_issue(
+        &self,
+        range: catalog::Range,
+        bounds: Option<[&str; 2]>,
+        count: Option<u32>,
+    ) -> Option<&'static str> {
+        // The target projection has no point table or verified value increment.
+        // Matching endpoints and a UI position count cannot prove either one.
+        if range.linear_points.is_some() {
+            return Some("unverified_point_table");
+        }
+        if range.step_size.is_some() {
+            return Some("unverified_step_size");
+        }
+        let bound = |key, expected, symbol| match symbol {
+            Some(token) => {
+                self.field(key) == Some(token)
+                    && catalog::constant(models::BOOK.firmware, token) == Some(expected)
+            }
+            None => self.equal(key, expected),
+        };
+        if !bound("min", range.min, bounds.map(|b| b[0]))
+            || !bound("max", range.max, bounds.map(|b| b[1]))
+            || !self.skew(range.skew)
+            || self.field("units") != Some(unit(range.unit))
+        {
+            return Some("display_scale");
+        }
+        if !self.count(count) {
+            return Some("display_steps");
+        }
+        // A list of named choices is not a continuous range, even when its
+        // first and last positions happen to match the registered endpoints.
+        if self.field("stepNames").is_some_and(|s| !s.is_empty()) {
+            return Some("display_choices");
+        }
+        None
     }
     fn count(&self, expected: Option<u32>) -> bool {
         match (expected, self.field("steps")) {
@@ -100,6 +142,7 @@ impl Parameter {
             && self.equal("max", end as f64)
             && self.count(Some(choices.len() as u32))
             && self.skew(1.)
+            && self.field("units").is_none_or(str::is_empty)
             && self
                 .field("stepNames")?
                 .split(',')
@@ -126,54 +169,70 @@ impl Parameter {
         self.descriptor_issue(m.id, i)
     }
     pub(super) fn descriptor_issue(&self, model: u32, i: usize) -> Option<&'static str> {
+        // A catalog may retain extra control metadata. Neither one axis nor
+        // an unexplained pair establishes a reviewed display conversion.
+        if self.field("xValues").is_some() || self.field("yValues").is_some() {
+            return Some("unverified_point_table");
+        }
+        if !matches!(self.field("dynamic"), None | Some("0" | "false")) {
+            return Some("dynamic_control");
+        }
         if !self.condition_matches(model, i) {
             return Some("control_condition");
         }
-        if let Some(r) = catalog::range(model, i) {
-            let bounds = if let Domain::Continuous {
-                catalog_bounds: Some([min, max]),
-                ..
-            } = models::control(model, i)?.domain
-            {
-                self.field("min") == Some(min) && self.field("max") == Some(max)
-            } else {
-                self.equal("min", r.min) && self.equal("max", r.max)
-            };
-            if !(bounds && self.skew(r.skew) && self.field("units") == Some(unit(r.unit))) {
-                return Some("display_scale");
+        let control = models::control(model, i)?;
+        match &control.domain {
+            Domain::Continuous { catalog_bounds, .. } => {
+                self.scale_issue(control.range()?, *catalog_bounds, steps(model, i))
             }
-            if !self.count(steps(model, i)) {
-                return Some("display_steps");
+            Domain::Selector { choices, .. } => self
+                .ordinal(model, i, choices)
+                .is_none()
+                .then_some("selector_layout"),
+            Domain::Switch { labels, .. } => {
+                let labels = match (*labels, self.field("stepNames")) {
+                    (Some(pair), actual) => Some(pair) == actual,
+                    (None, Some(names)) => names.eq_ignore_ascii_case("off,on"),
+                    (None, None) => true,
+                };
+                let matches = self.equal("min", 0.)
+                    && self.equal("max", 1.)
+                    && self.count(Some(2))
+                    && self.skew(1.)
+                    && self.field("units").is_none_or(str::is_empty)
+                    && labels;
+                (!matches).then_some("switch_layout")
             }
-        } else {
-            match read_only(model, i) {
-                Some(Observation::Selector(_, labels)) => {
-                    if self.ordinal(model, i, labels).is_none() {
-                        return Some("selector_layout");
-                    }
-                }
-                Some(Observation::Switch(_)) => {
-                    let Domain::Switch { labels, .. } = models::control(model, i)?.domain else {
-                        return Some("switch_layout");
-                    };
-                    let labels = match (labels, self.field("stepNames")) {
-                        (Some(pair), actual) => Some(pair) == actual,
-                        (None, Some(names)) => names.eq_ignore_ascii_case("off,on"),
-                        (None, None) => true,
-                    };
-                    if !(self.equal("min", 0.)
-                        && self.equal("max", 1.)
-                        && self.count(Some(2))
-                        && self.skew(1.)
-                        && labels)
-                    {
-                        return Some("switch_layout");
-                    }
-                }
-                _ => {}
-            }
+            Domain::Native { .. } | Domain::Mic => None,
         }
-        None
+    }
+
+    /// Advisory only. Missing or unreadable control defaults must never be
+    /// substituted for insertion readback. Selectors also need a known
+    /// default ordinal for compatibility, as checked by descriptor_issue.
+    fn declared_default(&self, model: u32, i: usize) -> Option<Value> {
+        let text = self.default.as_deref()?;
+        let control = models::control(model, i)?;
+        match &control.domain {
+            Domain::Continuous { catalog_bounds, .. } => {
+                let range = control.range()?;
+                let value = if catalog_bounds.is_some_and(|names| names.contains(&text)) {
+                    catalog::constant(models::BOOK.firmware, text)?
+                } else {
+                    text.parse::<f64>().ok()?
+                };
+                range.accepts(value, range.unit).then(|| json!(value))
+            }
+            Domain::Selector { choices, .. } => {
+                Some(json!(choices[self.ordinal(model, i, choices)?]))
+            }
+            Domain::Switch { .. } => match text.parse::<f64>().ok()? {
+                0. => Some(json!(false)),
+                1. => Some(json!(true)),
+                _ => None,
+            },
+            Domain::Native { .. } | Domain::Mic => None,
+        }
     }
 }
 
@@ -193,7 +252,8 @@ impl Repository {
                 let key=format!("{at}.param[{i}]");
                 let field=&m.parameters[i];
                 if !p.matches(m,i){continue;}
-                if let Some(reason)=p.control_issue(m,i){
+                let issue = p.control_issue(m,i);
+                if let Some(reason)=issue {
                     issues.insert(key.clone(),reason);
                 } else if catalog::range(m.id,i).is_some() || matches!(field.unit.as_str(),"switch"|"selector"){
                     compared+=1;
@@ -209,11 +269,11 @@ impl Repository {
                 }
                 let unresolved=["min","max","skew"].into_iter().filter_map(|k|{
                     let value=p.field(k)?;
-                    (value!="LIN_SKEW" && !value.parse::<f64>().is_ok_and(f64::is_finite)).then_some((k,value))
+                    ((k!="skew" || value!="LIN_SKEW") && !value.parse::<f64>().is_ok_and(f64::is_finite)).then_some((k,value))
                 }).collect::<BTreeMap<_,_>>();
                 if !unresolved.is_empty(){
                     symbols.insert(key.clone(),json!({"tokens":unresolved,
-                        "conversion":if catalog::range(m.id,i).is_some(){"pinned_profile"}else{"protected_native"}}));
+                        "conversion":if issue.is_some(){"conflict"}else if catalog::range(m.id,i).is_some(){"pinned_profile"}else{"protected_native"}}));
                 }
                 if let Some(Observation::Selector(_,options))=read_only(m.id,i){
                     let default=p.ordinal(m.id,i,options).map(|n|options[n]);

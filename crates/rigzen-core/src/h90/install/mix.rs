@@ -38,14 +38,17 @@ impl WorkingObservation {
         &self,
         input: WorkingInput,
         row: &Control,
-        saved: f64,
+        program: &crate::h90::Program,
     ) -> Result<u8, &'static str> {
-        let bank = input.address()[0];
-        if !self.working.controls.iter().any(|r| {
-            r.address == [bank, 4, 4]
-                && r.object == "alg-tempo-mode-obj"
-                && r.value.as_u64() == Some(0)
-        }) {
+        // A fractional saved value can round to a whole number at working
+        // precision. Never admit it based only on the f32 projection.
+        let saved = program
+            .algorithm_data
+            .get(&input.side)
+            .and_then(|a| a.get(input.field.key))
+            .and_then(Value::as_f64)
+            .ok_or("unresolved_parameter")?;
+        if self.tempo_mode(input.address()[0]) != Some(0) {
             return Err("unverified_tempo_mode");
         }
         if !input.matches(row)
@@ -58,6 +61,9 @@ impl WorkingObservation {
             return Err(input.limit());
         }
         let n = number as u8;
+        if row.display.as_deref() != Some(input.display(n).trim()) {
+            return Err("unverified_working_properties");
+        }
         mix::observe(&self.working_data, &[(input, n)])
             .map_err(|_| "unverified_working_properties")?;
         Ok(n)
@@ -84,7 +90,8 @@ impl WorkingObservation {
         binding: &str,
     ) -> Result<ParameterTrial<'_>> {
         ensure!(!knobs.is_empty(), "expected an H90 working change");
-        self.verify_active_effects()?;
+        let program = parse_native(&self.inventory.entries[&self.slot].raw)?;
+        self.checked_differences(&program)?;
         let mut steps = Vec::new();
         let mut reviews = Vec::new();
         for knob in knobs {
@@ -103,7 +110,7 @@ impl WorkingObservation {
                 "inconsistent H90 edit marker"
             );
             let current = self
-                .input_status(input, projection.row, f64::from(knob.base))
+                .input_status(input, projection.row, &program)
                 .map_err(|e| {
                     anyhow::anyhow!("cannot edit H90 {}.{}: {e}", input.side, input.field.name)
                 })?;

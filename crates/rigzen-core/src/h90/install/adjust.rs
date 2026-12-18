@@ -48,41 +48,10 @@ impl WorkingObservation {
         Ok(())
     }
 
-    /// Bind the operator approval to the currently reversible controls for
-    /// this program. Older approvals must never inherit newly added inputs.
-    pub fn tone_start(&self, tone: &Tone) -> Result<Value> {
-        let mut review = self.tone_update(tone, None)?.review;
-        if review["can_apply"] == true {
-            let program = parse_native(&self.inventory.entries[&self.slot].raw)?;
-            let mut controls = BTreeMap::new();
-            for (side, model) in BOOK
-                .program(&program)
-                .context("unresolved H90 layout")?
-                .sides()
-            {
-                for (index, field) in model.controls.iter().enumerate() {
-                    let Some(input) = model.working_input(side, index) else {
-                        continue;
-                    };
-                    let (row, saved, _) =
-                        comparison::checked_control(&program, &self.working, side, index, field)
-                            .map_err(|e| anyhow::anyhow!("unresolved H90 control: {e}"))?;
-                    if self.input_status(input, row, saved.into()).is_ok() {
-                        controls.insert(format!("{side}.{}", field.name), input.bounds());
-                    }
-                }
-            }
-            review["session_scope"] = json!({"working_only":true,"whole_numbers":controls,
-                "multiple_controls":true,"saves":false,"imports":false,"selections":false});
-            review["start_id"] = digest(&serde_json::to_vec(&review)?).into();
-        }
-        Ok(review)
-    }
-
-    pub fn tone_update(&self, tone: &Tone, last: Option<(&Self, &Tone)>) -> Result<ToneUpdate<'_>> {
-        let entry = &self.inventory.entries[&self.slot];
-        let saved = Definition::read(&entry.raw)?;
-        let program = parse_native(&entry.raw)?;
+    pub(super) fn checked_differences(
+        &self,
+        program: &crate::h90::Program,
+    ) -> Result<&[comparison::Difference]> {
         self.verify_active_effects()?;
         let Comparison::Controls {
             differences,
@@ -100,6 +69,57 @@ impl WorkingObservation {
                 && (differences.is_empty() || self.working.edit_marker == Some(1)),
             "unresolved H90 controls, routing, assignments or edit marker"
         );
+        // Every registered key must still resolve uniquely on the same
+        // side and native row, even for read-only eligibility reporting.
+        for (side, model) in BOOK
+            .program(program)
+            .context("unresolved H90 layout")?
+            .sides()
+        {
+            for (i, field) in model.controls.iter().enumerate() {
+                comparison::checked_control(program, &self.working, side, i, field)
+                    .map_err(|e| anyhow::anyhow!("unresolved H90 working row: {e}"))?;
+            }
+        }
+        Ok(differences)
+    }
+
+    /// Bind the operator approval to the currently reversible controls for
+    /// this program. Older approvals must never inherit newly added inputs.
+    pub fn tone_start(&self, tone: &Tone) -> Result<Value> {
+        let mut review = self.tone_update(tone, None)?.review;
+        if review["can_apply"] == true {
+            let program = parse_native(&self.inventory.entries[&self.slot].raw)?;
+            let mut controls = BTreeMap::new();
+            for (side, model) in BOOK
+                .program(&program)
+                .context("unresolved H90 layout")?
+                .sides()
+            {
+                for (index, field) in model.controls.iter().enumerate() {
+                    let Some(input) = model.working_input(side, index) else {
+                        continue;
+                    };
+                    let (row, _, _) =
+                        comparison::checked_control(&program, &self.working, side, index, field)
+                            .map_err(|e| anyhow::anyhow!("unresolved H90 control: {e}"))?;
+                    if self.input_status(input, row, &program).is_ok() {
+                        controls.insert(format!("{side}.{}", field.name), input.bounds());
+                    }
+                }
+            }
+            review["session_scope"] = json!({"working_only":true,"whole_numbers":controls,
+                "multiple_controls":true,"saves":false,"imports":false,"selections":false});
+            review["start_id"] = digest(&serde_json::to_vec(&review)?).into();
+        }
+        Ok(review)
+    }
+
+    pub fn tone_update(&self, tone: &Tone, last: Option<(&Self, &Tone)>) -> Result<ToneUpdate<'_>> {
+        let entry = &self.inventory.entries[&self.slot];
+        let saved = Definition::read(&entry.raw)?;
+        let program = parse_native(&entry.raw)?;
+        let differences = self.checked_differences(&program)?;
         let prior = if let Some((previous, definition)) = last {
             previous.same_target(self)?;
             definition.requests(&saved)?
@@ -162,7 +182,7 @@ impl WorkingObservation {
                         .iter()
                         .find(|r| r.address == address)
                         .context("missing H90 control")?;
-                    self.input_status(entry, row, f64::from(knob.base)).err()
+                    self.input_status(entry, row, &program).err()
                 }
             } else {
                 Some("unsupported_working_control")

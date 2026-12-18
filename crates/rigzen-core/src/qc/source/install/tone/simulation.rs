@@ -17,7 +17,15 @@ fn model(id: u32) -> Result<Model> {
             Some(Domain::Native {
                 empty_string: true, ..
             }) => json!({"string_value":""}),
-            Some(Domain::Continuous { .. }) => json!({"float_value":0.5}),
+            Some(Domain::Continuous { linear_points, .. }) => {
+                // Some reviewed tables only cover part of the native axis.
+                // Pick a synthetic point inside the interval, independently
+                // of any requested value or advertised factory default.
+                let raw = linear_points.as_ref().map_or(0.5, |points| {
+                    f64::midpoint(points[0][1], points[points.len() - 1][1])
+                });
+                json!({"float_value":raw})
+            }
             _ => json!({"float_value":0.0}),
         };
         let value: ParamValue = serde_json::from_value(value)?;

@@ -15,6 +15,7 @@ mod level;
 mod mics;
 pub(super) use mics::FactoryMic;
 pub use mics::MicMap;
+mod parameters;
 mod reconcile;
 mod simulation;
 #[cfg(test)]
@@ -109,7 +110,7 @@ fn short_number(r: crate::qc::catalog::Range, x: f64) -> Value {
             if shorter == 0.0 {
                 shorter = 0.0;
             }
-            if native(shorter) == Some(bits) {
+            if r.accepts(shorter, r.unit) && native(shorter) == Some(bits) {
                 return json!(shorter);
             }
         }
@@ -140,7 +141,7 @@ pub fn discover_with_mics(
     mics: &MicMap,
 ) -> Result<Value> {
     let target = catalog.map(crate::qc::source::repository::Repository::read);
-    let listed = target.as_ref().map(|r| r.discover(query)).transpose()?;
+    let listed = target.as_ref().map(|r| r.tone_catalog(query)).transpose()?;
     let mut rows = Vec::new();
     for m in models::all().filter(|m| {
         matches!(
@@ -165,6 +166,9 @@ pub fn discover_with_mics(
         if target.is_some() {
             row["target_status"] = found
                 .map(|v| v["status"].clone())
+                .unwrap_or_else(|| json!("missing"));
+            row["target_conflict"] = found
+                .map(|v| v["conflict"].clone())
                 .unwrap_or_else(|| json!("missing"));
             row["plugin_dependency"] = found
                 .map(|v| v["has_plugin_dependency"].clone())
@@ -206,10 +210,7 @@ pub fn discover_with_mics(
                             v["requires"]=json!({"control":setting_key(id,index),"value":value,"scope":"shared","included_in_yaml":true});
                         }
                     }
-                    if let Some(t) = found {
-                        v["catalog_default"] = t["controls"][i]["default"].clone();
-                        v["catalog_status"] = t["controls"][i]["status"].clone();
-                    }
+                    parameters::describe(&mut v, c, i, evidence);
                     v
                 })
                 .collect::<Vec<_>>();
@@ -219,18 +220,20 @@ pub fn discover_with_mics(
     }
     ensure!(!rows.is_empty(), "unsupported QC tone model");
     Ok(
-        json!({"format":"rigzen.tone.models","version":1,"firmware":models::BOOK.firmware,
+        json!({"format":"rigzen.tone.models","version":1,"device":"quad_cortex","firmware":models::BOOK.firmware,
         "models":rows,"routing":["single_row","linked_serial","linked_parallel"],
         "authoring":{"format":"rigzen.tone","version":1,
         "blocks":"R1C1..R1C8, optionally R3C1..R3C8 in series or parallel with R4",
         "parallel":{"example":{"split":2,"merge":6},"mixer":{"at":"R3.mixer","id":models::lane(Role::Mixer)},"columns":"one-based inclusive, 2 <= split < merge <= 8","a":"R3 between split and merge","b":"R4 within the same span","common":"R1 and the rest of R3","requires":"each branch has an active block in every scene"},
         "lanes":["R1.input","R1.output or R3.output","R3.mixer for parallel only"],"scenes":"A through H, shared scalar or partial scene map",
+        "numbers":"Use the exact key and a number in its declared unit. Only step_size constrains input increments. The steps field counts display positions.",
         "revisions":"controls, lane levels, bypass, scene labels and extra blocks in empty cells on the same route",
         "add_blocks":{"method":"resubmit the complete definition","preserves":"existing models, positions and assignments","requires":"unchanged routing, vacant cells and no new latch bindings","device":"separate approval of this preview, or operator-enabled insertions in a muted MCP session","defaults":"read after insertion before planning overrides"},
         "microphones":"Inspect the cabinet ID. Use working_level for supported shared dB edits. Use offline.key for estimates in simulation. Factory selectors require a matching mono cabinet menu, channel and target default.",
         "save":"separate review for one new QC preset with recall"},
         "defaults":"Omitted controls inherit observed insertion values, except switches required by explicit controls. Required switch values are shown in the normalized YAML. Catalog declarations are advisory.",
-        "catalog_supplied":target.is_some(),"device_access":false,"h90_required":false}),
+        "catalog_supplied":target.is_some(),"catalog_limits":parameters::catalog_limits(),
+        "device_access":false,"device_write_allowed":false,"h90_required":false}),
     )
 }
 
@@ -245,7 +248,7 @@ fn verify_controls(at: &str, id: u32, controls: &Controls) -> Result<()> {
             level::normalize(scale, v).with_context(|| format!("invalid {at} {key}"))?;
             continue;
         }
-        let (i, c) = fields
+        let (_, c) = fields
             .iter()
             .enumerate()
             .find(|(i, _)| setting_key(id, *i) == *key)
@@ -260,17 +263,10 @@ fn verify_controls(at: &str, id: u32, controls: &Controls) -> Result<()> {
         );
         let check = |x: &Value| -> Result<()> {
             if let Some(r) = c.range() {
-                ensure!(
-                    x.as_f64().and_then(|value| r.normalize(value)).is_some(),
-                    "{at} {key} requires a number in {}..={} {}",
-                    r.min,
-                    r.max,
-                    r.unit
-                );
+                parameters::validate_number(at, key, r, x)?;
             } else {
                 ensure!(x.is_boolean(), "{at} {key} requires true or false");
             }
-            parameter_in(id, i, x)?;
             Ok(())
         };
         match v {
@@ -296,6 +292,14 @@ impl Tone {
     }
 
     pub fn parse_with_mics(bytes: &[u8], mics: &MicMap) -> Result<Self> {
+        let mut tone = Self::parse_stored(bytes, mics)?;
+        parameters::canonicalize(&mut tone.0);
+        Ok(tone)
+    }
+
+    // Existing journals bind exact historical number spellings. Validate
+    // them in full without changing the document used to replay the hash.
+    fn parse_stored(bytes: &[u8], mics: &MicMap) -> Result<Self> {
         let mut doc: Document =
             crate::source::change_document(bytes).context("invalid rigzen.tone YAML or JSON")?;
         ensure!(
@@ -371,7 +375,7 @@ impl Tone {
     pub fn yaml(&self) -> Result<String> {
         let yaml = serde_saphyr::to_string(&self.0)?;
         ensure!(
-            Self::parse_with_mics(yaml.as_bytes(), &self.1)?.id()? == self.id()?,
+            Self::parse_stored(yaml.as_bytes(), &self.1)?.id()? == self.id()?,
             "lossy tone YAML conversion"
         );
         Ok(yaml)
@@ -595,7 +599,8 @@ impl Tone {
                 crate::qc::source::repository::Repository::read(bytes).tone_dependencies(&ids)?;
             self.check_catalog(bytes)?;
             data["target_catalog"] = json!({"status":"checked_declarations","models":ids,
-                "plugin_dependencies":plugins,"licenses_confirmed":false,"dsp_capacity_confirmed":false});
+                "limits":parameters::catalog_limits(),"plugin_dependencies":plugins,
+                "licenses_confirmed":false,"dsp_capacity_confirmed":false});
         }
         Ok(data)
     }

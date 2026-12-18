@@ -46,6 +46,27 @@ fn both_banks_one_approval_and_independent_readbacks_then_separate_save() -> Res
     let tone = Tone::parse(&serde_json::to_vec(&tone)?)?;
     let mut edit = approve(&before, &tone)?;
     let start = before.tone_start(&tone)?;
+    let discovery = before.models(None)?;
+    for side in ["A", "B"] {
+        for row in discovery["current"]["sides"][side]["controls"]
+            .as_array()
+            .unwrap()
+        {
+            let Some(name) = row["registered_name"].as_str() else {
+                continue;
+            };
+            let approved = &start["session_scope"]["whole_numbers"][format!("{side}.{name}")];
+            assert_eq!(
+                row["direct_text"]["eligible_for_preview"],
+                approved.is_array(),
+                "{side}.{name}"
+            );
+            if approved.is_array() {
+                assert_eq!(row["direct_text"]["whole_numbers"], *approved);
+                assert_eq!(row["direct_text"]["hardware_readback"], json!([]));
+            }
+        }
+    }
     assert_ne!(start["preview_id"], start["start_id"]);
     assert_eq!(
         start["session_scope"]["whole_numbers"]["B.Low Damping"],
@@ -177,6 +198,31 @@ fn fractional_sources_manual_edits_and_unverified_addresses_stay_protected() -> 
         assert!(update.approved("").is_err());
     }
     let patch = revision("Size: 55")?;
+    let mut program = parse_native(&p.entries[&99].raw)?;
+    let row = before
+        .working
+        .controls
+        .iter()
+        .find(|r| r.address == [0, 6, 2])
+        .unwrap();
+    let input = crate::h90::models::BOOK
+        .named("Room")
+        .unwrap()
+        .working_input('A', 2)
+        .unwrap();
+    let base = program.algorithm_data[&'A']["size"].as_f64().unwrap();
+    assert!(before.input_status(input, row, &program).is_ok());
+    let fraction = base.next_up();
+    assert_eq!(fraction as f32, base as f32);
+    program
+        .algorithm_data
+        .get_mut(&'A')
+        .unwrap()
+        .insert("size".into(), json!(fraction));
+    assert_eq!(
+        before.input_status(input, row, &program),
+        Err("requires_reversible_whole_number")
+    );
     let (manual, _) = observation(&p, Some(1), &[([0, 6, 0], 32.)])?;
     let (changed, _) = observation(&p, Some(1), &[([0, 6, 0], 32.), ([0, 6, 2], 55.)])?;
     let edit = approve(&manual, &patch)?;

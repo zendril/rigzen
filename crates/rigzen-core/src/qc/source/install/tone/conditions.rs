@@ -70,7 +70,13 @@ pub(super) fn conflicts(
             let Some(value) = b.controls.get(&key) else {
                 continue;
             };
-            if old.get(&key) == Some(value) {
+            // A re-entered display number may have a shorter spelling or
+            // fewer digits than the original intent. Only a different
+            // native setting (or a newly explicit request) needs the gate.
+            if let Some(prior_value) = old.get(&key)
+                && parameter_in(b.id, i, prior_value)?.normalized()?.to_bits()
+                    == parameter_in(b.id, i, value)?.normalized()?.to_bits()
+            {
                 continue;
             }
             let (r, col) = grid_address(at)?;
