@@ -181,7 +181,7 @@ impl<'a> Journal<'a> {
     }
 
     /// Only the last independent read can be recovered. All requested
-    /// changes must already have their own readbacks and phase receipt.
+    /// writes must already have their own readbacks and phase receipt.
     pub(super) fn confirm_revision(
         &self,
         count: usize,
@@ -245,9 +245,12 @@ impl<'a> Journal<'a> {
             };
             let recover = recovery.filter(|_| n == count);
             if recover.is_some() {
+                // The first revision can use every insertion default. In
+                // that case placed() already replayed all the write evidence
+                // and an unexpected changes folder still fails the layout check.
                 ensure!(
-                    record.is_some() && !dir.join("verified").try_exists()?,
-                    "confirm requires completed settings and a missing final read"
+                    (n == 1 || record.is_some()) && !dir.join("verified").try_exists()?,
+                    "confirm requires a completed placement or settings phase and a missing final read"
                 );
                 expected.remove("verified");
             }
@@ -332,7 +335,7 @@ impl<'a> Journal<'a> {
             transport::build(&dir.join("changes"), permit, isolation)?;
         }
         self.confirm(&dir.join("verified"), isolation).context(
-            "final QC catalog read failed. Preserve the journal and do not repeat the changes. If all settings have readbacks, use tone confirm",
+            "final QC catalog read failed. Preserve the journal and do not repeat the changes. If all writes have readbacks, use tone confirm",
         )?;
         let status = self.reload(n)?.status()?;
         ensure!(
