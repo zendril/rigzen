@@ -6,9 +6,9 @@ use crate::qc::Catalog;
 
 #[derive(Clone)]
 pub struct Draft {
-    doc: Document,
+    pub(super) doc: Document,
     signal: Vec<Value>,
-    library: Option<String>,
+    pub(super) library: Option<String>,
 }
 
 fn bypass(value: &Value, scenes: bool) -> bool {
@@ -36,7 +36,7 @@ impl Draft {
     pub(in crate::qc) fn isolated_settings(&self) -> Result<IsolatedBlocks> {
         ensure!(
             self.doc.parallel.is_none() && self.doc.lanes.is_empty() && self.doc.scenes.is_empty(),
-            "isolated tests support serial blocks without lanes or scenes"
+            "use serial blocks without lanes or scenes for this operation"
         );
         self.doc
             .blocks
@@ -47,7 +47,7 @@ impl Draft {
                     row == 0
                         && b.bypass.as_ref().is_none_or(Value::is_boolean)
                         && b.latch.is_none(),
-                    "use row 1 without scenes or latch assignments for isolated tests"
+                    "use row 1 without scenes or latch assignments for this operation"
                 );
                 Ok((
                     col.try_into()?,

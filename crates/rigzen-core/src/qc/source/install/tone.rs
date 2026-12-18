@@ -10,6 +10,7 @@ use crate::qc::{
 
 mod additions;
 pub(super) use additions::Additions;
+pub mod catalog_session;
 mod conditions;
 mod draft;
 pub use draft::{Draft, DraftGrid};

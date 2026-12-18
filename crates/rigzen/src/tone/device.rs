@@ -11,7 +11,7 @@ use serde_json::json;
 
 const START: &str = "tone-start.json";
 
-fn equal(folder: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+pub(super) fn equal(folder: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     ensure!(
         archive::member(folder, name)? == bytes,
         "tone evidence changed at {name}"
@@ -19,7 +19,7 @@ fn equal(folder: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn text_key<'a>(data: &'a Value, key: &str) -> Result<&'a str> {
+pub(super) fn text_key<'a>(data: &'a Value, key: &str) -> Result<&'a str> {
     data[key].as_str().with_context(|| format!("missing {key}"))
 }
 
@@ -27,7 +27,7 @@ fn stored(dir: &Path) -> Result<Tone> {
     Tone::from_checkpoint(&archive::member(dir, "tone.json")?)
 }
 
-fn vacant(dir: &Path) -> Result<VacantGrid> {
+pub(super) fn vacant(dir: &Path) -> Result<VacantGrid> {
     archive::checked(dir)?.vacant()
 }
 
@@ -573,7 +573,7 @@ fn prepare(dir: &Path, tone: &Tone, position: u8) -> Result<Start> {
     )
 }
 
-fn check_steps(phase: &Path, review: &Value) -> Result<()> {
+pub(super) fn check_steps(phase: &Path, review: &Value) -> Result<()> {
     let count = qc_build::inspect_steps(phase, false, true)?;
     ensure!(
         count > 0 && review["request_count"] == count,
@@ -585,7 +585,7 @@ fn check_steps(phase: &Path, review: &Value) -> Result<()> {
 // A partial attempt is never a checkpoint. Report the last independently
 // replayed revision separately so callers can recover its definition without
 // assuming it still describes the QC or resuming a possible delivery.
-fn interrupted(phase: &str, previous: Option<Value>, reason: &str) -> Value {
+pub(super) fn interrupted(phase: &str, previous: Option<Value>, reason: &str) -> Value {
     json!({"format":"rigzen.tone.interrupted","version":1,"mode":"qc",
         "phase":phase,"reason":reason,"last_verified":previous,
         "current_grid_known":false,"saved":null,"can_apply":false,

@@ -37,7 +37,7 @@ blocks:
 ```
 
 - Use `tone models ID` for exact control keys, units, valid domains and shared or scene permissions. The optional `model` string must agree with the ID. The model list reflects Rigzen support. Available licenses and DSP headroom still depend on the target.
-- Use [catalog drafts](qc-catalog.md#create-a-catalog-draft) to compose with additional QC models offline. Supply the same `--catalog FILE` to discovery, validation and simulation. These drafts can include unverified asset dependencies and cannot enter device mode.
+- Use [catalog drafts](qc-catalog.md#create-a-catalog-draft) to compose with additional QC models offline. Supply the same `--catalog FILE` to discovery, validation and simulation. To try a supported serial definition on the QC, use a [connected catalog session](qc-catalog.md#edit-a-connected-catalog-tone) with measured model evidence and any required file inventory.
 - Supply `--capture FOLDER` to `tone models`, `tone check` or `tone mcp` for declarations from a previously verified target archive. With a catalog, validation checks every required block, lane and routing model for compatible declarations. The result includes plugin dependencies. Declared defaults are advisory. Omitted values inherit the observed insertions on a real QC, except for explicit control dependencies. A simulation uses synthetic defaults and cannot certify real settings or audio.
 - Place blocks left to right on row 1, columns 1–8. Adding row 3 continues the serial path there. Use `lanes` with `R1.input` and `R1.output` or `R3.output` for supported lane controls. For two branches, add a [parallel section](#mix-two-parallel-paths). External MIDI stays outside this format.
 - A number or boolean applies to a shared setting. A map such as `{"LEVEL (dB)": {A: -2, B: 1}}` assigns scenes. Unspecified scenes inherit the original insertion value. Use `bypass` at block level and check the model's scene permission. Optional `latch` binds an available primary footswitch during construction. Top-level `scenes: {A: Clean, B: Lift}` sets labels. The default and final active scene is A.
@@ -209,6 +209,8 @@ Launch `rigzen tone mcp` over stdio with no arguments for a fresh in-memory rehe
 The default assistant also offers [H90 discovery and authoring](h90.md#use-the-h90-assistant) through `h90_models`, `h90_check` and `h90_adjust`. Hardware authorization applies to one device and session.
 
 ### Work on one authorized QC grid
+
+This section covers registered tones. For `--catalog` definitions, follow the [two vacant positions workflow](qc-catalog.md#edit-a-connected-catalog-tone), including its separate save and return approvals.
 
 **Experimental Windows path for a full-size QC on CorOS 4.1.0. This complete workflow has only been tested offline.** Obtain permission before any device read or change. Close vendor editors and other clients. Start on a clean, named preset on its default scene with empty MIDI tables so it can serve as the verified alternate for recall. Mute monitoring for changes. Keep the selection fixed and avoid touching other controls during each operation.
 

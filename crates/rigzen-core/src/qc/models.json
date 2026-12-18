@@ -116,9 +116,9 @@
       {"name":"OUTPUT","domain":{"kind":"continuous","max":12,"min":-60,"skew":3.8018,"unit":"dB","live_edit":"both"},"build":true}
     ]},
     {"id":4003,"controls":[
-      {"name":"HPF SLOPE","domain":{"kind":"selector","choices":["Flat","-6","-12","-18","-24","-30","-36","-42","-48"]}},
+      {"name":"HPF SLOPE","domain":{"kind":"selector","unit":"dB/oct","choices":["Flat","-6","-12","-18","-24","-30","-36","-42","-48"]}},
       {"name":"HPF FREQ","domain":{"kind":"continuous","max":20000,"min":20,"skew":0.3,"unit":"Hz","live_edit":"both"},"build":true},
-      {"name":"LPF SLOPE","domain":{"kind":"selector","choices":["Flat","-6","-12","-18","-24","-30","-36","-42","-48"]}},
+      {"name":"LPF SLOPE","domain":{"kind":"selector","unit":"dB/oct","choices":["Flat","-6","-12","-18","-24","-30","-36","-42","-48"]}},
       {"name":"LPF FREQ","domain":{"kind":"continuous","max":20000,"min":20,"skew":0.3,"unit":"Hz","live_edit":"both"},"build":true},
       {"name":"OUTPUT","domain":{"kind":"continuous","max":20,"min":-20,"skew":1,"steps":241,"unit":"dB","live_edit":"both"},"build":true}
     ]},

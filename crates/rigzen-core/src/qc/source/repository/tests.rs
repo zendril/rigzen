@@ -321,12 +321,18 @@ pub(crate) fn example_for(grid: &[u8], blob: &str, omit_tempo: bool) -> Vec<u8> 
                 attrs.insert("max", "1".into());
                 attrs.insert("steps", "2".into());
                 if c.unit == "selector" {
-                    let crate::qc::models::Domain::Selector { choices, base } =
-                        &crate::qc::models::control(m.id, i).unwrap().domain
+                    let crate::qc::models::Domain::Selector {
+                        choices,
+                        base,
+                        unit,
+                    } = &crate::qc::models::control(m.id, i).unwrap().domain
                     else {
                         panic!("missing selector choices")
                     };
                     attrs.insert("stepNames", choices.join(","));
+                    if let Some(label) = unit {
+                        attrs.insert("units", (*label).into());
+                    }
                     attrs.insert("min", base.to_string());
                     attrs.insert("max", (base + choices.len() - 1).to_string());
                     attrs.insert("steps", choices.len().to_string());

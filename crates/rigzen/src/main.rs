@@ -19,10 +19,25 @@ mod tone;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod live {
     use super::*;
-    pub(crate) fn observe_tone(_: u8) -> Result<rigzen_core::qc::wire::VacantGrid> {
+    pub(crate) use crate::archive::{record_intent, save_created, save_vacant};
+
+    // The portable journal is usable offline, but no QC transport can
+    // exist on this platform. Never call the device closure here.
+    pub(crate) enum Queue {}
+    impl rigzen_core::qc::wire::Transport for Queue {
+        fn send(&mut self, _: &[u8; 129]) -> Result<()> {
+            match *self {}
+        }
+        fn receive(&mut self, _: std::time::Duration) -> Result<Option<[u8; 129]>> {
+            match *self {}
+        }
+    }
+    pub(crate) fn exclusive_session<T: Send>(
+        _: impl FnOnce(&mut Queue) -> Result<T> + Send,
+    ) -> Result<T> {
         anyhow::bail!("live QC tones require Windows")
     }
-    pub(crate) fn save_vacant(_: &rigzen_core::qc::wire::VacantGrid, _: &Path) -> Result<()> {
+    pub(crate) fn observe_tone(_: u8) -> Result<rigzen_core::qc::wire::VacantGrid> {
         anyhow::bail!("live QC tones require Windows")
     }
     pub fn save(_: &rigzen_core::qc::wire::SavePermit<'_>, _: &Path) -> Result<serde_json::Value> {

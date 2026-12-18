@@ -1,10 +1,10 @@
 //! Read-only assessment and separately authorized unsaved trials on two
 //! vacant positions. No saved identity is inferred from the grid title.
-mod compare;
+pub(in crate::qc) mod compare;
 mod evidence;
 mod observations;
 mod plan;
-mod rehearse;
+pub(in crate::qc) mod rehearse;
 mod run;
 mod tone;
 use super::*;

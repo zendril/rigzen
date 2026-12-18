@@ -9,8 +9,11 @@ use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+mod regression;
 mod verification;
 pub(crate) use verification::Trial;
+mod session;
+pub(in crate::qc) use session::SessionControls;
 
 #[derive(Serialize)]
 struct Field<'a> {
@@ -364,6 +367,9 @@ impl Catalog {
         let row = |key: u32, spec: Spec<'_>| -> Result<Value> {
             let mut row = spec.row(key, id.map(|_| &self.0.definitions))?;
             self.annotate(&mut row, key, id.is_some());
+            if spec.role == Role::Cell {
+                row["catalog_session"] = self.session_summary(key, id.is_some())?;
+            }
             Ok(row)
         };
         let rows = if let Some(id) = id {

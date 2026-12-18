@@ -7,6 +7,14 @@ mod directory;
 mod latch;
 mod session;
 pub use created::CreatedGrid;
+pub use session::catalog::{
+    CatalogDiscard, CatalogDiscardPermit, build_catalog, discard_catalog, read_catalog_grid,
+    select_catalog_position,
+};
+pub use session::catalog_save::{
+    CatalogSaveChecks, CatalogSaveEvidence, CatalogSavePermit, CatalogSavePlan, CatalogSaveStep,
+    save_catalog_tone,
+};
 pub use session::read_asset_inventory;
 pub use session::read_created;
 pub(crate) use session::recorded_catalog;
@@ -14,9 +22,11 @@ pub use session::{VerificationPermit, VerificationPlan, verification_status, ver
 mod vacant;
 pub use super::source::install::{LeavePermit, SavePermit, SavePlan, WorkingPermit, WorkingPlan};
 pub use super::source::install::{PortPlan, PortResult, StudyLayout, StudyPlan, StudyResult};
+pub(super) use directory::available as require_available;
 pub(crate) use directory::check_keys;
 pub use directory::{Binding, Directory, Slot};
 pub use session::sweep::{Checkpoint, SweepIo, SweepReport, Watchdog, inspect_sweep, run_sweep};
+pub(super) use session::verification::{compare as catalog_compare, rehearse as catalog_rehearse};
 pub use session::{
     CopyStep, LiveSnapshot, Transport, copy_to_empty, edit_control, read_model_repo, read_snapshot,
 };

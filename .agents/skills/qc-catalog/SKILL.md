@@ -35,6 +35,14 @@ Preview `qc-catalog verify` for a single ordinary model and one shared numeric s
 
 For measured controls, add `--evidence RUN_DIRECTORY` to `qc-catalog show`, `tone models` and `tone mcp`. Check `isolated_test.insertion_defaults` for declared versus observed values and `isolated_test.settings` for actual reversible edits. Keep mismatches visible. For serial combinations, preview `qc-catalog verify --tone FILE --revision FILE` with the same archive and alternate slot. Keep columns, models and keys fixed. Repeating the final revision should produce zero parameter writes on the disconnected test row.
 
+## Check a connected catalog session
+
+For a complete offline check use `rigzen qc-catalog regression --catalog FILE --library FILE --expect-models COUNT`. Repeat `--evidence FOLDER` for all model trials to exercise measured working plans. This requires an eligible representative change for every model. Keep the hardware and listening conclusions separate.
+
+For an explicitly authorized [connected catalog tone](../../../docs/qc-catalog.md#edit-a-connected-catalog-tone), inspect `catalog_session` in `tone models`. Use row 1, eligible shared numeric keys, permitted shared bypass and compatible file names only. Require a clean vacant start, a different authorized vacant position and confirmed monitoring isolation. Supply the same catalog, trial evidence and required library throughout. Review the start bounds before applying. Check each revision with a fresh preview and its own approval. An attached MCP client can only adjust existing blocks. Verify zero writes on exact replay.
+
+Use a separate review and approval for a requested save or discard. A saved result requires the full creation, departure and recall journal, including the recalled title and settings. Preserve private evidence and stop on drift or uncertain delivery. Never repeat a possible write automatically.
+
 ## Resolve a specific gap
 
 - Check Neural DSP's [device list](https://neuraldsp.com/device-list), [manual](https://neuraldsp.com/manual/quad-cortex) and release notes. A listing or minimum version does not verify the wire representation.

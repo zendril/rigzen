@@ -57,7 +57,7 @@ impl<T: Transport> Session<'_, T> {
         Ok(pointer.0)
     }
 
-    fn wait_for_working(
+    pub(super) fn wait_for_working(
         &mut self,
         pointer: &Position,
         previous: char,

@@ -5,11 +5,13 @@ mod create;
 pub(crate) use create::{h90_create, h90_role};
 mod midi;
 pub(crate) mod quad;
+pub(crate) use crate::archive::{record_intent, save_created, save_vacant};
 use crate::{
     Device,
     archive::{self, Kind},
 };
 use anyhow::{Context, Result, ensure};
+pub(crate) use quad::exclusive_session;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 
@@ -36,19 +38,6 @@ fn save_qc(session: &LiveSnapshot, folder: &Path, target: bool) -> Result<()> {
     Ok(())
 }
 
-fn save_created(sample: &rigzen_core::qc::wire::CreatedGrid, dir: &Path) -> Result<()> {
-    let report = serde_json::to_vec_pretty(&sample.report(true)?)?;
-    let (listing, catalog) = sample.target_data();
-    let files = BTreeMap::from([
-        ("report.json".into(), report.as_slice()),
-        ("working.pb".into(), sample.working_grid()),
-        ("setlist.pb".into(), listing),
-        ("model-repo.bin".into(), catalog),
-    ]);
-    archive::save(dir, Kind::QcCreated, &files)?.created()?;
-    Ok(())
-}
-
 pub fn read_created(position: u8, dir: &Path) -> Result<Value> {
     ensure!(
         !dir.try_exists()?
@@ -64,31 +53,6 @@ pub fn read_created(position: u8, dir: &Path) -> Result<Value> {
 
 pub(crate) fn observe_tone(position: u8) -> Result<rigzen_core::qc::wire::VacantGrid> {
     quad::vacant(position)
-}
-
-pub(crate) fn save_vacant(sample: &rigzen_core::qc::wire::VacantGrid, dir: &Path) -> Result<()> {
-    let report = serde_json::to_vec_pretty(&sample.report(true)?)?;
-    let (listing, catalog) = sample.target_data();
-    let files = BTreeMap::from([
-        ("report.json".into(), report.as_slice()),
-        ("working.pb".into(), sample.working_grid()),
-        ("setlist.pb".into(), listing),
-        ("model-repo.bin".into(), catalog),
-    ]);
-    archive::save(dir, Kind::QcVacant, &files)?.vacant()?;
-
-    Ok(())
-}
-
-fn record_intent(folder: &Path) -> Result<()> {
-    // This is an intent marker, never proof of delivery.
-    let intent = crate::DELIVERY_INTENT;
-    crate::write_new(&folder.join("intent.json"), intent)?;
-    ensure!(
-        archive::member(folder, "intent.json")? == intent,
-        "intent readback mismatch"
-    );
-    Ok(())
 }
 
 pub fn save(permit: &rigzen_core::qc::wire::SavePermit<'_>, folder: &Path) -> Result<Value> {

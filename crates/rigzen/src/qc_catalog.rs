@@ -31,6 +31,20 @@ pub enum Action {
         #[arg(required = true)]
         grids: Vec<PathBuf>,
     },
+    /// Exercise every grid model offline. Supplying trial evidence also requires every working plan to pass.
+    Regression {
+        #[arg(long)]
+        catalog: PathBuf,
+        /// Required for any catalog with capture or IR loaders.
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Repeat for each completed private model trial folder.
+        #[arg(long)]
+        evidence: Vec<PathBuf>,
+        /// Fail on a missing or extra model, even if it disappears from discovery.
+        #[arg(long)]
+        expect_models: usize,
+    },
     /// Preview a batch of reversible QC model trials. Only --execute opens hardware.
     Verify(verify::Options),
     /// Inspect the selected QC grid, vacancy and output isolation without changing anything.
@@ -148,6 +162,19 @@ impl Action {
             Self::Assets { .. } => anyhow::bail!("live QC inventory requires Windows or macOS"),
             Self::Rehearse { catalog, grids } => {
                 load(&catalog)?.rehearse_grids(grids.iter().map(|p| read(p)))?
+            }
+            Self::Regression {
+                catalog,
+                library,
+                evidence,
+                expect_models,
+            } => {
+                let mut book = load(&catalog)?;
+                if let Some(path) = library {
+                    book = book.with_library(&read(&path)?)?;
+                }
+                let working = !evidence.is_empty();
+                with_evidence(book, evidence)?.regression(expect_models, working)?
             }
             Self::Verify(options) => options.run()?,
             #[cfg(any(windows, target_os = "macos"))]

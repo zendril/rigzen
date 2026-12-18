@@ -33,7 +33,7 @@ pub(super) struct Asset {
     pub factory: bool,
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AssetLibrary {
     format: String,
@@ -209,10 +209,34 @@ impl AssetLibrary {
             })
             .collect()
     }
+
+    /// A manual file change is safe to adopt only with an unambiguous name
+    /// and a matching key from this exact inventory.
+    pub(super) fn identify(&self, model: u32, channel: usize, value: &str) -> Result<Selection> {
+        let kind = Kind::for_model(model)?;
+        let file = self
+            .entries
+            .iter()
+            .find(|a| {
+                a.kind == kind
+                    && match kind {
+                        Kind::Ir => a.key == value,
+                        _ => value.strip_prefix(&a.key) == Some(&a.name),
+                    }
+            })
+            .context("unrecognized QC file. Refresh the library before continuing")?;
+        self.find(model, &file.name)?;
+        Ok(Selection {
+            model,
+            channel,
+            name: file.name.clone(),
+            key: file.key.clone(),
+        })
+    }
 }
 
 /// Constructed only by exact match against a checked library.
-#[derive(Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Selection {
     model: u32,
     channel: usize,
@@ -221,6 +245,10 @@ pub(super) struct Selection {
     key: String,
 }
 impl Selection {
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+
     pub(super) fn fields(&self) -> Vec<Selector> {
         let select = |index, text| Selector {
             model: self.model,

@@ -85,6 +85,58 @@ impl Kind {
 
 const MANIFEST: &str = "manifest.json";
 
+fn save_grid(
+    dir: &Path,
+    kind: Kind,
+    report: serde_json::Value,
+    grid: &[u8],
+    (listing, catalog): (&[u8], &[u8]),
+) -> Result<Checked> {
+    let data = serde_json::to_vec_pretty(&report)?;
+    let files = BTreeMap::from([
+        ("report.json".into(), data.as_slice()),
+        ("working.pb".into(), grid),
+        ("setlist.pb".into(), listing),
+        ("model-repo.bin".into(), catalog),
+    ]);
+    save(dir, kind, &files)
+}
+
+pub(crate) fn save_created(sample: &rigzen_core::qc::wire::CreatedGrid, dir: &Path) -> Result<()> {
+    save_grid(
+        dir,
+        Kind::QcCreated,
+        sample.report(true)?,
+        sample.working_grid(),
+        sample.target_data(),
+    )?
+    .created()?;
+    Ok(())
+}
+
+pub(crate) fn save_vacant(sample: &rigzen_core::qc::wire::VacantGrid, dir: &Path) -> Result<()> {
+    save_grid(
+        dir,
+        Kind::QcVacant,
+        sample.report(true)?,
+        sample.working_grid(),
+        sample.target_data(),
+    )?
+    .vacant()?;
+    Ok(())
+}
+
+pub(crate) fn record_intent(folder: &Path) -> Result<()> {
+    // This is an intent marker, never proof of delivery.
+    let intent = crate::DELIVERY_INTENT;
+    crate::write_new(&folder.join("intent.json"), intent)?;
+    ensure!(
+        member(folder, "intent.json")? == intent,
+        "intent readback mismatch"
+    );
+    Ok(())
+}
+
 pub fn save(folder: &Path, kind: Kind, files: &BTreeMap<String, &[u8]>) -> Result<Checked> {
     use crate::write_new;
     use rigzen_core::MAX_INPUT_BYTES;
