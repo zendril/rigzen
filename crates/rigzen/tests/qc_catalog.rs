@@ -573,6 +573,12 @@ fn catalog_journal_requires_exclusive_access_and_never_resumes_a_partial_attempt
         &["discard", "test.yaml"],
         &["discard", "test.yaml", "--simulate"],
         &["discard", "test.yaml", "--approve", "synthetic"],
+        &["confirm", "test.yaml"],
+        &["confirm", "test.yaml", "--simulate"],
+        &["confirm", "test.yaml", "--device", "--approve", "synthetic"],
+        &["confirm", "test.yaml", "--device", "--position", "8"],
+        &["confirm", "test.yaml", "--device", "--muted"],
+        &["confirm", "test.yaml", "--device"],
         &["preview", "test.yaml", "--headphones-off"],
     ] {
         assert!(!call(args).status.success(), "{args:?}");

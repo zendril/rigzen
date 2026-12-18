@@ -177,6 +177,33 @@ impl<'a> Journal<'a> {
     }
 
     pub(super) fn reload(&self, count: usize) -> Result<Session> {
+        self.replay(count, None)
+    }
+
+    /// Only the last independent read can be recovered. All requested
+    /// changes must already have their own readbacks and phase receipt.
+    pub(super) fn confirm_revision(
+        &self,
+        count: usize,
+        draft: &Draft,
+        isolation: Isolation,
+    ) -> Result<Value> {
+        self.editing()?;
+        ensure!(
+            count > 0 && self.current(count)?.id()? == draft.id()?,
+            "confirm needs the exact last QC catalog definition"
+        );
+        let verified = self.replay(count, Some(isolation))?;
+        let path = self.revision(count).join("verified");
+        live::save_vacant(verified.current(), &path)?;
+        let mut report = self.reload(count)?.status()?;
+        report["device_access"] = true.into();
+        report["device_writes"] = 0.into();
+        report["confirmed_revision"] = count.into();
+        Ok(report)
+    }
+
+    fn replay(&self, count: usize, recovery: Option<Isolation>) -> Result<Session> {
         let mut session = self.placed()?;
         for n in 1..=count {
             let dir = self.revision(n);
@@ -216,14 +243,28 @@ impl<'a> Journal<'a> {
                     archive::member(&changes, "result.json")?,
                 ))
             };
+            let recover = recovery.filter(|_| n == count);
+            if recover.is_some() {
+                ensure!(
+                    record.is_some() && !dir.join("verified").try_exists()?,
+                    "confirm requires completed settings and a missing final read"
+                );
+                expected.remove("verified");
+            }
             ensure!(
                 qc_build::members(&dir)? == expected,
                 "unexpected or missing QC revision evidence"
             );
+            let independent = match recover {
+                None => vacant(&dir.join("verified"))?,
+                Some(isolation) => {
+                    transport::observe(Some(self.position), isolation, self.catalog)?
+                }
+            };
             session = update.verify(
                 record.as_ref().map(|(a, b)| (a.as_slice(), b.as_slice())),
                 |i| qc_build::observation(&changes, i),
-                vacant(&dir.join("verified"))?,
+                independent,
             )?;
         }
         Ok(session)
@@ -290,7 +331,9 @@ impl<'a> Journal<'a> {
             let permit = update.authorize(text_key(&result, "build_id")?)?;
             transport::build(&dir.join("changes"), permit, isolation)?;
         }
-        self.confirm(&dir.join("verified"), isolation)?;
+        self.confirm(&dir.join("verified"), isolation).context(
+            "final QC catalog read failed. Preserve the journal and do not repeat the changes. If all settings have readbacks, use tone confirm",
+        )?;
         let status = self.reload(n)?.status()?;
         ensure!(
             status["definition_id"] == draft.id()?,

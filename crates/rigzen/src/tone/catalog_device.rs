@@ -48,10 +48,10 @@ pub(super) fn run(
     let isolation = options.isolation.declarations();
     if options.device {
         ensure!(cfg!(windows), "live QC catalog sessions require Windows");
-        if task == Task::Preview {
+        if matches!(task, Task::Preview | Task::Confirm) {
             ensure!(
                 !options.muted && approval.is_none(),
-                "preview takes no write permissions"
+                "catalog observation takes no write permissions"
             );
         } else {
             ensure!(
@@ -90,13 +90,16 @@ pub(super) fn run(
         );
         return journal.begin(draft, isolation);
     }
-    let session = journal.reload(count)?;
+    let session = || journal.reload(count);
     match task {
-        Task::Save => catalog_save::run(&dir.join("finish"), session, draft, isolation, approval),
-        Task::Discard => journal.discard(session, draft, isolation, approval),
-        Task::Preview if !options.device => session.preview_cached(draft, catalog),
+        Task::Confirm => journal.confirm_revision(count, draft, isolation),
+        Task::Save => {
+            catalog_save::run(&dir.join("finish"), session()?, draft, isolation, approval)
+        }
+        Task::Discard => journal.discard(session()?, draft, isolation, approval),
+        Task::Preview if !options.device => session()?.preview_cached(draft, catalog),
         Task::Preview => Ok(journal
-            .observe(session, draft, isolation)?
+            .observe(session()?, draft, isolation)?
             .update
             .review()
             .clone()),
@@ -106,7 +109,7 @@ pub(super) fn run(
                 id != journal.id,
                 "review this revision and approve its exact preview_id"
             );
-            let change = journal.observe(session, draft, isolation)?;
+            let change = journal.observe(session()?, draft, isolation)?;
             journal.commit(count, draft, change, id, isolation)
         }
     }

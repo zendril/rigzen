@@ -124,6 +124,16 @@ Status replays private records offline. The assistant can also attach for up to 
 rigzen tone mcp --catalog private/catalog.json --evidence private/trials --session private/session --device --muted --approve START_ID
 ```
 
+### Complete a missing final read
+
+If the independent read after a settings change failed, stop and inspect `tone status`. Preserve the session and the exact definition you applied. When each setting already has its own readback and the completed phase receipt is present, use a fresh read to confirm the result.
+
+```sh
+rigzen tone confirm private/tone.yaml --catalog private/catalog.json --evidence private/trials --session private/session --device
+```
+
+Include the same library and monitoring declarations as before. This command sends no edits, selections or saves. It records the missing observation only after the entire sequence replays and the fresh QC grid agrees exactly. A missing write receipt, changed grid, save attempt or discard attempt blocks confirmation. Never reapply an uncertain change.
+
 ### Save and verify a recall
 
 Close the assistant and make sure the file matches the accepted definition. The first command below reviews the save offline. Check the name and destination, the separate empty position under `round_trip_via` and the isolation declarations. Only run the second command for an explicitly approved save.
