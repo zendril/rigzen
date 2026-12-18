@@ -12,7 +12,7 @@ use rigzen_core::{
 use serde_json::json;
 
 #[path = "h90_sim.rs"]
-mod simulation;
+pub(super) mod simulation;
 
 const START: &str = "h90-start.json";
 const SAVE: &str = "h90-save.json";

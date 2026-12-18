@@ -75,7 +75,7 @@ pub enum Action {
     },
     /// Revise one or more QC or H90 controls offline. Print the result without overwriting the file.
     Adjust(revise::Adjustment),
-    /// Model one player adjustment in a QC simulation. No device access or change to accepted YAML.
+    /// Model one player adjustment in a QC or H90 simulation. No device access or change to accepted YAML.
     SimulateTurn(revise::Turn),
     /// Calculate changes without applying them. Defaults to a simulated empty QC.
     Preview(Iteration),

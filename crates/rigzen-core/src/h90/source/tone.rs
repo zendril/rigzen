@@ -565,6 +565,25 @@ impl Tone {
         }])
     }
 
+    pub(in crate::h90) fn with_manual(&self, changes: &[Value]) -> Result<Self> {
+        let edits = changes
+            .iter()
+            .map(|item| {
+                let side: char = serde_json::from_value(item["side"].clone())?;
+                let key = item["key"]
+                    .as_str()
+                    .context("unknown manual H90 parameter")?;
+                Ok(crate::source::Adjustment {
+                    at: side.to_string(),
+                    control: key.into(),
+                    value: item["working"].clone(),
+                    scene: None,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.revise_many(&edits)
+    }
+
     pub fn revise_many(&self, edits: &[crate::source::Adjustment]) -> Result<Self> {
         ensure!(!edits.is_empty(), "supply at least one H90 adjustment");
         let mut revised = self.clone();

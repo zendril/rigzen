@@ -3,16 +3,16 @@ use super::*;
 
 #[derive(Args)]
 pub struct Turn {
-    /// An applied QC simulation only.
+    /// An applied QC or H90 simulation only.
     #[arg(long)]
     session: PathBuf,
-    /// Existing QC block or lane, such as R1C2.
+    /// Existing QC block or lane (R1C2, R1.output) or H90 effect A or B.
     #[arg(long)]
     at: String,
     /// Exact control name, including units.
     #[arg(long)]
     control: String,
-    /// Number or boolean in display units.
+    /// Display number, boolean or H90 choice label.
     #[arg(long, allow_negative_numbers = true)]
     value: String,
     /// For a control already assigned to scenes.
@@ -23,14 +23,15 @@ pub struct Turn {
 impl Turn {
     pub(super) fn run(self) -> Result<Value> {
         let dir = &self.session;
+        let value = Change::literal(self.value)?;
+        if h90::simulation::exists(dir)? {
+            ensure!(self.scene.is_none(), "an H90 control has no scene");
+            let side = self.at.parse::<char>().context("use A or B for H90")?;
+            return h90::simulation::turn(dir, side, &self.control, value);
+        }
         let (mut qc, count) = simulation(dir, None)?;
         let before = qc.snapshot()?;
-        let status = qc.simulate_turn(
-            &self.at,
-            &self.control,
-            self.scene,
-            Change::literal(self.value)?,
-        )?;
+        let status = qc.simulate_turn(&self.at, &self.control, self.scene, value)?;
         record_simulation(dir, None, count, before, qc.snapshot()?)?;
         Ok(status)
     }

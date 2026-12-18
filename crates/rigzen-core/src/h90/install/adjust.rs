@@ -100,15 +100,7 @@ impl WorkingObservation {
         let mut report = json!({"pending_manual_changes":changes});
         if !changes.is_empty() {
             let propose = || -> Result<String> {
-                let mut next = accepted.clone();
-                for item in changes {
-                    let side = serde_json::from_value(item["side"].clone())?;
-                    let key = item["key"]
-                        .as_str()
-                        .context("unknown manual H90 parameter")?;
-                    next = next.revise(side, key, item["working"].clone())?;
-                }
-                let yaml = next.yaml()?;
+                let yaml = accepted.with_manual(changes)?.yaml()?;
                 let proof = self.tone_update(&Tone::parse(yaml.as_bytes())?, last)?;
                 ensure!(
                     proof.review["can_apply"] == true

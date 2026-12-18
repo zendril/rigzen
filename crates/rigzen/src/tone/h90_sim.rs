@@ -5,7 +5,7 @@ use format::Rehearsal;
 use std::io::Write;
 
 const LOG: &str = "h90-rehearsal.jsonl";
-pub(super) fn exists(dir: &Path) -> Result<bool> {
+pub(in crate::tone) fn exists(dir: &Path) -> Result<bool> {
     Ok(dir.join(LOG).try_exists()?)
 }
 
@@ -26,6 +26,20 @@ fn replay(dir: &Path) -> Result<(Rehearsal, usize)> {
     let mut count = 0;
     for line in bytes.split_inclusive(|c| *c == b'\n') {
         let entry: Value = serde_json::from_slice(line)?;
+        if let Some(turn) = entry.get("manual") {
+            let side = serde_json::from_value(turn["side"].clone())?;
+            let key = turn["control"]
+                .as_str()
+                .context("missing H90 manual control")?;
+            let value = turn["value"].clone();
+            let status = state.simulate_turn(side, key, value.clone())?;
+            count += 1;
+            ensure!(
+                status["revision"] == count && manual_record(side, key, value, &status)? == line,
+                "inconsistent simulated H90 turn"
+            );
+            continue;
+        }
         let request = Patch::parse(&serde_json::to_vec(&entry["request"])?)?;
         let save = entry["save"]
             .as_bool()
@@ -103,6 +117,38 @@ pub(super) fn run(opts: &Iteration, task: Task, tone: &Patch) -> Result<Value> {
         return Ok(result);
     }
     let line = record(tone, save, &result)?;
+    commit(dir, guard, size, line, after)?;
+    Ok(result)
+}
+
+fn manual_record(side: char, key: &str, value: Value, status: &Value) -> Result<Vec<u8>> {
+    let mut line = serde_json::to_vec(
+        &json!({"version":1,"manual":{"side":side,"control":key,"value":value},
+        "revision":status["revision"],"definition_id":status["definition_id"],"working_sha256":status["working_sha256"]}),
+    )?;
+    line.push(b'\n');
+    Ok(line)
+}
+
+pub(in crate::tone) fn turn(dir: &Path, side: char, key: &str, value: Value) -> Result<Value> {
+    let guard = lock(dir)?;
+    let (mut current, size) = replay(dir)?;
+    let before = current.status()?;
+    let result = current.simulate_turn(side, key, value.clone())?;
+    if before != result {
+        let line = manual_record(side, key, value, &result)?;
+        commit(dir, Some(guard), size, line, result.clone())?;
+    }
+    Ok(result)
+}
+
+fn commit(
+    dir: &Path,
+    guard: Option<fs::File>,
+    size: usize,
+    line: Vec<u8>,
+    after: Value,
+) -> Result<()> {
     ensure!(
         size + line.len() <= rigzen_core::MAX_INPUT_BYTES,
         "H90 simulation log too large"
@@ -125,5 +171,5 @@ pub(super) fn run(opts: &Iteration, task: Task, tone: &Patch) -> Result<Value> {
         replay(dir)?.0.status()? == after,
         "H90 simulation log failed verification"
     );
-    Ok(result)
+    Ok(())
 }
