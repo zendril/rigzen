@@ -407,6 +407,26 @@ impl Server {
     }
 
     #[tool(
+        description = "SIMULATION ONLY. Model the player moving one H90 knob between revisions. Use side, control and value. Return pending manual changes without accepting them. Clears the pending preview. No device access.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    fn h90_simulate_turn(&self, Parameters(row): Parameters<PedalChange>) -> Response {
+        Ok(self.update(|s| {
+            s.pedal_pending = None;
+            let Pedal::Rehearsal(state) = &mut s.pedal else {
+                anyhow::bail!("H90 simulations only")
+            };
+            let edit = row.into_change()?;
+            let side = edit.at.parse::<char>().context("use A or B for H90")?;
+            state.simulate_turn(side, &edit.control, edit.value)
+        }))
+    }
+
+    #[tool(
         description = "SIMULATION ONLY. Verify the accepted H90 program in memory and close this rehearsal. No file or device save and no recall.",
         annotations(
             read_only_hint = false,
@@ -620,7 +640,13 @@ impl Server {
 }
 fn routes(attached: bool) -> ToolRouter<Server> {
     let mut router = Server::tool_router();
-    for key in ["h90_preview", "h90_apply", "h90_status", "h90_save"] {
+    for key in [
+        "h90_preview",
+        "h90_apply",
+        "h90_status",
+        "h90_save",
+        "h90_simulate_turn",
+    ] {
         router.remove_route(key);
     }
     if attached {
@@ -705,6 +731,7 @@ fn h90_routes(pedal: &Pedal) -> ToolRouter<Server> {
         return router;
     }
     router.remove_route("h90_save");
+    router.remove_route("h90_simulate_turn");
     if matches!(pedal, Pedal::Attached(_)) {
         for (name, description) in [
             (
@@ -844,6 +871,7 @@ fn h90_scope_excludes_any_save_selection_or_other_device() {
     assert!(catalog.has_route("h90_check") && catalog.has_route("h90_models"));
     let offline = routes(false);
     assert!(offline.has_route("h90_check") && !offline.has_route("h90_apply"));
+    assert!(!offline.has_route("h90_simulate_turn"));
     let attached = routes(true);
     assert!(!attached.has_route("h90_models"));
     assert!(!attached.has_route("h90_apply"));
@@ -873,10 +901,12 @@ fn h90_simulation_tools_are_isolated_from_qc_and_have_no_external_effects() {
             "h90_models",
             "h90_preview",
             "h90_save",
+            "h90_simulate_turn",
             "h90_status"
         ]
     );
     assert!(!h90_routes(&Pedal::Catalog).has_route("h90_save"));
+    assert!(!h90_routes(&Pedal::Catalog).has_route("h90_simulate_turn"));
 }
 
 #[test]

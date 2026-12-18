@@ -21,6 +21,137 @@ b:
 "#;
 
 #[test]
+fn simulated_h90_turns_survive_an_unrelated_revision_and_require_explicit_adoption() {
+    let work = std::env::temp_dir().join(format!("rigzen-h90-manual-{}", std::process::id()));
+    fs::create_dir(&work).unwrap();
+    let path = work.join("program.yaml");
+    fs::write(&path, PEDAL).unwrap();
+    let run = |task| {
+        cli(
+            &work,
+            &[task, "program.yaml", "--simulate", "--session", "desk"],
+        )
+    };
+    let log = work.join("desk/h90-rehearsal.jsonl");
+    let (mut child, mut send) = start_mcp(&work, &["--h90", "--simulate"]);
+    send(
+        "initialize",
+        json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}),
+    );
+    send("notifications/initialized", json!({}));
+    let mut call = |name: &str, args: Value| {
+        send(
+            "tools/call",
+            json!({"name":format!("h90_{name}"),"arguments":args}),
+        )["structuredContent"]
+            .clone()
+    };
+    let base = call("preview", json!({"definition":PEDAL}));
+    assert_eq!(
+        call("apply", json!({"preview_id":base["preview_id"]})),
+        run("apply")
+    );
+    let revise = json!({"side":"A","control":"Tone","value":26});
+    let stale = call("adjust", revise.clone());
+    let turn = || {
+        cli(
+            &work,
+            &[
+                "simulate-turn",
+                "--session",
+                "desk",
+                "--at",
+                "B",
+                "--control",
+                "Mix",
+                "--value",
+                "29",
+            ],
+        )
+    };
+    let manual = turn();
+    assert_eq!(
+        manual,
+        call(
+            "simulate_turn",
+            json!({"side":"B","control":"Mix","value":29})
+        )
+    );
+    assert_eq!(manual["definition"]["b"]["controls"]["Mix"], 35.);
+    assert_eq!(manual["pending_manual_changes"][0]["side"], "B");
+    assert_eq!(manual["manual_revision"]["observation"], "simulation");
+    assert_eq!(manual["manual_revision"]["request_count"], 0);
+    assert_eq!(manual["device_writes"], 0);
+    let held = fs::read(&log).unwrap();
+    assert_eq!(turn(), manual);
+    assert_eq!(fs::read(&log).unwrap(), held);
+    assert!(
+        call("apply", json!({"preview_id":stale["preview_id"]}))
+            .get("error")
+            .is_some()
+    );
+    let conflict = call(
+        "adjust",
+        json!({"changes":[revise,{"side":"B","control":"Mix","value":32}]}),
+    );
+    assert_eq!(conflict["can_apply"], false);
+    assert_eq!(conflict["blockers"][0]["reason"], "manual_conflict");
+    assert_eq!(conflict["working_edits"], 0);
+    assert_eq!(call("status", json!({})), manual);
+    let plan = call("adjust", revise.clone());
+    assert_eq!(plan["working_edits"], 1);
+    assert_eq!(plan["preserved"][0]["working"], 29.);
+    fs::write(&path, plan["yaml"].as_str().unwrap()).unwrap();
+    assert_eq!(run("preview"), plan);
+    assert!(
+        !app()
+            .current_dir(&work)
+            .args([
+                "apply",
+                "program.yaml",
+                "--simulate",
+                "--session",
+                "desk",
+                "--approve",
+                stale["preview_id"].as_str().unwrap()
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(&log).unwrap(), held);
+    assert_eq!(
+        run("apply"),
+        call("apply", json!({"preview_id":plan["preview_id"]}))
+    );
+    let status = call("status", json!({}));
+    assert_eq!(status, cli(&work, &["status", "--session", "desk"]));
+    assert_eq!(status["working_sha256"], plan["projected_sha256"]);
+    assert_ne!(plan["projected_sha256"], manual["working_sha256"]);
+    let suggested = &status["manual_revision"]["yaml"];
+    let accept = call("preview", json!({"definition":suggested}));
+    assert_eq!(accept["working_edits"], 0);
+    assert_eq!(accept["preserved"], json!([]));
+    fs::write(&path, suggested.as_str().unwrap()).unwrap();
+    assert_eq!(
+        run("apply"),
+        call("apply", json!({"preview_id":accept["preview_id"]}))
+    );
+    let adopted = call("status", json!({}));
+    assert_eq!(adopted["working_sha256"], status["working_sha256"]);
+    assert_eq!(adopted["pending_manual_changes"], json!([]));
+    assert_eq!(adopted["definition"]["a"]["controls"]["Tone"], 26.);
+    assert_eq!(adopted["definition"]["b"]["controls"]["Mix"], 29.);
+    let done = fs::read(&log).unwrap();
+    assert_eq!(run("apply")["working_edits"], 0);
+    assert_eq!(fs::read(&log).unwrap(), done);
+    drop(send);
+    assert!(child.wait().unwrap().success());
+    fs::remove_dir_all(work).unwrap();
+}
+
+#[test]
 fn grouped_adjustments_have_one_preview_and_no_partial_acceptance() {
     let work = std::env::temp_dir().join(format!("rigzen-conversation-{}", std::process::id()));
     fs::create_dir(&work).unwrap();
