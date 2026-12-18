@@ -294,6 +294,35 @@ fn measured_default_and_exact_fresh_readbacks_are_mandatory() -> Result<()> {
 }
 
 #[test]
+fn confirming_insertion_defaults_needs_a_fresh_exact_grid_and_no_settings_receipt() -> Result<()> {
+    let cat = measured("device", 0.25)?;
+    let base = sound(&cat)?;
+    let plan = || placed(&cat, &base, 0.25)?.initial();
+    let read_grid = |time, value| read(time, 7, true, &mounted(&cat, value, 2)?);
+    let no_settings = |_| panic!("defaults have no settings journal");
+    assert_eq!(plan()?.review()["request_count"], 0);
+    assert!(
+        plan()?
+            .verify(Some((b"{}", b"{}")), no_settings, read_grid(99, 0.25)?)
+            .is_err()
+    );
+    assert!(
+        plan()?
+            .verify(None, no_settings, read_grid(8, 0.25)?)
+            .is_err()
+    );
+    assert!(
+        plan()?
+            .verify(None, no_settings, read_grid(99, 0.125)?)
+            .is_err()
+    );
+    let session = plan()?.verify(None, no_settings, read_grid(99, 0.25)?)?;
+    assert_eq!(session.status()?["revision"], 1);
+    assert_eq!(session.preview_cached(&base, &cat)?["request_count"], 0);
+    Ok(())
+}
+
+#[test]
 fn delayed_confirmation_requires_every_readback_and_an_exact_new_observation() -> Result<()> {
     let cat = measured("device", 0.25)?;
     let base = sound(&cat)?;

@@ -126,7 +126,7 @@ rigzen tone mcp --catalog private/catalog.json --evidence private/trials --sessi
 
 ### Complete a missing final read
 
-If the independent read after a settings change failed, stop and inspect `tone status`. Preserve the session and the exact definition you applied. When each setting already has its own readback and the completed phase receipt is present, use a fresh read to confirm the result.
+If the final independent read of the first revision or a subsequent settings change failed, stop and inspect `tone status`. Preserve the session and the exact definition you applied. When every write already has a readback and each completed phase has its receipt, use a fresh read to confirm the result. This includes a first revision that kept every insertion default.
 
 ```sh
 rigzen tone confirm private/tone.yaml --catalog private/catalog.json --evidence private/trials --session private/session --device
