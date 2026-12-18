@@ -331,7 +331,7 @@ impl Delta {
             } else {
                 change.value.clone()
             };
-            doc = doc.edit(&change.at, &change.control, change.scene, v)?;
+            doc.edit(&change.at, &change.control, change.scene, v)?;
         }
         let candidate = Tone::parse_with_mics(&serde_json::to_vec(&doc)?, &previous.1)?;
         candidate.require_device_controls()?;

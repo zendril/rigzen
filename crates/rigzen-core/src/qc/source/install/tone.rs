@@ -355,9 +355,90 @@ impl Document {
         Ok(doc)
     }
 
-    fn edit(&self, at: &str, key: &str, scene: Option<char>, value: Value) -> Result<Self> {
+    fn edited(&self, edits: &[crate::source::Adjustment]) -> Result<Self> {
+        ensure!(!edits.is_empty(), "supply at least one QC adjustment");
         let mut next = self.clone();
-        if let Some(block) = next.blocks.get_mut(at)
+        let mut seen = BTreeMap::<_, BTreeSet<_>>::new();
+        for edit in edits {
+            let (at, key, scene) = (edit.at.as_str(), edit.control.as_str(), edit.scene);
+            let scopes = seen.entry((at, key)).or_default();
+            ensure!(
+                (scopes.is_empty() || (scene.is_some() && !scopes.contains(&None)))
+                    && scopes.insert(scene),
+                "overlapping QC changes to {at}.{key}. Specify one shared value or distinct scenes"
+            );
+            if edit.value == json!({"inherit":true}) {
+                next.inherit(at, key, scene)?;
+            }
+        }
+        // Remove only pre-existing overrides. An initially single-scene
+        // table can lose its entry and gain another in the same batch.
+        for edit in edits {
+            if edit.value != json!({"inherit":true}) {
+                next.edit(&edit.at, &edit.control, edit.scene, edit.value.clone())?;
+            }
+        }
+        Ok(next)
+    }
+
+    // Removing a shared override restores the actual insertion value.
+    // Keep existing scene assignments and every other scene intact.
+    fn inherit(&mut self, at: &str, key: &str, scene: Option<char>) -> Result<()> {
+        let selector = self
+            .blocks
+            .get(at)
+            .is_some_and(|b| mics::selector(b.id, key).is_some());
+        if let Some(letter) = scene {
+            ensure!(
+                !selector && SCENES.contains(&letter),
+                "expected an assigned QC scene A through H"
+            );
+            let value = if let Some(block) = self.blocks.get_mut(at) {
+                if key == "bypass" {
+                    block.bypass.as_mut()
+                } else {
+                    block.controls.get_mut(key)
+                }
+            } else {
+                self.lanes.get_mut(at).and_then(|row| row.get_mut(key))
+            };
+            let scenes = value
+                .and_then(Value::as_object_mut)
+                .context("choose an existing scene override")?;
+            ensure!(
+                scenes.remove(&letter.to_string()).is_some(),
+                "no override in this scene"
+            );
+            // The full document check rejects any final empty table.
+            return Ok(());
+        }
+        let old = if let Some(block) = self.blocks.get_mut(at) {
+            if key == "bypass" {
+                block.bypass.take()
+            } else {
+                block.controls.remove(key)
+            }
+        } else {
+            let row = self
+                .lanes
+                .get_mut(at)
+                .context("choose an existing QC block or lane")?;
+            let previous = row.remove(key);
+            if row.is_empty() {
+                self.lanes.remove(at);
+            }
+            previous
+        };
+        let value = old.with_context(|| format!("no explicit override at {at}.{key}"))?;
+        ensure!(
+            selector || !value.is_object(),
+            "choose a scene. Removing a scene assignment is unsupported"
+        );
+        Ok(())
+    }
+
+    fn edit(&mut self, at: &str, key: &str, scene: Option<char>, value: Value) -> Result<()> {
+        if let Some(block) = self.blocks.get_mut(at)
             && mics::selector(block.id, key).is_some()
         {
             ensure!(
@@ -365,7 +446,7 @@ impl Document {
                 "use a shared microphone key or label"
             );
             block.controls.insert(key.to_string(), value);
-            return Ok(next);
+            return Ok(());
         }
         ensure!(
             value.is_number()
@@ -373,7 +454,7 @@ impl Document {
                 || (self.catalog_sha256.is_some() && value.is_string()),
             "use a number or boolean in display units"
         );
-        let v = if let Some(block) = next.blocks.get_mut(at) {
+        let v = if let Some(block) = self.blocks.get_mut(at) {
             if key == "bypass" {
                 block.bypass.get_or_insert(Value::Null)
             } else {
@@ -385,7 +466,7 @@ impl Document {
                 self.blocks.keys().any(|s| s.starts_with("R3")),
                 self.parallel.is_some(),
             )?;
-            next.lanes
+            self.lanes
                 .entry(at.to_string())
                 .or_default()
                 .entry(key.to_string())
@@ -412,7 +493,7 @@ impl Document {
             ensure!(!v.is_object(), "choose a scene for this assigned control");
             *v = value;
         }
-        Ok(next)
+        Ok(())
     }
 }
 
@@ -484,8 +565,37 @@ impl Tone {
         value: Value,
         menus: &MicMap,
     ) -> Result<Self> {
-        let next = self.0.edit(at, key, scene, value)?;
-        Self::parse_with_mics(&serde_json::to_vec(&next)?, menus)
+        self.revise_many(
+            &[crate::source::Adjustment {
+                at: at.into(),
+                control: key.into(),
+                scene,
+                value,
+            }],
+            menus,
+        )
+    }
+
+    /// Resolve dependencies after the whole revision. A switch and its
+    /// dependent value may change together, regardless of input order.
+    pub fn revise_many(&self, edits: &[crate::source::Adjustment], menus: &MicMap) -> Result<Self> {
+        let next = self.0.edited(edits)?;
+        let validated = Self::parse_with_mics(&serde_json::to_vec(&next)?, menus)?;
+        for edit in edits {
+            if edit.scene.is_none() && edit.value == json!({"inherit":true}) {
+                ensure!(
+                    !validated
+                        .0
+                        .blocks
+                        .get(&edit.at)
+                        .is_some_and(|b| b.controls.contains_key(&edit.control)),
+                    "{}.{} is required by another setting",
+                    edit.at,
+                    edit.control
+                );
+            }
+        }
+        Ok(validated)
     }
 
     pub fn id(&self) -> Result<String> {

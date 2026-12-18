@@ -140,7 +140,23 @@ impl Draft {
         scene: Option<char>,
         value: Value,
     ) -> Result<Self> {
-        let next = self.doc.edit(at, key, scene, value)?;
+        self.revise_many(
+            catalog,
+            &[crate::source::Adjustment {
+                at: at.into(),
+                control: key.into(),
+                scene,
+                value,
+            }],
+        )
+    }
+
+    pub fn revise_many(
+        &self,
+        catalog: &Catalog,
+        edits: &[crate::source::Adjustment],
+    ) -> Result<Self> {
+        let next = self.doc.edited(edits)?;
         Self::parse(&serde_json::to_vec(&next)?, catalog)
     }
 

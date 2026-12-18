@@ -34,6 +34,32 @@ mod tests;
 
 const FORMAT: &str = "rigzen.source";
 
+/// One display-unit override in a conversational revision. The full list
+/// is validated together before a preview or any working operation.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Adjustment {
+    pub at: String,
+    pub control: String,
+    pub value: Value,
+    pub scene: Option<char>,
+}
+
+impl Adjustment {
+    /// Bare labels stay strings. Structured values must not lose duplicate
+    /// keys before the model-specific checks can examine them.
+    pub fn literal(value: String) -> Result<Value> {
+        if value.trim_start().starts_with(['{', '[']) {
+            return change_document(value.as_bytes());
+        }
+        Ok(serde_json::from_str(&value).unwrap_or(Value::String(value)))
+    }
+
+    pub fn parse_list(bytes: &[u8]) -> Result<Vec<Self>> {
+        change_document(bytes)
+    }
+}
+
 /// The accepted definition stays authoritative. The proposal covers every
 /// pending control or none, and grants no approval for edits or persistence.
 pub(crate) fn manual_proposal(candidate: Result<String>) -> Value {

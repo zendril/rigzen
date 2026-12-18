@@ -29,24 +29,15 @@ impl Recipe {
     }
     pub(super) fn revise(
         &self,
-        at: &str,
-        key: &str,
-        scene: Option<char>,
-        value: Value,
+        edits: &[Change],
         mics: &MicMap,
         catalog: Option<&Catalog>,
     ) -> Result<Self> {
         match self {
-            Self::Reviewed(t) => Ok(Self::Reviewed(
-                t.revise_with_mics(at, key, scene, value, mics)?,
+            Self::Reviewed(t) => Ok(Self::Reviewed(t.revise_many(edits, mics)?)),
+            Self::Catalog(d) => Ok(Self::Catalog(
+                d.revise_many(catalog.context("missing catalog")?, edits)?,
             )),
-            Self::Catalog(d) => Ok(Self::Catalog(d.revise(
-                catalog.context("missing catalog")?,
-                at,
-                key,
-                scene,
-                value,
-            )?)),
         }
     }
     pub(super) fn yaml(&self) -> Result<String> {

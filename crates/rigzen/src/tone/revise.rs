@@ -1,10 +1,6 @@
 //! Revise a document or simulate a player adjusting a working control.
 use super::*;
 
-fn literal(value: String) -> Value {
-    serde_json::from_str(&value).unwrap_or(Value::String(value))
-}
-
 #[derive(Args)]
 pub struct Turn {
     /// An applied QC simulation only.
@@ -29,7 +25,12 @@ impl Turn {
         let dir = &self.session;
         let (mut qc, count) = simulation(dir, None)?;
         let before = qc.snapshot()?;
-        let status = qc.simulate_turn(&self.at, &self.control, self.scene, literal(self.value))?;
+        let status = qc.simulate_turn(
+            &self.at,
+            &self.control,
+            self.scene,
+            Change::literal(self.value)?,
+        )?;
         record_simulation(dir, None, count, before, qc.snapshot()?)?;
         Ok(status)
     }
@@ -39,18 +40,24 @@ impl Turn {
 pub struct Adjustment {
     /// An existing rigzen.tone or rigzen.h90 YAML or JSON document.
     file: PathBuf,
-    /// QC block or lane (R1C2, R1.output), or H90 effect side (A or B).
-    #[arg(long)]
-    at: String,
+    /// QC block or lane, H90 side (A or B), program, a.settings, b.settings, a.assignments or b.assignments.
+    #[arg(long, required_unless_present = "changes")]
+    at: Option<String>,
     /// Exact name from tone models. H90 also accepts the parameter key.
-    #[arg(long)]
-    control: String,
-    /// Number, boolean, exact choice label, or a QC factory microphone JSON object.
-    #[arg(long, allow_negative_numbers = true)]
-    value: String,
+    #[arg(long, required_unless_present = "changes")]
+    control: Option<String>,
+    /// Display number, boolean, choice label, microphone choice or H90 assignment object.
+    #[arg(long,allow_negative_numbers=true,required_unless_present_any=["inherit","changes"])]
+    value: Option<String>,
+    /// Restore the original insertion value for an explicit QC override.
+    #[arg(long, conflicts_with = "value")]
+    inherit: bool,
     /// For a scene-specific QC control only.
     #[arg(long)]
     scene: Option<char>,
+    /// Inline YAML or JSON list of changes with at, control, value and optional scene.
+    #[arg(long,conflicts_with_all=["at","control","value","scene","inherit"])]
+    changes: Option<String>,
     /// Optional reviewed QC microphone map.
     #[arg(long)]
     mic_map: Option<PathBuf>,
@@ -68,29 +75,35 @@ pub struct Adjustment {
 impl Adjustment {
     pub(super) fn run(self) -> Result<()> {
         let bytes = read(&self.file)?;
-        let value = literal(self.value);
+        let changes = if let Some(list) = self.changes {
+            Change::parse_list(list.as_bytes())?
+        } else {
+            vec![Change {
+                at: self.at.context("missing --at")?,
+                control: self.control.context("missing --control")?,
+                value: if self.inherit {
+                    serde_json::json!({"inherit":true})
+                } else {
+                    Change::literal(self.value.context("missing --value")?)?
+                },
+                scene: self.scene,
+            }]
+        };
         let (mut report, yaml) = if h90::Patch::recognizes(&bytes) {
             ensure!(
-                self.scene.is_none()
+                !self.inherit
                     && self.capture.is_none()
                     && self.mic_map.is_none()
                     && self.catalog.is_none(),
-                "H90 adjustments take only a side, control and value"
+                "QC options and --inherit do not apply to H90 adjustments"
             );
-            let side = self
-                .at
-                .parse::<char>()
-                .context("use --at A or --at B for H90")?;
-            let revised = h90::Patch::parse(&bytes)?.revise(side, &self.control, value)?;
+            let revised = h90::Patch::parse(&bytes)?.revise_many(&changes)?;
             (revised.check()?, revised.yaml()?)
         } else {
             let mics = microphones(self.mic_map.as_deref())?;
             let book = snapshot(self.catalog.as_deref())?;
             let revised = Recipe::parse(&bytes, &mics, book.as_ref())?.revise(
-                &self.at,
-                &self.control,
-                self.scene,
-                value,
+                &changes,
                 &mics,
                 book.as_ref(),
             )?;

@@ -8,6 +8,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[path = "support/adjustments.rs"]
+mod adjustments;
+
 fn app() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_rigzen"));
     cmd.arg("tone");
@@ -130,6 +133,65 @@ fn ai_can_author_and_revise_a_new_tone_without_a_capture_or_device() {
     let compiled = cli(&work, &["check", "sound.yaml"]);
     assert_eq!(compiled["definition"], built["definition"]);
     let before = fs::read(&source).unwrap();
+    let group = json!([
+        {"at":"program","control":"mix_percent","value":80},
+        {"at":"a.settings","control":"input_gain_db","value":-1.5},
+        {"at":"A","control":"Mix","value":33},
+        {"at":"a.assignments","control":"Mix","value":{"midi_cc":21,"range":[1,0]}},
+        {"at":"a.assignments","control":"Diffusion","value":{"remove":true}}
+    ]);
+    let revised = call("h90_adjust", json!({"definition":compact,"changes":group}));
+    assert_eq!(
+        revised,
+        cli(
+            &work,
+            &["adjust", "sound.yaml", "--changes", &group.to_string()]
+        )
+    );
+    assert_eq!(revised["native_roundtrip_verified"], true);
+    assert_eq!(revised["program_profile"]["program"]["mix_percent"], 80);
+    assert_eq!(revised["program_profile"]["a"]["input_gain_db"], -1.5);
+    assert_eq!(revised["definition"]["a"]["controls"]["Mix"], 33.);
+    assert_eq!(
+        revised["definition"]["a"]["assignments"],
+        json!({"Mix":{"midi_cc":21,"range":[1.,0.]}})
+    );
+    assert_eq!(revised["hardware_verified"], false);
+    for invalid in [
+        json!({"at":"program","control":"mix_percent","value":2.5}),
+        json!({"at":"a.settings","control":"tempo_bpm","value":120}),
+        json!({"at":"a.assignments","control":"Mix","value":{"midi_cc":127,"range":[0,1]}}),
+        json!({"at":"a.assignments","control":"Diffusion","value":{"remove":true}}),
+        json!({"at":"a.settings","side":"A","control":"tails","value":true}),
+    ] {
+        assert!(
+            call(
+                "h90_adjust",
+                json!({"definition":compact,"changes":[invalid]})
+            )
+            .get("error")
+            .is_some()
+        );
+    }
+    assert!(
+        !app()
+            .current_dir(&work)
+            .args([
+                "adjust",
+                "sound.yaml",
+                "--at",
+                "a.assignments",
+                "--control",
+                "Mix",
+                "--value",
+                r#"{"midi_cc":20,"midi_cc":21,"range":[1,0]}"#
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(before, fs::read(&source).unwrap());
     let mut pedal = built["yaml"].clone();
     for (field, number) in [("size", 62.), ("Mix", 22.), ("Low Level", 41.)] {
         let next = call(

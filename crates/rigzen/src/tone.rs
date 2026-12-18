@@ -4,6 +4,7 @@ use crate::{archive, read, write_new};
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
 use rigzen_core::qc::Catalog;
+use rigzen_core::source::Adjustment as Change;
 use rigzen_core::tone::{self, MicMap, Simulation, Tone};
 use serde_json::Value;
 use std::{
@@ -72,7 +73,7 @@ pub enum Action {
         #[arg(long)]
         capture: Option<PathBuf>,
     },
-    /// Revise one control in a QC or H90 definition offline. Print the result without overwriting the file.
+    /// Revise one or more QC or H90 controls offline. Print the result without overwriting the file.
     Adjust(revise::Adjustment),
     /// Model one player adjustment in a QC simulation. No device access or change to accepted YAML.
     SimulateTurn(revise::Turn),
