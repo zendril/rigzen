@@ -11,6 +11,8 @@ use crate::{
     },
 };
 
+mod scenes;
+
 fn measured() -> Result<qc::Catalog> {
     attach_trial(
         qc::Catalog::from_target(&verification_catalog())?,
@@ -45,6 +47,7 @@ struct Unit {
     inner: Receiver,
     routed: bool,
     issue: Problem,
+    scenes: Option<scenes::State>,
 }
 
 impl Unit {
@@ -55,6 +58,7 @@ impl Unit {
             inner,
             routed,
             issue: Problem::None,
+            scenes: None,
         })
     }
 
@@ -118,6 +122,11 @@ impl Transport for Unit {
         let end = 3 + usize::from(report[1]) - 8;
         let command = u16::from_le_bytes([report[end], report[end + 1]]);
         let raw = &report[3..end];
+        if let Some(scenes) = &mut self.scenes
+            && scenes.send(&mut self.inner, command, raw)?
+        {
+            return Ok(());
+        }
         if command == GRID {
             let header = Request::decode(raw)?;
             assert_eq!(header.action, UPDATE);

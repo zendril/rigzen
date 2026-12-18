@@ -171,6 +171,8 @@ pub(crate) struct Book {
     pub(super) settings: Vec<Setting>,
     pub algorithms: Vec<Model>,
     pub layouts: Vec<Shape>,
+    /// Standalone, explicitly opted-in INIT trials, never ordinary layouts.
+    pub(super) series_creation_trials: Vec<[&'static str; 2]>,
 }
 
 pub(crate) static BOOK: LazyLock<Book> = LazyLock::new(|| {
@@ -386,7 +388,24 @@ impl Book {
                 }
             }
         }
+        for pair in &self.series_creation_trials {
+            ensure!(
+                routes.insert(*pair)
+                    && pair[0] != pair[1]
+                    && pair.iter().enumerate().all(|(i, name)| self
+                        .layouts
+                        .iter()
+                        .any(|s| s.effects[i] == *name && s.creation_readback.contains(&"series"))),
+                "H90 series trial requires independent reviewed profiles on each side"
+            );
+        }
         Ok(())
+    }
+
+    pub(super) fn series_trial(&self, codes: [u32; 2]) -> Option<[&'static str; 2]> {
+        self.series_creation_trials.iter().copied().find(|pair| {
+            pair.map(|name| self.named(name).map_or(self.thru.code, |m| m.code)) == codes
+        })
     }
 
     pub(crate) fn code(&self, code: u32) -> Option<&Model> {
@@ -417,6 +436,10 @@ impl Book {
     }
 
     pub(crate) fn program(&'static self, p: &Program) -> Option<&'static Shape> {
+        self.layout(self.program_codes(p)?)
+    }
+
+    pub(super) fn program_codes(&self, p: &Program) -> Option<[u32; 2]> {
         let mut ids = [self.thru.code; 2];
         if p.algorithm_data.keys().any(|c| !matches!(c, 'A' | 'B')) {
             return None;
@@ -437,7 +460,7 @@ impl Book {
                 return None;
             }
         }
-        self.layout(ids)
+        Some(ids)
     }
 }
 

@@ -138,6 +138,18 @@ impl WorkingObservation {
 }
 
 #[cfg(test)]
+impl WorkingObservation {
+    pub(super) fn test_capture(p: &Playlist, syx: Vec<u8>) -> Result<(Self, Playlist)> {
+        let mut observed = tests::from_snapshot(p.clone(), syx)?;
+        observed.inventory = observed
+            .inventory
+            .with_profile(p.profile.clone().context("missing synthetic target")?)?;
+        let inventory = observed.inventory.clone();
+        Ok((observed, inventory))
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::h90::{builder, install::guarded_target};
@@ -183,7 +195,7 @@ mod tests {
         obs.inventory = obs.inventory.with_profile(p.profile.clone().unwrap())?;
         Ok((obs, raw))
     }
-    fn from_snapshot(p: Playlist, syx: Vec<u8>) -> Result<WorkingObservation> {
+    pub(super) fn from_snapshot(p: Playlist, syx: Vec<u8>) -> Result<WorkingObservation> {
         let report =
             json!({"source":"live_working_program","sysex":sysex::inspect(&syx)?,"saved_files":99});
         let mut files = p

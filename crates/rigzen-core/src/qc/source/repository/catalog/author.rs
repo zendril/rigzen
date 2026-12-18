@@ -9,6 +9,7 @@ use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+mod extended;
 mod regression;
 mod verification;
 pub(crate) use verification::Trial;
@@ -315,6 +316,48 @@ impl Spec<'_> {
 }
 
 impl Catalog {
+    /// A factory selector is shared, scoped to one cabinet and channel,
+    /// and available only after independent replay of its private trial.
+    pub(super) fn describe_mics(&self, row: &mut Value, id: u32, detail: bool) {
+        let Some(channels) = self.5.get(&id) else {
+            return;
+        };
+        row["verified_mic_channels"] = channels.len().into();
+        if let Some(count) = row["editable"].as_u64() {
+            row["editable"] = (count + channels.len() as u64).into();
+        }
+        if !detail || !row["controls"].is_array() {
+            return;
+        }
+        let mut keys = Vec::new();
+        for (&index, menu) in channels {
+            let key = crate::qc::source::author::setting_key(id, index);
+            let Some(field) = row["controls"].get_mut(index) else {
+                continue;
+            };
+            field["key"] = json!(key);
+            field["shared"] = true.into();
+            field["scenes"] = false.into();
+            field["shared_write_observed"] = true.into();
+            if let Some(access) = field.get_mut("access") {
+                access["author"] = "factory_selector".into();
+                access["tone_session"] = "requires_session_checks".into();
+            }
+            field["selector"] = json!({
+                "status":"factory_menu", "evidence":"private_qc_trial",
+                "scope":"shared","scenes":false, "default_key":menu.default_key,
+                "initial":{"key":menu.default_key,"label":menu.choices[&menu.default_key]},
+                "choices":menu.choices.iter().map(|(key,label)|json!({"key":key,"label":label})).collect::<Vec<_>>(),
+                "by":"exact key or unique label within this cabinet and selector",
+                "requires_fresh_insertion":true,"device_write_allowed":false
+            });
+            keys.push(key);
+        }
+        if let Some(scope) = row.get_mut("catalog_session") {
+            scope["mic_keys"] = json!(keys);
+        }
+    }
+
     pub(crate) fn draft_sha(&self) -> &str {
         &self.0.sha256
     }
@@ -366,10 +409,10 @@ impl Catalog {
     pub fn tone_models(&self, id: Option<u32>) -> Result<Value> {
         let row = |key: u32, spec: Spec<'_>| -> Result<Value> {
             let mut row = spec.row(key, id.map(|_| &self.0.definitions))?;
-            self.annotate(&mut row, key, id.is_some());
             if spec.role == Role::Cell {
                 row["catalog_session"] = self.session_summary(key, id.is_some())?;
             }
+            self.annotate(&mut row, key, id.is_some());
             Ok(row)
         };
         let rows = if let Some(id) = id {
@@ -388,9 +431,11 @@ impl Catalog {
                 "catalog":"Only the listed shared settings. Use exact choice labels. Required switches appear in normalized YAML.",
                 "assets":"If required_assets is present, provide that many private names in the block's assets list. No paths. Availability is unverified.",
                 "defaults":"Unspecified settings remain inherited. Catalog defaults are declarations only.",
-                "reviewed":"Use registered settings and scene scopes. No latches or microphone selection in a catalog draft."},
+                "reviewed":"Use registered settings and scene scopes. Catalog drafts exclude latches.",
+                "microphones":"Use a shared {label: ...} or {key: ...} only for catalog_session.mic_keys. Inspect the selector choices for that cabinet and channel. A label must be unique. Omit the selector to inherit the insertion value."},
             "device_access":false,"device_write_allowed":false,"licenses_confirmed":false,"installed_assets_verified":false});
         self.observed_coverage(&mut report);
+        report["verified_structural_operations"] = json!(self.verified_structural_operations());
         if let Some(library) = self.library() {
             report["library"] = library.summary();
             report["authoring"]["assets"]="Use exact names in channel order. Search the private library with tone_catalog assets=true and the loader ID. Current availability is rechecked before isolated trials.".into();

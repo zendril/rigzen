@@ -123,8 +123,27 @@ pub(crate) fn from_inputs(
 // same layout. An empty or unfamiliar effect cannot prove a recall.
 type SideFields = (char, &'static [edit::Field]);
 
+// Read-only extension for verified trial layouts. The saved reader for
+// recipes and the working editor keep the ordinary layout allowlist.
+fn trial_codes(program: &Program) -> Option<[u32; 2]> {
+    let book = &super::models::BOOK;
+    let codes = book.program_codes(program)?;
+    book.series_trial(codes)?;
+    let source = super::source::Definition::reference(&program.native, codes).ok()?;
+    (source.routing == "series").then_some(codes)
+}
+
 pub(super) fn recall_fields(program: &Program) -> Option<Vec<SideFields>> {
-    let shape = super::models::BOOK.program(program)?;
+    let book = &super::models::BOOK;
+    let Some(shape) = book.program(program) else {
+        return Some(
+            ['A', 'B']
+                .into_iter()
+                .zip(trial_codes(program)?)
+                .filter_map(|(side, code)| Some((side, book.code(code)?.controls.as_slice())))
+                .collect(),
+        );
+    };
     if !edit::is_room(program) {
         shape.fields(program).ok()?;
     }

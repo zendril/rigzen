@@ -4,8 +4,12 @@
 use super::*;
 use std::sync::Arc;
 
+#[path = "catalog_mic.rs"]
+pub(in crate::qc) mod catalog_mic;
 #[path = "factory.rs"]
 mod factory;
+#[path = "observed_mics.rs"]
+mod observed_mics;
 pub(in crate::qc::source::install) use factory::FactoryMic;
 
 #[derive(Deserialize)]

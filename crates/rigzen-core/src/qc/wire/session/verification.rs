@@ -2,10 +2,13 @@
 //! vacant positions. No saved identity is inferred from the grid title.
 pub(in crate::qc) mod compare;
 mod evidence;
+mod microphones;
 mod observations;
 mod plan;
 pub(in crate::qc) mod rehearse;
 mod run;
+mod strict;
+pub(in crate::qc) mod structure;
 mod tone;
 use super::*;
 use crate::qc::{source::install::blank_review, sweep::Isolation, wire::VacantGrid};

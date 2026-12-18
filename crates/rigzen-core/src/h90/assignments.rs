@@ -95,7 +95,7 @@ pub(super) struct Record {
 
 use Kind::*;
 impl Target {
-    fn kind(&self) -> &'static str {
+    pub(super) fn kind(&self) -> &'static str {
         match self.kind {
             HotSwitch => "hot_switch",
             Expression => "expression",
@@ -148,6 +148,20 @@ impl Target {
 }
 
 pub(super) fn performance(program: &Program) -> Value {
+    let shape = BOOK.program(program);
+    performance_with(program, |side| {
+        shape?
+            .sides()
+            .find_map(|(letter, m)| (letter == side).then_some(m))
+    })
+}
+
+/// The saved-file reader always resolves an exact registered layout.
+/// The draft verifier can instead supply the profiles it just encoded.
+pub(super) fn performance_with(
+    program: &Program,
+    model: impl Fn(char) -> Option<&'static super::models::Model>,
+) -> Value {
     let buf = Buffer(&program.native);
     let mut assignments = BTreeMap::new();
     let mut tables = BTreeMap::new();
@@ -159,11 +173,9 @@ pub(super) fn performance(program: &Program) -> Value {
             json!({"status":"unresolved","value":null,"editable":false,"reason":"unknown_routing_layout"})
         }
     };
-    let shape = BOOK.program(program);
     for (&side, alg) in &program.algorithm_data {
-        let specs = shape
-            .and_then(|s| s.sides().find(|(letter, _)| *letter == side))
-            .map(|(_, m)| {
+        let specs = model(side)
+            .map(|m| {
                 m.mappings
                     .iter()
                     .filter(|t| t.sides.contains(&side))

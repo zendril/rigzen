@@ -6,6 +6,11 @@ use crate::h90::models::BOOK;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+// Use only public registry names from a fully decoded and rebuilt example.
+// Never expose saved endpoints, CC numbers, knob IDs or private labels.
+type Binding = (char, &'static str, &'static str);
+type Pair = ([&'static str; 2], &'static str);
+
 #[derive(Default)]
 struct Coverage {
     positions: usize,
@@ -14,8 +19,26 @@ struct Coverage {
     encoders: usize,
     controls: usize,
     assignments: usize,
+    bindings: BTreeMap<Binding, usize>,
     failures: BTreeMap<&'static str, usize>,
     active_matched: Option<bool>,
+}
+
+impl Coverage {
+    fn record(&mut self, result: Rebuild) {
+        self.rebuilt += 1;
+        self.encoders += usize::from(result.encoder);
+        self.controls += result.controls;
+        self.assignments += result.bindings.len();
+        for binding in result.bindings {
+            *self.bindings.entry(binding).or_default() += 1;
+        }
+    }
+    fn examples(&self) -> Vec<Value> {
+        self.bindings.iter().map(|((side,control,kind),programs)|{
+            json!({"side":side,"control":control,"kind":kind,"distinct_programs":programs})
+        }).collect()
+    }
 }
 
 fn routing(row: &Entry) -> Option<&'static str> {
@@ -28,7 +51,7 @@ fn routing(row: &Entry) -> Option<&'static str> {
 struct Rebuild {
     encoder: bool,
     controls: usize,
-    assignments: usize,
+    bindings: BTreeSet<Binding>,
 }
 
 // A definition error can contain private keys and values. Look up the
@@ -81,8 +104,15 @@ fn assess(
             return Err("effect_reference_conflict");
         }
     }
-    let layout = BOOK
-        .layout(row.codes)
+    if BOOK.series_trial(row.codes).is_some() && route == Some("series") {
+        let source = Definition::reference(&row.raw, row.codes)
+            .map_err(|_| "unsupported_side_combination")?;
+        if source.routing != "series" {
+            return Err("saved_layout_conflict");
+        }
+        return summarize(&source);
+    }
+    BOOK.layout(row.codes)
         .ok_or("unsupported_side_combination")?;
     let route = route.ok_or("unresolved_routing")?;
     let source = Definition::read(&row.raw).map_err(|_| definition_issue(row))?;
@@ -92,16 +122,93 @@ fn assess(
     // Encoding already decodes the generated program and requires equality
     // of the entire definition, including mappings and auxiliary tables.
     source.encode().map_err(|_| "saved_rebuild_failed")?;
-    let assignments = [&source.a, &source.b]
-        .into_iter()
-        .filter_map(|s| s.algorithm.as_ref())
-        .map(|a| a.assignments.len())
-        .sum();
+    summarize(&source)
+}
+
+fn summarize(source: &Definition) -> Result<Rebuild, &'static str> {
+    let mut bindings = BTreeSet::new();
+    let mut controls = 0;
+    for (side, bank) in [('A', &source.a), ('B', &source.b)] {
+        let Some(alg) = bank.algorithm.as_ref() else {
+            continue;
+        };
+        let model = BOOK.code(alg.code).ok_or("unknown_algorithm")?;
+        controls += model.controls.len();
+        for mapping in &alg.assignments {
+            let spec = model
+                .mappings
+                .iter()
+                .find(|m| m.knob == mapping.knob && m.sides.contains(&side))
+                .ok_or("unresolved_assignments")?;
+            let f = model
+                .controls
+                .iter()
+                .find(|f| f.key == spec.key)
+                .ok_or("unresolved_controls")?;
+            bindings.insert((side, f.name, spec.kind()));
+        }
+    }
     Ok(Rebuild {
-        encoder: creation_supported(&source),
-        controls: layout.sides().map(|(_, model)| model.controls.len()).sum(),
-        assignments,
+        encoder: creation_supported(source),
+        controls,
+        bindings,
     })
+}
+
+/// Only aggregate evidence is retained. A reference is never attached to a
+/// device, a playlist, or a candidate program for import.
+#[derive(Default)]
+pub struct References {
+    seen: BTreeSet<String>,
+    groups: BTreeMap<Pair, Coverage>,
+}
+
+impl References {
+    pub fn add(&mut self, bytes: Vec<u8>) -> anyhow::Result<()> {
+        let fingerprint = crate::digest(&bytes);
+        anyhow::ensure!(
+            !self.seen.contains(&fingerprint),
+            "duplicate H90 reference file"
+        );
+        let row = Entry::decode(bytes.into())
+            .map_err(|_| anyhow::anyhow!("invalid H90 reference file"))?;
+        let route =
+            routing(&row).ok_or_else(|| anyhow::anyhow!("unsupported H90 reference routing"))?;
+        let source = Definition::reference(&row.raw, row.codes).map_err(|_| {
+            anyhow::anyhow!("unrecognized H90 reference identity, controls or assignments")
+        })?;
+        let summary = summarize(&source).map_err(anyhow::Error::msg)?;
+        let effects = row
+            .codes
+            .map(|code| BOOK.code(code).map_or(BOOK.thru.name, |m| m.name));
+        self.groups
+            .entry((effects, route))
+            .or_default()
+            .record(summary);
+        self.seen.insert(fingerprint);
+        Ok(())
+    }
+
+    pub fn include(&self, mut report: Value, query: Option<&str>) -> Value {
+        if self.seen.is_empty() {
+            return report;
+        }
+        let layouts = self
+            .groups
+            .iter()
+            .filter(|((pair, _), _)| {
+                query.is_none_or(|q| pair.iter().any(|m| m.eq_ignore_ascii_case(q)))
+            })
+            .map(|(([a, b], route), g)| {
+                json!({"a":a,"b":b,"routing":route,"checked_files":g.rebuilt,
+                    "rebuilt_controls":g.controls,"rebuilt_assignments":g.assignments,
+                    "assignment_examples":g.examples(),"with_creation_encoder":g.encoders})
+            })
+            .collect::<Vec<_>>();
+        report["references"] = json!({"checked_files":self.seen.len(),"layouts":layouts,
+            "device_write_allowed":false,"hardware_verified":false,"saved_slot_verified":false});
+        report
+    }
 }
 
 impl Playlist {
@@ -128,12 +235,7 @@ impl Playlist {
             }
             group.programs += 1;
             match assess(row, effects, route) {
-                Ok(result) => {
-                    group.rebuilt += 1;
-                    group.encoders += usize::from(result.encoder);
-                    group.controls += result.controls;
-                    group.assignments += result.assignments;
-                }
+                Ok(result) => group.record(result),
                 Err(reason) => *group.failures.entry(reason).or_default() += 1,
             }
         }
@@ -148,6 +250,7 @@ impl Playlist {
                     "positions":g.positions,"distinct_programs":g.programs,
                     "rebuilt":g.rebuilt,"with_creation_encoder":g.encoders,
                     "rebuilt_controls":g.controls,"rebuilt_assignments":g.assignments,
+                    "assignment_examples":g.examples(),
                     "rebuild_blockers":g.failures,
                     "captured_working_match":g.active_matched
                 })
@@ -182,6 +285,12 @@ mod tests {
         let row = &program["layouts"][0];
         assert_eq!(row["rebuilt_controls"], 10);
         assert_eq!(row["rebuilt_assignments"], 3);
+        assert_eq!(
+            row["assignment_examples"][0],
+            json!({
+                "side":"A","control":"Decay","kind":"hot_switch","distinct_programs":1
+            })
+        );
         assert_eq!(row["a"], "Room");
         assert_eq!(row["b"], "Thru");
         assert_eq!(row["captured_working_match"], true);
@@ -211,7 +320,11 @@ mod tests {
                 Ok(Rebuild {
                     encoder: !parallel,
                     controls: 10,
-                    assignments: 3
+                    bindings: BTreeSet::from([
+                        ('A', "Decay", "hot_switch"),
+                        ('A', "Diffusion", "expression"),
+                        ('A', "Mix", "midi_cc")
+                    ])
                 })
             );
             assert_eq!(assess(&entry, sides, None), Err("unresolved_routing"));

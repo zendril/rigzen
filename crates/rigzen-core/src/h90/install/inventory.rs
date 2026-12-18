@@ -72,9 +72,13 @@ impl Entry {
     }
 
     pub(super) fn matches(&self, requested: &Definition) -> bool {
-        self.name == requested.name
-            && self.codes == super::codes(requested)
-            && Definition::read(&self.raw).is_ok_and(|d| &d == requested)
+        if self.name != requested.name || self.codes != super::codes(requested) {
+            return false;
+        }
+        if requested.routing == "series" && h90::models::BOOK.series_trial(self.codes).is_some() {
+            return Definition::reference(&self.raw, self.codes).is_ok_and(|d| &d == requested);
+        }
+        Definition::read(&self.raw).is_ok_and(|d| &d == requested)
     }
 }
 
@@ -221,7 +225,9 @@ impl Playlist {
     /// Check observed post-PC events only against a separate, validated target
     /// snapshot. No event can substitute for a fresh playlist/working read.
     pub fn check_recall_events(&self, slot: u8, snapshot: &[u8], events: &[u8]) -> Result<Value> {
-        self.require_known_start()?;
+        // Notifications are corroboration only. They can be compared
+        // after a trial PC without enabling another ordinary operation.
+        self.check_selection_for(&self.fingerprint()?, self, Some(slot), self.active_trial())?;
         ensure!(
             self.working == Some(slot),
             "wrong H90 program in independent snapshot"
@@ -239,7 +245,22 @@ impl Playlist {
         h90::sysex::recall::compare(events, reply, slot)
     }
 
+    pub(super) fn active_trial(&self) -> Option<u8> {
+        let slot = self.working?;
+        h90::models::BOOK.series_trial(self.entries.get(&slot)?.codes)?;
+        Some(slot)
+    }
+
     pub(super) fn checked_working(&self) -> Option<usize> {
+        self.checked_working_for(None)
+    }
+
+    // A matched trial readback can only verify the specific trial slot
+    // on one side of a separately reviewed recall. Never a normal start.
+    pub(super) fn checked_working_for(&self, trial_slot: Option<u8>) -> Option<usize> {
+        if self.active_trial() != trial_slot {
+            return None;
+        }
         self.working_controls.filter(|_| {
             self.working_performance
                 .as_ref()

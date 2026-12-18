@@ -7,8 +7,47 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[path = "qc_catalog/chain.rs"]
+mod chain;
+
 fn rigzen() -> Command {
     Command::new(env!("CARGO_BIN_EXE_rigzen"))
+}
+
+#[test]
+fn isolated_structural_trial_rejects_mixed_plans_before_opening_a_capture() {
+    for args in [
+        &["--structure", "swap"][..],
+        &["--structure", "move", "--id", "10"],
+        &["--structure", "remove", "--extended"],
+        &["--structure", "replace", "--discard-existing"],
+        &["--structure", "move", "--tone", "unused"],
+        &[
+            "--structure",
+            "move",
+            "--mic-map",
+            "unused",
+            "--id",
+            "12079",
+        ],
+        &["--mic-map", "unused"],
+        &["--mic-map", "unused", "--id", "12079", "--extended"],
+        &["--structure", "replace", "--execute", "--muted"],
+    ] {
+        let result = rigzen()
+            .args([
+                "qc-catalog",
+                "verify",
+                "--capture",
+                "unused",
+                "--spare",
+                "7",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2), "{args:?}");
+    }
 }
 
 fn repository() -> Vec<u8> {
@@ -389,6 +428,7 @@ fn recorded_discovery_matches_cli_and_offline_mcp() {
     assert_eq!(cli(&apply)["change_count"], 0);
     assert_eq!(fs::read_dir(dir.join("grid")).unwrap().count(), 2);
     mixed_catalog_revision(&dir, &cli, &mut tool);
+    chain::proposals(&dir, &cli, &mut tool);
     let status = tool("tone_status", json!({}), true);
     assert_eq!(
         status["definition"],

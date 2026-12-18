@@ -2,6 +2,7 @@
 mod assets;
 pub mod catalog;
 pub use assets::AssetLibrary;
+use source::install::tone::catalog_mic;
 pub use source::repository::Catalog;
 mod coverage;
 pub(crate) mod edit;

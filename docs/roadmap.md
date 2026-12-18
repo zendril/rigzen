@@ -70,7 +70,9 @@ For the first clean amp and plate request, search the models declared by the tar
 - [x] [Run a full catalog regression](qc-catalog.md#check-the-full-catalog-offline) with an expected model count. Exercise each of the 599 models and 75 mixed serial grids, including file choices, stale approvals, zero-write repeats and YAML round trips. Keep synthetic planning separate from hardware evidence.
 - [x] [Create and edit a connected catalog tone](qc-catalog.md#edit-a-connected-catalog-tone). On a full-size 4.1.0 QC, place Parametric-3 on row 1 and apply three successive MCP revisions with one, two and one setting requests. Reject consumed previews and verify zero writes on exact replay. Return to the original vacant position with all 256 directory entries unchanged.
 - [x] [Verify connected placement and a revision for all 599 models](qc-catalog.md#connected-coverage-on-coros-410). On a full-size 4.1.0 QC, check 592 numeric changes and seven bypass changes across 221 trials. Confirm zero writes on every repeat and return to the original blank with all 256 directory entries unchanged.
-- [ ] Test additional controls and scene scopes, external signal flow and looper behavior.
+- [x] [Verify 1,041 additional shared controls](qc-catalog.md#test-switches-and-dependent-controls) on 404 models, including 162 that require a particular mode. Block two Multivoicer choices that also changed unrelated controls. Rehearse the full catalog with the completed trial evidence.
+- [x] [Verify both microphone menus](qc-catalog.md#verify-a-cabinet-menu) on two cabinets. Change each channel independently on a connected tone and restore the first channel's original choice. Check positions, distances and polarity on another cabinet.
+- [ ] Test further controls and scene scopes, including coupled Multivoicer settings, external signal flow and looper behavior.
 - [ ] Compare a second CorOS release. Keep the transport gated until separately validated.
 - [ ] Resolve remaining overrides, symbolic scales, dynamic controls and scene behavior. Verify plugin availability independently of model declarations and insertion tests.
 
@@ -79,8 +81,19 @@ For the first clean amp and plate request, search the models declared by the tar
 - [x] [Author a standalone tone](source.md#create-and-iterate-on-a-qc-tone) using only model IDs, locations and musical settings. Expose names, ranges, units, control scopes, catalog defaults when available and measured insertion values in a verified session.
 - [x] Compile the selected route and models, then bind overrides to insertion readbacks. Exercise actual sparse encoders and full readback guards offline.
 - [x] Compare the previous definition, the requested revision and the working grid. Carry forward unrelated supported manual changes, stop on conflicting edits and emit no writes for a matching tone. Reject unsupported structural edits without rebuilding the rig.
-- [x] Share discovery, validation, preview and revisions between CLI and MCP. Keep the default assistant offline. Limit an explicitly attached assistant to settings on a previously authorized grid.
+- [x] Share discovery, validation, preview and revisions between CLI and MCP. Keep the default assistant offline. Limit an explicitly attached assistant to a previously authorized grid and require separate permission for insertions.
+- [x] [Name, revise and copy QC scenes](qc-scenes.md) on one connected serial row. Verify a drive and bypass on scenes A and B, a change to B, a copy to H, and a return to A.
+- [x] [Insert a delay in an empty cell](qc-chain.md) without disturbing the drive or scenes. Verify a named subdivision change with one request, zero requests on repeat and the final definition after a single creation and recall.
+- [x] Set gain across eight named scenes, change one switch on H and return to A. Switch between a synced delay subdivision and milliseconds on the same connected grid.
+- [x] [Move, replace and remove a block](qc-chain.md#move-remove-or-replace-a-connected-block) on an existing QC grid. Confirm identical CLI and MCP move previews, change the drive at its new address and preserve other blocks and scene settings throughout.
 - [ ] Demonstrate the complete [interactive session](source.md#work-on-one-authorized-qc-grid) on one authorized QC grid. Start from a new natural-language sound request, retain one version-controlled YAML file and make three successive adjustments based on playing feedback. Verify each readback, including preservation of unrelated settings, and reapply unchanged with zero writes.
+
+### P0 Create and refine H90 programs
+
+- [x] [Discover and draft effect pairs](h90.md#draft-effect-pairs-and-routing) for all 75 algorithms in the observed directory plus Thru. Rehearse both effect positions, routing and revisions offline. Check 305 display controls across 65 additional algorithms. Three algorithms have native profiles and seven support shared effect settings only.
+- [x] [Test the supported native profiles](h90.md#check-coverage-and-additional-reference-files) through control and assignment edits, unchanged repeats and simulated saves. Keep unsupported values and assignments out of working and saved programs.
+- [x] [Rehearse the two new series pairs](h90.md#trial-a-new-series-pairing) on an assumed-clean private copy. For Room with Spring and Rotary with Thru, compare the simulated saved settings and preserve the working program and 98 other slots. Verify that a real edit marker blocks both trials.
+- [ ] Verify each new pairing in an inactive INIT slot on a clean H90. Confirm saved readback, separately approved recall and return to the original program. Expand native controls, assignments and routing as independent evidence becomes available.
 
 ### P1 Keep the accepted sound
 

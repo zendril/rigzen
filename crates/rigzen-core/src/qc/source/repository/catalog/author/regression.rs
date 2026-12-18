@@ -146,6 +146,57 @@ fn check_plan(
 }
 
 impl Catalog {
+    // A second pass uses typed display values. Test one change per draft so
+    // opposing dependencies (delay time vs sync note) do not cancel out.
+    fn rehearse_extended(&self, case: &Case, session: &Value) -> Result<usize> {
+        if session["shared_extended"] == 0 {
+            return Ok(0);
+        }
+        let cases = std::slice::from_ref(case);
+        let base = initial(self, cases)?;
+        let detail = self.tone_models(Some(case.id))?;
+        let info = &detail["models"][0]["catalog_session"];
+        let keys = info["extended_keys"]
+            .as_array()
+            .context("missing extended discovery")?;
+        ensure!(
+            keys.len() == session["shared_extended"],
+            "extended discovery disagrees"
+        );
+        for key in keys {
+            let trial = info["extended_trials"]
+                .as_array()
+                .context("missing QC trials")?
+                .iter()
+                .find(|t| t["key"] == *key && t["verified_edit"] == true)
+                .context("unverified extended setting")?;
+            let next = base.revise(
+                self,
+                "R1C1",
+                key.as_str().context("invalid extended key")?,
+                None,
+                trial["value"].clone(),
+            )?;
+            let parsed = Draft::parse(next.yaml()?.as_bytes(), self)?;
+            ensure!(
+                parsed.id()? == next.id()?,
+                "typed QC revision changed in YAML"
+            );
+            let result = catalog_session::rehearse(self, &base, &parsed)?;
+            ensure!(
+                result["working_scope_checked"] == true
+                    && result["device_access"] == false
+                    && result["revision_requests"]
+                        .as_u64()
+                        .is_some_and(|n| (1..=2).contains(&n))
+                    && result["repeat_requests"] == 0
+                    && result["collateral_rejected"] == true,
+                "extended control failed to converge on {key}"
+            );
+        }
+        Ok(keys.len())
+    }
+
     // The independently measured example is only one edit. Also exercise
     // every numeric key the assistant can request for this working model.
     // This is an offline encoder and synthetic readback check.
@@ -329,9 +380,14 @@ impl Catalog {
         let mut loaders = 0;
         let mut bypass = 0;
         let mut numeric = 0;
+        let mut extended = 0;
+        let mut candidates = 0;
         let mut cases = Vec::with_capacity(models.len());
         for ((id, spec), cell) in models.into_iter().zip(cells) {
             ensure!(cell["id"] == id, "QC discovery differs at model {id}");
+            candidates += cell["catalog_session"]["extended_candidates"]
+                .as_u64()
+                .unwrap_or_default();
             let session = working.then_some(&cell["catalog_session"]);
             let case = self
                 .regression_case(id, &spec, session)
@@ -339,6 +395,9 @@ impl Catalog {
             exercise(self, std::slice::from_ref(&case), working)
                 .with_context(|| format!("offline regression failed for QC model {id}"))?;
             if let Some(info) = session {
+                extended += self
+                    .rehearse_extended(&case, info)
+                    .with_context(|| format!("typed QC regression failed for model {id}"))?;
                 numeric += self
                     .rehearse_numeric(&case, info)
                     .with_context(|| format!("numeric rehearsal failed for QC model {id}"))?;
@@ -365,6 +424,7 @@ impl Catalog {
             "numeric_working_revisions":if working {cases.len()-bypass}else{0},
             "bypass_working_revisions":if working {bypass}else{0},
             "rehearsed_numeric_controls":numeric,
+            "extended_candidates":candidates, "rehearsed_extended_controls":extended,
             "device_access":false,"device_writes":0,"hardware_verified":false,"saved_on_device":false
         }))
     }

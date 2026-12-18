@@ -8,10 +8,18 @@ use crate::h90::{
     models::{BOOK, Kind, Model},
 };
 
+#[path = "display.rs"]
+mod display;
+#[path = "draft.rs"]
+mod draft;
+#[path = "regression.rs"]
+mod regression;
 #[path = "rehearsal.rs"]
 mod rehearsal;
 #[path = "revision.rs"]
 mod revision;
+pub use draft::draft;
+pub use regression::regression;
 pub use rehearsal::Rehearsal;
 pub(in crate::h90) use revision::Delta;
 type Overrides = BTreeMap<String, Value>;
@@ -225,6 +233,7 @@ impl Bank {
         &mut self,
         side: char,
         mode: Mode,
+        draft: bool,
         mut changes: Option<&mut Vec<Value>>,
     ) -> Result<&'static Model> {
         let model = BOOK
@@ -236,6 +245,7 @@ impl Bank {
             let input = match (specified.get(f.key), mode) {
                 (Some(val), _) => (*val).clone(),
                 (None, Mode::Working) => continue,
+                (None, Mode::Program) if draft => continue,
                 (None, Mode::Program) => {
                     let default = *model
                         .initial
@@ -269,6 +279,9 @@ impl Bank {
                 self.assignments.is_none() && self.settings.is_empty(),
                 "working changes cannot set assignments or effect properties"
             ),
+            Mode::Program if draft && self.assignments.as_ref().is_none_or(BTreeMap::is_empty) => {
+                self.assignments = None;
+            }
             Mode::Program => {
                 let assignments = self
                     .assignments
@@ -421,13 +434,8 @@ impl Tone {
         Ok((tone, report))
     }
 
-    fn read_tone(bytes: &[u8], mut changes: Option<&mut Vec<Value>>) -> Result<Self> {
-        let mut tone: Self = crate::source::change_document(bytes)?;
-        ensure!(
-            tone.format == FORMAT && tone.version == 1,
-            "expected rigzen.h90 version 1"
-        );
-        if let Some(name) = &tone.name {
+    fn validate_name(&self) -> Result<()> {
+        if let Some(name) = &self.name {
             ensure!(
                 !name.is_empty()
                     && name.trim() == name
@@ -436,15 +444,27 @@ impl Tone {
                 "invalid H90 name"
             );
         }
+        Ok(())
+    }
+
+    fn read_tone(bytes: &[u8], mut changes: Option<&mut Vec<Value>>) -> Result<Self> {
+        let mut tone: Self = crate::source::change_document(bytes)?;
+        ensure!(
+            tone.format == FORMAT && tone.version == 1,
+            "expected rigzen.h90 version 1"
+        );
+        tone.validate_name()?;
         ensure!(
             changes.is_none() || tone.mode == Mode::Program,
             "editable defaults apply only to new H90 programs"
         );
-        let a = tone.a.normalize('A', tone.mode, changes.as_deref_mut())?;
+        let a = tone
+            .a
+            .normalize('A', tone.mode, false, changes.as_deref_mut())?;
         let b = tone
             .b
             .as_mut()
-            .map(|s| s.normalize('B', tone.mode, changes))
+            .map(|s| s.normalize('B', tone.mode, false, changes))
             .transpose()?;
         let shape = BOOK
             .layout([a.code, b.map_or(BOOK.thru.code, |m| m.code)])
@@ -619,12 +639,25 @@ impl Tone {
     }
 
     pub fn revise_many(&self, edits: &[crate::source::Adjustment]) -> Result<Self> {
+        let revised = self.apply_edits(edits)?;
+        Self::parse(&serde_json::to_vec(&revised)?)
+    }
+
+    fn apply_edits(&self, edits: &[crate::source::Adjustment]) -> Result<Self> {
         ensure!(!edits.is_empty(), "supply at least one H90 adjustment");
         let mut revised = self.clone();
         let mut seen = std::collections::BTreeSet::new();
         for edit in edits {
             ensure!(edit.scene.is_none(), "H90 adjustments have no QC scene");
             let at = edit.at.as_str();
+            if at == "layout" && self.format == draft::FORMAT {
+                ensure!(
+                    seen.insert((at, edit.control.as_str())),
+                    "repeated layout change"
+                );
+                revised.replace_layout(edit, edits)?;
+                continue;
+            }
             if !matches!(at, "A" | "B") {
                 ensure!(
                     self.mode == Mode::Program,
@@ -652,9 +685,30 @@ impl Tone {
                     "use H90 side A or B or a declared program, settings or assignments location"
                 ),
             };
-            let model = BOOK
-                .named(&bank.algorithm)
-                .context("unknown H90 algorithm")?;
+            let Some(model) = BOOK.named(&bank.algorithm) else {
+                ensure!(
+                    self.format == draft::FORMAT && matches!(at, "A" | "B"),
+                    "no reviewed H90 profile for {at}"
+                );
+                ensure!(
+                    seen.insert((at, edit.control.as_str())),
+                    "repeated H90 control {at}.{} in the same revision",
+                    edit.control
+                );
+                if edit.value == json!({"remove":true}) {
+                    ensure!(
+                        bank.controls.remove(&edit.control).is_some(),
+                        "no draft control to remove at {at}.{}",
+                        edit.control
+                    );
+                } else {
+                    let value = serde_json::from_value(edit.value.clone())
+                        .context("use a numeric value or an exact H90 choice label")?;
+                    bank.controls.insert(edit.control.clone(), value);
+                }
+                // Validate the resulting group together, including mode constraints.
+                continue;
+            };
             let field = model.control_by_name(&edit.control)?;
             ensure!(
                 seen.insert((at, field.key)),
@@ -662,10 +716,7 @@ impl Tone {
                 field.name
             );
             if matches!(at, "a.assignments" | "b.assignments") {
-                let assignments = bank
-                    .assignments
-                    .as_mut()
-                    .context("missing H90 assignments")?;
+                let assignments = bank.assignments.get_or_insert_default();
                 if edit.value == json!({"remove":true}) {
                     ensure!(
                         assignments.remove(field.name).is_some(),
@@ -683,7 +734,7 @@ impl Tone {
                 bank.controls.insert(field.name.into(), change);
             }
         }
-        Self::parse(&serde_json::to_vec(&revised)?)
+        Ok(revised)
     }
 
     pub fn yaml(&self) -> Result<String> {
@@ -789,7 +840,10 @@ pub fn discover(algorithm: Option<&str>) -> Value {
                         Kind::Expression => json!({"expression":[0,1]}),
                         Kind::Midi => json!({"midi_cc":t.editable_cc[0],"range":[0,1]}),
                     };
-                    json!({"sides":t.sides,"example":form,"allowed_cc":t.editable_cc})
+                    json!({"kind":t.kind(),"sides":t.sides,"example":form,"allowed_cc":t.editable_cc,
+                        "allowed_hot_switch":if t.kind == Kind::HotSwitch {vec![2]}else{vec![]},
+                        "normalized_endpoints":[0,1],"reversed_range":t.kind != Kind::HotSwitch,
+                        "working_write":false})
                 });
                 let working=m.input_info(index);
                 (
@@ -813,6 +867,7 @@ pub fn discover(algorithm: Option<&str>) -> Value {
         .collect::<Vec<_>>();
     json!({"format":"rigzen.h90.models","version":1,"firmware":crate::firmware::H90,
         "algorithms":models,"layouts":combinations,"program_profile":profile(),
+        "draft":draft::discovery(algorithm),
         "program_settings":{"at":"program","fields":settings_catalog(true)},
         "effect_settings":{"at":["a.settings","b.settings"],"fields":settings_catalog(false)},
         "default_scope":"new programs only","working_entry_required_for_changes":true,

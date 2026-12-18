@@ -64,6 +64,12 @@ mod live {
     pub fn select(_: rigzen_core::capture::SelectionPermit, _: &Path) -> Result<serde_json::Value> {
         anyhow::bail!("live QC selection requires Windows or macOS")
     }
+    pub fn select_from_vacant(
+        _: rigzen_core::capture::VacantSelectionPermit,
+        _: &Path,
+    ) -> Result<serde_json::Value> {
+        anyhow::bail!("live QC selection requires Windows or macOS")
+    }
     pub fn edit(
         _: rigzen_core::capture::EditPermit,
         _: &Path,

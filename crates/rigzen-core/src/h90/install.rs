@@ -33,9 +33,12 @@ mod readiness;
 mod recall;
 mod saved;
 pub use recall::{ProgramChange, RecallObservation, RecallPermit, RecallTransport, Selection};
+pub use saved::References;
 #[cfg(test)]
 mod tests;
 mod transaction;
+mod trial;
+pub use trial::PairTrial;
 mod working;
 pub(crate) use readiness::creation_supported;
 pub use working::{
@@ -101,6 +104,7 @@ pub struct Plan {
     before: Playlist,
     create: BTreeMap<u8, Definition>,
     review: Value,
+    pair_trial: bool,
 }
 
 pub struct Staged {
@@ -178,6 +182,9 @@ impl Playlist {
         }
         if self.edit_marker.is_some() {
             return Ok(Some("working_edit_marker"));
+        }
+        if self.active_trial().is_some() {
+            return Ok(Some("active_pair_trial_requires_verified_return"));
         }
         if self.working.is_some() && self.working_controls.is_none() {
             return Ok(Some("working_controls_unverified"));
@@ -262,6 +269,7 @@ impl Playlist {
             before: self.clone(),
             create,
             review,
+            pair_trial: false,
         })
     }
 

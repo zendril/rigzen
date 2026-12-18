@@ -135,6 +135,17 @@ pub(in crate::h90) fn working_values<'a>(
     marker: Option<u8>,
     values: &[([u32; 3], f32)],
 ) -> Result<Vec<u8>> {
+    working_recall(list, entries, saved, 99, marker, values, |_| {})
+}
+pub(in crate::h90) fn working_recall<'a>(
+    list: &str,
+    entries: impl Iterator<Item = (&'a Ids, &'a str)>,
+    saved: &[u8],
+    slot: u8,
+    marker: Option<u8>,
+    values: &[([u32; 3], f32)],
+    edit: impl FnOnce(&mut Definition),
+) -> Result<Vec<u8>> {
     let mut w = Writer::default();
     let parent = w.text(list);
     let title = w.text("Rehearsal");
@@ -164,7 +175,7 @@ pub(in crate::h90) fn working_values<'a>(
     w.push(&(offset as u32).to_le_bytes());
     w.reversed.reverse();
     let mut snapshot = sysex::wire::frame_body(1, 0x28, w.reversed);
-    snapshot.extend(working_frame(saved, 99, marker, values, |_| {})?);
+    snapshot.extend(working_frame(saved, slot, marker, values, edit)?);
     Ok(snapshot)
 }
 
@@ -179,7 +190,8 @@ fn working_frame(
     values: &[([u32; 3], f32)],
     edit: impl FnOnce(&mut Definition),
 ) -> Result<Vec<u8>> {
-    let mut d = Definition::read(saved)?;
+    let mut d =
+        Definition::read(saved).or_else(|_| Definition::reference(saved, Ids::read(saved)?.1))?;
     edit(&mut d);
     let (ids, _) = Ids::read(saved)?;
     let mut w = Writer::default();
@@ -428,11 +440,10 @@ fn compared(saved: &[u8], reply: &[u8]) -> Result<Box<Performance>> {
     else {
         anyhow::bail!("working program did not match")
     };
-    let expected = BOOK
-        .program(&p)
+    let expected = comparison::recall_fields(&p)
         .context("missing synthetic layout")?
-        .sides()
-        .map(|(_, model)| model.controls.len())
+        .iter()
+        .map(|(_, fields)| fields.len())
         .sum::<usize>();
     ensure!(
         matched == expected && differences.is_empty() && unresolved.is_empty(),

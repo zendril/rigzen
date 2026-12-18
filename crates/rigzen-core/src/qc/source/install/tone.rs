@@ -18,6 +18,7 @@ mod level;
 mod mics;
 pub(super) use mics::FactoryMic;
 pub use mics::MicMap;
+pub(in crate::qc) use mics::catalog_mic;
 mod parameters;
 mod reconcile;
 mod simulation;
@@ -247,7 +248,7 @@ pub fn discover_with_mics(
     )
 }
 
-fn verify_controls(at: &str, id: u32, controls: &Controls) -> Result<()> {
+fn verify_controls(at: &str, id: u32, controls: &Controls, catalog_block: bool) -> Result<()> {
     let fields = models::fields(id).context("unregistered QC model")?;
     for (key, v) in controls {
         if mics::selector(id, key).is_some() {
@@ -258,7 +259,7 @@ fn verify_controls(at: &str, id: u32, controls: &Controls) -> Result<()> {
             level::normalize(scale, v).with_context(|| format!("invalid {at} {key}"))?;
             continue;
         }
-        let (_, c) = fields
+        let (index, c) = fields
             .iter()
             .enumerate()
             .find(|(i, _)| setting_key(id, *i) == *key)
@@ -281,7 +282,14 @@ fn verify_controls(at: &str, id: u32, controls: &Controls) -> Result<()> {
         };
         match v {
             Value::Object(map) => {
-                ensure!(!map.is_empty(), "empty scene table at {at} {key}");
+                // Catalog sessions retain their insertion defaults and can
+                // restore the last override without dropping the assignment.
+                ensure!(
+                    !map.is_empty()
+                        || (catalog_block
+                            && (c.range().is_some() || models::scene_switch(id, index))),
+                    "empty scene table at {at} {key}"
+                );
                 for (letter, value) in map {
                     ensure!(
                         matches!(letter.as_bytes(), [b'A'..=b'H']),
@@ -351,7 +359,7 @@ impl Document {
             }
         }
         for (at, c) in &doc.lanes {
-            verify_controls(at, lane(at, linked, doc.parallel.is_some())?, c)?;
+            verify_controls(at, lane(at, linked, doc.parallel.is_some())?, c, false)?;
         }
         Ok(doc)
     }
@@ -423,7 +431,8 @@ impl Document {
                 scenes.remove(&letter.to_string()).is_some(),
                 "no override in this scene"
             );
-            // The full document check rejects any final empty table.
+            // The full document check decides whether all eight slots can
+            // inherit the original values with the assignment retained.
             return Ok(());
         }
         let old = if let Some(block) = self.blocks.get_mut(at) {
@@ -541,7 +550,7 @@ impl Tone {
             );
             mics.bind(at, b)?;
             conditions::bind(at, b)?;
-            verify_controls(at, b.id, &b.controls)
+            verify_controls(at, b.id, &b.controls, false)
         })?;
         ensure!(
             doc.catalog_sha256.is_none(),

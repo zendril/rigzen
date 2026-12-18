@@ -9,6 +9,17 @@ mod verify;
 
 #[derive(Subcommand)]
 pub enum Action {
+    /// Collect private microphone menus from archived grids for the same cabinet and channel.
+    Microphones {
+        #[arg(long)]
+        catalog: PathBuf,
+        /// New private rigzen.mics file for tone --mic-map.
+        #[arg(long)]
+        out: PathBuf,
+        /// Native QC grids. Only exact observed factory choices are included.
+        #[arg(required = true)]
+        grids: Vec<PathBuf>,
+    },
     /// Read local QC capture and IR library metadata to a new private file.
     Assets {
         #[arg(long)]
@@ -162,6 +173,26 @@ impl Action {
             Self::Assets { .. } => anyhow::bail!("live QC inventory requires Windows or macOS"),
             Self::Rehearse { catalog, grids } => {
                 load(&catalog)?.rehearse_grids(grids.iter().map(|p| read(p)))?
+            }
+            Self::Microphones {
+                catalog,
+                out,
+                grids,
+            } => {
+                ensure!(
+                    !out.try_exists()?,
+                    "choose a new private microphone menu file"
+                );
+                let (summary, bytes) = rigzen_core::tone::MicMap::from_grids(
+                    &load(&catalog)?,
+                    grids.iter().map(|p| read(p)),
+                )?;
+                write_new(&out, &bytes)?;
+                ensure!(
+                    read(&out)? == bytes,
+                    "QC microphone menu changed during verification"
+                );
+                summary
             }
             Self::Regression {
                 catalog,

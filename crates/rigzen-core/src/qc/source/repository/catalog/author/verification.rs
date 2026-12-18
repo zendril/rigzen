@@ -4,6 +4,14 @@
 use super::super::domain::Curve;
 use super::*;
 
+#[derive(Clone, PartialEq, Serialize)]
+pub(in crate::qc) struct Gate {
+    pub index: usize,
+    pub key: String,
+    pub initial: f32,
+    pub required: f32,
+}
+
 #[derive(Serialize)]
 pub(crate) struct Probe {
     pub index: usize,
@@ -15,6 +23,10 @@ pub(crate) struct Probe {
     pub measured_start: Option<f32>,
     pub display: f64,
     pub target: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) extended: Option<super::extended::Extended>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::qc) gate: Option<Gate>,
 }
 #[derive(Serialize)]
 pub(crate) struct Trial {
@@ -116,6 +128,12 @@ impl Catalog {
     }
 
     pub(crate) fn trial_for_schema(&self, id: u32, version: u8) -> Result<Trial> {
+        if version == 6 {
+            return self.gated_trial(id);
+        }
+        if version == 5 {
+            return self.extended_trial(id);
+        }
         ensure!(matches!(version, 1..=4), "unsupported QC trial version");
         let spec = self.spec(id)?;
         let special = version >= 3
@@ -140,6 +158,9 @@ impl Catalog {
         );
         let mut probes = vec![];
         for (i, p) in params.iter().enumerate() {
+            if Self::coupled_settings(id, i).is_some() {
+                continue;
+            }
             // v3 is retained only to validate archived trials. Looper X
             // ignored bypass. Use continuous level and threshold controls
             // only. No transport, recording mode, routing or clock.
@@ -239,6 +260,8 @@ impl Catalog {
                 continue;
             }
             probes.push(Probe {
+                extended: None,
+                gate: None,
                 index: i,
                 key,
                 unit: unit.to_owned(),

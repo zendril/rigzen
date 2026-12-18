@@ -1,0 +1,213 @@
+//! An isolated test on the same unit gates each operation independently.
+//! A placement can make one structural change to an unassigned serial block.
+//! All other settings are inherited exactly, including manual adjustments.
+use super::*;
+use wire::catalog_structure::Change;
+
+pub(super) fn operation(old: &Binding, new: &Binding) -> Result<Change> {
+    let changed = |left: &Binding, right: &Binding| {
+        left.blocks
+            .iter()
+            .filter(|(col, t)| right.blocks.get(col).is_none_or(|r| r.id != t.id))
+            .map(|(&col, t)| (col, t.id))
+            .collect::<Vec<_>>()
+    };
+    let removed = changed(old, new);
+    let added = changed(new, old);
+    let mut expected = old.draft.doc.clone();
+    let check = |binding: &Binding, col: u8| -> Result<()> {
+        let b = &binding.blocks[&col];
+        ensure!(
+            !b.plugin
+                && b.assets.is_empty()
+                && !binding.assignments.iter().any(|a| a.column == col),
+            "use an unassigned QC block without a plugin or file loader"
+        );
+        Ok(())
+    };
+    let op = match (removed.as_slice(), added.as_slice()) {
+        ([(column, id)], []) => {
+            check(old, *column)?;
+            expected.blocks.remove(&binding::at(*column));
+            Change::Remove {
+                column: *column,
+                id: *id,
+            }
+        }
+        ([(from, id)], [(to, next)])
+            if id == next && from != to && !old.blocks.contains_key(to) =>
+        {
+            check(old, *from)?;
+            check(new, *to)?;
+            let block = expected
+                .blocks
+                .remove(&binding::at(*from))
+                .context("unknown QC move source")?;
+            expected.blocks.insert(binding::at(*to), block);
+            Change::Move {
+                from: *from,
+                to: *to,
+                id: *id,
+            }
+        }
+        ([(column, before)], [(other, after)]) if column == other && before != after => {
+            check(old, *column)?;
+            check(new, *column)?;
+            let at = binding::at(*column);
+            expected
+                .blocks
+                .insert(at.clone(), new.draft.doc.blocks[&at].clone());
+            Change::Replace {
+                column: *column,
+                before: *before,
+                after: *after,
+            }
+        }
+        _ => anyhow::bail!("preview one QC move, removal or replacement at a time"),
+    };
+    ensure!(
+        serde_json::to_value(&expected)? == serde_json::to_value(&new.draft.doc)?
+            && old.library == new.library,
+        "keep the remaining QC definition unchanged in a structural revision"
+    );
+    Ok(op)
+}
+
+pub(super) fn remap(change: Change, values: &mut Settings) -> Result<()> {
+    let (column, destination) = match change {
+        Change::Move { from, to, .. } => (from, Some(to)),
+        Change::Remove { column, .. } | Change::Replace { column, .. } => (column, None),
+    };
+    let previous = std::mem::take(values);
+    for ((col, key), value) in previous {
+        let target = if col == column {
+            destination
+        } else {
+            Some(col)
+        };
+        if let Some(to) = target {
+            ensure!(
+                values.insert((to, key), value).is_none(),
+                "QC destination already has settings"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn describe(op: Change) -> Value {
+    match op {
+        Change::Move { from, to, id } => {
+            json!({"operation":"move","from":binding::at(from),"to":binding::at(to),"id":id})
+        }
+        Change::Remove { column, id } => {
+            json!({"operation":"remove","at":binding::at(column),"id":id})
+        }
+        Change::Replace {
+            column,
+            before,
+            after,
+        } => json!({"operation":"replace","at":binding::at(column),"before":before,"after":after}),
+    }
+}
+
+pub(super) fn manual_matches(review: &Value, actual: &Value) -> bool {
+    let mut expected = review["manual_changes"].clone();
+    let change = &review["structural_change"];
+    if change["operation"] != "move" {
+        return expected == *actual;
+    }
+    let (Some(rows), Some(got)) = (expected.as_array_mut(), actual.as_array()) else {
+        return false;
+    };
+    for row in rows.iter_mut() {
+        if row["at"] == change["from"] {
+            row["at"] = change["to"].clone();
+        }
+    }
+    rows.len() == got.len() && rows.iter().all(|row| got.contains(row))
+}
+
+impl Session {
+    pub(super) fn plan_restructure(
+        &self,
+        draft: &Draft,
+        catalog: &Catalog,
+        observed: &VacantGrid,
+    ) -> Result<(Value, Binding, Vec<Step>)> {
+        let next = Binding::new(draft, catalog, Purpose::Working)?;
+        let op = operation(&self.bound, &next)?;
+        if !catalog.structure_verified(op.kind()) {
+            self.bound.draft.check_retained(draft)?;
+            anyhow::bail!("this QC operation requires a matching isolated structural trial");
+        }
+        let existing = self.delta(&self.bound, observed, None)?;
+        ensure!(
+            existing.steps.is_empty() && existing.review["can_apply"] == true,
+            "resolve QC setting conflicts before changing the row"
+        );
+        let max_settings = match op {
+            Change::Replace { column, .. } | Change::Remove { column, .. } => {
+                let prior = self.bound.requested(&self.history.defaults);
+                ensure!(
+                    prior
+                        .iter()
+                        .filter(|((c, _), _)| *c == column)
+                        .all(|(key, was)| existing.result.get(key) == Some(was)),
+                    "adopt or resolve manual changes on {} before removing or replacing it",
+                    binding::at(column)
+                );
+                next.max_column_requests(|c| c == column)
+            }
+            Change::Move { .. } => 0,
+        };
+        ensure!(max_settings <= 998, "too many replacement settings");
+        // Retained cells must still have the same measured controls,
+        // including when two cells happen to use the same model.
+        for (&col, controls) in &self.bound.controls {
+            let to = match op {
+                Change::Move { from, to, .. } if col == from => to,
+                Change::Replace { column, .. } | Change::Remove { column, .. } if col == column => {
+                    continue;
+                }
+                _ => col,
+            };
+            ensure!(
+                next.controls.get(&to) == Some(controls)
+                    && next.microphones.menus.get(&to) == self.bound.microphones.menus.get(&col),
+                "measured QC control scope changed"
+            );
+        }
+        let step = Step::Structure {
+            operation: op,
+            before: observed.working_grid().to_owned(),
+        };
+        step.request(&next, u64::MAX, 0)?;
+        let change = describe(op);
+        let r = existing.review;
+        let mut review = json!({
+            "format":"rigzen.tone.catalog.structure","version":1,"mode":"qc_catalog","phase":"extension",
+            "revision":r["revision"],"start_id":r["start_id"],"position":self.position(),"destination":self.position(),
+            "previous_definition_id":r["previous_definition_id"],"definition_id":draft.id()?,
+            "requested":draft.doc,"grid":next.grid(),"placement":[change],"insertions":0,"structural_change":change,
+            "library_sha256":draft.library,"control_scope_sha256":next.control_scope()?,
+            "working_sha256":r["working_sha256"],"working_changed_since_last_revision":r["working_changed_since_last_revision"],
+            "can_apply":true,"conflicts":[],"changes":[],
+            "manual_changes":r["manual_changes"],"pending_manual_changes":r["pending_manual_changes"]
+        });
+        let scope = json!({
+            "selection_requests":0,"request_count":1,"placement_requests":1,
+            "request_count_scope":"structural_edit_only","known_setting_requests":0,
+            "min_request_count":1,"max_request_count":1+max_settings,"max_settings_requests":max_settings,
+            "new_settings_require_readback":true,"requires_structure_approval":true,
+            "requires_muted_monitoring":true,"rebuild":false,"saved":false,"includes_save":false,
+            "working_only":true,"midi_writes":false,"reads_h90":false,"dsp_capacity_confirmed":false
+        });
+        let (Value::Object(fields), Value::Object(extra)) = (&mut review, scope) else {
+            anyhow::bail!("invalid QC structural preview");
+        };
+        fields.extend(extra);
+        review["preview_id"] = digest(&serde_json::to_vec(&review)?).into();
+        Ok((review, next, vec![step]))
+    }
+}

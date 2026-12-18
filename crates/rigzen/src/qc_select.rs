@@ -12,6 +12,9 @@ pub struct Select {
     /// Later target archive of the identical clean source.
     #[arg(long)]
     check: PathBuf,
+    /// Start on a clean empty position. Both reads need --target --vacant-position.
+    #[arg(long)]
+    from_vacant: bool,
     /// Zero-based position in the current local setlist.
     #[arg(long)]
     position: u8,
@@ -28,6 +31,9 @@ pub struct Select {
     /// Send one switch. Loading a preset can trigger its on-load MIDI.
     #[arg(long,requires_all=["out","selection_id"],conflicts_with="verify")]
     execute: bool,
+    /// Confirm muted monitoring. Required for --from-vacant --execute.
+    #[arg(long, requires_all = ["from_vacant", "execute"])]
+    muted: bool,
     /// Complete reviewed selection ID.
     #[arg(long)]
     selection_id: Option<String>,
@@ -104,11 +110,59 @@ impl Discard {
 }
 
 impl Select {
+    fn select_from_vacant(self) -> Result<()> {
+        ensure!(
+            !self.execute || self.muted,
+            "--from-vacant --execute requires --muted"
+        );
+        let source = archive::checked(&self.before)?.vacant()?;
+        let check = archive::checked(&self.check)?.vacant()?;
+        let plan = source.plan_selection(check, self.position, self.expect_name.as_deref())?;
+        if !self.execute && self.verify.is_none() {
+            ensure!(
+                self.selection_id.is_none(),
+                "use --selection-id only for execution or offline verification"
+            );
+            println!("{}", serde_json::to_string_pretty(&plan)?);
+            return Ok(());
+        }
+        let permit = plan.authorize(
+            self.selection_id
+                .as_deref()
+                .context("missing selection ID")?,
+        )?;
+        let result = if let Some(folder) = self.verify {
+            ensure!(
+                archive::member(&folder, "selection.json")? == permit.record()?
+                    && archive::member(&folder, "intent.json")? == crate::DELIVERY_INTENT,
+                "vacant selection review or intent mismatch"
+            );
+            let before = archive::checked(&folder.join("before"))?.vacant()?;
+            let after = archive::checked(&folder.join("after"))?;
+            if permit.vacant() {
+                permit.verify_vacant(&before, &after.vacant()?)?
+            } else {
+                permit.verify_named(&before, &after.qc()?)?
+            }
+        } else {
+            ensure!(self.execute, "missing execution flag");
+            live::select_from_vacant(
+                permit,
+                self.out.as_deref().context("missing run directory")?,
+            )?
+        };
+        println!("{}", serde_json::to_string_pretty(&result)?);
+        Ok(())
+    }
+
     pub fn run(self) -> Result<()> {
         ensure!(
             self.vacant != self.expect_name.is_some(),
             "specify exactly one target kind"
         );
+        if self.from_vacant {
+            return self.select_from_vacant();
+        }
         let source = archive::checked(&self.before)?.qc()?;
         let check = archive::checked(&self.check)?.qc()?;
         let plan = source.plan_selection(check, self.position, self.expect_name.as_deref())?;

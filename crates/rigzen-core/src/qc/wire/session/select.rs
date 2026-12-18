@@ -112,6 +112,47 @@ pub fn select_position<T: Transport>(
     })
 }
 
+pub enum VacantSelectionStep<'a> {
+    Before(&'a VacantGrid),
+    Intent,
+    Named(&'a LiveSnapshot),
+    Vacant(&'a VacantGrid),
+}
+
+/// Exactly one local switch away from a clean, empty, untitled position.
+/// Recheck the working state after all pre-send journal writes have finished.
+pub fn select_from_vacant<T: Transport>(
+    transport: &mut T,
+    permit: crate::capture::VacantSelectionPermit,
+    mut journal: impl FnMut(VacantSelectionStep<'_>) -> Result<()>,
+) -> Result<serde_json::Value> {
+    connected(transport, |session, serial, start| {
+        let catalog = session.catalog(serial)?;
+        let before = session.vacant(serial, start, permit.from(), catalog.clone())?;
+        permit.require_source(&before)?;
+        journal(VacantSelectionStep::Before(&before))?;
+        journal(VacantSelectionStep::Intent)?;
+        let pointer = session.working_guard(serial, permit.from(), &before)?;
+        session.change_position(
+            &pointer.folder,
+            permit.from().into(),
+            0,
+            false,
+            permit.to().into(),
+        )?;
+        if permit.vacant() {
+            let after = session.vacant(serial, now_us()?, permit.to(), catalog)?;
+            journal(VacantSelectionStep::Vacant(&after))?;
+            permit.verify_vacant(&before, &after)
+        } else {
+            let mut after = session.observe(serial, now_us()?)?;
+            after.model_repo = Some(catalog);
+            journal(VacantSelectionStep::Named(&after))?;
+            permit.verify_named(&before, &after.target_capture()?)
+        }
+    })
+}
+
 pub enum DiscardStep<'a> {
     Before(&'a VacantGrid),
     Intent,

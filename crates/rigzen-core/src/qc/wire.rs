@@ -18,6 +18,8 @@ pub use session::catalog_save::{
 pub use session::read_asset_inventory;
 pub use session::read_created;
 pub(crate) use session::recorded_catalog;
+pub(in crate::qc) use session::verification::structure as catalog_structure;
+pub use session::verification::structure::StructuralTest;
 pub use session::{VerificationPermit, VerificationPlan, verification_status, verify_models};
 mod vacant;
 pub use super::source::install::{LeavePermit, SavePermit, SavePlan, WorkingPermit, WorkingPlan};
@@ -31,8 +33,8 @@ pub use session::{
     CopyStep, LiveSnapshot, Transport, copy_to_empty, edit_control, read_model_repo, read_snapshot,
 };
 pub use session::{
-    DiscardStep, LeaveStep, SelectionStep, discard_trial, leave_created, read_vacant,
-    select_position,
+    DiscardStep, LeaveStep, SelectionStep, VacantSelectionStep, discard_trial, leave_created,
+    read_vacant, select_from_vacant, select_position,
 };
 pub use session::{SaveStep, save_working};
 pub use session::{WorkingStep, build_working};

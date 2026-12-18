@@ -1,0 +1,632 @@
+{
+  "Band Delay": {
+    "chapter": "Delay",
+    "controls": {
+      "Delay A": {"kind": "number", "min": 0, "max": 3000, "unit": "ms"},
+      "Delay B": {"kind": "number", "min": 0, "max": 3000, "unit": "ms"},
+      "Delay Mix": {"kind": "number", "min": 0, "max": 100, "unit": "%"},
+      "Filter": {"kind": "choice", "choices": ["Low Pass", "Band Pass", "Hi Pass"]},
+      "Modulation Speed": {"kind": "number", "min": 0, "max": 5, "unit": "Hz"},
+      "Resonance": {"kind": "number", "min": 0, "max": 10}
+    }
+  },
+  "Bouquet Delay": {
+    "chapter": "Delay",
+    "controls": {
+      "Delay Mode": {"kind": "choice", "choices": ["LoFi", "Modern"]},
+      "Jump Interval": {"kind": "choice", "choices": ["m3", "M3", "P4", "P5"]},
+      "LFO Rate": {"kind": "number", "min": 0.01, "max": 20, "unit": "Hz"},
+      "LFO Shape": {"kind": "choice", "choices": ["SINE", "FATSINE", "TRIANGLE", "SQUARE", "SAW", "RAMP", "NOISE"]},
+      "Mix": {"kind": "number", "min": 0, "max": 100}
+    }
+  },
+  "Digital Delay": {
+    "chapter": "Delay",
+    "controls": {
+      "Delay A": {"kind": "number", "min": 0, "max": 3000, "unit": "ms"},
+      "Delay B": {"kind": "number", "min": 0, "max": 3000, "unit": "ms"},
+      "Delay Mix": {"kind": "number", "min": 0, "max": 100, "unit": "%"},
+      "Filter": {"kind": "number", "min": -100, "max": 100},
+      "Modulation Depth": {"kind": "number", "min": 0, "max": 10},
+      "Modulation Speed": {"kind": "number", "min": 0, "max": 5, "unit": "Hz"},
+      "X-Fade": {"kind": "number", "min": 2, "max": 200, "unit": "ms"}
+    }
+  },
+  "Ducked Delay": {
+    "chapter": "Delay",
+    "controls": {
+      "Delay A": {"kind": "number", "min": 0, "max": 3000, "unit": "ms"},
+      "Delay B": {"kind": "number", "min": 0, "max": 3000, "unit": "ms"},
+      "Delay Mix": {"kind": "number", "min": 0, "max": 100, "unit": "%"},
+      "Filter": {"kind": "number", "min": -100, "max": 100},
+      "Release Time": {"kind": "number", "min": 10, "max": 500, "unit": "ms"},
+      "Threshold": {"kind": "number", "min": -66, "max": -36, "unit": "dB"}
+    }
+  },
+  "Filter Pong": {
+    "chapter": "Delay",
+    "controls": {
+      "Delay A": {"kind": "number", "min": 0, "max": 3000, "unit": "ms"},
+      "Delay B": {"kind": "number", "min": 0, "max": 3000, "unit": "ms"},
+      "Delay Mix": {"kind": "number", "min": 0, "max": 100, "unit": "%"},
+      "Modulation Wave Shape": {"kind": "choice", "choices": ["Sine", "Triangle", "Square"]}
+    }
+  },
+  "Head Space": {
+    "chapter": "Delay",
+    "controls": {
+      "Boil Time": {"kind": "number", "min": 200, "max": 10000, "unit": "ms"},
+      "Break Time": {"kind": "number", "min": 200, "max": 10000, "unit": "ms"},
+      "Delay Time": {"kind": "number", "min": 200, "max": 3000, "unit": "ms"},
+      "Filter": {"kind": "number", "min": -10, "max": 10},
+      "Mix": {"kind": "number", "min": 0, "max": 10},
+      "Speed": {"kind": "choice", "choices": ["Half", "Full"]},
+      "Tape Hiss": {"kind": "number", "min": 0, "max": 10},
+      "Wow & Flutter": {"kind": "number", "min": 0, "max": 10}
+    }
+  },
+  "Mod Delay": {
+    "chapter": "Delay",
+    "controls": {
+      "Delay A": {"kind": "number", "min": 0, "max": 3000, "unit": "ms"},
+      "Delay B": {"kind": "number", "min": 0, "max": 3000, "unit": "ms"},
+      "Delay Mix": {"kind": "number", "min": 0, "max": 100, "unit": "%"},
+      "Filter": {"kind": "number", "min": -100, "max": 100},
+      "Modulation Depth": {"kind": "number", "min": 0, "max": 20},
+      "Modulation Speed": {"kind": "number", "min": 0, "max": 5, "unit": "Hz"}
+    }
+  },
+  "MultiTap": {
+    "chapter": "Delay",
+    "controls": {
+      "Delay A": {"kind": "number", "min": 0, "max": 3000, "unit": "ms"},
+      "Delay B": {"kind": "number", "min": 0, "max": 3000, "unit": "ms"},
+      "Delay Mix": {"kind": "number", "min": 0, "max": 100, "unit": "%"},
+      "Spread": {"kind": "number", "min": 0, "max": 10},
+      "Taper": {"kind": "number", "min": -10, "max": 10}
+    }
+  },
+  "Reverse": {
+    "chapter": "Delay",
+    "controls": {
+      "Delay Mix": {"kind": "number", "min": 0, "max": 100, "unit": "%"},
+      "Filter": {"kind": "number", "min": -100, "max": 100},
+      "Modulation Depth": {"kind": "number", "min": 0, "max": 10},
+      "Modulation Speed": {"kind": "number", "min": 0, "max": 5, "unit": "Hz"},
+      "X-Fade": {"kind": "number", "min": 2, "max": 200, "unit": "ms"}
+    }
+  },
+  "Tape Echo": {
+    "chapter": "Delay",
+    "controls": {
+      "Delay A": {"kind": "number", "min": 0, "max": 3000, "unit": "ms"},
+      "Delay B": {"kind": "number", "min": 0, "max": 3000, "unit": "ms"},
+      "Delay Mix": {"kind": "number", "min": 0, "max": 100, "unit": "%"},
+      "Saturation": {"kind": "number", "min": 0, "max": 10},
+      "Tape Flutter": {"kind": "number", "min": 0, "max": 10},
+      "Tape Wow": {"kind": "number", "min": 0, "max": 10}
+    }
+  },
+  "UltraTap": {
+    "chapter": "Delay",
+    "controls": {
+      "Chop": {"kind": "choice", "choices": ["Off", "Triangle", "Sawtooth", "Ramp", "Square", "SampHold", "Manual", "Swell", "Trigger"]},
+      "Taps": {"kind": "number", "min": 1, "max": 64, "unit": "taps", "integer": true}
+    }
+  },
+  "Vintage Delay": {
+    "chapter": "Delay",
+    "controls": {
+      "Delay A": {"kind": "number", "min": 0, "max": 3000, "unit": "ms"},
+      "Delay B": {"kind": "number", "min": 0, "max": 3000, "unit": "ms"},
+      "Delay Mix": {"kind": "number", "min": 0, "max": 100, "unit": "%"},
+      "Modulation Depth": {"kind": "number", "min": 0, "max": 10},
+      "Modulation Speed": {"kind": "number", "min": 0, "max": 5, "unit": "Hz"}
+    }
+  },
+  "Aggravate": {
+    "chapter": "Distortion",
+    "controls": {
+      "Mids": {"kind": "number", "min": -100, "max": 100},
+      "Tone": {"kind": "number", "min": -100, "max": 100},
+      "Env Shape": {"kind": "choice", "choices": ["Exponential", "Linear"]},
+      "Pump Control": {"kind": "choice", "choices": ["Pump Rate", "Manual"]},
+      "Pump Rate": {"kind": "number", "min": 0.5, "max": 5, "unit": "Hz", "requires": {"control": "Pump Control", "any_of": ["Pump Rate"]}}
+    }
+  },
+  "CrushStation": {
+    "chapter": "Distortion",
+    "controls": {
+      "Compressor/Sustainer": {"kind": "choice", "choices": ["Pre", "Post"], "mode_only": true}
+    }
+  },
+  "PitchFuzz": {
+    "chapter": "Distortion",
+    "controls": {
+      "Fuzz": {"kind": "number", "min": 0, "max": 100},
+      "Pitch Amount": {"kind": "number", "min": 0, "max": 3, "unit": "voices"},
+      "Delay A": {"kind": "number", "min": 0, "max": 2500, "unit": "ms"},
+      "Delay B": {"kind": "number", "min": 0, "max": 2500, "unit": "ms"}
+    }
+  },
+  "Sculpt": {
+    "chapter": "Distortion",
+    "controls": {
+      "Stereo Mode": {"kind": "choice", "choices": ["Split", "Dual Mono"]}
+    }
+  },
+  "WeedWacker": {
+    "chapter": "Distortion",
+    "controls": {
+      "Stage 1 Drive": {"kind": "number", "min": 0, "max": 100},
+      "Stage 1 Tone": {"kind": "number", "min": -100, "max": 100},
+      "Stage 1 Mids": {"kind": "number", "min": -100, "max": 100}
+    }
+  },
+  "EQ Compressor": {
+    "chapter": "EQ",
+    "controls": {
+      "Gain 1": {"kind": "number", "min": -18, "max": 12, "unit": "dB"},
+      "Frequency 1": {"kind": "number", "min": 30, "max": 1500, "unit": "Hz"},
+      "Gain 2": {"kind": "number", "min": -18, "max": 12, "unit": "dB"},
+      "Frequency 2": {"kind": "number", "min": 1000, "max": 9999, "unit": "Hz"},
+      "Bass": {"kind": "number", "min": -18, "max": 12, "unit": "dB"},
+      "Treble": {"kind": "number", "min": -18, "max": 12, "unit": "dB"},
+      "Trim": {"kind": "number", "min": -12, "max": 12, "unit": "dB"}
+    }
+  },
+  "Cosmic Web": {
+    "chapter": "Granular",
+    "controls": {
+      "Crystals": {"kind": "choice", "choices": ["Off", "A", "B", "A/B"]},
+      "Ping Pong": {"kind": "choice", "choices": ["Off", "A", "B", "A/B"]},
+      "Reverse": {"kind": "choice", "choices": ["Off", "A", "B", "A/B"]}
+    }
+  },
+  "Glitch": {
+    "chapter": "Granular",
+    "controls": {
+      "Trigger Mode": {"kind": "choice", "choices": ["Chance", "Envelope", "Manual"]},
+      "Glitch Time": {"kind": "number", "min": 60, "max": 8000, "unit": "ms"},
+      "Glitch Fade": {"kind": "number", "min": 0, "max": 100, "unit": "%"},
+      "Flux Destination": {"kind": "choice", "choices": ["Alias", "Burst", "Clock Jumps", "Alias+Burst", "Burst+Clock", "Alias+Clock", "All"]},
+      "Filter": {"kind": "number", "min": -100, "max": 100}
+    }
+  },
+  "GrainMod": {
+    "chapter": "Granular",
+    "controls": {
+      "Delay": {"kind": "number", "min": 0, "max": 1000, "unit": "ms"},
+      "Retrig Source": {"kind": "choice", "choices": ["Manual", "Env"]},
+      "Direction Mod": {"kind": "number", "min": 0, "max": 100},
+      "Direction Mod Rate": {"kind": "number", "min": 0.01, "max": 20, "unit": "Hz"},
+      "Trigger Rate": {"kind": "number", "min": 0.2, "max": 32, "unit": "Hz"},
+      "Grain Duration": {"kind": "number", "min": 20, "max": 2000, "unit": "ms"},
+      "Filter": {"kind": "number", "min": -100, "max": 100},
+      "Trigger Mod": {"kind": "number", "min": -100, "max": 100},
+      "Trigger Mod Rate": {"kind": "number", "min": 0.01, "max": 20, "unit": "Hz"},
+      "Trigger Shape": {"kind": "choice", "choices": ["Sine", "Triangle", "Square", "Peak", "Ramp Up", "Ramp Down", "Sample & Hold"]},
+      "Grain Duration Mod": {"kind": "number", "min": -100, "max": 100},
+      "Grain Duration Mod Rate": {"kind": "number", "min": 0.01, "max": 20, "unit": "Hz"},
+      "Grain Duration Shape": {"kind": "choice", "choices": ["Sine", "Triangle", "Square", "Peak", "Ramp Up", "Ramp Down", "Sample & Hold"]},
+      "Filter Mod": {"kind": "number", "min": -100, "max": 100},
+      "Filter Mod Rate": {"kind": "number", "min": 0.01, "max": 20, "unit": "Hz"},
+      "Filter Shape": {"kind": "choice", "choices": ["Sine", "Triangle", "Square", "Peak", "Ramp Up", "Ramp Down", "Sample & Hold"]}
+    }
+  },
+  "Stutter": {
+    "chapter": "Granular",
+    "controls": {
+      "Filter": {"kind": "number", "min": -100, "max": 100},
+      "Trigger Mode": {"kind": "choice", "choices": ["Chance", "Envelope", "Manual"]},
+      "Smear": {"kind": "number", "min": 25, "max": 300, "unit": "%"},
+      "Pitch": {"kind": "choice", "choices": ["Random Down", "Random Up", "Random All"]},
+      "Spread Type": {"kind": "choice", "choices": ["Speed", "Slow", "Double+Half"]},
+      "LFO Destination": {"kind": "choice", "choices": ["Smear", "Detune", "Filter", "Smear+Detune", "Smear+Filter", "Detune+Filter", "All"]},
+      "LFO Rate": {"kind": "number", "min": 0.01, "max": 20, "unit": "Hz"},
+      "LFO Shape": {"kind": "choice", "choices": ["Sine", "Triangle", "Square", "Peak", "Ramp", "Random", "Samp & Hold"]}
+    }
+  },
+  "Diatonic": {
+    "chapter": "Harmonizer",
+    "controls": {
+      "Scale": {"kind": "choice", "choices": ["Major", "Minor", "Dorian", "Phrygian", "Lydian", "Mixolydian", "Locrian", "Harmonic Minor", "Melodic Minor", "Whole Tone", "Enigmatic", "Neapolitan", "Hungarian"]}
+    }
+  },
+  "H910 H949": {
+    "chapter": "Harmonizer",
+    "controls": {
+      "Splice Type": {"kind": "choice", "choices": ["H910", "H949-1", "H949-2", "Modern"]},
+      "Pitch Coarse/Fine Control": {"kind": "choice", "choices": ["Normal", "Micro", "Chromatic"]}
+    }
+  },
+  "HarModulator": {
+    "chapter": "Harmonizer",
+    "controls": {
+      "Pitch Shift A": {"kind": "number", "min": -36, "max": 36, "unit": "semitones", "integer": true},
+      "Pitch Shift B": {"kind": "number", "min": -36, "max": 36, "unit": "semitones", "integer": true},
+      "Modulation Depth": {"kind": "number", "min": -30, "max": 30, "unit": "cents"}
+    }
+  },
+  "HarPeggiator": {
+    "chapter": "Harmonizer",
+    "controls": {
+      "Pitch Sequence A": {"kind": "number", "min": 1, "max": 26, "unit": "sequence", "integer": true},
+      "Pitch Sequence B": {"kind": "number", "min": 1, "max": 26, "unit": "sequence", "integer": true},
+      "Rhythm A": {"kind": "number", "min": 1, "max": 20, "unit": "sequence", "integer": true},
+      "Rhythm B": {"kind": "number", "min": 1, "max": 20, "unit": "sequence", "integer": true}
+    }
+  },
+  "MicroPitch": {
+    "chapter": "Harmonizer",
+    "controls": {
+      "Mod Rate": {"kind": "number", "min": 0.1, "max": 10, "unit": "Hz", "requires": {"control": "Mod Source", "any_of": ["LFO"]}},
+      "Mod Source": {"kind": "choice", "choices": ["-Env", "LFO", "+Env"]},
+      "Pitch A": {"kind": "number", "min": 0, "max": 50, "unit": "cents"},
+      "Pitch B": {"kind": "number", "min": -50, "max": 0, "unit": "cents"}
+    }
+  },
+  "PolyFlex": {
+    "chapter": "Harmonizer",
+    "controls": {
+      "Detune": {"kind": "number", "min": -50, "max": 50, "unit": "cents"},
+      "Flex Time": {"kind": "number", "min": 0, "max": 2, "unit": "s"},
+      "Return Time": {"kind": "number", "min": 0, "max": 2, "unit": "s"},
+      "Shift A": {"kind": "choice", "choices": ["-2 Oct", "-P12", "-P11", "-Oct", "-M7", "-m7", "-M6", "-m6", "-P5", "-Tri", "-P4", "-M3", "-m3", "-M2", "-m2", "Uni", "m2", "M2", "m3", "M3", "P4", "Tri", "P5", "m6", "M6", "m7", "M7", "Oct", "P11", "P12", "2 Oct"]},
+      "Shift B": {"kind": "choice", "choices": ["-2 Oct", "-P12", "-P11", "-Oct", "-M7", "-m7", "-M6", "-m6", "-P5", "-Tri", "-P4", "-M3", "-m3", "-M2", "-m2", "Uni", "m2", "M2", "m3", "M3", "P4", "Tri", "P5", "m6", "M6", "m7", "M7", "Oct", "P11", "P12", "2 Oct"]},
+      "Flex A": {"kind": "choice", "choices": ["-2 Oct", "-P12", "-P11", "-Oct", "-M7", "-m7", "-M6", "-m6", "-P5", "-Tri", "-P4", "-M3", "-m3", "-M2", "-m2", "Uni", "m2", "M2", "m3", "M3", "P4", "Tri", "P5", "m6", "M6", "m7", "M7", "Oct", "P11", "P12", "2 Oct"]},
+      "Flex B": {"kind": "choice", "choices": ["-2 Oct", "-P12", "-P11", "-Oct", "-M7", "-m7", "-M6", "-m6", "-P5", "-Tri", "-P4", "-M3", "-m3", "-M2", "-m2", "Uni", "m2", "M2", "m3", "M3", "P4", "Tri", "P5", "m6", "M6", "m7", "M7", "Oct", "P11", "P12", "2 Oct"]}
+    }
+  },
+  "Polyphony": {
+    "chapter": "Harmonizer",
+    "controls": {
+      "Inst Type": {"kind": "choice", "choices": ["Pitched", "Percussive"]},
+      "Shift A": {"kind": "choice", "choices": ["-2 Oct", "-P12", "-P11", "-Oct", "-M7", "-m7", "-M6", "-m6", "-P5", "-Tri", "-P4", "-M3", "-m3", "-M2", "-m2", "Uni", "m2", "M2", "m3", "M3", "P4", "Tri", "P5", "m6", "M6", "m7", "M7", "Oct", "P11", "P12", "2 Oct"]},
+      "Shift B": {"kind": "choice", "choices": ["-2 Oct", "-P12", "-P11", "-Oct", "-M7", "-m7", "-M6", "-m6", "-P5", "-Tri", "-P4", "-M3", "-m3", "-M2", "-m2", "Uni", "m2", "M2", "m3", "M3", "P4", "Tri", "P5", "m6", "M6", "m7", "M7", "Oct", "P11", "P12", "2 Oct"]},
+      "Detune A": {"kind": "number", "min": -50, "max": 50, "unit": "cents"},
+      "Detune B": {"kind": "number", "min": -50, "max": 50, "unit": "cents"},
+      "Delay A": {"kind": "number", "min": 0, "max": 2000, "unit": "ms"},
+      "Delay B": {"kind": "number", "min": 0, "max": 2000, "unit": "ms"}
+    }
+  },
+  "Prism Shift": {
+    "chapter": "Harmonizer",
+    "controls": {
+      "Arp Type": {"kind": "choice", "choices": ["Rising", "Falling", "Falling/Rising", "Rising/Falling"]},
+      "Shift": {"kind": "choice", "choices": ["-1oct +1oct", "-P4 +P5", "-P5 +P4", "+1oct +2oct", "+P5 +P12", "+P4 +P11"]},
+      "Arp Order": {"kind": "choice", "choices": ["L-M-H", "L-H-M", "M-L-H", "M-H-L", "H-L-M", "H-M-L"]},
+      "Feed Tap": {"kind": "choice", "choices": ["Total", "Sequence 1", "Sequence 2", "Random"]},
+      "Spread": {"kind": "number", "min": -1, "max": 1}
+    }
+  },
+  "Quadravox": {
+    "chapter": "Harmonizer",
+    "controls": {
+      "Scale": {"kind": "choice", "choices": ["Major", "Minor", "Dorian", "Phrygian", "Lydian", "Mixolydian", "Locrian", "Harmonic Minor", "Melodic Minor", "Whole Tone", "Enigmatic", "Neapolitan", "Hungarian"]}
+    }
+  },
+  "Resonator": {
+    "chapter": "Harmonizer",
+    "controls": {
+      "Feedback": {"kind": "choice", "choices": ["FB1", "FB2"], "mode_only": true}
+    }
+  },
+  "Quadravox+": {
+    "chapter": "Harmonizer+",
+    "controls": {
+      "Unison Formant": {"kind": "number", "min": -600, "max": 600, "unit": "cents"},
+      "Tuning Speed": {"kind": "number", "min": 0, "max": 200, "unit": "ms"},
+      "Detune": {"kind": "number", "min": -50, "max": 50, "unit": "cents"}
+    }
+  },
+  "VocalShift": {
+    "chapter": "Harmonizer+",
+    "controls": {
+      "Pan A": {"kind": "number", "min": -50, "max": 50},
+      "Pan B": {"kind": "number", "min": -50, "max": 50},
+      "Pan C": {"kind": "number", "min": -50, "max": 50},
+      "Detune": {"kind": "number", "min": -50, "max": 50, "unit": "cents"},
+      "Tuning Speed": {"kind": "number", "min": 0, "max": 500, "unit": "ms"},
+      "Quant On/Off": {"kind": "choice", "choices": ["On", "Off"]},
+      "Quant Error": {"kind": "number", "min": 0, "max": 50, "unit": "cents", "requires": {"control": "Quant On/Off", "any_of": ["On"]}},
+      "Latency Mode": {"kind": "choice", "choices": ["Low", "High"]}
+    }
+  },
+  "VocalShiftMIDI": {
+    "chapter": "Harmonizer+",
+    "controls": {
+      "Unison Formant": {"kind": "number", "min": -600, "max": 600, "unit": "cents"},
+      "Tuning Speed": {"kind": "number", "min": 0, "max": 500, "unit": "ms"},
+      "Vibe Rate": {"kind": "number", "min": 0, "max": 8, "unit": "Hz"},
+      "Vibe Depth": {"kind": "number", "min": 0, "max": 50, "unit": "cents"},
+      "Vibe Slew": {"kind": "number", "min": 0, "max": 2000, "unit": "ms"},
+      "Spread": {"kind": "choice", "choices": ["Narrow", "Medium", "Wide"]},
+      "Hold": {"kind": "choice", "choices": ["Off", "On"]},
+      "Velocity Sens": {"kind": "number", "min": 0, "max": 100},
+      "Latency Mode": {"kind": "choice", "choices": ["Low", "High"]}
+    }
+  },
+  "VocalTune": {
+    "chapter": "Harmonizer+",
+    "controls": {
+      "Quant Error": {"kind": "number", "min": 0, "max": 50, "unit": "cents"},
+      "Formant": {"kind": "number", "min": -600, "max": 600, "unit": "cents"},
+      "Tuning Speed": {"kind": "number", "min": 0, "max": 500, "unit": "ms"},
+      "Bass": {"kind": "number", "min": -18, "max": 12, "unit": "dB"},
+      "Treble": {"kind": "number", "min": -18, "max": 12, "unit": "dB"},
+      "Ratio": {"kind": "number", "min": 1, "max": 20, "unit": ":1"},
+      "Attack": {"kind": "number", "min": 0.1, "max": 100, "unit": "ms"},
+      "Release": {"kind": "number", "min": 1, "max": 1000, "unit": "ms"},
+      "Gain": {"kind": "number", "min": -16, "max": 12, "unit": "dB"}
+    }
+  },
+  "Looper": {
+    "chapter": "Looper",
+    "controls": {
+      "Loop Decay Rate": {"kind": "number", "min": 0, "max": 100, "unit": "%"},
+      "Dubbing Mode": {"kind": "choice", "choices": ["Latch", "Punch", "Repl-Latch", "Repl-Punch"]},
+      "Playmode": {"kind": "choice", "choices": ["Once", "Loop", "Autoplay", "Rev-Direction"]},
+      "Resolution": {"kind": "choice", "choices": ["Octaves", "Octave+5th", "Dom7th", "Chromatic"]},
+      "Record Speed": {"kind": "choice", "choices": ["2x", "1x", "1/2x", "1/4x"]}
+    }
+  },
+  "Chorus": {
+    "chapter": "Modulation",
+    "controls": {
+      "Type": {"kind": "choice", "choices": ["Liquid", "Organic", "Shimmer", "Classic"]},
+      "Shape": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]},
+      "Mod Source": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]}
+    }
+  },
+  "Even-Vibe": {
+    "chapter": "Modulation",
+    "controls": {
+      "Mix": {"kind": "values", "unit": "%", "values": [50, 100]}
+    }
+  },
+  "Flanger": {
+    "chapter": "Modulation",
+    "controls": {
+      "Type": {"kind": "choice", "choices": ["Positive", "Negative", "Jet", "Thru-0"]},
+      "Shape": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]},
+      "Mod Source": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]}
+    }
+  },
+  "Harmadillo": {
+    "chapter": "Modulation",
+    "controls": {
+      "Depth": {"kind": "number", "min": 0, "max": 100},
+      "Shape": {"kind": "choice", "choices": ["Sine", "Fat Sine", "Phat Sine", "Triangle", "Ramp Dn", "Ramp Up", "Lump", "Rump"]}
+    }
+  },
+  "Instant Flanger": {
+    "chapter": "Modulation",
+    "controls": {
+      "Depth": {"kind": "number", "min": -100, "max": 100, "unit": "%"},
+      "Mode": {"kind": "choice", "choices": ["Shallow", "Deep", "Wide"]},
+      "Feedback": {"kind": "number", "min": 0, "max": 100, "unit": "%"},
+      "Source": {"kind": "choice", "choices": ["Oscillator", "Manual", "Envelope"]},
+      "Rate": {"kind": "number", "min": 0.01, "max": 20, "unit": "Hz", "requires": {"control": "Source", "any_of": ["Oscillator"]}},
+      "Env Thresh": {"kind": "number", "min": -60, "max": 0, "unit": "dB", "requires": {"control": "Source", "any_of": ["Envelope"]}},
+      "Env Release": {"kind": "number", "min": 10, "max": 10000, "unit": "ms", "requires": {"control": "Source", "any_of": ["Envelope"]}},
+      "Manual": {"kind": "number", "min": 0, "max": 100, "unit": "%", "requires": {"control": "Source", "any_of": ["Manual"]}}
+    }
+  },
+  "Instant Phaser": {
+    "chapter": "Modulation",
+    "controls": {
+      "Age": {"kind": "number", "min": 0, "max": 100, "unit": "%"},
+      "Mode": {"kind": "choice", "choices": ["Shallow", "Deep", "Wide"]},
+      "Feedback": {"kind": "number", "min": 0, "max": 100, "unit": "%"},
+      "Source": {"kind": "choice", "choices": ["Oscillator", "Manual", "Envelope"]},
+      "LFO Rate": {"kind": "number", "min": 0.01, "max": 20, "unit": "Hz", "requires": {"control": "Source", "any_of": ["Oscillator"]}},
+      "Env Thresh": {"kind": "number", "min": -60, "max": 0, "unit": "dB", "requires": {"control": "Source", "any_of": ["Envelope"]}},
+      "Env Release": {"kind": "number", "min": 10, "max": 10000, "unit": "ms", "requires": {"control": "Source", "any_of": ["Envelope"]}},
+      "Manual": {"kind": "number", "min": 0, "max": 100, "unit": "%", "requires": {"control": "Source", "any_of": ["Manual"]}}
+    }
+  },
+  "ModFilter": {
+    "chapter": "Modulation",
+    "controls": {
+      "Type": {"kind": "choice", "choices": ["Lowpass", "Bandpass", "Highpass"]},
+      "Shape": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]},
+      "Mod Source": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]}
+    }
+  },
+  "Phaser": {
+    "chapter": "Modulation",
+    "controls": {
+      "Type": {"kind": "choice", "choices": ["Positive", "Negative", "Feedback", "Bi-phase", "PhaseX0"]},
+      "Shape": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]},
+      "Mod Source": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]}
+    }
+  },
+  "Q-Wah": {
+    "chapter": "Modulation",
+    "controls": {
+      "Type": {"kind": "choice", "choices": ["Wah Wah", "Vocal Wah", "Bass Wah", "Bass Vocal"]},
+      "Shape": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]},
+      "Mod Source": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]}
+    }
+  },
+  "RingMod": {
+    "chapter": "Modulation",
+    "controls": {
+      "Type": {"kind": "choice", "choices": ["Ring", "String", "Pitch"]},
+      "Shape": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]},
+      "Mod Source": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]}
+    }
+  },
+  "Sticky Tape": {
+    "chapter": "Modulation",
+    "controls": {
+      "W&F Rate": {"kind": "number", "min": 0, "max": 10},
+      "Machine 2 Offset": {"kind": "number", "min": 0, "max": 10}
+    }
+  },
+  "TremoloPan": {
+    "chapter": "Modulation",
+    "controls": {
+      "Type": {"kind": "choice", "choices": ["Bias", "Opto"]},
+      "Shape": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]},
+      "Mod Source": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]}
+    }
+  },
+  "TriceraChorus": {
+    "chapter": "Modulation",
+    "controls": {
+      "Chorus Mix / Vibrato / Chorale Mix": {"kind": "choice", "choices": ["Chorus", "Vibrato", "Chorale"], "mode_only": true},
+      "Rate": {"kind": "number", "min": 0.1, "max": 20, "unit": "Hz"},
+      "Delay": {"kind": "number", "min": 0.39, "max": 200, "unit": "ms", "requires": {"control": "Chorus Mix / Vibrato / Chorale Mix", "any_of": ["Chorus"]}},
+      "Detune": {"kind": "number", "min": -40, "max": 40, "unit": "cents"}
+    }
+  },
+  "Undulator": {
+    "chapter": "Modulation",
+    "controls": {
+      "Shape": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]},
+      "Mod Source": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]}
+    }
+  },
+  "Vibrato": {
+    "chapter": "Modulation",
+    "controls": {
+      "Type": {"kind": "choice", "choices": ["Modern", "Vintage", "Retro"]},
+      "Modulation Waveform Shape": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]},
+      "Mod Source": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]}
+    }
+  },
+  "SpaceTime": {
+    "chapter": "Multi",
+    "controls": {
+      "Mod Amt": {"kind": "number", "min": 0, "max": 100},
+      "Mod Rate": {"kind": "number", "min": 0.05, "max": 12.5, "unit": "Hz"},
+      "Color": {"kind": "number", "min": 0, "max": 100},
+      "Delay A": {"kind": "number", "min": 0, "max": 2500, "unit": "ms"},
+      "Delay B": {"kind": "number", "min": 0, "max": 2500, "unit": "ms"}
+    }
+  },
+  "Blackhole": {
+    "chapter": "Reverb",
+    "controls": {
+      "Feedback": {"kind": "choice", "choices": ["Infinite", "Freeze"]},
+      "Pre Delay": {"kind": "number", "min": 0, "max": 2000, "unit": "ms"}
+    }
+  },
+  "DualVerb": {
+    "chapter": "Reverb",
+    "controls": {
+      "Decay A": {"kind": "number", "min": 0, "max": 50, "unit": "s"},
+      "Decay B": {"kind": "number", "min": 0, "max": 50, "unit": "s"},
+      "Predelay A": {"kind": "number", "min": 0, "max": 900, "unit": "ms"},
+      "Predelay B": {"kind": "number", "min": 0, "max": 900, "unit": "ms"}
+    }
+  },
+  "MangledVerb": {
+    "chapter": "Reverb",
+    "controls": {
+      "Decay": {"kind": "number", "min": 1, "max": 100},
+      "Pre Delay": {"kind": "number", "min": 0, "max": 1500, "unit": "ms"},
+      "Distortion Output Level": {"kind": "number", "min": -18, "max": 6, "unit": "dB"}
+    }
+  },
+  "ModEchoVerb": {
+    "chapter": "Reverb",
+    "controls": {
+      "Modulation Rate": {"kind": "number", "min": 0, "max": 100},
+      "Modulation Type and Depth": {"kind": "choice", "choices": ["Swept Verb", "Flanger Mix", "Chorus Mix"], "mode_only": true}
+    }
+  },
+  "Plate": {
+    "chapter": "Reverb",
+    "controls": {
+      "Tone": {"kind": "number", "min": -100, "max": 100}
+    }
+  },
+  "Shimmer": {
+    "chapter": "Reverb",
+    "controls": {
+      "Decay": {"kind": "number", "min": 0, "max": 100},
+      "Pitch Shift A": {"kind": "values", "unit": "cents", "values": [500, 700, 1200, 1900, 2400]},
+      "Pitch Shift B": {"kind": "values", "unit": "cents", "values": [500, 700, 1200, 1900, 2400]},
+      "Pitch Decay": {"kind": "number", "min": 0, "max": 100}
+    }
+  },
+  "SP2016 Reverb": {
+    "chapter": "Reverb",
+    "controls": {
+      "Reverb Type": {"kind": "choice", "choices": ["Stereo Room", "Room", "Plate"], "mode_only": true},
+      "Low Freq": {"kind": "number", "min": 50, "max": 500, "unit": "Hz", "step": 50, "requires": {"control": "Reverb Type", "any_of": ["Stereo Room", "Room"]}},
+      "Low Gain": {"kind": "number", "min": -8, "max": 4, "unit": "dB", "requires": {"control": "Reverb Type", "any_of": ["Stereo Room", "Room"]}},
+      "High Freq": {"kind": "number", "min": 1000, "max": 8000, "unit": "Hz", "step": 500, "requires": {"control": "Reverb Type", "any_of": ["Stereo Room", "Room"]}},
+      "High Gain": {"kind": "number", "min": -8, "max": 0, "unit": "dB", "requires": {"control": "Reverb Type", "any_of": ["Stereo Room", "Room"]}}
+    }
+  },
+  "TremoloVerb": {
+    "chapter": "Reverb",
+    "controls": {
+      "Tremolo Shape": {"kind": "choice", "choices": ["Sine", "Triangle", "Peak", "Random", "Square", "Ramp", "SampHold", "Envelope", "ADSR", "Manual"]}
+    }
+  },
+  "Wormhole": {
+    "chapter": "Reverb",
+    "controls": {
+      "Mix": {"kind": "number", "min": 0, "max": 100},
+      "Length": {"kind": "number", "min": 0, "max": 100, "unit": "l.y."},
+      "Diameter": {"kind": "number", "min": 0, "max": 100},
+      "Lo Decay": {"kind": "number", "min": 0, "max": 100},
+      "Hi Decay": {"kind": "number", "min": 0, "max": 100},
+      "Entry Field": {"kind": "number", "min": 0, "max": 100},
+      "Pre Delay": {"kind": "number", "min": 0, "max": 2000, "unit": "ms"},
+      "Stability": {"kind": "number", "min": 0, "max": 100, "unit": "%"},
+      "Stability Rate": {"kind": "number", "min": 0, "max": 100}
+    }
+  },
+  "HotSawz": {
+    "chapter": "Synth",
+    "controls": {
+      "Mix": {"kind": "choice", "choices": ["Sub Mix", "S + R Mix", "All Mix", "R + U Mix"], "mode_only": true},
+      "Speed": {"kind": "choice", "choices": ["Tri Spd", "Square Spd", "Ramp Dn Spd", "Ramp Up Spd"], "mode_only": true},
+      "LFO Amount": {"kind": "choice", "choices": ["Cutoff", "Volume", "Pitch", "Depth"], "mode_only": true},
+      "Gate": {"kind": "choice", "choices": ["Off", "Cutoff", "Volume", "Pitch", "Depth"], "mode_only": true},
+      "Attack": {"kind": "number", "min": 0, "max": 3000, "unit": "ms", "requires": {"control": "Gate", "any_of": ["Cutoff", "Volume", "Pitch", "Depth"]}},
+      "Decay": {"kind": "number", "min": 0, "max": 3000, "unit": "ms", "requires": {"control": "Gate", "any_of": ["Cutoff", "Volume", "Pitch", "Depth"]}},
+      "Envelope": {"kind": "choice", "choices": ["Cutoff", "Volume", "Pitch", "Depth"], "mode_only": true}
+    }
+  },
+  "PolySynth": {
+    "chapter": "Synth",
+    "controls": {
+      "Mix": {"kind": "number", "min": 0, "max": 100},
+      "Attack": {"kind": "number", "min": 5, "max": 1000, "unit": "ms"},
+      "Resonance": {"kind": "number", "min": 0, "max": 100},
+      "Cutoff": {"kind": "number", "min": 0, "max": 100},
+      "Env Amount": {"kind": "number", "min": -100, "max": 100},
+      "Env Sense": {"kind": "number", "min": 0, "max": 100},
+      "LFO Destination": {"kind": "choice", "choices": ["Cutoff", "Volume", "Pitch", "PWM", "Detune"]},
+      "LFO Amount": {"kind": "number", "min": -100, "max": 100},
+      "LFO Rate": {"kind": "number", "min": 0.01, "max": 20, "unit": "Hz"},
+      "LFO Shape": {"kind": "choice", "choices": ["Sine", "Triangle", "Square", "Peak", "Ramp Up", "Ramp Down", "Random", "Sample & Hold"]},
+      "Detune": {"kind": "number", "min": -100, "max": 100},
+      "Spread": {"kind": "number", "min": -100, "max": 100},
+      "Pitch Wheel": {"kind": "number", "min": -1200, "max": 1200, "unit": "cents"},
+      "Level 1": {"kind": "number", "min": 0, "max": 100},
+      "Shift 1": {"kind": "choice", "choices": ["-Oct", "-M7", "-m7", "-M6", "-m6", "-P5", "-Tri", "-P4", "-M3", "-m3", "-M2", "-m2", "Uni", "m2", "M2", "m3", "M3", "P4", "Tri", "P5", "m6", "M6", "m7", "M7", "Oct"]},
+      "Shape 1": {"kind": "choice", "choices": ["Saw", "Square", "Triangle", "Narrow Pulse", "Wide Pulse"]},
+      "Level 2": {"kind": "number", "min": 0, "max": 100},
+      "Shift 2": {"kind": "choice", "choices": ["-Oct", "-M7", "-m7", "-M6", "-m6", "-P5", "-Tri", "-P4", "-M3", "-m3", "-M2", "-m2", "Uni", "m2", "M2", "m3", "M3", "P4", "Tri", "P5", "m6", "M6", "m7", "M7", "Oct"]},
+      "Shape 2": {"kind": "choice", "choices": ["Saw", "Square", "Triangle", "Narrow Pulse", "Wide Pulse"]},
+      "Level 3": {"kind": "number", "min": 0, "max": 100},
+      "Shift 3": {"kind": "choice", "choices": ["-Oct", "-M7", "-m7", "-M6", "-m6", "-P5", "-Tri", "-P4", "-M3", "-m3", "-M2", "-m2", "Uni", "m2", "M2", "m3", "M3", "P4", "Tri", "P5", "m6", "M6", "m7", "M7", "Oct"]},
+      "Shape 3": {"kind": "choice", "choices": ["Saw", "Square", "Triangle", "Narrow Pulse", "Wide Pulse"]}
+    }
+  },
+  "Synthonizer": {
+    "chapter": "Synth",
+    "controls": {
+      "Shape A": {"kind": "choice", "choices": ["Sine", "Triangle", "Sawtooth", "Organ 1", "Organ 2"]},
+      "Sweep B": {"kind": "number", "min": 0, "max": 100}
+    }
+  }
+}

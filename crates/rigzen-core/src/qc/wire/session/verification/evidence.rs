@@ -5,6 +5,18 @@ use super::*;
 use crate::qc::{Catalog, source::repository::Measurement};
 use std::collections::BTreeMap;
 
+// A v6 journal names every gated transition. Recompute its intent and
+// readback from the model and insertion, accepting only recorder metadata.
+fn expect(events: &[Value], at: &mut usize, expected: &Value) -> Result<()> {
+    let mut row = events.get(*at).context("truncated QC gated trial")?.clone();
+    let fields = row.as_object_mut().context("invalid QC gated event")?;
+    fields.remove("sequence");
+    fields.remove("file");
+    ensure!(row == *expected, "unexpected QC gated trial event");
+    *at += 1;
+    Ok(())
+}
+
 impl Catalog {
     pub fn with_trials(
         mut self,
@@ -16,6 +28,14 @@ impl Catalog {
         crate::check_size(preview)?;
         ensure!(journal.len() <= 16 * 1024 * 1024, "oversized QC journal");
         let review: Value = serde_json::from_slice(preview)?;
+        if review["format"] == microphones::FORMAT {
+            microphones::replay(&mut self, source, &review, journal, read_grid)?;
+            return Ok(self);
+        }
+        if review["format"] == structure::FORMAT {
+            structure::replay(&mut self, source, &review, journal, read_grid)?;
+            return Ok(self);
+        }
         ensure!(
             review["format"] == "rigzen.qc.verification",
             "expected a model trial plan"
@@ -33,6 +53,13 @@ impl Catalog {
             review["plan_id"] == plan.approval,
             "QC trial and backup differ"
         );
+        let gated = review["version"] == 6;
+        if gated {
+            ensure!(
+                review == serde_json::from_slice::<Value>(&serde_json::to_vec(plan.review())?)?,
+                "changed QC gated trial review"
+            );
+        }
         let mut events = Vec::new();
         for line in journal.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
             let row: Value = serde_json::from_slice(line)?;
@@ -40,6 +67,12 @@ impl Catalog {
                 events.len() < 65536 && row["sequence"] == events.len() + 1,
                 "invalid QC journal sequence"
             );
+            if gated && let Some(file) = row.get("file") {
+                ensure!(
+                    file == &format!("grid-{:06}.pb", events.len() + 1),
+                    "invalid QC observation file"
+                );
+            }
             events.push(row);
         }
         ensure!(
@@ -47,6 +80,15 @@ impl Catalog {
                 && e["sha256"] == crate::digest(plan.source.working_grid())),
             "QC starting grid differs"
         );
+        if gated {
+            ensure!(
+                events[0]["plan_id"] == plan.approval
+                    && read_grid(1)? == plan.source.working_grid(),
+                "QC gated trial started with a different review or snapshot"
+            );
+        }
+        let mut position = plan.source.position();
+        let mut blank = plan.source.working_grid().to_vec();
         let mut current = if plan.source.dirty() {
             ensure!(
                 events
@@ -79,6 +121,13 @@ impl Catalog {
             let grid = read_grid(current + 2)?;
             let hash = crate::digest(&grid);
             ensure!(step[1]["sha256"] == hash, "QC insertion evidence differs");
+            if gated {
+                ensure!(
+                    step[0]["position"] == position && step[0]["before"] == crate::digest(&blank),
+                    "QC gated trial insertion started from a different position or grid"
+                );
+                compare::inserted(&blank, &grid, t)?;
+            }
             let actual = crate::qc::decode_binary(&grid)?;
             ensure!(
                 actual
@@ -90,7 +139,35 @@ impl Catalog {
             );
             let mut settings = BTreeMap::new();
             let mut at = 2;
-            for p in &t.probes {
+            let mut passed = std::collections::BTreeSet::new();
+            for (ordinal, p) in t.probes.iter().enumerate() {
+                if gated {
+                    use plan::gated::{Exercise, exercise};
+                    match exercise(t, ordinal, &grid, &passed)? {
+                        Exercise::Skip(reason) => expect(step, &mut at, &reason)?,
+                        Exercise::Test {
+                            initial,
+                            writes,
+                            receipt,
+                        } => {
+                            for w in writes {
+                                expect(step, &mut at, &w.intent)?;
+                                expect(step, &mut at, &w.readback)?;
+                                ensure!(
+                                    read_grid(current + at)? == w.expected,
+                                    "altered QC trial observation for {} {}",
+                                    t.id,
+                                    p.key
+                                );
+                            }
+                            expect(step, &mut at, &receipt)?;
+                            passed.insert(p.index);
+                            settings.insert(p.key.clone(),json!({"index":p.index,"unit":p.unit,
+                                "insertion_normalized":initial,"tested_display":p.tested_value(),"tested_normalized":p.target}));
+                        }
+                    }
+                    continue;
+                }
                 let e = step.get(at).context("truncated QC evidence")?;
                 ensure!(e["model"] == t.id, "mismatched QC evidence");
                 if e["skipped"].is_string() {
@@ -112,7 +189,8 @@ impl Catalog {
                         && e["probe"]["target"]
                             .as_f64()
                             .is_some_and(|x| (x as f32).to_bits() == p.target.to_bits())
-                        && (from - p.expected).abs() <= 0.000002
+                        && (review["version"] != 5 || e["probe"] == serde_json::to_value(p)?)
+                        && p.matches_insertion(from)
                         && from != p.target
                         && restore["intent"] == "restore"
                         && restore["model"] == t.id
@@ -128,7 +206,7 @@ impl Catalog {
                     p.key
                 );
                 settings.insert(p.key.clone(),json!({"index":p.index,"unit":p.unit,
-                    "insertion_normalized":from,"tested_display":p.display,"tested_normalized":p.target}));
+                    "insertion_normalized":from,"tested_display":p.tested_value(),"tested_normalized":p.target}));
                 at += 3;
             }
             if t.bypass_test {
@@ -161,6 +239,30 @@ impl Catalog {
                     && step[at + 1]["position"] == step[at + 2]["position"],
                 "missing completed QC trial"
             );
+            if gated {
+                position = if position == plan.spare {
+                    plan.source.position()
+                } else {
+                    plan.spare
+                };
+                blank = read_grid(current + step.len())?;
+                let returned = crate::qc::decode_binary(&blank)?;
+                ensure!(
+                    step[at + 1]["dirty"] == true
+                        && step[at + 2]["position"] == position
+                        && step[at + 2]["sha256"] == crate::digest(&blank)
+                        && (position != plan.source.position()
+                            || blank == plan.source.working_grid())
+                        && returned.chains.len() == 4
+                        && returned.chains[2].in_portid == 0
+                        && returned.chains[2].out_portid == 0
+                        && returned
+                            .chains
+                            .iter()
+                            .all(|r| r.models.len() == 8 && r.models.iter().all(|m| m.hash == 0)),
+                    "missing verified blank after gated QC trial"
+                );
+            }
             // A single insertion can expose many additional defaults.
             // These are observations only, even when the values agree.
             let all = self.trial(t.id)?;

@@ -18,8 +18,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod chain;
 mod journal;
 mod transport;
+pub use chain::Chain;
 use journal::Journal;
 
 const START: &str = "catalog-start.json";
@@ -99,8 +101,7 @@ pub(super) fn run(
         Task::Discard => journal.discard(session()?, draft, isolation, approval),
         Task::Preview if !options.device => session()?.preview_cached(draft, catalog),
         Task::Preview => Ok(journal
-            .observe(session()?, draft, isolation)?
-            .update
+            .observe(session()?, draft, isolation, true, true)?
             .review()
             .clone()),
         Task::Apply => {
@@ -109,7 +110,7 @@ pub(super) fn run(
                 id != journal.id,
                 "review this revision and approve its exact preview_id"
             );
-            let change = journal.observe(session()?, draft, isolation)?;
+            let change = journal.observe(session()?, draft, isolation, true, true)?;
             journal.commit(count, draft, change, id, isolation)
         }
     }
@@ -126,6 +127,8 @@ pub(super) struct Editor {
     checkpoint: String,
     catalog: Arc<Catalog>,
     isolation: Isolation,
+    allow_inserts: bool,
+    allow_structure: bool,
     expires: Instant,
 }
 
@@ -141,6 +144,8 @@ impl Editor {
         id: String,
         catalog: Arc<Catalog>,
         isolation: Isolation,
+        allow_inserts: bool,
+        allow_structure: bool,
     ) -> Result<Self> {
         ensure!(cfg!(windows), "live QC catalog sessions require Windows");
         let journal = Journal::open(&dir, &catalog)?;
@@ -170,6 +175,8 @@ impl Editor {
             checkpoint,
             catalog,
             isolation,
+            allow_inserts,
+            allow_structure,
             expires: Instant::now() + Duration::from_secs(3600),
         })
     }
@@ -205,22 +212,36 @@ impl Editor {
         data["device_access"] = false.into();
         data["permits_save"] = false.into();
         data["permits_discard"] = false.into();
-        data["permits_insertions"] = false.into();
+        data["permits_insertions"] = self.allow_inserts.into();
+        let verified = self.catalog.verified_structural_operations();
+        data["verified_structural_operations"] = serde_json::json!(verified);
+        data["permits_structure"] = (self.allow_structure && !verified.is_empty()).into();
         Ok(data)
     }
 
     pub(super) fn preview(&self, draft: &Draft) -> Result<Value> {
         let (journal, session) = self.open()?;
         Ok(journal
-            .observe(session, draft, self.isolation)?
-            .update
+            .observe(
+                session,
+                draft,
+                self.isolation,
+                self.allow_inserts,
+                self.allow_structure,
+            )?
             .review()
             .clone())
     }
 
     pub(super) fn apply(&mut self, draft: &Draft, id: &str) -> Result<Value> {
         let (journal, session) = self.open()?;
-        let change = journal.observe(session, draft, self.isolation)?;
+        let change = journal.observe(
+            session,
+            draft,
+            self.isolation,
+            self.allow_inserts,
+            self.allow_structure,
+        )?;
         ensure!(
             Instant::now() < self.expires,
             "catalog authorization expired"

@@ -4,7 +4,7 @@ use super::*;
 use std::borrow::Cow;
 const SYNTHETIC: &str = "Simulated mic";
 
-fn group(s: &str) -> Option<&str> {
+pub(super) fn group(s: &str) -> Option<&str> {
     let (speaker, label) = s.rsplit_once('_')?;
     let (family, cab) = speaker.split_once('_')?;
     (name(s)
@@ -79,6 +79,32 @@ pub(in crate::qc::source::install) struct FactoryMic {
 }
 
 impl FactoryMic {
+    pub(super) fn catalog(
+        menu: &super::catalog_mic::Menu,
+        row: u8,
+        column: u8,
+        from: &str,
+        to: &str,
+    ) -> Result<Self> {
+        ensure!(
+            matches!(row, 0 | 2)
+                && column < 8
+                && from != to
+                && menu.choices.contains_key(from)
+                && menu.choices.contains_key(to),
+            "unsupported factory microphone change"
+        );
+        Ok(Self {
+            from: from.into(),
+            change: Operation::Value {
+                at: Address::Cell { row, column },
+                model: menu.model,
+                index: menu.index,
+                scene: None,
+                value: crate::qc::source::parameter_in(menu.model, menu.index, &json!(to))?,
+            },
+        })
+    }
     pub(in crate::qc::source::install) fn operation(&self) -> &Operation {
         &self.change
     }
@@ -282,7 +308,7 @@ impl Tone {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::qc::source::install::tone::simulation::placement;
     use crate::qc::source::install::{checkpoint, sparse};
@@ -298,7 +324,8 @@ mod tests {
     fn cab(t: &mut Definition) -> &mut Model {
         &mut t.rows[0].cells[1].as_mut().unwrap().model
     }
-    fn fixture() -> Result<(Tone, Tone, Definition)> {
+    pub(in crate::qc::source::install::tone::mics) fn fixture() -> Result<(Tone, Tone, Definition)>
+    {
         let t = Tone::parse_with_mics(
             br#"format: rigzen.tone
 version: 1
@@ -313,6 +340,32 @@ blocks:
         cab(&mut d).parameters[1].values = States::Shared(json!("Series_Example_A"));
         cab(&mut d).parameters[9].values = States::Shared(json!("Series_Example_B"));
         Ok((t, other, d))
+    }
+
+    #[test]
+    fn observed_menu_requires_its_own_default_on_each_channel() -> Result<()> {
+        use crate::qc::source::repository::tests::example_for;
+        let (_, _, mut definition) = fixture()?;
+        let a = definition.encode()?;
+        let data = example_for(&a, "token", false);
+        let book = crate::qc::Catalog::from_target(&data)?;
+        cab(&mut definition).parameters[1].values = States::Shared(json!("Series_Example_B"));
+        let b = definition.encode()?;
+        let (report, bytes) =
+            MicMap::from_grids(&book, [Ok(a.clone()), Ok(b.clone()), Ok(b.clone())])?;
+        assert_eq!(report["unique_grids"], 2);
+        assert_eq!(report["channels"], 1);
+        assert_eq!(report["alternatives"], 1);
+        assert_eq!(report["hardware_verified"], false);
+        assert!(!report.to_string().contains("Series_Example"));
+        let menu = MicMap::parse(&bytes)?;
+        assert!(menu.contains(12079, 1, "Series_Example_B"));
+        assert!(!menu.contains(12079, 9, "Series_Example_B"));
+        assert!(MicMap::from_grids(&book, [Ok(b)]).is_err());
+        let mut wrong = preset::Preset::decode(a.as_slice())?;
+        wrong.modified_version = vec!["0.0.0".into()];
+        assert!(MicMap::from_grids(&book, [Ok(wrong.encode_to_vec())]).is_err());
+        Ok(())
     }
 
     #[test]

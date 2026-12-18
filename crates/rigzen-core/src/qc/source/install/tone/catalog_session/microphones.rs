@@ -1,0 +1,89 @@
+//! Only a completed trial on this QC can bind a factory menu. Keep even
+//! unrequested channels in scope so a later manual edit is not lost.
+use super::*;
+use crate::qc::catalog_mic::Menu;
+
+#[derive(Default)]
+pub(super) struct Microphones {
+    pub menus: BTreeMap<u8, BTreeMap<usize, Menu>>,
+    pub requested: Settings,
+}
+
+impl Microphones {
+    pub fn bind(&mut self, draft: &Draft, catalog: &Catalog, col: u8, trial: &Trial) -> Result<()> {
+        let id = trial.id;
+        let menus = catalog.verified_mics(id);
+        for (&index, menu) in &menus {
+            ensure!(
+                menu.model == id
+                    && menu.index == index
+                    && mics::selector(id, &setting_key(id, index)) == Some(index)
+                    && index < trial.count
+                    && trial.probes.iter().all(|p| p.index != index)
+                    && menu.choices.contains_key(&menu.default_key),
+                "unexpected QC microphone evidence for model {id} selector {index}"
+            );
+        }
+        for (name, value) in &draft.doc.blocks[&binding::at(col)].controls {
+            let Some(index) = mics::selector(id, name) else {
+                continue;
+            };
+            let menu = menus
+                .get(&index)
+                .context("unverified QC microphone selector")?;
+            let key = menu.resolve(value)?;
+            if key != menu.default_key {
+                // Check the longest possible request ID before selecting a
+                // slot. A revision also checks its actual pair of keys.
+                menu.packet(u64::MAX, 0, col, &menu.default_key, &key)?;
+            }
+            self.requested.insert((col, Key::Mic(index)), Raw::Mic(key));
+        }
+        if !menus.is_empty() {
+            self.menus.insert(col, menus);
+        }
+        Ok(())
+    }
+
+    pub fn read(&self, col: u8, grid: &[u8], insertion: bool, values: &mut Settings) -> Result<()> {
+        let Some(menus) = self.menus.get(&col) else {
+            return Ok(());
+        };
+        for (&index, menu) in menus {
+            let (key, _) = menu.project(grid, 0, col, &menu.default_key)?;
+            ensure!(
+                !insertion || key == menu.default_key,
+                "unexpected QC insertion microphone at {} selector {index}",
+                binding::at(col)
+            );
+            values.insert((col, Key::Mic(index)), Raw::Mic(key));
+        }
+        Ok(())
+    }
+
+    pub fn menu(&self, col: u8, index: usize) -> Result<&Menu> {
+        self.menus
+            .get(&col)
+            .and_then(|m| m.get(&index))
+            .context("unverified QC microphone selector")
+    }
+}
+
+impl Binding {
+    pub(super) fn control_scope(&self) -> Result<String> {
+        // Preserve replay of existing approvals without selector evidence.
+        let bytes = if self.microphones.menus.is_empty() {
+            serde_json::to_vec(&self.controls)?
+        } else {
+            serde_json::to_vec(&(&self.controls, &self.microphones.menus))?
+        };
+        Ok(digest(&bytes))
+    }
+
+    pub(super) fn pin_mic_scope(&self, review: &mut Value) -> Result<()> {
+        if !self.microphones.menus.is_empty() {
+            review["control_scope_sha256"] = self.control_scope()?.into();
+        }
+        Ok(())
+    }
+}

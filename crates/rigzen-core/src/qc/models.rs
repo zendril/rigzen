@@ -632,6 +632,16 @@ pub(crate) fn bypass(id: u32) -> Option<usize> {
     model(id)?.bypass_index
 }
 
+/// A registered switch needs both assignment and per-scene value evidence.
+/// The catalog editor checks the current device's switch trial separately.
+pub(crate) fn scene_switch(id: u32, index: usize) -> bool {
+    control(id, index)
+        .is_some_and(|c| c.build && c.condition.is_none() && !c.tone_gate && c.switch_edit(true))
+        && model(id)
+            .and_then(|m| m.readback.as_ref())
+            .is_some_and(|r| r.assign.contains(&index) && r.scene.contains(&index))
+}
+
 pub(super) fn registry() -> Value {
     use serde_json::json;
     json!({"format":"rigzen.qc-models","version":BOOK.version,"firmware":BOOK.firmware,
