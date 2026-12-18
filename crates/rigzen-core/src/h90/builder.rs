@@ -12,27 +12,42 @@ pub(super) use audit::evidence as encoding_evidence;
 #[cfg(test)]
 pub(super) use audit::with_lf;
 #[cfg(test)]
-pub(super) use working_tests::{mix_events, performance_example, working_example};
+pub(super) use working_tests::{
+    knob_events, mix_events, performance_example, working_example, working_values,
+};
 
-/// One whole percentage as text, with the side A Mix address fixed by the
-/// checked working profile. Never send a guessed knob position.
-pub(super) fn a_mix_edit(percent: u8) -> Result<Vec<u8>> {
+/// One bounded display property on a reviewed effect knob. Neither address
+/// nor raw knob position can be supplied by the caller.
+pub(super) fn knob_edit(input: super::models::WorkingInput, number: u8) -> Result<Vec<u8>> {
     ensure!(
-        super::models::BOOK.working_mix(f64::from(percent)),
-        "unsupported side A Mix trial value"
+        input.accepts(f64::from(number)),
+        "unsupported H90 knob entry"
     );
     let mut w = Writer::default();
-    let text = w.text(&percent.to_string());
+    let text = w.text(&number.to_string());
     let value = w.table(&[4], vec![0; 4], &[(4, text)]);
     let mut body = vec![0; 12];
     body[3] = 2; // string
     body[4..8].copy_from_slice(&2i32.to_le_bytes()); // display entry
     let property = w.table(&[8, 7, 12], body, &[(12, value)]);
     let properties = w.pointers(&[property]);
+    let [bank, group, index] = input.address();
+    let link = if index == 0 { 8 } else { 12 };
+    let mut body = vec![0; link];
+    body[2] = bank as u8;
+    body[3] = group as u8;
+    if index != 0 {
+        body[4..8].copy_from_slice(&index.to_le_bytes());
+    }
     let row = w.table(
-        &[0, 7, 0, 8],
-        vec![0, 0, 0, 6, 0, 0, 0, 0],
-        &[(8, properties)],
+        &[
+            if bank == 0 { 0 } else { 6 },
+            7,
+            if index == 0 { 0 } else { 8 },
+            link as u16,
+        ],
+        body,
+        &[(link, properties)],
     );
     let envelope = w.table(&[4], vec![0; 4], &[(4, row)]);
     let root = w.table(&[7, 8], vec![0, 0, 0, 0x18, 0, 0, 0, 0], &[(8, envelope)]);

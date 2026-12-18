@@ -35,6 +35,21 @@ mod declarations;
 mod parameter;
 pub use parameter::{ParameterTrial, ParameterWrite};
 
+fn working_bodies(bytes: &[u8]) -> Result<(String, Vec<u8>)> {
+    let mut budget = crate::MAX_INPUT_BYTES;
+    let mut frames = bytes.split_inclusive(|b| *b == 0xf7);
+    let mut body = |kind| {
+        let (actual, data) =
+            wire::decode(frames.next().context("missing H90 frame")?, &mut budget)?;
+        ensure!(actual == kind, "unexpected H90 reply in working comparison");
+        Ok::<_, anyhow::Error>(data)
+    };
+    let list_body = digest(&body(0x28)?);
+    let working_data = body(0x15)?;
+    ensure!(frames.next().is_none(), "extra H90 reply");
+    Ok((list_body, working_data))
+}
+
 impl WorkingObservation {
     /// A validated capture contains a playlist and working reply in order.
     /// Compare the decompressed wire bodies, including any undecoded fields.
@@ -46,18 +61,8 @@ impl WorkingObservation {
         let snapshot = sysex::inspect(bytes)?;
         let against_saved = comparison::from_inputs(Some(&saved), Some(&snapshot))
             .context("missing H90 comparison")?;
-        let mut budget = crate::MAX_INPUT_BYTES;
-        let mut frames = bytes.split_inclusive(|b| *b == 0xf7);
-        let mut body = |kind| {
-            let (actual, data) =
-                wire::decode(frames.next().context("missing H90 frame")?, &mut budget)?;
-            ensure!(actual == kind, "unexpected H90 reply in working comparison");
-            Ok::<_, anyhow::Error>(data)
-        };
-        let list_body = digest(&body(0x28)?);
-        let working_data = body(0x15)?;
+        let (list_body, working_data) = working_bodies(bytes)?;
         let working_body = digest(&working_data);
-        ensure!(frames.next().is_none(), "extra H90 reply");
         Ok(Self {
             inventory,
             slot,
@@ -159,6 +164,26 @@ mod tests {
             marker,
             mix,
         )?;
+        from_snapshot(p, syx)
+    }
+
+    pub(super) fn observation(
+        p: &Playlist,
+        marker: Option<u8>,
+        values: &[([u32; 3], f32)],
+    ) -> Result<(WorkingObservation, Vec<u8>)> {
+        let raw = builder::working_values(
+            &p.list,
+            p.entries.values().map(|e| (&e.ids, e.name.as_str())),
+            &p.entries[&99].raw,
+            marker,
+            values,
+        )?;
+        let mut obs = from_snapshot(p.clone(), raw.clone())?;
+        obs.inventory = obs.inventory.with_profile(p.profile.clone().unwrap())?;
+        Ok((obs, raw))
+    }
+    fn from_snapshot(p: Playlist, syx: Vec<u8>) -> Result<WorkingObservation> {
         let report =
             json!({"source":"live_working_program","sysex":sysex::inspect(&syx)?,"saved_files":99});
         let mut files = p

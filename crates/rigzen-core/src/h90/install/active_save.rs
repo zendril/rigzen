@@ -19,7 +19,6 @@ impl ActiveSaveWrite {
 
 pub struct ActiveSave<'a> {
     edited: &'a WorkingObservation,
-    desired: u8,
     expected: Definition,
     review: Value,
     request: Option<ActiveSaveWrite>,
@@ -63,7 +62,7 @@ fn checked_entry(e: &Entry, definition: &Definition) -> Result<()> {
 
 impl WorkingObservation {
     /// Both ends of the session must be complete. Require the same
-    /// single-control delta even if many revisions were auditioned.
+    /// exact net changes even if many revisions were auditioned.
     pub fn active_save<'a>(
         &'a self,
         clean: &Self,
@@ -103,25 +102,39 @@ impl WorkingObservation {
             "apply the exact accepted definition before saving"
         );
         let knobs = tone.requests(&expected)?;
-        let mix = knobs
+        let changed = knobs
             .iter()
-            .find(|k| k.side == 'A' && k.index == 0 && k.model.working_mix_trial.is_some())
-            .context("only a reviewed H90 A Mix change can be saved")?;
+            .filter(|k| k.base != k.requested as f32)
+            .collect::<Vec<_>>();
+        ensure!(!changed.is_empty(), "no reviewed working changes to save");
         let binding = digest(&serde_json::to_vec(tone)?);
-        let delta = clean.control_trial(&expected, mix, &binding)?;
-        delta.check(self)?;
-        let desired = mix.requested as u8;
-        self.saved_mix(desired, &old.ids)?;
-        let key = format!("A.{}", mix.model.controls[mix.index].key);
-        expected.set_controls(&BTreeMap::from([(key.as_str(), mix.requested)]))?;
+        clean
+            .control_trial(&expected, &changed, &binding)?
+            .check(self)?;
+        self.saved_body(&old.ids)?;
+        let mut controls = Vec::new();
+        let mut updates = BTreeMap::new();
+        for k in changed {
+            let field = &k.model.controls[k.index];
+            updates.insert(format!("{}.{}", k.side, field.key), k.requested);
+            controls.push(json!({"control":format!("{}.{}",k.side,field.name),"from":k.base,"to":k.requested as u8}));
+        }
+        expected.set_controls(&updates.iter().map(|(k, v)| (k.as_str(), *v)).collect())?;
         let request = frame(s, &old.name)?;
         let mut review = json!({"format":"rigzen.h90.active_save","version":1,"experimental":true,
             "operation":"save_active_program","slot":s,"program":old.name,
-            "revision":revision,"definition_id":binding,"control":"A.Mix","from":mix.base,"to":desired,
+            "revision":revision,"definition_id":binding,
             "previous_sha256":digest(&old.raw),"working_sha256":self.working_body,
             "request_sha256":digest(&request),"overwrite_active":true,"persistent_writes":1,
             "preserve_other_slots":98,"imports":0,"selections":0,"automatic_retry":false,
             "recall_verified":false,"hardware_acceptance_passed":false});
+        if controls.len() == 1 {
+            for key in ["control", "from", "to"] {
+                review[key] = controls[0][key].take();
+            }
+        } else {
+            review["changes"] = controls.into();
+        }
         review["save_id"] = digest(&serde_json::to_vec(&(
             &review,
             start,
@@ -132,14 +145,13 @@ impl WorkingObservation {
         .into();
         Ok(ActiveSave {
             edited: self,
-            desired,
             expected,
             review,
             request: Some(ActiveSaveWrite(request)),
         })
     }
 
-    fn saved_mix(&self, desired: u8, ids: &Ids) -> Result<mix::Evidence> {
+    fn saved_body(&self, ids: &Ids) -> Result<String> {
         let b = Buffer(&self.working_data);
         let meta = b.required(b.required(b.payload(sysex::WORKING)?, 0)?, 0)?;
         let entry = &self.inventory.entries[&self.slot];
@@ -149,7 +161,8 @@ impl WorkingObservation {
             "H90 working metadata differs from saved program"
         );
         let data = reidentify_meta(&self.working_data, meta, ids.identities())?;
-        mix::evidence(&data, desired)
+        // Nothing may move during a save except identities and the edit marker.
+        Ok(mix::observe(&data, &[])?.rest)
     }
 }
 
@@ -199,11 +212,8 @@ impl ActiveSave<'_> {
         a.catalog.check(&new.ids, new.codes)?;
         new.ids.ensure_fresh(&a.reserved())?;
         checked_entry(new, &self.expected)?;
-        let pre = before.saved_mix(self.desired, &old.ids)?;
-        let post = after.saved_mix(self.desired, &old.ids)?;
         ensure!(
-            pre.rest == post.rest
-                && pre.position == post.position
+            before.saved_body(&old.ids)? == after.saved_body(&old.ids)?
                 && before.working.controls == after.working.controls
                 && before.working.tables.mappings == after.working.tables.mappings,
             "unrelated working controls, assignments or properties changed during save"
@@ -230,16 +240,27 @@ impl ActiveSave<'_> {
             "unexpected H90 save events"
         );
         sysex::recall::check_working_event(&mut event, &after.working_data)?;
-        Ok(
-            json!({"format":"rigzen.h90.active_save_result","version":1,"slot":s,
+        let mut result = json!({"format":"rigzen.h90.active_save_result","version":1,"slot":s,
             "save_id":self.review["save_id"],"saved_sha256":digest(&new.raw),
             "observed_sha256":b.fingerprint()?,"events_sha256":digest(events),
             "saved_readback_verified":true,"working_readback_verified":true,"other_slots_unchanged":98,
-            "mix_percent":self.desired,"assignments_unchanged":true,"automatic_retry":false,
-            "recall_verified":false,"hardware_acceptance_passed":false}),
-        )
+            "assignments_unchanged":true,"automatic_retry":false,
+            "recall_verified":false,"hardware_acceptance_passed":false});
+        if self.review["control"] == "A.Mix" {
+            result["mix_percent"] = self.review["to"].clone();
+        } else if self.review["changes"].is_array() {
+            result["changes"] = self.review["changes"].clone();
+        } else {
+            result["control"] = self.review["control"].clone();
+            result["value"] = self.review["to"].clone();
+        }
+        Ok(result)
     }
 }
+
+#[cfg(test)]
+#[path = "revision_tests.rs"]
+mod revisions;
 
 #[cfg(test)]
 mod tests {
@@ -257,8 +278,7 @@ mod tests {
     }
 
     fn complete(edited: &WorkingObservation, value: f64) -> Result<(WorkingObservation, Vec<u8>)> {
-        let mut p = edited.inventory.clone();
-        let old = p.entries[&99].clone();
+        let old = &edited.inventory.entries[&99];
         let mut d = Definition::read(&old.raw)?;
         let mix_key =
             if d.a.algorithm.as_ref().unwrap().code == crate::h90::install::catalog::ROTARY {
@@ -267,6 +287,15 @@ mod tests {
                 "A.mmix"
             };
         d.set_controls(&BTreeMap::from([(mix_key, value)]))?;
+        complete_definition(edited, d)
+    }
+
+    pub(super) fn complete_definition(
+        edited: &WorkingObservation,
+        d: Definition,
+    ) -> Result<(WorkingObservation, Vec<u8>)> {
+        let mut p = edited.inventory.clone();
+        let old = p.entries[&99].clone();
         let mut ids = old.ids.clone();
         ids.program = synthetic("next-program");
         ids.sides = [synthetic("next-a"), synthetic("next-b")];
@@ -315,10 +344,12 @@ b:
         for (algorithm, source_text) in [("Room", EXAMPLE), ("Spring", spring), ("Rotary", rotary)]
         {
             let initial = Tone::parse(source_text.as_bytes())?;
-            assert_eq!(
-                initial.check()?["working"]["eligible_for_preview"],
-                json!(["A.Mix"])
-            );
+            let check = initial.check()?;
+            let eligible = &check["working"]["eligible_for_preview"];
+            assert!(eligible.as_array().unwrap().contains(&json!("A.Mix")));
+            if algorithm == "Rotary" {
+                assert!(eligible.as_array().unwrap().contains(&json!("B.Mix")));
+            }
             let mut data = serde_json::to_value(&initial)?;
             data["a"]["controls"]["Mix"] = json!(26);
             let t = Tone::parse(&serde_json::to_vec(&data)?)?;
@@ -340,7 +371,7 @@ b:
             }
             if algorithm == "Rotary" {
                 let mut wrong = data.clone();
-                wrong["b"]["controls"]["Mix"] = json!(39);
+                wrong["b"]["controls"]["Mix"] = json!(39.5);
                 let blocked = Tone::parse(&serde_json::to_vec(&wrong)?)?;
                 let rejected = before.tone_update(&blocked, None)?;
                 assert_eq!(rejected.review()["working_edits"], 0);

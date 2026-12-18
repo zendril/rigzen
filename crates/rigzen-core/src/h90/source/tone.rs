@@ -495,23 +495,23 @@ impl Tone {
         for (side, bank) in [('A', Some(&self.a)), ('B', self.b.as_ref())] {
             let Some(bank) = bank else { continue };
             let model = BOOK.named(&bank.algorithm).context("missing H90 model")?;
-            for f in &model.controls {
+            for (index, f) in model.controls.iter().enumerate() {
                 let Some(input) = bank.controls.get(f.name) else {
                     continue;
                 };
                 let requested = input.number(f)?;
                 let key = format!("{side}.{}", f.name);
-                if let Some(rule) = model
-                    .working_mix_trial
-                    .as_ref()
-                    .filter(|m| m.side == side && m.control == f.key)
-                {
-                    if BOOK.working_mix(requested) {
+                if let Some(rule) = model.working_input(side, index) {
+                    if rule.accepts(requested) {
                         eligible.push(key);
                         continue;
                     }
-                    limits.push(json!({"control":key,"requested":requested,"reason":"requires_reversible_whole_percent",
-                        "whole_percent":rule.whole_percent,"applies_to":["saved","working","requested"]}));
+                    let mut limit = json!({"control":key,"requested":requested,"reason":rule.limit(),
+                        "whole_numbers":rule.bounds(),"applies_to":["saved","working","requested"]});
+                    if f.unit == "%" {
+                        limit["whole_percent"] = json!(rule.bounds());
+                    }
+                    limits.push(limit);
                 }
                 fixed.push(key);
             }
@@ -572,7 +572,7 @@ pub fn discover(algorithm: Option<&str>) -> Value {
         let controls = m
             .controls
             .iter()
-            .map(|f| {
+            .enumerate().map(|(index,f)| {
                 let binding = m.mappings.iter().find(|t| t.key == f.key).map(|t| {
                     let form = match t.kind {
                         Kind::HotSwitch => json!({"hot_switch":2,"end":0.5}),
@@ -581,7 +581,7 @@ pub fn discover(algorithm: Option<&str>) -> Value {
                     };
                     json!({"sides":t.sides,"example":form,"allowed_cc":t.editable_cc})
                 });
-                let working = m.working_mix_trial.as_ref().filter(|t| t.control == f.key);
+                let working=m.input_info(index);
                 (
                     f.name,
                     json!({"key":f.key,"unit":f.unit,"min":f.min,"max":f.max,
@@ -606,10 +606,11 @@ pub fn discover(algorithm: Option<&str>) -> Value {
         "program_settings":{"at":"program","fields":settings_catalog(true)},
         "effect_settings":{"at":["a.settings","b.settings"],"fields":settings_catalog(false)},
         "default_scope":"new programs only","working_entry_required_for_changes":true,
+        "working_revision":{"preflight_all":true,"readback_each":true,"atomic":false,"automatic_retry":false},
         "persistence":{"operator_cli_only":true,"automatic_save":false,
             "create":{"flag":"--h90-slot","requires":"inactive_init","slot_min":1,"slot_max":99},
-            "save_active":{"flag":"--confirm-active","slot_min":2,"slot_max":99,"requires_verified_edit":"A.Mix",
-               "layouts":BOOK.layouts.iter().filter(|layout| BOOK.named(layout.effects[0]).is_some_and(|a|a.working_mix_trial.is_some())).map(|layout|layout.effects).collect::<Vec<_>>(),
+            "save_active":{"flag":"--confirm-active","slot_min":2,"slot_max":99,"requires_verified_edit":"registered_working_controls",
+               "layouts":BOOK.layouts.iter().filter(|layout| layout.sides().any(|(side,m)| (0..m.controls.len()).any(|i|m.working_input(side,i).is_some()))).map(|layout|layout.effects).collect::<Vec<_>>(),
                "clean_session_start":true,"same_title_ascii":true,
                "hardware_verified":false,"requires_separate_approval":true,"automatic_recall":false}},
         "program_yaml":EXAMPLE,"working_yaml":WORKING,"device_access":false})

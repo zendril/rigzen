@@ -1,8 +1,11 @@
 //! One reviewed description for decoding, comparisons, source mapping and
 //! target binding. No user-supplied file can expand the transport allowlist.
 use super::{Program, edit::Field};
+#[path = "input.rs"]
+mod input;
 use crate::{firmware, recipe::Layout};
 use anyhow::{Context, Result, ensure};
+pub(super) use input::Entry as WorkingInput;
 use serde::Deserialize;
 use std::{collections::BTreeSet, sync::LazyLock};
 
@@ -129,6 +132,8 @@ pub(crate) struct Model {
     pub control_references: Vec<&'static str>,
     pub edit_endpoints: bool,
     pub(super) working_mix_trial: Option<WorkingMix>,
+    #[serde(default)]
+    working_inputs: Vec<input::Rule>,
     /// Optional declared starting points for new programs only.
     #[serde(default)]
     pub initial: std::collections::BTreeMap<String, f64>,
@@ -323,6 +328,7 @@ impl Book {
                     "unsupported H90 working Mix transport domain"
                 );
             }
+            m.check_inputs(self)?;
             let mut knobs = BTreeSet::new();
             let mut keys = BTreeSet::new();
             for t in &m.mappings {

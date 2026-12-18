@@ -98,19 +98,50 @@ pub(super) fn exists(dir: &Path) -> Result<bool> {
 fn start(dir: &Path, tone: &Patch) -> Result<Value> {
     let checked = current()?;
     let obs = checked.working_observation()?;
-    let mut review = obs.tone_update(tone, None)?.review().clone();
+    let review = obs.tone_start(tone)?;
     if review["can_apply"] == true {
         let _lock = create(dir)?;
         checked.duplicate(&dir.join("initial"))?;
-        review["start_id"] = review["preview_id"].clone();
         write_new(&dir.join("definition.yaml"), tone.yaml()?.as_bytes())?;
         write_new(&dir.join(START), &serde_json::to_vec_pretty(&review)?)?;
     }
     Ok(review)
 }
 
+fn within_scope(scope: &Value, review: &Value) -> Result<()> {
+    if review["can_apply"] == false {
+        return Ok(());
+    }
+    let changes = review["changes"]
+        .as_array()
+        .context("missing H90 changes")?;
+    ensure!(
+        changes.len() <= 1 || scope["multiple_controls"] == true,
+        "H90 approval covers only one control"
+    );
+    for change in changes {
+        let key = format!("{}.{}", id(change, "side")?, id(change, "control")?);
+        let bounds = &scope["whole_numbers"][&key];
+        let low = bounds[0]
+            .as_f64()
+            .with_context(|| format!("{key} is outside the approved working controls"))?;
+        let high = bounds[1].as_f64().context("invalid H90 approval range")?;
+        let valid = |v: &Value| {
+            v.as_f64()
+                .is_some_and(|n| n.fract() == 0. && (low..=high).contains(&n))
+        };
+        ensure!(
+            valid(&change["from"]) && valid(&change["to"]),
+            "H90 change exceeds the approved range"
+        );
+    }
+    Ok(())
+}
+
 struct History {
     start: String,
+    first_preview: String,
+    scope: Value,
     count: usize,
     initial: WorkingObservation,
     verified_edit: bool,
@@ -143,6 +174,8 @@ impl History {
         let checked = target(&dir.join("initial"))?;
         let mut h = Self {
             start: String::new(),
+            first_preview: String::new(),
+            scope: Value::Null,
             count: 0,
             initial: checked.working_observation()?,
             checked,
@@ -150,10 +183,21 @@ impl History {
             tone: None,
         };
         let first = stored(dir)?;
-        let mut review = h.initial.tone_update(&first, None)?.review().clone();
-        h.start = id(&review, "preview_id")?.to_owned();
-        review["start_id"] = h.start.clone().into();
+        let mut review = h.initial.tone_start(&first)?;
+        h.first_preview = id(&review, "preview_id")?.to_owned();
+        let stored_start: Value = serde_json::from_slice(&archive::member(dir, START)?)?;
+        if stored_start.get("session_scope").is_none() {
+            // Replay and preserve the earlier, narrower A Mix authorization.
+            review.as_object_mut().unwrap().remove("session_scope");
+            review["start_id"] = h.first_preview.clone().into();
+            h.scope = json!({"working_only":true,"whole_numbers":{"A.Mix":[1,100]},"multiple_controls":false,
+                "saves":false,"imports":false,"selections":false});
+        } else {
+            h.scope = review["session_scope"].clone();
+        }
+        h.start = id(&review, "start_id")?.to_owned();
         same(dir, START, &review)?;
+        within_scope(&h.scope, &review)?;
         let revisions = fs::read_dir(dir)?
             .collect::<std::io::Result<Vec<_>>>()?
             .iter()
@@ -178,16 +222,30 @@ impl History {
             let plan = obs.tone_update(&tone, last)?;
             let key = id(plan.review(), "preview_id")?.to_owned();
             if h.count == 0 {
-                ensure!(key == h.start, "initial H90 approval changed");
+                ensure!(key == h.first_preview, "initial H90 approval changed");
             }
+            within_scope(&h.scope, plan.review())?;
             same(&step, "update.json", plan.review())?;
             let out = step.join("working");
-            h.checked = if let Some(edit) = plan.approved(&key)? {
+            h.checked = if let Some(mut edit) = plan.approved(&key)? {
                 ensure!(
                     out.symlink_metadata()?.is_dir(),
                     "missing H90 working evidence"
                 );
                 same(&out, "review.json", edit.review())?;
+                if edit.intermediate_count() > 0 {
+                    // Recompute each permitted step while discarding all
+                    // outbound messages. Replay never opens a MIDI port.
+                    let edit_id = id(edit.review(), "edit_id")?.to_owned();
+                    drop(edit.authorize(&edit_id, &obs)?);
+                    for i in 1..=edit.intermediate_count() {
+                        let [events, snapshot] = live::edit_proof_names(i);
+                        drop(edit.advance(
+                            &archive::member(&out, &snapshot)?,
+                            &archive::member(&out, &events)?,
+                        )?);
+                    }
+                }
                 let after = target(&out.join("after"))?;
                 let mut proof = edit.verify(
                     &after.working_observation()?,
@@ -227,7 +285,7 @@ impl History {
 
     fn status(&self) -> Result<Value> {
         Ok(
-            json!({"format":"rigzen.h90.session","start_id":self.start,"revisions":self.count,
+            json!({"format":"rigzen.h90.session","start_id":self.start,"session_scope":self.scope,"revisions":self.count,
             "yaml":self.tone.as_ref().map(Patch::yaml).transpose()?,
             "saves":0,"imports":0,"device_access":false,"freshness_proven":false}),
         )
@@ -347,10 +405,12 @@ fn run_update(
     let mut result = plan.review().clone();
     if h.count == 0 {
         ensure!(
-            result["preview_id"] == h.start,
+            result["preview_id"] == h.first_preview,
             "initial H90 state or definition changed. Review again in a new session"
         );
     }
+    within_scope(&h.scope, &result)?;
+    result["session_scope"] = h.scope.clone();
     result["start_id"] = h.start.clone().into();
     if !apply {
         return Ok(result);
@@ -601,6 +661,23 @@ pub(super) fn run(opts: &Iteration, task: Task, bytes: &[u8]) -> Result<Value> {
         "H90 changes require --muted and --approve START_ID"
     );
     run_update(dir, &tone, opts.approve.as_deref(), true, None)
+}
+
+#[test]
+fn session_approval_cannot_expand_to_new_targets() -> Result<()> {
+    let old = json!({"whole_numbers":{"A.Mix":[1,100]},"multiple_controls":false});
+    let scope =
+        json!({"whole_numbers":{"A.Mix":[1,100],"B.Low Damping":[1,99]},"multiple_controls":true});
+    let mut update = json!({"changes":[{"side":"A","control":"Mix","from":13,"to":25}]});
+    within_scope(&old, &update)?;
+    update["changes"][0]["side"] = "B".into();
+    assert!(within_scope(&old, &update).is_err());
+    update["changes"][0]["control"] = "Low Damping".into();
+    assert!(within_scope(&old, &update).is_err());
+    within_scope(&scope, &update)?;
+    update["changes"][0]["to"] = 100.into();
+    assert!(within_scope(&scope, &update).is_err());
+    Ok(())
 }
 
 pub(super) struct Editor {
