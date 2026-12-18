@@ -8,6 +8,8 @@ use std::{
     process::{Child, Command, Output, Stdio},
 };
 
+#[path = "tone_iteration/h90_manual.rs"]
+mod h90_manual;
 #[path = "tone_iteration/manual.rs"]
 mod manual;
 #[path = "tone_iteration/stereo.rs"]
