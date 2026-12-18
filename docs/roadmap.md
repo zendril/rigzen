@@ -70,7 +70,8 @@ For the first clean amp and plate request, search the models declared by the tar
 - [x] Extend [isolated hardware coverage](qc-catalog.md#coverage-on-coros-410) to all 599 draft models. The final 20 added 97 verified numeric controls across 17 blocks and shared bypass on three sends. Looper X accepted three numeric edits. Its bypass did not change.
 - [x] [Run a full catalog regression](qc-catalog.md#check-the-full-catalog-offline) with an expected model count. Exercise each of the 599 models and 75 mixed serial grids, including file choices, stale approvals, zero-write repeats and YAML round trips. Keep synthetic planning separate from hardware evidence.
 - [x] [Create and edit a connected catalog tone](qc-catalog.md#edit-a-connected-catalog-tone). On a full-size 4.1.0 QC, place Parametric-3 on row 1 and apply three successive MCP revisions with one, two and one setting requests. Reject consumed previews and verify zero writes on exact replay. Return to the original vacant position with all 256 directory entries unchanged.
-- [ ] Test additional controls and scene scopes, external signal flow, looper behavior and persistence of loaded files after an approved save and recall.
+- [x] [Verify connected placement and a revision for all 599 models](qc-catalog.md#connected-coverage-on-coros-410). On a full-size 4.1.0 QC, check 592 numeric changes and seven bypass changes across 221 trials. Confirm zero writes on every repeat and return to the original blank with all 256 directory entries unchanged.
+- [ ] Test additional controls and scene scopes, external signal flow and looper behavior.
 - [ ] Compare a second CorOS release. Keep the transport gated until separately validated.
 - [ ] Resolve remaining overrides, symbolic scales, dynamic controls and scene behavior. Verify plugin availability independently of model declarations and insertion tests.
 
@@ -85,7 +86,7 @@ For the first clean amp and plate request, search the models declared by the tar
 ### P1 Keep the accepted sound
 
 - [x] Exercise a separate QC-only save review, fresh preflight, single creation, switch away and verified recall against synthetic device observations. Refuse a changed grid, pending manual differences or an alternate with MIDI.
-- [ ] With separate approval, save the **same** working sound once on hardware. Verify the name, settings, surrounding records and fresh recall against the final private definition. Never infer success from an interrupted save.
+- [x] With separate approval, save the **same** working sound once on hardware. Verify [five in-place revisions and a real recall](qc-catalog.md#connected-coverage-on-coros-410) against the final private YAML. Confirm the title, settings and file selections after switching away and back. Preserve the other 255 directory records.
 
 ## What works today
 
@@ -93,7 +94,7 @@ This table describes the development branch. The public prerelease above has a s
 
 | Workflow | Status | Scope |
 | --- | --- | --- |
-| [Create and refine a QC tone](source.md#create-and-iterate-on-a-qc-tone) | Connected catalog edits verified | Private YAML or JSON, one working grid, incremental CLI and MCP edits and verified return to a vacant position. Playing and listening acceptance remains open. |
+| [Create and refine a QC tone](source.md#create-and-iterate-on-a-qc-tone) | Connected edits and separate save verified | Private YAML or JSON, one working grid, incremental CLI and MCP edits, verified discard or explicit creation and recall. Playing and listening acceptance remains open. |
 | Inspect, compare and draft tones | Available offline | CLI and read-only MCP use the same captured data, control ranges and coverage reports. |
 | Versioned sources and collections | Verified offline | Rebuild standalone JSON and YAML definitions, revise supported controls and assignments, trace shared programs and check dependencies. |
 | Discovery, capture and inventory | Windows verified | QC working grid and local directory, H90 working program and 99 saved files. Direct QC saved-file extraction remains open. |

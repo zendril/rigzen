@@ -269,6 +269,20 @@ The amp, cab and plate chain accepted three single-setting revisions. In a secon
 
 Successful insertion of a plugin-dependent model does not prove activation or audible processing.
 
+### Connected coverage on CorOS 4.1.0
+
+On a full-size QC running 4.1.0, the Windows catalog editor placed and adjusted all **599 grid models** on the serial path from Input 1 to Multi Out. The 221 temporary tones used one to three blocks each. Each trial began on a clean vacant position, selected a second vacant position and checked each placement and adjustment against the working grid.
+
+- 592 models took one numeric adjustment each. Seven took a bypass change. The ten loaders also accepted named files from the installed library.
+- Reapplying each final definition sent zero writes. Every trial returned to the original blank with all 256 directory entries unchanged.
+- Two final USB reads failed after all individual writes had been verified. A fresh read through [`tone confirm`](#complete-a-missing-final-read) matched the full recorded grid in each case. Neither trial repeated a write.
+
+A separate trial combined a capture, dual IR and plate reverb. Changes to gain, the second IR, the capture, treble and plate mix each required one setting request and no preset switch. An identical repeat required zero writes. After a separate save review, Rigzen created the preset once in the verified vacant slot, switched to the original blank and returned. The directory had the requested name immediately. The working title refreshed on recall. The final title, settings and named file selections matched the private YAML. All 255 unrelated records stayed unchanged. An offline replay of the complete journal verified the sequence again.
+
+Monitoring was isolated. The trials did not measure audio, external signal flow, plugin activation or DSP capacity for arbitrary combinations. The Looper X trial changed only its threshold. Scene changes, recording and playback were outside the test. Recall verified the working grid after the switch. Independent extraction of the saved file remains open.
+
+### Offline checks on earlier grid snapshots
+
 Across 108 distinct private grid snapshots, the resolved parameter counts matched all observations for 121 of 122 models. MX Vibe has an unresolved layout. Rigzen projected and reversed 5,630 changes on copies, covering 735 distinct model and control pairs across 113 models. Of these models, 95 were outside the reviewed registry. These checks did not write to the QC.
 
 ## What the catalog records

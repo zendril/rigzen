@@ -2,7 +2,7 @@
 
 Describe a sound to an AI assistant. Rigzen gives it a catalog of Quad Cortex models and controls, validates a standalone YAML or JSON definition and turns revisions into targeted changes on one working grid. Keep the definition in your private sound library. The QC workflow needs no H90, device export or preset-specific code.
 
-**Development preview.** [Create a sound and iterate](docs/source.md#create-and-iterate-on-a-qc-tone) with the development executable. A connected catalog tone has passed placement, three live MCP revisions and an unchanged replay on the QC. Listening comparisons are still pending. The [feature overview](docs/roadmap.md#what-works-today) distinguishes the development branch from the public prerelease.
+**Development preview.** [Create a sound and iterate](docs/source.md#create-and-iterate-on-a-qc-tone) with the development executable. On a full-size QC running CorOS 4.1.0, all 599 grid models passed connected placement and a setting or bypass change. A separate tone with a capture, dual IR and plate reverb passed [save and recall](docs/qc-catalog.md#connected-coverage-on-coros-410). Listening comparisons are still pending. See the [feature overview](docs/roadmap.md#what-works-today) for the scope of the development branch and public prerelease.
 
 ## Create a sound without a device
 
