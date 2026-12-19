@@ -44,15 +44,34 @@ pub(super) fn knob_edit(input: super::models::WorkingInput, number: u8) -> Resul
         input.accepts(f64::from(number)),
         "unsupported H90 knob entry"
     );
+    Ok(live_knob_edit(
+        input.address(),
+        super::sysex::live_knob::Entry::Display(number.to_string()),
+    ))
+}
+
+/// A single typed property on the working effect, using the same envelope
+/// and reverse table writer as the standalone display editor.
+pub(super) fn live_knob_edit(
+    [bank, group, index]: [u32; 3],
+    entry: super::sysex::live_knob::Entry,
+) -> Vec<u8> {
+    use super::sysex::live_knob::Entry;
     let mut w = Writer::default();
-    let text = w.text(&number.to_string());
-    let value = w.table(&[4], vec![0; 4], &[(4, text)]);
-    let mut body = vec![0; 12];
-    body[3] = 2; // string
-    body[4..8].copy_from_slice(&2i32.to_le_bytes()); // display entry
-    let property = w.table(&[8, 7, 12], body, &[(12, value)]);
+    let property = match entry {
+        Entry::Display(s) => {
+            let text = w.text(&s);
+            let value = w.table(&[4], vec![0; 4], &[(4, text)]);
+            let mut body = vec![0; 12];
+            body[3] = 2;
+            body[4..8].copy_from_slice(&2i32.to_le_bytes());
+            w.table(&[8, 7, 12], body, &[(12, value)])
+        }
+        Entry::Value(v) => w.property(0, 1, v.to_bits()),
+        Entry::Position(v) => w.property(1, 1, v.to_bits()),
+        Entry::Bypass(active) => w.property(0, 3, u32::from(active)),
+    };
     let properties = w.pointers(&[property]);
-    let [bank, group, index] = input.address();
     let link = if index == 0 { 8 } else { 12 };
     let mut body = vec![0; link];
     body[2] = bank as u8;
@@ -75,7 +94,7 @@ pub(super) fn knob_edit(input: super::models::WorkingInput, number: u8) -> Resul
     let offset = w.reversed.len() + 4 - root;
     w.push(&(offset as u32).to_le_bytes());
     w.reversed.reverse();
-    Ok(w.reversed)
+    w.reversed
 }
 
 /// Persist the current working program under its existing displayed name.

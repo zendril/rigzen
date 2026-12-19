@@ -11,7 +11,7 @@ use crate::source::Source;
 #[path = "library_edit.rs"]
 mod library_edit;
 
-pub struct ParameterWrite(Vec<u8>);
+pub struct ParameterWrite(pub(in crate::h90::install::working) Vec<u8>);
 impl ParameterWrite {
     pub fn into_bytes(self) -> Vec<u8> {
         self.0

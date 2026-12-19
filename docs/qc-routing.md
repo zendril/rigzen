@@ -46,7 +46,7 @@ The connected mixer supports shared `LEVEL A (dB)`, `LEVEL B (dB)` and `MIXER LE
 
 ## Audition and revise
 
-A connected CorOS 4.1.0 test started with a drive, linked the first amp, cabinet and effect, then added a second amp and cabinet in parallel. Changing gain on branch B, its level and its pan each took one request. Assigning the level of branch A across scenes returned to A. Repeating both the pan and the scene revision sent zero requests. Discarding this unsaved tone and returning to the original preset restored the initial grid and setlist byte for byte. Saving this routing combination and listening comparisons remain untested.
+A connected CorOS 4.1.0 test started with a drive, linked the first amp, cabinet and effect, then added a second amp and cabinet in parallel. Changing gain on branch B, its level and its pan each took one request. Assigning the level of branch A across scenes returned to A. Repeating both the pan and the scene revision sent zero requests. Discarding this unsaved tone and returning to the original preset restored the initial grid and setlist byte for byte.
 
 Follow the [connected catalog workflow](qc-catalog.md#edit-a-connected-catalog-tone) for preflight, isolated monitoring, the two vacant positions and the exact start approval. A first definition may use any of the three paths. Later revisions use the same title, position and session. Keep all existing blocks in place.
 
@@ -59,3 +59,9 @@ Preview each revision with `tone preview` and the same `--device --session` opti
 An attached assistant needs both `--allow-inserts` and `--allow-routing` at launch to add a link or split with `tone_preview` and `tone_apply`. Adding blocks on an existing path requires only the insertion grant. Adjusting the current balance requires neither grant. For example, ask `tone_adjust` for `{"at":"R3.mixer","control":"LEVEL B (dB)","value":-7}`. Review it before applying.
 
 Moving, replacing or removing blocks remains limited to [single-row sessions](qc-chain.md). Connected catalog sessions exclude other port pairs, input and output control edits, extra splits, alternate splitter modes and moving or removing a split. Offline checks cannot establish DSP headroom, audible levels or compatibility with a particular live grid.
+
+## Save and recall the parallel tone
+
+Use the [separate catalog save review](qc-catalog.md#edit-a-connected-catalog-tone) with the final definition. Check the destination, alternate blank and all manual edits before approving the save. After recall, `tone status` replays the private session offline. Check `persistence.persisted_across_recall`, `persistence.recalled_title_matches` and `persistence.working_settings_match` alongside the reported branches and mixer settings.
+
+A Windows trial on a full-size QC running CorOS 4.1.0 placed a drive, two amp and cabinet pairs and a shared effect. It revised the second gain, mixer pan, branch levels and scene settings, returned to A and repeated the definition with zero writes. One creation, a switch to the original blank and a return verified the title, linked rows, split, merge and complete working settings. All 255 unrelated directory entries stayed intact. The original preset was then reselected and its working grid matched the starting bytes. Independent extraction of the stored preset file and listening tests remain open.

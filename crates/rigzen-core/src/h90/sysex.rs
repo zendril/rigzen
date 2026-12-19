@@ -1,5 +1,6 @@
 //! Inspect playlist (0x28), working (0x15) and saved (0x2f) replies.
 //! A matching slot and title alone do not establish program identity.
+pub(in crate::h90) mod live_knob;
 pub(super) mod mix;
 pub(super) mod recall;
 pub(super) mod wire;

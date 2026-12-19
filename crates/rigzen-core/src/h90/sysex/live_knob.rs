@@ -1,0 +1,675 @@
+//! One reviewed, numeric working edit. Only the target's typed scalar,
+//! linked position and display may change. Compare every property and
+//! assignment, even when a zero value or text length moves later offsets.
+use super::{Buffer, WORKING, wire};
+use crate::{check_size, digest};
+use anyhow::{Context, Result, ensure};
+use flate2::{Compression, write::ZlibEncoder};
+use std::{collections::BTreeMap, io::Write};
+
+#[cfg(test)]
+mod tests;
+
+type Address = [u32; 3];
+const EDIT: u8 = 0x18;
+const PROPERTIES: u8 = 0x19;
+const MARKED: u8 = 0x34;
+
+#[derive(Clone, Debug)]
+pub(in crate::h90) struct Row {
+    pub address: Address,
+    pub object: String,
+    pub name: String,
+    pub value: f32,
+    pub min: f32,
+    pub max: f32,
+    pub widget: u32,
+    pub position: Option<f32>,
+    pub display: Option<String>,
+    pub float: bool,
+    pub default: Option<f32>,
+    pub tempo: bool,
+}
+
+pub(in crate::h90) enum Entry {
+    Value(f32),
+    Display(String),
+    Position(f32),
+    Bypass(bool),
+}
+
+// Coarse bounds cover the observed directory. The planner separately
+// requires the specific widget, range and identity from this selection.
+fn entry(address: Address, value: f32, mode: &str) -> Result<Entry> {
+    ensure!(value.is_finite(), "nonfinite H90 working value");
+    let text = value.to_string();
+    let knob = matches!(address, [0..=1, 6, 0..=35]) && (-2410.0..=12000.).contains(&value);
+    match (mode, address) {
+        ("float", [0..=1, 4, 0 | 1]) if (-60.0..=12.).contains(&value) => Ok(Entry::Value(value)),
+        ("float", _) if knob => Ok(Entry::Value(value)),
+        ("display", _) if knob && text.len() <= 16 => Ok(Entry::Display(text)),
+        ("position", _) if knob && (0.0..=1.).contains(&value) => Ok(Entry::Position(value)),
+        ("bypass", [0..=1, 4, 2]) if value == 0. || value == 1. => Ok(Entry::Bypass(value == 1.)),
+        _ => anyhow::bail!("unsupported H90 working address, mode or value"),
+    }
+}
+
+// A scalar can be omitted at zero and a string can change length. Offsets
+// consequently move. Reject unknown columns, overlaps and nonzero padding
+// before comparing the typed fields of a variable-layout table.
+fn layout(b: &Buffer<'_>, table: usize, widths: &[usize]) -> Result<()> {
+    let vt = usize::try_from(table as i64 - i64::from(i32::from_le_bytes(b.read(table)?)))?;
+    let header = usize::from(u16::from_le_bytes(b.read(vt)?));
+    let size = usize::from(u16::from_le_bytes(b.read(vt + 2)?));
+    ensure!(
+        (4..=32).contains(&size)
+            && header <= 4 + widths.len() * 2
+            && (vt + header <= table || table + size <= vt),
+        "unexpected H90 working table layout"
+    );
+    let mut used = 15u32;
+    for (i, &width) in widths.iter().enumerate() {
+        if let Some(pos) = b.field_pos(table, i, width)? {
+            let mask = ((1u32 << width) - 1) << (pos - table);
+            ensure!(mask & used == 0, "overlapping H90 working fields");
+            used |= mask;
+        }
+    }
+    ensure!(
+        b.slice(table, size)?
+            .iter()
+            .enumerate()
+            .all(|(i, &byte)| used & (1 << i) != 0 || byte == 0),
+        "unknown data in H90 working table"
+    );
+    Ok(())
+}
+
+fn address(b: &Buffer<'_>, t: usize) -> Result<Address> {
+    layout(b, t, &[1, 1, 4, 4, 4])?;
+    Ok([b.byte(t, 0)?.into(), b.byte(t, 1)?.into(), b.uint(t, 2)?])
+}
+
+/// Reparse the compressed command and require a single matching property.
+pub(in crate::h90) fn encode(at: Address, value: f32, mode: &str) -> Result<(Vec<u8>, String)> {
+    let body = crate::h90::builder::live_knob_edit(at, entry(at, value, mode)?);
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&body)?;
+    let frame = wire::frame_body(3, EDIT, encoder.finish()?);
+    let (kind, bytes) = wire::decode(&frame, &mut 512)?;
+    let b = Buffer(&bytes);
+    let row = b.required(b.payload(EDIT)?, 0)?;
+    let p = b.tables(row, 3, 1)?[0];
+    let cell = b.required(p, 2)?;
+    let scalar = b.uint(cell, 0)?;
+    let key = (b.uint(p, 0)?, b.byte(p, 1)?);
+    ensure!(
+        kind == EDIT
+            && bytes == body
+            && address(&b, row)? == at
+            && b.field(row, 4)?.is_none()
+            && match entry(at, value, mode)? {
+                Entry::Value(v) => key == (0, 1) && scalar == v.to_bits(),
+                Entry::Position(v) => key == (1, 1) && scalar == v.to_bits(),
+                Entry::Bypass(v) => key == (0, 3) && scalar == u32::from(v),
+                Entry::Display(s) => key == (2, 2) && b.text(cell, 0)? == s,
+            },
+        "invalid H90 working command round trip"
+    );
+    Ok((frame, digest(&body)))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Property {
+    Float(u32),
+    Integer(u32),
+    Text(Option<String>),
+}
+
+impl Property {
+    fn number(&self) -> Option<f32> {
+        match self {
+            Self::Float(v) => Some(f32::from_bits(*v)),
+            Self::Integer(v) => Some((*v as i32) as f32),
+            Self::Text(_) => None,
+        }
+    }
+
+    fn text(&self) -> Option<&str> {
+        match self {
+            Self::Text(Some(s)) => Some(s.trim()),
+            _ => None,
+        }
+    }
+}
+
+type Fields = BTreeMap<i32, Property>;
+
+fn fields(b: &Buffer<'_>, row: usize) -> Result<Fields> {
+    let mut out = Fields::new();
+    for p in b.tables(row, 3, 128)? {
+        layout(b, p, &[4, 1, 4])?;
+        let key = b.uint(p, 0)? as i32;
+        let cell = b.required(p, 2)?;
+        layout(b, cell, &[4])?;
+        let value = match b.byte(p, 1)? {
+            1 => {
+                let word = b.uint(cell, 0)?;
+                ensure!(
+                    f32::from_bits(word).is_finite(),
+                    "nonfinite H90 live property"
+                );
+                Property::Float(word)
+            }
+            2 => Property::Text(if b.field(cell, 0)?.is_none() {
+                None
+            } else {
+                Some(b.text(cell, 0)?)
+            }),
+            3 => Property::Integer(b.uint(cell, 0)?),
+            _ => anyhow::bail!("unknown H90 working property type"),
+        };
+        ensure!(
+            out.insert(key, value).is_none(),
+            "duplicate H90 working property"
+        );
+    }
+    Ok(out)
+}
+
+fn describe(at: Address, values: &Fields) -> Option<Row> {
+    let string = |k| {
+        values
+            .get(&k)?
+            .text()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let number = |k| match values.get(&k)? {
+        Property::Float(bits) => Some(f32::from_bits(*bits)),
+        _ => None,
+    };
+    let integer = |k| match values.get(&k)? {
+        Property::Integer(n) => Some(*n),
+        _ => None,
+    };
+    let object = string(-65526)?;
+    let name = string(-65536)?;
+    let min = number(-65535)?;
+    let max = number(-65534)?;
+    let widget = integer(-65520)?;
+    let value = values.get(&0)?.number()?;
+    let float = number(0).is_some();
+    if !(min < max && (min..=max).contains(&value)) {
+        return None;
+    }
+    let position = number(1).filter(|v| (0.0..=1.0).contains(v));
+    let linked = values.contains_key(&1);
+    if linked && position.is_none() {
+        return None;
+    }
+    let (display, tempo) = match (at, widget, float) {
+        ([0..=1, 4, 0 | 1], 1, true)
+            if !linked
+                && min == -60.
+                && max == 12.
+                && crate::h90::comparison::performance::object(4, at[2])
+                    == Some(object.as_str()) =>
+        {
+            (None, false)
+        }
+        ([0..=1, 4, 2], 45, false)
+            if object == "alg-bypass-obj" && min == 0. && max == 1. && !linked =>
+        {
+            let status = match integer(0)? {
+                0 => "Active",
+                1 => "Bypass",
+                _ => return None,
+            };
+            if !matches!(values.get(&2), Some(Property::Text(Some(s))) if s == "Bypass")
+                || !matches!(values.get(&3), Some(Property::Text(Some(s))) if s == status)
+            {
+                return None;
+            }
+            (Some(status.to_owned()), false)
+        }
+        ([0..=1, 6, 0..=35], 1, true) if !linked => (None, false),
+        ([0..=1, 6, 0..=35], 19, false) if !linked => (None, false),
+        ([0..=1, 6, 0..=35], 31, true) if linked => (Some(string(2)?), false),
+        ([0..=1, 6, 0..=35], 42, true) if linked => (
+            Some(string(3)?),
+            integer(4) != Some(0) || integer(2).is_none(),
+        ),
+        _ => return None,
+    };
+    Some(Row {
+        address: at,
+        object,
+        name,
+        value,
+        min,
+        max,
+        widget,
+        position,
+        display,
+        float,
+        tempo,
+        default: values
+            .get(&-65532)
+            .and_then(Property::number)
+            .filter(|v| (min..=max).contains(v)),
+    })
+}
+
+pub(in crate::h90) fn rows(body: &[u8]) -> Result<Vec<Row>> {
+    // Check that every other field can participate in comparison before
+    // offering even one candidate. The hardware readback is too late.
+    let snapshot = Snapshot::read(body)?;
+    snapshot.metadata()?;
+    for bank in 1..=2 {
+        snapshot.targets(bank)?;
+    }
+    let mut result = Vec::new();
+    for (at, row) in snapshot.controls()? {
+        snapshot.mappings(row)?;
+        let properties = fields(&snapshot.b, row)?;
+        if matches!(at, [0..=1, 4 | 6, _])
+            && let Some(choice) = describe(at, &properties)
+        {
+            result.push(choice);
+        }
+    }
+    Ok(result)
+}
+
+// The edit marker changes the header. The four child references, all
+// controller records and the metadata suffix remain independently checked.
+struct Snapshot<'a> {
+    b: Buffer<'a>,
+    program: usize,
+    slot: u32,
+    start: usize,
+    offsets: [usize; 4],
+}
+
+impl<'a> Snapshot<'a> {
+    fn read(bytes: &'a [u8]) -> Result<Self> {
+        check_size(bytes)?;
+        let b = Buffer(bytes);
+        let payload = b.payload(WORKING)?;
+        let slot = b.uint(payload, 1)?;
+        let program = b.required(payload, 0)?;
+        layout(&b, b.follow(0)?, &[1, 4])?;
+        layout(&b, payload, &[4, 4])?;
+        layout(&b, program, &[4, 4, 4, 4, 1])?;
+        let (shape, len): (&[u16], usize) = if b.field_pos(program, 4, 1)?.is_some() {
+            ensure!(b.byte(program, 4)? == 1, "unexpected H90 edit marker");
+            (&[14, 24, 8, 12, 16, 20, 7], 24)
+        } else {
+            (&[12, 20, 4, 8, 12, 16], 20)
+        };
+        ensure!(
+            slot < 99
+                && b.has_shape(b.follow(0)?, &[8, 12, 7, 8])?
+                && (b.has_shape(payload, &[8, 12, 4, 8])?
+                    || b.has_shape(payload, &[8, 14, 4, 8])?)
+                && b.has_shape(program, shape)?,
+            "unsupported H90 working layout"
+        );
+        let start = program + len;
+        let mut offsets = [0; 4];
+        for (i, target) in offsets.iter_mut().enumerate() {
+            *target = b
+                .required(program, i)?
+                .checked_sub(start)
+                .context("unexpected H90 working offset")?;
+        }
+        Ok(Self {
+            b,
+            program,
+            slot,
+            start,
+            offsets,
+        })
+    }
+
+    fn metadata(&self) -> Result<&[u8]> {
+        let meta = self.b.required(self.program, 0)?;
+        self.b.routing_metadata(meta)?;
+        let suffix = meta.checked_sub(26).context("short H90 metadata")?;
+        ensure!(
+            self.b.number(meta)? == 26 && suffix > self.start,
+            "unrecognized H90 metadata location"
+        );
+        Ok(&self.b.0[suffix..])
+    }
+
+    fn controls(&self) -> Result<BTreeMap<Address, usize>> {
+        let mut out = BTreeMap::new();
+        for t in self.b.tables(self.program, 1, 1024)? {
+            ensure!(
+                out.insert(address(&self.b, t)?, t).is_none(),
+                "duplicate H90 control"
+            );
+        }
+        Ok(out)
+    }
+
+    fn targets(&self, bank: usize) -> Result<serde_json::Value> {
+        let widths: &[usize] = if bank == 1 {
+            &[4, 1, 1, 4]
+        } else {
+            &[4, 1, 1, 1, 1, 4]
+        };
+        for row in self.b.tables(self.program, bank + 1, 6)? {
+            layout(&self.b, row, widths)?;
+        }
+        self.b.target_objects(self.program, bank, true)
+    }
+
+    fn mappings(&self, row: usize) -> Result<&[u8]> {
+        let Some(pos) = self.b.field(row, 4)? else {
+            return Ok(&[]);
+        };
+        let n = self.b.number(pos)?;
+        ensure!((1..=4).contains(&n), "unsupported H90 assignment count");
+        self.b.slice(pos + 4, n * 36)
+    }
+}
+
+/// A reversal must restore every byte beyond the marker-bearing header.
+pub(in crate::h90) fn same(a: &[u8], b: &[u8]) -> Result<()> {
+    let a = Snapshot::read(a)?;
+    let b = Snapshot::read(b)?;
+    ensure!(
+        a.slot == b.slot && a.offsets == b.offsets && a.b.0[a.start..] == b.b.0[b.start..],
+        "H90 working data was not fully restored"
+    );
+    Ok(())
+}
+
+// A bipolar legacy display can report an integer exactly, yet converting
+// its stored f32 position back to the scalar introduces a rounding residue.
+// This only identifies a stopped reversal. It never establishes equality.
+pub(in crate::h90) fn position_residue(position: Option<f32>, exact: f32) -> Option<f32> {
+    let pos = position?;
+    let scalar = (f64::from(pos) * 200. - 100.) as f32;
+    (exact.fract() == 0.
+        && (-100.0..=100.).contains(&exact)
+        && pos == ((f64::from(exact) + 100.) / 200.) as f32
+        && exact != scalar)
+        .then_some(scalar)
+}
+
+pub(in crate::h90) fn residue_pair(original: &Row, actual: &Row) -> bool {
+    original.widget == 31
+        && actual.widget == 31
+        && original.address == actual.address
+        && (original.min, original.max) == (actual.min, actual.max)
+        // Some nonlinear Mix widgets recompute a nearby position after
+        // decoding the scalar. These bounds only identify a failed
+        // reversal for review. Restoration still requires byte equality.
+        && original.position.zip(actual.position).is_some_and(|(a,b)|
+            a.to_bits().abs_diff(b.to_bits())<=2)
+        && original.display == actual.display
+        && ((original.min == -100.
+            && original.max == 100.
+            && position_residue(original.position, original.value) == Some(actual.value))
+            || original.value.to_bits().abs_diff(actual.value.to_bits()) == 1)
+}
+
+fn gate_format(row: &Row, fields: &Fields) -> bool {
+    let expected = if row.value == -100. {
+        "Gate Thresh: Off"
+    } else {
+        "Gate Thresh: %.1f dB"
+    };
+    row.address[1..] == [6, 10]
+        && row.object == "threshold-obj"
+        && row.name == "Gate Thresh"
+        && row.widget == 1
+        && row.float
+        && (row.min, row.max) == (-100., 0.)
+        && matches!(fields.get(&-65530),Some(Property::Text(Some(text))) if text==expected)
+}
+
+fn check_target(at: Address, before: &mut Fields, after: &mut Fields, expected: f32) -> Result<()> {
+    let old = describe(at, before).context("unsupported H90 working control")?;
+    let new = describe(at, after).context("missing H90 working control after edit")?;
+    ensure!(
+        new.value.to_bits() == expected.to_bits()
+            && (old.value != new.value || old.position != new.position)
+            && old.float == new.float
+            && !new.tempo
+            && !old.tempo,
+        "H90 working readback differs from requested value"
+    );
+    let dynamic: &[i32] = match old.widget {
+        31 if old.float => &[0, 1, 2],
+        42 if old.float => &[0, 1, 3],
+        1 if gate_format(&old, before) && gate_format(&new, after) => &[0, -65530],
+        1 if old.float => &[0],
+        // Both descriptions already matched the exact integer/status pair.
+        // The notification itself reports only the changed integer.
+        45 if at[1..] == [4, 2] => &[0, 3],
+        _ => anyhow::bail!("unreviewed H90 live widget"),
+    };
+    if old.position.is_some() {
+        ensure!(
+            old.position != new.position || residue_pair(&new, &old),
+            "H90 position did not respond to the value change"
+        );
+    }
+    for key in dynamic {
+        before
+            .remove(key)
+            .context("missing prior working property")?;
+        after
+            .remove(key)
+            .context("missing updated working property")?;
+    }
+    Ok(())
+}
+
+pub(in crate::h90) fn changed(
+    before: &[u8],
+    after: &[u8],
+    at: Address,
+    expected: f32,
+) -> Result<()> {
+    let mut found = false;
+    differences(before, after, |key, _, _| {
+        ensure!(
+            key == at,
+            "unrelated H90 working property changed at {key:?}"
+        );
+        found = true;
+        Ok(expected)
+    })?;
+    ensure!(found, "missing H90 working edit");
+    Ok(())
+}
+
+// Preserve all typed fields, including the untrimmed display and the exact
+// position bits. A scalar alone cannot prove a hand-restored control.
+#[derive(Clone)]
+pub(in crate::h90) struct Sample {
+    pub row: Row,
+    properties: Fields,
+}
+
+impl Sample {
+    fn read(at: Address, properties: &Fields) -> Result<Self> {
+        let row = describe(at, properties).context("unsupported manual H90 control")?;
+        Ok(Self {
+            row,
+            properties: properties.clone(),
+        })
+    }
+
+    pub(in crate::h90) fn matches(&self, other: &Self) -> bool {
+        self.row.address == other.row.address && self.properties == other.properties
+    }
+
+    pub(in crate::h90) fn matches_original(&self, body: &[u8]) -> Result<bool> {
+        let s = Snapshot::read(body)?;
+        let at = *s
+            .controls()?
+            .get(&self.row.address)
+            .context("missing original H90 control")?;
+        Ok(self.properties == fields(&s.b, at)?)
+    }
+}
+
+/// A read-only refresh has no requested step or event packet. Require a
+/// real scalar change for each observed edit, then enforce the same exact
+/// property, assignment, routing and layout checks as a reviewed write.
+pub(in crate::h90) fn manual_changes(before: &[u8], after: &[u8]) -> Result<Vec<(Sample, Sample)>> {
+    let mut changes = Vec::new();
+    differences(before, after, |key, old, new| {
+        let prior = Sample::read(key, old)?;
+        let next = Sample::read(key, new)?;
+        let value = next.row.value;
+        ensure!(
+            prior.row.value != value,
+            "H90 position or display changed without its value"
+        );
+        if next.row.widget == 31 {
+            // A rounding correction at an identical position belongs to
+            // the reviewed reversal path, never a new manual observation.
+            ensure!(
+                prior.row.position != next.row.position,
+                "H90 manual position did not change with its value"
+            );
+            ensure!(
+                matches!(new.get(&2), Some(Property::Text(Some(s))) if !s.chars().any(char::is_control)),
+                "invalid H90 manual display"
+            );
+        }
+        changes.push((prior, next));
+        Ok(value)
+    })?;
+    ensure!(
+        !changes.is_empty() || before == after,
+        "unexplained H90 working data change"
+    );
+    Ok(changes)
+}
+
+fn differences(
+    before: &[u8],
+    after: &[u8],
+    mut expected: impl FnMut(Address, &Fields, &Fields) -> Result<f32>,
+) -> Result<()> {
+    let a = Snapshot::read(before)?;
+    let b = Snapshot::read(after)?;
+    ensure!(
+        a.slot == b.slot && a.metadata()? == b.metadata()?,
+        "H90 program, effect or routing changed during edit"
+    );
+    for i in 1..=2 {
+        ensure!(
+            a.targets(i)? == b.targets(i)?,
+            "H90 controller targets changed during edit"
+        );
+    }
+    let previous = a.controls()?;
+    let current = b.controls()?;
+    ensure!(
+        previous.keys().eq(current.keys()),
+        "H90 working control list changed"
+    );
+    for (key, row) in previous {
+        let other = current[&key];
+        let prior = a.mappings(row)?;
+        ensure!(
+            prior == b.mappings(other)?,
+            "H90 controller assignment changed during edit"
+        );
+        let mut old = fields(&a.b, row)?;
+        let mut new = fields(&b.b, other)?;
+        if old != new {
+            ensure!(prior.is_empty(), "H90 target has a controller mapping");
+            let value = expected(key, &old, &new)?;
+            check_target(key, &mut old, &mut new, value)?;
+        }
+        ensure!(
+            old == new,
+            "unrelated H90 working property changed at {key:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Confirm the exact edited address and all reported values against the
+/// independent read. The second notification must name this program and slot.
+pub(in crate::h90) fn feedback(
+    events: &[u8],
+    after: &[u8],
+    at: Address,
+    expected: f32,
+) -> Result<()> {
+    check_size(events)?;
+    let observed = Snapshot::read(after)?;
+    let controls = observed.controls()?;
+    let mut frames = events.split_inclusive(|b| *b == 0xf7);
+    let mut budget = crate::MAX_INPUT_BYTES;
+    let (kind, delta) = wire::decode(
+        frames.next().context("missing H90 edit feedback")?,
+        &mut budget,
+    )?;
+    let (tag, marker) = wire::decode(
+        frames.next().context("missing H90 marker feedback")?,
+        &mut budget,
+    )?;
+    ensure!(
+        kind == PROPERTIES && tag == MARKED && frames.next().is_none(),
+        "unexpected H90 edit feedback sequence"
+    );
+    let b = Buffer(&marker);
+    let msg = b.payload(MARKED)?;
+    layout(&b, b.follow(0)?, &[1, 4])?;
+    layout(&b, msg, &[4, 4])?;
+    let meta = observed.b.required(observed.program, 0)?;
+    ensure!(
+        b.text(msg, 0)? == observed.b.text(meta, 0)? && b.uint(msg, 1)? == observed.slot,
+        "H90 notification for a different program"
+    );
+    let b = Buffer(&delta);
+    let envelope = b.payload(PROPERTIES)?;
+    let list = b.required(envelope, 0)?;
+    layout(&b, b.follow(0)?, &[1, 4])?;
+    layout(&b, envelope, &[4])?;
+    layout(&b, list, &[4])?;
+    let mut seen = std::collections::BTreeSet::new();
+    for t in b.tables(list, 0, 1024)? {
+        let key = address(&b, t)?;
+        ensure!(
+            seen.insert(key) && b.field(t, 4)?.is_none(),
+            "duplicate H90 notification or assignment payload"
+        );
+        let target = *controls
+            .get(&key)
+            .context("unknown H90 notification address")?;
+        let notify = fields(&b, t)?;
+        let actual = fields(&observed.b, target)?;
+        ensure!(
+            notify.iter().all(|(k, v)| actual.get(k) == Some(v)),
+            "H90 feedback and working readback disagree"
+        );
+        if key == at {
+            let row = describe(key, &actual).context("unknown H90 target readback")?;
+            ensure!(
+                notify.contains_key(&0) && row.value.to_bits() == expected.to_bits(),
+                "missing or incorrect H90 target notification"
+            );
+        } else {
+            ensure!(
+                !matches!(key[1], 4 | 6),
+                "unexpected additional H90 effect feedback"
+            );
+        }
+    }
+    ensure!(seen.contains(&at), "missing H90 target notification");
+    Ok(())
+}

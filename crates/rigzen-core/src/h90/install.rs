@@ -44,7 +44,8 @@ pub use trial::PairTrial;
 mod working;
 pub(crate) use readiness::creation_supported;
 pub use working::{
-    ActiveSave, ActiveSaveWrite, ParameterTrial, ParameterWrite, ToneUpdate, WorkingObservation,
+    ActiveSave, ActiveSaveWrite, LiveChange, LiveRequest, LiveRevision, LiveSession, LiveTone,
+    ParameterTrial, ParameterWrite, ToneUpdate, WorkingObservation,
 };
 
 /// A replayed edit and reversal bound to the original library selection.

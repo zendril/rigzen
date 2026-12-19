@@ -1,0 +1,399 @@
+//! Reviewed live changes on a single, independently recalled native program.
+//! Paths come from the operator, never from a previous receipt or an MCP edit.
+use crate::{archive, h90_factory, read, rig_install};
+use anyhow::{Context, Result, ensure};
+use clap::Args;
+use rigzen_core::h90::{
+    install::{
+        LiveRequest, LiveRevision, LiveSession, LiveTone, RecallObservation, RestoredLibrary,
+    },
+    tone::{NativeDraft, NativeLibrary},
+};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+mod mcp;
+
+const MAX_HISTORY: usize = 128;
+
+#[derive(Args)]
+pub(crate) struct Edit {
+    /// Original pinned library definition or a live tone containing it.
+    source: PathBuf,
+    #[arg(long)]
+    library: PathBuf,
+    /// Journal from the matching outward library selection.
+    #[arg(long)]
+    selection: PathBuf,
+    /// Up to 128 verified revisions, earliest first. The final entry is reserved for restoration.
+    #[arg(long)]
+    history: Vec<PathBuf>,
+    /// JSON array of changes with side, control and numeric value. Without changes, list controls.
+    #[arg(long, conflicts_with_all = ["restore", "verify", "revision"])]
+    changes: Option<String>,
+    /// YAML or JSON document with an operation and a list of changes.
+    #[arg(long, conflicts_with_all = ["restore", "verify"])]
+    revision: Option<PathBuf>,
+    /// Preview the complete settings in a live tone. Omitted controls revert to the recalled values.
+    #[arg(long, conflicts_with_all=["changes","restore","revision","verify","mcp"])]
+    audition: bool,
+    /// Verify a fresh repeat and exactly reverse every change.
+    #[arg(long, requires = "changes")]
+    exercise: bool,
+    /// Revert only this verified session's edits.
+    #[arg(long, requires = "history", conflicts_with = "verify")]
+    restore: bool,
+    /// Recompute a journal offline after replaying the supplied history.
+    #[arg(long, conflicts_with = "execute")]
+    verify: Option<PathBuf>,
+    /// Read the selected H90 and its 99 programs into a new folder. Protect eligible manual changes.
+    #[arg(long, conflicts_with_all=["changes","restore","revision","verify","execute","mcp","audition"])]
+    refresh: Option<PathBuf>,
+    /// Serve this selection over stdio with offline control discovery and previews.
+    #[arg(long, conflicts_with_all = ["changes", "revision", "restore", "exercise", "verify", "execute"])]
+    mcp: bool,
+    /// Permit one approved working revision at a time from MCP on Windows.
+    #[arg(long, requires_all = ["mcp", "muted", "out"], group = "h90_live_output")]
+    allow_edits: bool,
+    /// Apply one explicitly approved CLI revision to the working program on Windows.
+    #[arg(long, requires_all = ["muted", "approve", "out"], group = "h90_live_output")]
+    execute: bool,
+    /// Confirm monitoring is isolated throughout the operation or MCP session.
+    #[arg(long, requires = "h90_live_output")]
+    muted: bool,
+    /// Exact edit_id from the offline preview.
+    #[arg(long, requires = "execute", conflicts_with = "mcp")]
+    approve: Option<String>,
+    /// New private journal folder. Attached MCP creates numbered revisions inside it.
+    #[arg(long, requires = "h90_live_output")]
+    out: Option<PathBuf>,
+}
+
+pub(crate) fn step_name(index: usize, part: &str) -> String {
+    format!("step-{index:03}-{part}.syx")
+}
+
+fn replay(session: &mut LiveSession, dir: &Path) -> Result<Value> {
+    ensure!(
+        dir.symlink_metadata()?.is_dir(),
+        "expected H90 revision folder"
+    );
+    if dir.join("refresh.json").try_exists()? {
+        ensure!(
+            std::fs::read_dir(dir)?.count() == 2,
+            "unexpected files in H90 observation"
+        );
+        let recorded = archive::member(dir, "refresh.json")?;
+        let report =
+            session.refresh(archive::checked(&dir.join("after"))?.working_observation()?)?;
+        ensure!(
+            recorded == serde_json::to_vec_pretty(&report)?,
+            "H90 observation differs from recorded history"
+        );
+        return Ok(report);
+    }
+    let bytes = archive::member(dir, "review.json")?;
+    let review: Value = serde_json::from_slice(&bytes)?;
+    let request: LiveRequest = serde_json::from_value(review["request"].clone())?;
+    let mut plan = session.replay_plan(&request, &bytes)?;
+    let recorded = crate::h90_library_create::result_recorded(dir)?;
+    let after = archive::checked(&dir.join("after"))?.working_observation()?;
+    let mut expected =
+        std::collections::BTreeSet::from(["review.json".to_string(), "after".to_string()]);
+    let mut independent_final = false;
+    for i in 1..=plan.len() {
+        if !recorded && !dir.join(step_name(i, "events")).try_exists()? {
+            break;
+        }
+        ensure!(!independent_final, "missing intermediate H90 observation");
+        expected.insert(step_name(i, "events"));
+        if plan.needs_repeat() {
+            expected.insert(step_name(i, "repeat"));
+        }
+        let member = |part| archive::member(dir, &step_name(i, part));
+        let repeat = plan.needs_repeat().then(|| member("repeat")).transpose()?;
+        let snapshot =
+            if !recorded && repeat.is_none() && !dir.join(step_name(i, "snapshot")).try_exists()? {
+                independent_final = true;
+                archive::member(&dir.join("after"), "snapshot.syx")?
+            } else {
+                expected.insert(step_name(i, "snapshot"));
+                member("snapshot")?
+            };
+        plan.observe(&member("events")?, &snapshot, repeat.as_deref())
+            .with_context(|| format!("H90 recorded step {i}"))?;
+    }
+    if !recorded {
+        for f in std::fs::read_dir(dir)? {
+            let name = f?
+                .file_name()
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("invalid H90 journal member"))?;
+            ensure!(
+                expected.remove(&name),
+                "unexpected H90 journal member after interruption"
+            );
+        }
+        ensure!(expected.is_empty(), "incomplete H90 observation");
+        return plan.interrupted(session, after);
+    }
+    let report = plan.finish(session, after)?;
+    ensure!(
+        archive::member(dir, "result.json")? == serde_json::to_vec_pretty(&report)?,
+        "H90 revision receipt differs from independently replayed observations"
+    );
+    Ok(report)
+}
+
+fn resume(
+    draft: &NativeDraft,
+    first: &RecallObservation,
+    selection: &Path,
+    history: &[PathBuf],
+) -> Result<LiveSession> {
+    ensure!(history.len() <= MAX_HISTORY, "too many H90 revisions");
+    let clean = archive::checked(&selection.join("after"))?.working_observation()?;
+    let mut session = draft.live_session(first, clean)?;
+    for (i, root) in history.iter().enumerate() {
+        replay(&mut session, root)
+            .with_context(|| format!("invalid H90 history at revision {}", i + 1))?;
+    }
+    Ok(session)
+}
+
+pub(crate) fn restored(
+    draft: &NativeDraft,
+    first: &RecallObservation,
+    selection: &Path,
+    history: &[PathBuf],
+) -> Result<RestoredLibrary> {
+    resume(draft, first, selection, history)?.restored()
+}
+
+/// Selection always refers to the original saved program. Adjustments in
+/// the live tone require an independent preview and approval after recall.
+pub(crate) fn original(input: &[u8]) -> Result<Vec<u8>> {
+    match LiveTone::parse(input) {
+        Ok(tone) => tone.program_bytes(),
+        Err(_) => Ok(input.to_vec()),
+    }
+}
+
+pub(crate) fn open(
+    source: &Path,
+    library: &Path,
+    selection: &Path,
+    history: &[PathBuf],
+) -> Result<LiveSession> {
+    let intent: Value = serde_json::from_slice(&archive::member(selection, "intent.json")?)?;
+    let slot: u8 = serde_json::from_value(intent["slot"].clone())?;
+    ensure!(
+        (1..=99).contains(&slot) && intent["library_trial"] == "recall",
+        "expected a library recall"
+    );
+    let (first, feedback) = rig_install::recorded_library(selection, slot)?;
+    ensure!(
+        feedback["working_body_match"] == true && feedback["property_value_match"] == true,
+        "require matching H90 recall notifications"
+    );
+    let lib = h90_factory::load(library, first.before.device_profile()?)?;
+    let draft = NativeLibrary::new(&lib)?.compile(&original(&read(source)?)?, None)?;
+    resume(&draft, &first, selection, history)
+}
+
+fn check_history(history: usize, request: &LiveRequest, empty: bool) -> Result<()> {
+    ensure!(
+        history > 0 || !matches!(request, LiveRequest::Restore {}),
+        "no recorded H90 revisions to restore"
+    );
+    // A matching request produces no journal. At the limit it can still
+    // perform a fresh equality check without extending the history.
+    if empty {
+        return Ok(());
+    }
+    ensure!(history < MAX_HISTORY, "H90 session history is full");
+    ensure!(
+        history < MAX_HISTORY - 1 || matches!(request, LiveRequest::Restore {}),
+        "the last H90 history entry is reserved for restoration"
+    );
+    Ok(())
+}
+
+fn plan(session: &LiveSession, request: &LiveRequest, history: usize) -> Result<LiveRevision> {
+    let revision = session.plan(request)?;
+    check_history(history, request, revision.is_empty())?;
+    Ok(revision)
+}
+
+fn refresh(session: &mut LiveSession, history: usize, out: &Path) -> Result<Value> {
+    ensure!(
+        history < MAX_HISTORY - 1,
+        "reserve the last history entry for restoration"
+    );
+    #[cfg(windows)]
+    {
+        crate::live::h90_refresh(session, out)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (session, out);
+        anyhow::bail!("H90 working observations require Windows")
+    }
+}
+
+fn apply(
+    session: &mut LiveSession,
+    request: &LiveRequest,
+    history: usize,
+    id: &str,
+    dir: &Path,
+) -> Result<Value> {
+    let revision = plan(session, request, history)?;
+    ensure!(
+        revision.review()["edit_id"] == id,
+        "stale H90 edit approval"
+    );
+    #[cfg(windows)]
+    {
+        crate::live::h90_revision(session, revision, id, dir)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+        anyhow::bail!("live H90 editing requires Windows")
+    }
+}
+
+impl Edit {
+    pub(crate) fn dispatch(self) -> Result<()> {
+        if self.mcp {
+            ensure!(
+                self.allow_edits == self.muted && self.allow_edits == self.out.is_some(),
+                "live H90 MCP requires --allow-edits, --muted and --out together"
+            );
+            let session = open(&self.source, &self.library, &self.selection, &self.history)?;
+            return mcp::serve(session, self.history.len(), self.out);
+        }
+        println!("{}", serde_json::to_string_pretty(&self.run()?)?);
+        Ok(())
+    }
+
+    pub(crate) fn run(self) -> Result<Value> {
+        let mut session = open(&self.source, &self.library, &self.selection, &self.history)?;
+        if let Some(dir) = self.refresh {
+            return refresh(&mut session, self.history.len(), &dir);
+        }
+        if let Some(dir) = self.verify {
+            let mut report = replay(&mut session, &dir)?;
+            report["offline_verification"] = true.into();
+            return Ok(report);
+        }
+        let request = if self.audition {
+            session.tone_request(&LiveTone::parse(&read(&self.source)?)?)?
+        } else if let Some(path) = self.revision {
+            LiveRequest::parse(&read(&path)?)?
+        } else if let Some(s) = self.changes {
+            let changes = serde_json::from_str(&s)?;
+            if self.exercise {
+                LiveRequest::Exercise { changes }
+            } else {
+                LiveRequest::Change { changes }
+            }
+        } else if self.restore {
+            LiveRequest::Restore {}
+        } else {
+            ensure!(!self.execute, "provide a revision to execute");
+            return controls(&session);
+        };
+        if !self.execute {
+            return Ok(plan(&session, &request, self.history.len())?
+                .review()
+                .clone());
+        }
+        ensure!(self.muted, "isolate monitoring before editing");
+        let id = self.approve.context("missing H90 revision ID")?;
+        let out = self.out.context("missing H90 journal path")?;
+        apply(&mut session, &request, self.history.len(), &id, &out)
+    }
+}
+
+fn controls(session: &LiveSession) -> Result<Value> {
+    let mut report = session.controls()?;
+    report["tone"] = session.tone()?;
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LiveRequest, MAX_HISTORY, check_history};
+    use crate::Cli;
+    use clap::Parser;
+    #[test]
+    fn reserve_room_for_a_verified_restoration() {
+        for request in [
+            LiveRequest::Change { changes: vec![] },
+            LiveRequest::Exercise { changes: vec![] },
+        ] {
+            assert!(check_history(MAX_HISTORY - 2, &request, false).is_ok());
+            assert!(check_history(MAX_HISTORY - 1, &request, false).is_err());
+            assert!(check_history(MAX_HISTORY, &request, false).is_err());
+            assert!(check_history(MAX_HISTORY, &request, true).is_ok());
+        }
+        let restore = LiveRequest::Restore {};
+        assert!(check_history(0, &restore, true).is_err());
+        assert!(check_history(MAX_HISTORY - 1, &restore, false).is_ok());
+        assert!(check_history(MAX_HISTORY, &restore, false).is_err());
+        assert!(check_history(MAX_HISTORY, &restore, true).is_ok());
+    }
+
+    #[test]
+    fn reject_unscoped_live_requests() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(
+                [
+                    "rigzen",
+                    "h90-live",
+                    "source",
+                    "--library",
+                    "lib",
+                    "--selection",
+                    "select",
+                ]
+                .into_iter()
+                .chain(args.iter().copied()),
+            )
+        };
+        assert!(parse(&[]).is_ok());
+        assert!(parse(&["--changes", "[]", "--exercise"]).is_ok());
+        assert!(parse(&["--audition"]).is_ok());
+        assert!(parse(&["--audition", "--changes", "[]"]).is_err());
+        assert!(parse(&["--audition", "--mcp"]).is_err());
+        assert!(parse(&["--refresh", "outside"]).is_ok());
+        for option in [
+            vec!["--mcp"],
+            vec!["--changes", "[]"],
+            vec!["--audition"],
+            vec!["--verify", "dir"],
+            vec!["--revision", "r"],
+        ] {
+            assert!(parse(&[&["--refresh", "outside"][..], &option].concat()).is_err());
+        }
+        assert!(parse(&["--restore"]).is_err());
+        assert!(parse(&["--exercise"]).is_err());
+        assert!(parse(&["--history", "step", "--restore", "--changes", "[]"]).is_err());
+        assert!(parse(&["--revision", "r", "--verify", "run"]).is_err());
+        let args = [
+            "--changes",
+            "[]",
+            "--execute",
+            "--approve",
+            "id",
+            "--muted",
+            "--out",
+            "run",
+        ];
+        assert!(parse(&args).is_ok());
+        for i in [2, 3, 5, 6] {
+            assert!(parse(&[&args[..i], &args[i + 1..]].concat()).is_err());
+        }
+    }
+}

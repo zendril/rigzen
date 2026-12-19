@@ -125,9 +125,88 @@ rigzen h90-select pair.yaml --library LIBRARY --playlist CREATE/after --slot ORI
 rigzen h90-select pair.yaml --library LIBRARY --playlist CREATE/after --slot ORIGINAL --return-trial SELECT --execute --selection-id RETURN_ID --muted --confirm-clean --confirm-pc-map --out RETURN
 ```
 
-An outward recall verifies program identity, both sides, routing and the unchanged playlist. Read `working.knobs` for per-control results. A precision match compares the saved number at the pedal's single-precision representation. Unmapped controls and differences stay visible. The `working.controller_records` check compares the side, target, source and endpoints. It cannot establish how an expression pedal or external MIDI controller behaves. An incomplete comparison does not qualify a program for ordinary live editing.
+An outward recall verifies program identity, both sides, routing and the unchanged playlist. Read `working.knobs` for per-control results. A precision match compares the saved number at the pedal's single-precision representation. Unmapped controls and differences stay visible. The `working.controller_records` check compares the side, target, source and endpoints. It cannot establish how an expression pedal or external MIDI controller behaves. The working editor checks each proposed control separately after recall.
 
 Some knobs also store a position or rhythmic subdivision. Rigzen checks each stored field separately. For example, a knob can read 30 in both places while its saved position is 0.625 and its working position is 0.25. Its `scalar_status` is `exact`, its `linked.position.status` is `mismatch`, and the whole control counts as a mismatch. A missing position is `unmapped`. The `scalar_matches` and `linked_mismatches` totals can therefore include the same knob. These diagnostic results never enable a write.
+
+## Refine a recalled sound
+
+Start from a verified outward [recall](#recall-and-return) on the same pedal. Keep the selection journal, library and subsequent revisions private. Discovery, previews and journal verification work offline. On Windows, only an approved execution opens the MIDI ports. Keep monitoring isolated and other MIDI clients closed.
+
+```sh
+rigzen h90-live pair.yaml --library LIBRARY --selection SELECT
+```
+
+Use `controls` to find the exact side, label, unit, limits, step, last verified value and original value. The list depends on the recalled pair and its controller assignments. An unassigned control must agree with both the saved program and the working description. Ambiguous values, tempo modes, mapped controls, feedback and transport actions are excluded. A missing or unresolved knob does not disqualify unrelated controls that pass these checks. A `probe` is a suggested test value. Check the direction and magnitude before approving it.
+
+For example, if both input gains are available, write a private revision such as `quieter.yaml`.
+
+```yaml
+operation: change
+changes:
+  - {side: A, control: input_gain_db, value: -2.5}
+  - {side: B, control: input_gain_db, value: -1.5}
+```
+
+Preview the exact steps. Use the returned `edit_id` only for that revision. Keep each nonempty revision in its own folder.
+
+```sh
+rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --revision quieter.yaml
+rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --revision quieter.yaml --execute --approve EDIT_ID --muted --out EDIT
+rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --verify EDIT
+rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --history EDIT --revision quieter.yaml
+```
+
+A matching revision has zero steps. Executing that preview checks the pedal again without sending any edits or adding a history entry. Otherwise Rigzen compares the fresh observation with the reviewed state, checks the feedback and independent working read after each change, then compares all 99 saved programs. A manual change stops delivery. Inspect the pedal and journal before proceeding. Never resend an uncertain write.
+
+For the next adjustment, include each `--history` folder in order. Use `--changes` with a JSON array in place of a revision file for a single conversation turn. Gain uses tenths of a dB and bypass uses 1 for bypass, 0 for active. Display entry accepts whole numbers. Restoration checks the original value and position, including fractional values hidden by the display. Some bipolar settings and the nonlinear attack control need the original number to avoid position rounding. A remaining difference blocks departure even if the displayed text matches.
+
+### Keep changes made by hand
+
+After moving a knob yourself, take an observation before requesting more edits. This operation reads the H90 without adjusting it. Include the resulting folder in history.
+
+```sh
+rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --history EDIT --refresh OBSERVED
+rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --history EDIT --history OBSERVED
+```
+
+Check `manual_controls` for the prior approved and current settings. Rigzen can adjust other controls. It blocks conflicting changes, full restoration, automated exercises and departure while manual edits remain protected. Return those knobs to their exact approved settings by hand and refresh to release them. Unrecognized changes and differences in routing, assignments or saved files require inspection. Every execution still checks the pedal again.
+
+### Keep one private definition
+
+Run the discovery command with the accepted history. Store its `tone.yaml` field in the private sound library. It contains the pinned starting program and only settings that differ from that program. `tone.definition` is the equivalent JSON. Use this file with `h90-select` to recall the original saved program. Applying the desired settings still needs a separate review.
+
+```sh
+rigzen h90-live sound.yaml --library LIBRARY --selection SELECT --audition
+```
+
+Include the current history if you are already editing. A complete definition returns omitted session edits to their original values, preserving protected manual adjustments. For incremental changes, use a revision instead. Keeping a tone file or changing the working sound leaves the pedal's saved program untouched.
+
+### Work with an assistant
+
+Start a session for one verified selection. Omit the last three options for an offline session.
+
+```sh
+rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --mcp --allow-edits --muted --out SESSION
+```
+
+Ask the assistant to read `h90_controls`, then call `h90_preview` with `changes`, a full `tone_yaml`, or `restore: true`. Only an attached session offers `h90_apply`. It accepts the latest reviewed `edit_id` once. Successful changes become numbered revision folders. Matching revisions consume no folder. The assistant cannot choose paths, switch programs or save. After a delivery error, inspect the stopped session before reopening it.
+
+After a manual adjustment, use `h90_refresh` in an attached session. It checks the pedal, cancels pending approval and adds a numbered observation to the journal.
+
+### Exercise and restore controls
+
+Use `operation: exercise` in the revision document for a reversible check starting at the original working values. Each proposed change must differ. Rigzen observes the new value again, checks that a repeat needs no write, then reverses the change and compares the full working data before advancing. This tests control response and preservation. It does not test sound quality.
+
+For an ordinary adjustment use a separately reviewed `--restore`. Append each verified revision to the return preview, including the restoration. A single complete exercise needs only its own folder.
+
+```sh
+rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --history EDIT --restore
+rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --history EDIT --restore --execute --approve RESTORE_ID --muted --out RESTORE
+rigzen h90-select pair.yaml --library LIBRARY --playlist CREATE/after --slot ORIGINAL --return-trial SELECT --live-history EDIT --live-history RESTORE
+```
+
+The return requires its own approval as in [recall and return](#recall-and-return). A retained edit marker is allowed only when journal replay and a fresh check establish full restoration. An interrupted exercise may be verified only through its observed steps. If a verified movement still needs reversal, only a new restoration review is available. A missing or contradictory observation blocks advancement.
 
 ## Try a reversible Hall edit
 
@@ -183,3 +262,21 @@ All 75 requested effect input gains and all 18 explicitly set algorithm knobs ma
 | Controller records | All 311 matched. This checks stored assignments without exercising a pedal, footswitch or controller. |
 
 The comparison also matched 1,475 properties and 456 controller targets. The general performance reader reported 327 unresolved entries, including assignment interpretations. The audit keeps them separate from the raw record checks. No listening test was performed.
+
+### Working control results
+
+On Windows with firmware 1.13.3.91, 39 recall and return trials covered all 75 algorithms. The first 38 programs used the series and parallel collection above. An additional Filter Pong and Tape Echo pair used unassigned knobs that were unavailable in the original examples. This pair was imported once to an inactive INIT position. All 98 other programs and the working program stayed unchanged during creation. The B-side Tape Echo variant qualified for live control only after its product, version, ten saved values and ten working addresses, keys and objects matched.
+
+| Operation | Verified coverage |
+| --- | --- |
+| Effect-specific setting | A knob on each of the 74 algorithms with knobs. Mute used gain and bypass. |
+| Gain | 74 algorithms. The HotSawz example had both gains assigned. |
+| Bypass | 74 algorithms. Looper used Filter and input gain. No looper transport actions were sent. |
+| Unchanged repeats | 222 requests covering 224 control settings. Two paired MCP repeats rechecked both gains without sending changes. |
+| Restoration | All 39 trials returned to the starting program. Every trial preserved the 99 saved program files present at the start of that trial. |
+
+Six journals stopped during testing. One bypass change needed a separately verified reversal. Two interrupted reversals were resolved from their original notifications and independent reads. DynaVerb Low Level, HotSawz Attack and H910 H949 Mix needed separate numeric corrections after position entry introduced a small difference. The planner now selects numeric restoration for these cases. Each return required the complete original working settings, including the exact scalar and position.
+
+An independent session read two external gain changes, blocked an overwrite and allowed an unrelated knob preview. A second read after restoration cleared the protections. This trial used another Rigzen session to make the changes. Physical controller behavior and listening remain untested.
+
+The tests establish representative working edits on each algorithm. They do not establish every value, assignment or side combination. The library save and recall checks concern separately created programs. The live editor makes no persistent writes.

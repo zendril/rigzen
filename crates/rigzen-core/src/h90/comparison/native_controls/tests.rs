@@ -7,6 +7,52 @@ use crate::h90::{
 };
 
 #[test]
+fn alternate_live_code_requires_the_entire_matching_side() -> Result<()> {
+    let name = "Tape Echo";
+    let layout = &PROFILES.effects[name];
+    let mut effect = Effect::read(&parse_native(&program(false, None))?, 0)?;
+    effect.code = 5964546;
+    effect.objects.clear();
+    let mut fields = Map::from_iter([
+        ("algorithm_name".into(), json!(name)),
+        ("product_id".into(), json!(layout.product)),
+        ("version".into(), json!(layout.version)),
+    ]);
+    let mut controls = vec![];
+    for (i, entry) in layout.controls.iter().enumerate() {
+        let value = json!(i as f64 + 0.25);
+        fields.insert(entry.saved.clone().unwrap(), value.clone());
+        controls.push(Control {
+            address: [1, GROUP, i as u32],
+            key: entry.key.clone(),
+            object: entry.object.clone(),
+            value,
+            display: None,
+            label: None,
+            has_mapping: false,
+            midi_cc: None,
+        });
+    }
+    assert!(!layout.matches(&effect, Some(&fields), name));
+    assert!(legacy_knobs(name, &effect, &fields).is_none());
+    assert!(live_variant(&effect, Some(&fields), name, 0, &controls)?.is_none());
+    let read = |rows: &[Control], saved: &Map<String, Value>| {
+        live_variant(&effect, Some(saved), name, 1, rows)
+    };
+    assert_eq!(read(&controls, &fields)?.unwrap().len(), 10);
+    assert!(read(&controls[..9], &fields).is_err());
+    let mut stale = fields.clone();
+    stale.insert("version".into(), json!("unknown"));
+    assert!(read(&controls, &stale).is_err());
+    controls[0].value = json!(0.5);
+    assert!(read(&controls, &fields).is_err());
+    controls[0].value = json!(0.25);
+    controls[9].key = Some("other".into());
+    assert!(read(&controls, &fields).is_err());
+    Ok(())
+}
+
+#[test]
 fn one_float_step_is_a_difference_and_unknown_addresses_are_never_equal() -> Result<()> {
     let raw = program(false, None);
     let saved = parse_native(&raw)?;

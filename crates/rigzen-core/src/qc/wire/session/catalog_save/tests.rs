@@ -188,6 +188,96 @@ fn evidence(plan: &CatalogSavePlan) -> Result<CatalogSaveEvidence> {
 }
 
 #[test]
+fn parallel_session_requires_both_branches_and_all_mixer_scenes_after_recall() -> Result<()> {
+    use crate::tone::catalog_session::Session;
+
+    let (session, draft) = Session::parallel_save_sample()?;
+    let plan = CatalogSavePlan::new(session, &draft, Isolation::default())?;
+    assert_eq!(plan.review()["destination"], POS);
+    assert_eq!(plan.review()["round_trip_via"]["position"], 4);
+    assert_eq!(plan.review()["revision"], 2);
+    let (prior, catalog) = plan.current.target_data();
+    let start = prior.len() - (256 - usize::from(POS)) * 2;
+    let mut saved = prior.to_vec();
+    let row = [field(10, b"Test.pb"), field(26, b"Test")].concat();
+    saved.splice(start..start + 2, field(58, &row));
+    let working = plan.current.working_grid();
+    let created = |time: u64, preset: Vec<u8>| CreatedGrid {
+        state: Observation {
+            device: plan.current.device().into(),
+            ..obs(time, POS, false)
+        },
+        preset,
+        listing: saved.clone(),
+        catalog: catalog.to_vec(),
+    };
+    let mut recalled = Preset::decode(working)?;
+    recalled.name = "Test".into();
+    let mut evidence = CatalogSaveEvidence {
+        before: VacantGrid::example(51, POS, true, prior.to_vec(), catalog, working.to_vec())?,
+        created: created(52, working.to_vec()),
+        away: VacantGrid::example(
+            53,
+            4,
+            false,
+            saved.clone(),
+            catalog,
+            plan.original.working_grid().to_vec(),
+        )?,
+        recalled: created(54, recalled.encode_to_vec()),
+        checks: CatalogSaveChecks {
+            outputs: std::array::from_fn(|_| output()),
+            libraries: [None, None],
+        },
+    };
+    let result = plan.verify(&evidence)?;
+    assert_eq!(result["persisted_across_recall"], true);
+    assert_eq!(result["all_records_unchanged_during_recall"], 256);
+    assert_eq!(result["unrelated_records_unchanged"], 255);
+    assert_eq!(result["independent_saved_bytes_verified"], false);
+
+    let mixer = &recalled.chains[2].mixer[0];
+    assert!(mixer.params[0].scene_mode);
+    assert_ne!(
+        mixer.params[0].param_values[0].normalized()?,
+        mixer.params[0].param_values[1].normalized()?
+    );
+    for issue in [
+        "link",
+        "split",
+        "merge",
+        "upper",
+        "lower",
+        "pan",
+        "scope",
+        "inactive scene",
+    ] {
+        let mut p = Preset::decode(working)?;
+        p.name = recalled.name.clone();
+        match issue {
+            "link" => p.chains[0].out_portid = 19,
+            "split" => p.chains[2].split_control_points[0].split += 1,
+            "merge" => p.chains[2].split_control_points[0].mix += 1,
+            "upper" => p.chains[2].models[1].hash = 0,
+            "lower" => {
+                p.chains[3].models[1].params[0].param_values[7] = ParamValue::from_float(0.25)
+            }
+            "pan" => p.chains[2].mixer[0].params[3]
+                .param_values
+                .fill(ParamValue::from_float(0.5)),
+            "scope" => p.chains[2].mixer[0].params[0].scene_mode = false,
+            _ => {
+                p.chains[2].mixer[0].params[0].param_values[1] =
+                    mixer.params[0].param_values[0].clone()
+            }
+        }
+        evidence.recalled = created(54, p.encode_to_vec());
+        assert!(plan.verify(&evidence).is_err(), "{issue}");
+    }
+    Ok(())
+}
+
+#[test]
 fn creation_requires_an_exact_plan_distinct_blanks_and_empty_midi() -> Result<()> {
     let save = plan(false)?;
     assert!(save.authorize("initial").is_err());

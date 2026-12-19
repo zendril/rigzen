@@ -39,6 +39,9 @@ pub(crate) struct Select {
     /// Verify the matching reversal including the final working readback.
     #[arg(long,requires_all=["library","return_trial","forward_edit"])]
     reverse_edit: Option<PathBuf>,
+    /// Ordered journals proving exact restoration after live revisions.
+    #[arg(long,requires_all=["library","return_trial"],conflicts_with_all=["forward_edit","reverse_edit"])]
+    live_history: Vec<PathBuf>,
     /// Replay a complete selection journal offline.
     #[arg(long, conflicts_with = "execute")]
     verify: Option<PathBuf>,
@@ -95,7 +98,9 @@ impl Select {
             .map(|root| -> Result<_> {
                 let library = crate::h90_factory::load(root, prior.device_profile()?)?;
                 rigzen_core::h90::tone::NativeLibrary::new(&library)?.compile(
-                    bytes.as_deref().context("expected H90 library draft")?,
+                    &crate::h90_live::original(
+                        bytes.as_deref().context("expected H90 library draft")?,
+                    )?,
                     None,
                 )
             })
@@ -120,23 +125,33 @@ impl Select {
                 Ok(rig_install::recorded_trial(dir, slot)?.0)
             })
             .transpose()?;
-        let restored = self
-            .forward_edit
-            .as_deref()
-            .map(|forward| {
-                crate::h90_library_edit::restored(
-                    library_draft.as_ref().context("missing trial definition")?,
-                    first.as_ref().context("missing trial selection")?,
-                    self.return_trial
-                        .as_deref()
-                        .context("missing selection directory")?,
-                    forward,
-                    self.reverse_edit
-                        .as_deref()
-                        .context("missing verified reversal")?,
-                )
-            })
-            .transpose()?;
+        let restored = if self.live_history.is_empty() {
+            self.forward_edit
+                .as_deref()
+                .map(|forward| {
+                    crate::h90_library_edit::restored(
+                        library_draft.as_ref().context("missing trial definition")?,
+                        first.as_ref().context("missing trial selection")?,
+                        self.return_trial
+                            .as_deref()
+                            .context("missing selection directory")?,
+                        forward,
+                        self.reverse_edit
+                            .as_deref()
+                            .context("missing verified reversal")?,
+                    )
+                })
+                .transpose()?
+        } else {
+            Some(crate::h90_live::restored(
+                library_draft.as_ref().context("missing live H90 draft")?,
+                first.as_ref().context("missing live H90 selection")?,
+                self.return_trial
+                    .as_deref()
+                    .context("missing H90 recall directory")?,
+                &self.live_history,
+            )?)
+        };
         let review = || {
             if let Some(draft) = &library_draft {
                 if let Some(proof) = &restored {

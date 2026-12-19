@@ -4,6 +4,10 @@ mod create;
 #[cfg(windows)]
 pub(crate) use create::{h90_create, h90_library_create, h90_role};
 mod midi;
+#[cfg(windows)]
+mod revision;
+#[cfg(windows)]
+pub(crate) use revision::{h90_refresh, h90_revision};
 
 pub(crate) fn h90_library(
     examples: usize,

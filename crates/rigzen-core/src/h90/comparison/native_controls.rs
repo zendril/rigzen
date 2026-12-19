@@ -120,16 +120,24 @@ pub(in crate::h90) fn legacy_knobs(
 
 impl Layout {
     fn matches(&self, effect: &Effect, fields: Option<&Map<String, Value>>, name: &str) -> bool {
-        self.code == effect.code
-            && match (fields, &self.product, &self.version) {
-                (Some(f), Some(product), Some(version)) => {
-                    f.get("algorithm_name").and_then(Value::as_str) == Some(name)
-                        && f.get("product_id").and_then(Value::as_str) == Some(product)
-                        && f.get("version").and_then(Value::as_str) == Some(version)
-                }
-                (None, None, None) => !effect.objects.is_empty(),
-                _ => false,
+        self.code == effect.code && self.matches_fields(effect, fields, name)
+    }
+
+    fn matches_fields(
+        &self,
+        effect: &Effect,
+        fields: Option<&Map<String, Value>>,
+        name: &str,
+    ) -> bool {
+        match (fields, &self.product, &self.version) {
+            (Some(f), Some(product), Some(version)) => {
+                f.get("algorithm_name").and_then(Value::as_str) == Some(name)
+                    && f.get("product_id").and_then(Value::as_str) == Some(product)
+                    && f.get("version").and_then(Value::as_str) == Some(version)
             }
+            (None, None, None) => !effect.objects.is_empty(),
+            _ => false,
+        }
     }
 
     fn read(
@@ -220,6 +228,54 @@ impl Layout {
             }
         }
     }
+}
+
+/// This alternate code is reviewed for working edits after a complete B
+/// recall only. Keep the saved-file editor and prior recall reports unchanged.
+pub(in crate::h90) fn live_variant(
+    effect: &Effect,
+    fields: Option<&Map<String, Value>>,
+    name: &str,
+    bank: u32,
+    controls: &[Control],
+) -> Result<Option<Vec<Value>>> {
+    if (name, bank, effect.code) != ("Tape Echo", 1, 5964546) {
+        return Ok(None);
+    }
+    let layout = &PROFILES.effects[name];
+    ensure!(
+        PROFILES.version == 1
+            && PROFILES.firmware == crate::firmware::H90
+            && layout.code == 5964548
+            && layout.matches_fields(effect, fields, name)
+            && layout.controls.len() == 10
+            && effect.objects.is_empty(),
+        "unrecognized H90 legacy control layout"
+    );
+    let mut knobs = BTreeMap::new();
+    for row in controls.iter().filter(|r| r.address[..2] == [bank, GROUP]) {
+        ensure!(
+            knobs.insert(row.address[2], row).is_none(),
+            "duplicate H90 knob address"
+        );
+    }
+    let mut rows = Rows::default();
+    layout.read(
+        bank,
+        effect,
+        fields,
+        &mut knobs,
+        &BTreeMap::new(),
+        &mut rows,
+    );
+    ensure!(
+        knobs.is_empty()
+            && rows.exact + rows.precision == 10
+            && rows.unmapped == 0
+            && rows.mismatches == 0,
+        "incomplete H90 legacy knob match"
+    );
+    Ok(Some(rows.data))
 }
 
 impl Kind {

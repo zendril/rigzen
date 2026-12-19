@@ -141,6 +141,65 @@ impl Fixture {
     }
 }
 
+impl Session {
+    // The persistence tests enter through the same checked placement and
+    // revision replay as an operator reopening a working session.
+    pub(in crate::qc) fn parallel_save_sample() -> Result<(Self, Draft)> {
+        let f = Fixture::new()?;
+        let c = &f.cat;
+        let d = f
+            .draft()?
+            .revise(c, "R4C2", LEVEL, None, json!(-6))?
+            .revise(c, MIX, "PAN B", None, json!(7))?
+            .revise(c, MIX, A, Some('B'), json!(-4))?;
+        let draft = Draft::parse(d.yaml()?.as_bytes(), c)?;
+        let session = f.active()?;
+        let initial = session.current().working_grid();
+        let bound = session.next(&draft, c)?;
+        let delta = session.delta(&bound, session.current(), Some(c))?;
+        let mut reads = vec![('A', initial.to_vec())];
+        for step in delta.steps {
+            let next = step.project(&bound, &reads.last().unwrap().1)?;
+            reads.push((step.next_scene(), next));
+        }
+        let plan = || {
+            f.active()?
+                .preview(&draft, c, f.read(16, 7, true, initial)?)
+        };
+        let observe = |i: usize| {
+            let (scene, bytes) = &reads[i];
+            let grid = f.read(17 + i as u64, 7, true, bytes)?;
+            let mut report = grid.report(true)?;
+            report["binding"]["active_scene"] = json!(*scene as u8 - b'A');
+            report["active_scene"] = json!(scene);
+            VacantGrid::decode(
+                &serde_json::to_vec_pretty(&report)?,
+                bytes,
+                &listing(),
+                &f.target,
+            )
+        };
+        let update = plan()?;
+        assert_eq!(update.review()["scene_selections"], json!(["B", "A"]));
+        let id = update.review()["build_id"].as_str().unwrap().to_owned();
+        let mut permit = update.authorize(&id)?;
+        let intent = permit.record()?;
+        permit.begin(observe(0)?)?;
+        for i in 1..reads.len() {
+            permit.request(i as u64)?;
+            permit.accept(observe(i)?)?;
+        }
+        let receipt = serde_json::to_vec_pretty(&permit.completed_report()?)?;
+        let verified = plan()?.verify(
+            Some((&intent, &receipt)),
+            observe,
+            f.read(50, 7, true, &reads.last().unwrap().1)?,
+        )?;
+        assert_eq!(verified.preview_cached(&draft, c)?["request_count"], 0);
+        Ok((verified, draft))
+    }
+}
+
 #[test]
 fn two_identical_positions_keep_independent_sparse_edits_and_mixer_defaults() -> Result<()> {
     let f = Fixture::new()?;

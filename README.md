@@ -6,7 +6,11 @@ Describe a sound to an AI assistant. Rigzen gives it a catalog of Quad Cortex mo
 
 In the same QC session, you can [name and copy scenes](docs/qc-scenes.md), [add, move, replace or remove a block](docs/qc-chain.md), [change a switch or delay subdivision](docs/qc-catalog.md#test-switches-and-dependent-controls) and [choose cabinet microphones](docs/qc-catalog.md#verify-a-cabinet-menu). Check the model and operation against the trial evidence for your QC. A connected drive and delay test verified the scene settings and a separate save and recall.
 
-For the H90, [build a program from a private library](docs/h90-native.md). Rigzen saved and recalled all 75 algorithms across 38 series and parallel programs. Choose compatible sides and check the available knobs before changing them. The largest tested library offered 289 editable knobs across 52 algorithms when preparing a new program. Saving to a confirmed INIT position and recalling that save each require a separate review.
+On the QC, a [parallel tone with two amps](docs/qc-routing.md#save-and-recall-the-parallel-tone) passed a separate save, switch away and recall. The linked paths, mixer, scene settings and title matched.
+
+For the H90, [build a program from a private library](docs/h90-native.md). Rigzen saved and recalled all 75 algorithms across 38 series and parallel programs. Saving to a confirmed INIT position and recalling that save each require a separate review.
+
+After recall, [refine the working sound](docs/h90-native.md#refine-a-recalled-sound) through the CLI or an attached MCP session. [Live checks](docs/h90-native.md#working-control-results) covered all 75 algorithms, including an effect-specific knob on 74 and gain and bypass on Mute. Check which controls are available on each side, adjust several together, preserve manual edits and keep the accepted settings in one private YAML file. Live changes leave the saved program untouched.
 
 ## Create a sound without a device
 
