@@ -91,6 +91,14 @@ impl Tone {
 
     fn validate_draft(&mut self, names: &BTreeSet<&str>) -> Result<()> {
         ensure!(
+            self.a.reference.is_none() && self.b.as_ref().is_none_or(|s| s.reference.is_none()),
+            "native references require an H90 library draft"
+        );
+        self.validate_arrangement(names)
+    }
+
+    pub(super) fn validate_arrangement(&mut self, names: &BTreeSet<&str>) -> Result<()> {
+        ensure!(
             self.format == FORMAT && self.version == 1 && self.mode == Mode::Program,
             "expected rigzen.h90.draft version 1"
         );

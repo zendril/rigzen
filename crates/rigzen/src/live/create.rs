@@ -96,6 +96,7 @@ pub(crate) fn h90_role(
         prior: None,
         notifications: None,
     };
+    let library_recall = permit.library_recall();
     let mut checked = permit
         .deliver(&mut session)
         .context("H90 recall incomplete. Inspect the actual selection before any further action")?;
@@ -107,11 +108,40 @@ pub(crate) fn h90_role(
         Value::Null
     } else {
         let after = run.join("after");
-        archive::checked(&after)?
-            .installation_playlist()?
-            .check_recall_events(slot, &archive::member(&after, "snapshot.syx")?, &events)?
+        let playlist = archive::checked(&after)?.installation_playlist()?;
+        let snapshot = archive::member(&after, "snapshot.syx")?;
+        if library_recall {
+            playlist.check_library_events(slot, &snapshot, &events)?
+        } else {
+            playlist.check_recall_events(slot, &snapshot, &events)?
+        }
     };
     finish(run, checked)
+}
+
+pub(crate) fn h90_library_create(
+    permit: rigzen_core::h90::install::LibraryPermit<'_>,
+    run: &Path,
+    attempt: &Path,
+) -> Result<Value> {
+    prepare(
+        run,
+        "create.json",
+        &serde_json::to_vec_pretty(permit.record())?,
+    )?;
+    persist(&run.join("candidate.pgm90"), permit.candidate())?;
+    let mut session = Journal {
+        midi: MidiSession::open()?,
+        run,
+        attempt,
+        prior: None,
+        notifications: None,
+    };
+    let result = permit
+        .deliver(&mut session)
+        .context("H90 library creation incomplete. Inspect the journal without retrying")?;
+    finish(run, result)
+        .context("H90 readback matched but receipt recording failed. Use --verify without retrying")
 }
 
 pub(crate) fn h90_create(permit: Permit, run: &Path, attempt: &Path) -> Result<Value> {

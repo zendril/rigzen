@@ -1,0 +1,428 @@
+//! Read-only comparison of effect knobs in an independently identified
+//! native program and working reply. It cannot produce parameter writes.
+use super::{Program, Working, checked_control};
+use crate::h90::{builder::Effect, models::BOOK, sysex::Control};
+use anyhow::{Result, ensure};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
+
+#[cfg(test)]
+mod tests;
+
+const GROUP: u32 = 6;
+
+/// Reviewable schema only. An entry binds the saved field to both the
+/// working key and object at one group-six index on the supported firmware.
+/// An absent saved field is explicitly unresolved, never a zero.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profiles {
+    version: u8,
+    firmware: String,
+    effects: BTreeMap<String, Layout>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Layout {
+    code: u32,
+    product: Option<String>,
+    version: Option<String>,
+    controls: Vec<Knob>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Knob {
+    object: String,
+    key: Option<String>,
+    kind: Kind,
+    saved: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    Float,
+    Integer,
+}
+
+static PROFILES: LazyLock<Profiles> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("native_controls/profiles.json"))
+        .expect("invalid H90 comparison profiles")
+});
+
+/// Read-only object identities for a fully identified legacy payload.
+/// The offline editor applies separate side, domain and controller gates.
+pub(in crate::h90) fn legacy_knobs(
+    name: &str,
+    effect: &Effect,
+    fields: &Map<String, Value>,
+) -> Option<BTreeMap<&'static str, &'static str>> {
+    let layout = PROFILES.effects.get(name)?;
+    if PROFILES.version != 1
+        || PROFILES.firmware != crate::firmware::H90
+        || !layout.matches(effect, Some(fields), name)
+    {
+        return None;
+    }
+    let mut keys = BTreeMap::new();
+    let mut objects = BTreeSet::new();
+    for row in &layout.controls {
+        let saved = row.saved.as_deref()?;
+        let key = row.key.as_deref()?;
+        let value = fields.get(saved)?.as_f64()?;
+        if !row.kind.accepts(value) || !objects.insert(&row.object) {
+            return None;
+        }
+        if (row.object.as_str(), key, saved) == ("shape-obj", "shape", "shape")
+            && row.kind == Kind::Integer
+            && (0.0..=2.).contains(&value)
+        {
+            continue;
+        }
+        if (row.object.as_str(), key, saved) == ("Quant-obj", "Quant", "Quant")
+            && row.kind == Kind::Integer
+            && value == 1.0
+        {
+            continue;
+        }
+        if row.kind != Kind::Float {
+            return None;
+        }
+        if (row.object.as_str(), key, saved) == ("pedal-obj", "Manual Shift", "pedal")
+            && (-1.0..=1.0).contains(&value)
+        {
+            continue;
+        }
+        if matches!(
+            (row.object.as_str(), key, saved),
+            ("pedal-obj", "Manual Mod", "pedal") | ("threshold-obj", "threshold", "gthr")
+        ) {
+            continue;
+        }
+        let token = row.object.strip_prefix("tjknobs-knob")?;
+        let number = token.parse::<u8>().ok()?;
+        if !(1..=10).contains(&number)
+            || token != number.to_string()
+            || key != saved
+            || keys.insert(saved, row.object.as_str()).is_some()
+        {
+            return None;
+        }
+    }
+    (keys.len() == 10).then_some(keys)
+}
+
+impl Layout {
+    fn matches(&self, effect: &Effect, fields: Option<&Map<String, Value>>, name: &str) -> bool {
+        self.code == effect.code
+            && match (fields, &self.product, &self.version) {
+                (Some(f), Some(product), Some(version)) => {
+                    f.get("algorithm_name").and_then(Value::as_str) == Some(name)
+                        && f.get("product_id").and_then(Value::as_str) == Some(product)
+                        && f.get("version").and_then(Value::as_str) == Some(version)
+                }
+                (None, None, None) => !effect.objects.is_empty(),
+                _ => false,
+            }
+    }
+
+    fn read(
+        &self,
+        bank: u32,
+        effect: &Effect,
+        fields: Option<&Map<String, Value>>,
+        controls: &mut BTreeMap<u32, &Control>,
+        modes: &BTreeMap<[u32; 3], BTreeMap<u32, u32>>,
+        rows: &mut Rows,
+    ) {
+        let mut used = BTreeSet::new();
+        for (i, knob) in self.controls.iter().enumerate() {
+            let address = [bank, GROUP, i as u32];
+            let row = controls.remove(&address[2]);
+            let Some(key) = knob.saved.as_deref() else {
+                rows.unmapped(Some(address), None, "no_saved_knob");
+                continue;
+            };
+            used.insert(key);
+            let Some(row) = row else {
+                rows.unmapped(Some(address), Some(key), "missing_working_knob");
+                continue;
+            };
+            if knob.key != row.key || knob.object != row.object {
+                rows.unmapped(Some(address), Some(key), "wrong_key_or_object");
+                continue;
+            }
+            let Some(actual) = knob.kind.working(&row.value) else {
+                rows.unmapped(Some(address), Some(key), "wrong_working_type");
+                continue;
+            };
+            let mut linked = BTreeMap::new();
+            let saved = if let Some(fields) = fields {
+                fields.get(key).and_then(Value::as_f64)
+            } else {
+                let Some(object) = effect.objects.iter().find(|o| o.name == key) else {
+                    rows.unmapped(Some(address), Some(key), "missing_saved_object");
+                    continue;
+                };
+                let mode = modes.get(&address);
+                for &(id, _, word) in &object.properties {
+                    let property = match id {
+                        1 => "position",
+                        2 => "subdivision",
+                        _ => continue,
+                    };
+                    let current = mode.and_then(|m| m.get(&id).copied());
+                    let value = |n| {
+                        if id == 1 {
+                            f64::from(f32::from_bits(n))
+                        } else {
+                            f64::from(n)
+                        }
+                    };
+                    linked.insert(
+                        property,
+                        Linked {
+                            saved: value(word),
+                            working: current.map(value),
+                            status: match current {
+                                Some(n) if n == word => "exact",
+                                Some(_) => "mismatch",
+                                None => "unmapped",
+                            },
+                        },
+                    );
+                }
+                object
+                    .properties
+                    .iter()
+                    .find(|(id, _, _)| *id == 0)
+                    .and_then(|&(_, kind, bits)| match (kind, knob.kind) {
+                        (1, Kind::Float) => Some(f32::from_bits(bits).into()),
+                        (3, Kind::Integer) => Some((bits as i32).into()),
+                        _ => None,
+                    })
+            };
+            let Some(value) = saved.filter(|v| knob.kind.accepts(*v)) else {
+                rows.unmapped(Some(address), Some(key), "missing_or_invalid_saved_knob");
+                continue;
+            };
+            rows.compare(row, key, value, actual, linked);
+        }
+        for object in &effect.objects {
+            if !used.contains(object.name.as_str()) {
+                rows.unmapped(None, None, "unregistered_saved_object");
+            }
+        }
+    }
+}
+
+impl Kind {
+    fn accepts(self, n: f64) -> bool {
+        match self {
+            Self::Float => (n as f32).is_finite() && (n == 0. || n as f32 != 0.),
+            Self::Integer => n.fract() == 0. && (i32::MIN as f64..=i32::MAX as f64).contains(&n),
+        }
+    }
+
+    fn working(self, v: &Value) -> Option<f64> {
+        let n = v.as_f64()?;
+        (self.accepts(n)
+            && match self {
+                Self::Float => v.is_f64() && n == f64::from(n as f32),
+                Self::Integer => v.is_i64(),
+            })
+        .then_some(n)
+    }
+}
+
+#[derive(serde::Serialize)]
+struct Linked {
+    saved: f64,
+    working: Option<f64>,
+    status: &'static str,
+}
+
+#[derive(Default)]
+struct Rows {
+    data: Vec<Value>,
+    exact: usize,
+    precision: usize,
+    normalized: usize,
+    mismatches: usize,
+    unmapped: usize,
+    scalar_matches: usize,
+    scalar_mismatches: usize,
+    linked_mismatches: usize,
+    linked_unmapped: usize,
+}
+
+impl Rows {
+    fn unmapped(&mut self, address: Option<[u32; 3]>, key: Option<&str>, reason: &str) {
+        self.unmapped += 1;
+        self.data
+            .push(json!({"address":address,"key":key,"status":"unmapped","reason":reason}));
+    }
+
+    fn compare(
+        &mut self,
+        row: &Control,
+        key: &str,
+        saved: f64,
+        actual: f64,
+        linked: BTreeMap<&str, Linked>,
+    ) {
+        let scalar = if saved == actual {
+            "exact"
+        } else if row.value.is_f64() && f64::from(saved as f32) == actual {
+            "precision"
+        } else {
+            "mismatch"
+        };
+        let different = linked.values().any(|v| v.status == "mismatch");
+        let missing = linked.values().any(|v| v.status == "unmapped");
+        self.scalar_matches += usize::from(scalar != "mismatch");
+        self.scalar_mismatches += usize::from(scalar == "mismatch");
+        self.linked_mismatches += usize::from(different);
+        self.linked_unmapped += usize::from(missing);
+        let status = if scalar == "mismatch" || different {
+            self.mismatches += 1;
+            "mismatch"
+        } else if missing {
+            self.unmapped += 1;
+            "unmapped"
+        } else if scalar == "precision" {
+            self.precision += 1;
+            "precision"
+        } else {
+            self.exact += 1;
+            "exact"
+        };
+        self.data
+            .push(json!({"address":row.address,"key":key,"status":status,
+            "scalar_status":scalar,"saved":saved,"working":actual,"linked":linked}));
+    }
+
+    fn counts(&self) -> Value {
+        json!({"exact":self.exact,"precision":self.precision,"normalized":self.normalized,
+            "mismatches":self.mismatches,"unmapped":self.unmapped})
+    }
+
+    fn include(&mut self, other: &Self) {
+        self.exact += other.exact;
+        self.precision += other.precision;
+        self.normalized += other.normalized;
+        self.mismatches += other.mismatches;
+        self.unmapped += other.unmapped;
+        self.scalar_matches += other.scalar_matches;
+        self.scalar_mismatches += other.scalar_mismatches;
+        self.linked_mismatches += other.linked_mismatches;
+        self.linked_unmapped += other.linked_unmapped;
+    }
+}
+
+fn side_rows(saved: &Program, working: &Working, side: char, name: &str) -> Result<Rows> {
+    let bank = u32::from(side == 'B');
+    let effect = Effect::read(saved, bank as usize)?;
+    let mut rows = Rows::default();
+    let mut controls = BTreeMap::new();
+    for row in &working.controls {
+        if row.address[..2] == [bank, GROUP] {
+            ensure!(
+                controls.insert(row.address[2], row).is_none(),
+                "duplicate H90 working knob address"
+            );
+        }
+    }
+    let fields = saved.algorithm_data.get(&side);
+    if let Some(model) = BOOK.named(name)
+        && let Some(fields) = fields
+        && model.code == effect.code
+        && fields.get("algorithm_name").and_then(Value::as_str) == Some(name)
+        && fields.get("product_id").and_then(Value::as_str) == Some(model.product)
+        && fields.get("version").and_then(Value::as_str) == Some(model.version)
+    {
+        for (index, field) in model.controls.iter().enumerate() {
+            let address = [bank, GROUP, index as u32];
+            controls.remove(&address[2]);
+            match checked_control(saved, working, side, index, field) {
+                Ok((row, _, value)) => {
+                    let Some(number) = fields.get(field.key).and_then(Value::as_f64) else {
+                        rows.unmapped(Some(address), Some(field.key), "invalid_saved_value");
+                        continue;
+                    };
+                    rows.compare(row, field.key, number, value.into(), BTreeMap::new());
+                }
+                Err(reason) => rows.unmapped(Some(address), Some(field.key), reason),
+            }
+        }
+    } else if let Some(layout) = PROFILES.effects.get(name)
+        && layout.matches(&effect, fields, name)
+    {
+        layout.read(
+            bank,
+            &effect,
+            fields,
+            &mut controls,
+            &working.tables.object_modes,
+            &mut rows,
+        );
+    } else if controls.is_empty()
+        && !(matches!(name, "Thru" | "Mute")
+            && effect.code == 0
+            && fields.is_none()
+            && effect.objects.is_empty())
+    {
+        rows.unmapped(None, None, "unknown_effect_layout");
+    }
+    for row in controls.values() {
+        rows.unmapped(Some(row.address), None, "unregistered_working_knob");
+    }
+    Ok(rows)
+}
+
+/// The caller binds the firmware and both algorithm references through
+/// the target directory. An incomplete report is diagnostic evidence only.
+pub(in crate::h90) fn native_controls(
+    saved: &Program,
+    working: &Working,
+    names: [&str; 2],
+) -> Result<Value> {
+    ensure!(
+        PROFILES.version == 1 && PROFILES.firmware == crate::firmware::H90,
+        "unsupported H90 comparison profile"
+    );
+    ensure!(
+        saved.id.as_ref() == Some(&working.id)
+            && saved.name == working.name
+            && saved.preset_ids == working.preset_ids
+            && saved.preset_labels == working.preset_labels
+            && saved.preset_ids.len() == 2
+            && saved.preset_labels.len() == 2,
+        "H90 working identity differs from the saved program"
+    );
+    let mut total = Rows::default();
+    let mut sides = BTreeMap::new();
+    for (side, name) in ['A', 'B'].into_iter().zip(names) {
+        let rows = side_rows(saved, working, side, name)?;
+        total.include(&rows);
+        sides.insert(
+            side,
+            json!({"algorithm":name,"counts":rows.counts(),"controls":rows.data}),
+        );
+    }
+    let matched = total.exact + total.precision + total.normalized;
+    Ok(
+        json!({"counts":total.counts(),"sides":sides,"matched":matched,
+        "scalar_matches":total.scalar_matches,"scalar_mismatches":total.scalar_mismatches,
+        "linked_mismatches":total.linked_mismatches,"linked_unmapped":total.linked_unmapped,
+        "knobs":matched + total.mismatches + total.unmapped,
+        "complete":total.unmapped == 0 && total.mismatches == 0,
+        "hardware_verified":false,"working_write_allowed":false}),
+    )
+}

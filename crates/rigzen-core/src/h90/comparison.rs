@@ -2,7 +2,9 @@
 //! rounded display strings, edit markers, playlist positions or labels alone.
 use super::{Program, edit, effects, sysex::Working};
 use serde::Serialize;
-mod performance;
+mod native_controls;
+pub(in crate::h90) mod performance;
+pub(in crate::h90) use native_controls::{legacy_knobs, native_controls};
 pub use performance::Performance;
 pub(super) use performance::Tables;
 #[cfg(test)]
@@ -156,6 +158,16 @@ pub(super) fn recall_fields(program: &Program) -> Option<Vec<SideFields>> {
 }
 
 fn compare(program: &Program, work: &Working) -> Comparison {
+    if !work.tables.object_modes.is_empty() {
+        return Comparison::Unavailable {
+            reason: "object_control_modes",
+        };
+    }
+    if !work.tables.multiple_mappings.is_empty() {
+        return Comparison::Unavailable {
+            reason: "multiple_controller_mappings",
+        };
+    }
     let Some(id) = program.id.as_ref() else {
         return Comparison::Unavailable {
             reason: "missing_program_identity",

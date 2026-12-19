@@ -7,14 +7,35 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::BTreeMap;
 mod audit;
 #[cfg(test)]
+pub(super) mod factory_tests;
+mod native;
+pub(super) use native::{Assignment, Effect, NativeProgram, Object};
+#[cfg(test)]
 mod working_tests;
 pub(super) use audit::evidence as encoding_evidence;
 #[cfg(test)]
 pub(super) use audit::with_lf;
 #[cfg(test)]
 pub(super) use working_tests::{
-    knob_events, mix_events, performance_example, working_example, working_recall, working_values,
+    knob_events, mix_events, performance_example, tempo_event, working_example, working_recall,
+    working_values,
 };
+
+impl Assignment {
+    pub(super) fn from_mapping(mapping: &Mapping) -> Result<Self> {
+        let (signature, high, start, end) = mapping.record()?;
+        let mut data = [0; 32];
+        data[..16].copy_from_slice(&signature);
+        for (offset, value) in [(16, 0_f32), (20, high), (24, start), (28, end)] {
+            data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        Ok(Self {
+            target: format!("tjknobs-knob{}", mapping.knob),
+            kind: 1,
+            data,
+        })
+    }
+}
 
 /// One bounded display property on a reviewed effect knob. Neither address
 /// nor raw knob position can be supplied by the caller.
@@ -108,11 +129,15 @@ impl Writer {
             Some(style) => style.render(a)?,
             None => serde_json::to_vec(&a.payload()?)?,
         };
+        Ok(self.algorithm_json(&raw))
+    }
+
+    fn algorithm_json(&mut self, raw: &[u8]) -> usize {
         let data = STANDARD.encode(raw);
         self.pad(5 + data.len());
         self.reversed.push(0);
         self.push(data.as_bytes());
-        Ok(self.push(&((data.len() + 1) as u32).to_le_bytes()))
+        self.push(&((data.len() + 1) as u32).to_le_bytes())
     }
 
     fn pointers(&mut self, targets: &[usize]) -> usize {
@@ -158,24 +183,28 @@ impl Writer {
                 }
                 PropertyValue::Integer(i) => (3, i),
             };
-            let value = if bits == 0 {
-                self.table(&[], vec![], &[])
-            } else {
-                self.table(&[4], bits.to_le_bytes().to_vec(), &[])
-            };
-            let mut body = vec![0; if id == 0 { 8 } else { 12 }];
-            body[3] = kind;
-            if id > 0 {
-                body[4..8].copy_from_slice(&id.to_le_bytes());
-            }
-            let offset = body.len();
-            rows.push(self.table(
-                &[if id == 0 { 0 } else { 8 }, 7, offset as u16],
-                body,
-                &[(offset, value)],
-            ));
+            rows.push(self.property(id, kind, bits));
         }
         Ok(self.pointers(&rows))
+    }
+
+    fn property(&mut self, id: u32, kind: u8, bits: u32) -> usize {
+        let value = if bits == 0 {
+            self.table(&[], vec![], &[])
+        } else {
+            self.table(&[4], bits.to_le_bytes().to_vec(), &[])
+        };
+        let mut body = vec![0; if id == 0 { 8 } else { 12 }];
+        body[3] = kind;
+        if id > 0 {
+            body[4..8].copy_from_slice(&id.to_le_bytes());
+        }
+        let offset = body.len();
+        self.table(
+            &[if id == 0 { 0 } else { 8 }, 7, offset as u16],
+            body,
+            &[(offset, value)],
+        )
     }
 
     fn targets(&mut self, targets: &Targets, second: bool) -> Result<usize> {
@@ -212,10 +241,10 @@ impl Writer {
         Ok(self.pointers(&rows))
     }
 
-    fn general(&mut self, definition: &Definition) -> Result<usize> {
-        let controls = self.property_list(&definition.program)?;
-        let first = self.targets(&definition.targets[0], false)?;
-        let second = self.targets(&definition.targets[1], true)?;
+    fn general(&mut self, program: &Properties, targets: &[Targets; 2]) -> Result<usize> {
+        let controls = self.property_list(program)?;
+        let first = self.targets(&targets[0], false)?;
+        let second = self.targets(&targets[1], true)?;
         Ok(self.table(
             &[4, 8, 12],
             vec![0; 12],
@@ -224,14 +253,11 @@ impl Writer {
     }
 
     fn mapping(&mut self, m: &Mapping) -> Result<usize> {
-        let name = self.text(&format!("tjknobs-knob{}", m.knob));
-        let (signature, high, start, end) = m.record()?;
-        let mut body = vec![0; 40];
-        body[4] = 1;
-        body[8..24].copy_from_slice(&signature);
-        for (offset, f) in [(24, 0_f32), (28, high), (32, start), (36, end)] {
-            body[offset..offset + 4].copy_from_slice(&f.to_le_bytes());
-        }
+        let row = Assignment::from_mapping(m)?;
+        let name = self.text(&row.target);
+        let mut body = vec![0; 4];
+        body.extend(row.kind.to_le_bytes());
+        body.extend(row.data);
         Ok(self.table(&[4, 8, 12], body, &[(4, name)]))
     }
 
@@ -262,15 +288,15 @@ impl Writer {
         }
     }
 
-    fn side_metadata(&mut self, s: &Side, index: usize, ids: &Ids) -> usize {
+    fn side_metadata(&mut self, (label, code): (&str, u32), index: usize, ids: &Ids) -> usize {
         let id = self.text(&ids.sides[index]);
-        let name = self.text(&s.label);
+        let name = self.text(label);
         let reference = self.text(&ids.references[index]);
         let program = self.text(&ids.program);
         let scope = self.text(&ids.scope);
-        if let Some(a) = &s.algorithm {
+        if code != 0 {
             let mut body = vec![0; 24];
-            body[8..12].copy_from_slice(&a.code.to_le_bytes());
+            body[8..12].copy_from_slice(&code.to_le_bytes());
             self.table(
                 &[4, 8, 12, 16, 20, 0, 24],
                 body,
@@ -298,12 +324,24 @@ impl Writer {
     }
 
     fn metadata(&mut self, d: &Definition, ids: &Ids) -> Result<usize> {
+        let effects =
+            [&d.a, &d.b].map(|s| (s.label.as_str(), s.algorithm.as_ref().map_or(0, |a| a.code)));
+        self.program_metadata(&d.name, &d.routing, effects, ids)
+    }
+
+    fn program_metadata(
+        &mut self,
+        title: &str,
+        routing: &str,
+        effects: [(&str, u32); 2],
+        ids: &Ids,
+    ) -> Result<usize> {
         let id = self.text(&ids.program);
-        let name = self.text(&d.name);
-        let a = self.side_metadata(&d.a, 0, ids);
-        let b = self.side_metadata(&d.b, 1, ids);
+        let name = self.text(title);
+        let a = self.side_metadata(effects[0], 0, ids);
+        let b = self.side_metadata(effects[1], 1, ids);
         let scope = self.text(&ids.scope);
-        match d.routing.as_str() {
+        match routing {
             "series" => Ok(self.table(
                 &[4, 8, 0, 12, 16, 0, 0, 0, 0, 0, 20],
                 vec![0; 20],
@@ -338,6 +376,10 @@ pub(super) fn build(d: &Definition) -> Result<Vec<u8>> {
 
 fn placeholders(d: &Definition) -> Result<Ids> {
     let fingerprint = digest(&serde_json::to_vec(d)?);
+    Ok(offline_ids(&fingerprint))
+}
+
+pub(super) fn offline_ids(fingerprint: &str) -> Ids {
     let placeholder = |key: &str| {
         let h = digest(format!("rigzen/offline/{fingerprint}/{key}").as_bytes());
         format!(
@@ -349,13 +391,12 @@ fn placeholders(d: &Definition) -> Result<Ids> {
             &h[20..32]
         )
     };
-    let ids = Ids {
+    Ids {
         program: placeholder("program"),
         sides: [placeholder("a"), placeholder("b")],
         scope: placeholder("scope"),
         references: [placeholder("a/reference"), placeholder("b/reference")],
-    };
-    Ok(ids)
+    }
 }
 
 pub(super) fn build_with(d: &Definition, ids: &Ids) -> Result<Vec<u8>> {
@@ -365,7 +406,7 @@ pub(super) fn build_with(d: &Definition, ids: &Ids) -> Result<Vec<u8>> {
 fn build_layout(d: &Definition, ids: &Ids, layout: Option<&[audit::Layout; 2]>) -> Result<Vec<u8>> {
     let mut writer = Writer::default();
     let meta = writer.metadata(d, ids)?;
-    let general = writer.general(d)?;
+    let general = writer.general(&d.program, &d.targets)?;
     let a = writer.side(&d.a, layout.map(|v| &v[0]))?;
     let b = writer.side(&d.b, layout.map(|v| &v[1]))?;
     finish(writer, meta, general, a, b)

@@ -34,7 +34,7 @@ fn keys(delta: &Delta) -> Vec<&str> {
         .steps
         .iter()
         .map(|s| match s {
-            Step::Edit((0, Key::Numeric(k, None)), _) => k.as_str(),
+            Step::Edit((_, Key::Numeric(k, None)), _) => k.as_str(),
             _ => panic!("unexpected QC operation"),
         })
         .collect()
@@ -61,7 +61,7 @@ fn switch_precedes_active_setting_and_follows_its_restoration() -> Result<()> {
     assert_eq!(keys(&change), vec!["Note", "Sync", "Time (ms)"]);
     let mut manual = after.clone();
     manual.insert(
-        (0, Key::Numeric("Sync".into(), None)),
+        (Slot::cell(0, 0), Key::Numeric("Sync".into(), None)),
         Raw::Number(0f32.to_bits()),
     );
     let next = note.revise(&cat, "R1C1", "Note", None, json!("1/8"))?;

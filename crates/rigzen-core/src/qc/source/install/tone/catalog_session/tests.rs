@@ -18,6 +18,7 @@ use prost::Message;
 mod extension;
 mod microphones;
 mod modes;
+mod routing;
 mod scenes;
 
 const LEVEL: &str = "Level (dB)";

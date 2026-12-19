@@ -135,11 +135,15 @@ impl Catalog {
         Ok(())
     }
 
-    pub(super) fn register(&mut self, ids: &Ids, codes: [u32; 2]) -> Result<()> {
+    pub(super) fn check_scope(&mut self, ids: &Ids) -> Result<()> {
         ensure!(
             self.scope.get_or_insert_with(|| ids.scope.clone()) == &ids.scope,
             "mixed H90 scopes"
         );
+        Ok(())
+    }
+    pub(super) fn register(&mut self, ids: &Ids, codes: [u32; 2]) -> Result<()> {
+        self.check_scope(ids)?;
         for (code, value) in codes.into_iter().zip(&ids.references) {
             ensure!(
                 value != &ids.scope && !self.entries.iter().any(|(c, v)| *c != code && v == value),

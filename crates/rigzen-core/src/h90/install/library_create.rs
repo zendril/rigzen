@@ -1,0 +1,886 @@
+//! One separately authorized import of a library draft. Select by the
+//! target's effect references, including effects without a legacy code.
+use super::{
+    CaptureStep, Delivery, Entry, Ids, Playlist, Submission, fresh_id, packet, reidentify,
+    synthetic,
+};
+use crate::{
+    digest,
+    h90::{
+        factory::Library,
+        tone::{NativeDraft, NativeLibrary},
+    },
+};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+/// The candidate and its approval are bound to one complete, clean
+/// playlist and one exact definition. The stage contains no MIDI frames.
+pub struct LibraryCreation<'a> {
+    target: &'a Playlist,
+    slot: u8,
+    draft: NativeDraft,
+    reserved: BTreeSet<String>,
+    candidate: Entry,
+    preview: Value,
+}
+
+pub struct LibraryPermit<'a>(LibraryCreation<'a>);
+
+impl NativeDraft {
+    /// Compare an already stored program with this draft. This checks no
+    /// transition, working state, recall or history of the three identities.
+    pub fn verify_saved_for(&self, playlist: &Playlist, slot: u8) -> Result<Value> {
+        let profile = playlist.device_profile()?;
+        let entry = playlist.entries.get(&slot).context("invalid H90 slot")?;
+        ensure!(
+            playlist.manifest.is_some() && !entry.blank && playlist.aliases(slot) == [slot],
+            "expected a unique saved H90 program on a verified target"
+        );
+        let mut reserved = BTreeSet::from([playlist.list.clone()]);
+        profile.reserve(&mut reserved);
+        for (&other, item) in &playlist.entries {
+            if other != slot {
+                item.ids.reserve(&mut reserved);
+            }
+        }
+        entry.ids.ensure_fresh(&reserved)?;
+        let expected = self.build_with(profile, &entry.ids)?;
+        self.verify_saved(profile, &expected, &entry.raw)?;
+        Ok(json!({"slot":slot,"saved_sha256":digest(&entry.raw),
+            "draft_sha256":self.report["native_sha256"],"algorithms":self.names,
+            "saved_file_matches":true,"recall_verified":false}))
+    }
+}
+
+impl<'a> LibraryCreation<'a> {
+    /// Supply an existing candidate on every reopen. Allocate three fresh
+    /// identities only on the initial offline review or in-memory rehearsal.
+    pub fn prepare(
+        target: &'a Playlist,
+        library: &Library,
+        source: &[u8],
+        slot: u8,
+        staged: Option<Vec<u8>>,
+    ) -> Result<Self> {
+        let profile = target.device_profile()?;
+        target.require_known_start()?;
+        let init = target.init_digest(slot)?;
+        let old = &target.entries[&slot];
+        let aliases = target.aliases(slot);
+        let active = target.working.context("missing H90 working selection")?;
+        ensure!(
+            !aliases.contains(&active)
+                && aliases.iter().all(|n| target.entries[n] == *old)
+                && profile.effect_name(&old.ids.references[0])
+                    == Some(crate::h90::models::BOOK.thru.name),
+            "active or ambiguous H90 INIT destination"
+        );
+        ensure!(library.profile() == profile, "H90 library target changed");
+        let draft = NativeLibrary::new(library)?.compile(source, None)?;
+        let name = draft.program.name.trim().to_lowercase();
+        ensure!(
+            !name.is_empty()
+                && name != "init program"
+                && target
+                    .entries
+                    .values()
+                    .all(|e| e.name.trim().to_lowercase() != name),
+            "reserved or existing H90 program name"
+        );
+        let mut reserved = target.reserved();
+        for example in library.programs.values() {
+            Ids::read(example)?.0.reserve(&mut reserved);
+        }
+        let native = match staged {
+            Some(bytes) => bytes,
+            None => {
+                let reference = |i: usize| -> Result<String> {
+                    Ok(profile
+                        .effect_reference(&draft.names[i])
+                        .context("H90 library effect missing from target")?
+                        .to_owned())
+                };
+                let ids = Ids {
+                    program: fresh_id("program")?,
+                    sides: [fresh_id("a")?, fresh_id("b")?],
+                    scope: old.ids.scope.clone(),
+                    references: [reference(0)?, reference(1)?],
+                };
+                draft.build_with(profile, &ids)?
+            }
+        };
+        let candidate = Entry::decode_target(native.into(), profile)?;
+        candidate.ids.ensure_fresh(&reserved)?;
+        ensure!(
+            candidate.ids.scope == old.ids.scope
+                && candidate.ids.identities().iter().all(|id| {
+                    id.as_bytes()[14] == b'4'
+                        && matches!(id.as_bytes()[19], b'8' | b'9' | b'a' | b'b')
+                })
+                && draft.build_with(profile, &candidate.ids)?.as_slice() == &*candidate.raw,
+            "H90 library candidate differs from its draft or target binding"
+        );
+        let frame = packet::encode(&target.list, slot, &candidate.raw)?;
+        // Retain the original v1 approval for drafts with no assignment
+        // edits. A replacement must contribute its per-side counts to the ID.
+        let changes = &draft.report["changed_assignments"];
+        let changed_assignments = if changes == &json!([0, 0]) {
+            Value::Null
+        } else {
+            changes.clone()
+        };
+        let mut preview = json!({
+            "format":"rigzen.h90-library-create","version":1,"experimental":true,
+            "operation":"one_persistent_import","firmware":crate::firmware::H90,
+            "target_sha256":target.fingerprint()?,"working_slot":active,
+            "slot":slot,"init_sha256":init,"aliases_before":aliases,
+            "source_sha256":digest(source),"draft_sha256":draft.report["native_sha256"],
+            "definition_sha256":digest(&serde_json::to_vec(&draft.report["definition"])?),
+            "algorithms":draft.names,"routing":draft.program.routing,
+            "preserved_assignments":draft.report["preserved_assignments"],
+            "changed_assignments":changed_assignments,
+            "candidate_sha256":digest(&candidate.raw),"frame_sha256":digest(&frame),
+            "preserve_other_slots":98,"requires_clean_working_confirmation":true,
+            "auto_retry":false,"auto_recall":false,"device_access":false,
+            "hardware_verified":false,"saved":false,"recall_verified":false
+        });
+        preview["create_id"] = digest(&serde_json::to_vec(&preview)?).into();
+        Ok(Self {
+            target,
+            slot,
+            draft,
+            reserved,
+            candidate,
+            preview,
+        })
+    }
+
+    pub fn preview(&self) -> &Value {
+        &self.preview
+    }
+
+    pub fn candidate(&self) -> &[u8] {
+        &self.candidate.raw
+    }
+
+    fn intent(&self) -> Value {
+        json!({"create_id":self.preview["create_id"],"slot":self.slot,
+            "target_sha256":self.preview["target_sha256"],"init_sha256":self.preview["init_sha256"],
+            "candidate_sha256":self.preview["candidate_sha256"],"frame_sha256":self.preview["frame_sha256"],
+            "delivery":"unknown","automatic_retry":false})
+    }
+
+    fn check_before(&self, observed: &Playlist) -> Result<()> {
+        observed.require_known_start()?;
+        ensure!(
+            observed.fingerprint()? == self.target.fingerprint()?
+                && observed.profile == self.target.profile
+                && observed.entries == self.target.entries,
+            "H90 target differs from the reviewed playlist"
+        );
+        Ok(())
+    }
+
+    fn compare(&self, after: &Playlist, response: &[u8]) -> Result<Value> {
+        let slot = self.slot;
+        self.target.check_others(after, &[slot].into())?;
+        ensure!(
+            after.edit_marker.is_none()
+                && after.checked_working().is_some()
+                && after.aliases(slot) == [slot],
+            "H90 readback has a working edit, unverified selection or duplicate destination"
+        );
+        let old = &self.target.entries[&slot];
+        let saved = &after.entries[&slot];
+        let ids =
+            self.draft
+                .verify_saved(self.target.device_profile()?, self.candidate(), &saved.raw)?;
+        ids.ensure_fresh(&self.reserved)?;
+        let offered = self.candidate.ids.identities();
+        ensure!(
+            ids == saved.ids
+                && ids
+                    .identities()
+                    .iter()
+                    .enumerate()
+                    .all(|(i, id)| { !offered.contains(id) || *id == offered[i] }),
+            "H90 saved identity was reused for a different role"
+        );
+        packet::check_response(response, &self.target.list, slot, old, saved)?;
+        Ok(
+            json!({"format":"rigzen.h90-library-create-result","version":1,
+            "create_id":self.preview["create_id"],"slot":slot,
+            "candidate_sha256":self.preview["candidate_sha256"],
+            "saved_sha256":digest(&saved.raw),"response_sha256":digest(response),
+            "after_sha256":after.manifest,"saved_file_matches":true,
+            "notification_matches":true,"working_unchanged":true,"other_slots_unchanged":98,
+            "recall_verified":false,"automatic_retry":false}),
+        )
+    }
+
+    /// Replay the exact approval and journal against independent archives.
+    /// Never accept a candidate, notification or receipt alone as a save.
+    pub fn verify(
+        &self,
+        before: &Playlist,
+        intent: &[u8],
+        after: &Playlist,
+        response: &[u8],
+    ) -> Result<Value> {
+        self.check_before(before)?;
+        ensure!(
+            intent == serde_json::to_vec_pretty(&self.intent())?,
+            "H90 operation differs from the approved library creation"
+        );
+        after.require_known_start()?;
+        let mut receipt = self.compare(after, response)?;
+        receipt["saved_readback_verified"] = true.into();
+        receipt["freshness_proven"] = false.into();
+        receipt["device_write_proven"] = false.into();
+        Ok(receipt)
+    }
+
+    pub fn authorize(self, id: &str, muted: bool, clean: bool) -> Result<LibraryPermit<'a>> {
+        ensure!(clean && muted, "confirm the H90 is muted, clean and idle");
+        ensure!(
+            self.preview["create_id"] == id,
+            "stale H90 library creation approval"
+        );
+        Ok(LibraryPermit(self))
+    }
+
+    pub fn simulate(&self) -> Result<Value> {
+        let mut simulation = Simulation {
+            state: self.target.clone(),
+            slot: self.slot,
+        };
+        let mut receipt = self.execute(&mut simulation, true)?;
+        receipt["simulated"] = true.into();
+        receipt["simulated_submissions"] = 1.into();
+        receipt["device_access"] = false.into();
+        receipt["device_writes"] = 0.into();
+        receipt["saved"] = false.into();
+        receipt["saved_readback_verified"] = false.into();
+        Ok(receipt)
+    }
+
+    fn execute(&self, session: &mut impl Delivery, simulated: bool) -> Result<Value> {
+        let frame = packet::encode(&self.target.list, self.slot, self.candidate())?;
+        ensure!(
+            self.preview["frame_sha256"] == digest(&frame),
+            "changed H90 request"
+        );
+        let before = session.observe(CaptureStep::Before)?;
+        self.check_before(&before)?;
+        let intent = self.intent();
+        session.journal(&intent)?;
+        self.check_before(&session.observe(CaptureStep::Check)?)?;
+        let response = session.submit(Submission { frame: &frame });
+        // Always attempt the independent full read, even after a timeout.
+        let after = session.observe(CaptureStep::After);
+        let check = || -> Result<Value> {
+            let after = after.context("missing post-import H90 archive")?;
+            let response = response.context("missing H90 slot notification")?;
+            if simulated {
+                ensure!(
+                    after.manifest.is_none(),
+                    "unexpected simulated archive provenance"
+                );
+                self.compare(&after, &response)
+            } else {
+                self.verify(
+                    &before,
+                    &serde_json::to_vec_pretty(&intent)?,
+                    &after,
+                    &response,
+                )
+            }
+        };
+        check().context("H90 library creation outcome uncertain. Inspect without retrying")
+    }
+}
+
+impl LibraryPermit<'_> {
+    pub fn record(&self) -> &Value {
+        self.0.preview()
+    }
+
+    pub fn candidate(&self) -> &[u8] {
+        self.0.candidate()
+    }
+
+    pub fn deliver(self, session: &mut impl Delivery) -> Result<Value> {
+        self.0.execute(session, false)
+    }
+}
+
+// Decode the actual request and replace only the three identities. The
+// receiver has no source or compiler access and drops capture provenance.
+struct Simulation {
+    state: Playlist,
+    slot: u8,
+}
+
+impl Delivery for Simulation {
+    fn observe(&mut self, _: CaptureStep) -> Result<Playlist> {
+        Ok(self.state.clone())
+    }
+
+    fn journal(&mut self, _: &Value) -> Result<()> {
+        Ok(())
+    }
+
+    fn submit(&mut self, request: Submission<'_>) -> Result<Vec<u8>> {
+        let slot = self.slot;
+        let old = &self.state.entries[&slot];
+        ensure!(
+            old.blank && self.state.manifest.is_some(),
+            "expected an unused H90 INIT"
+        );
+        let native = packet::decode(request.into_bytes(), &self.state.list, slot)?;
+        let ids = ["program", "a", "b"].map(|role| synthetic(&format!("library/{slot}/{role}")));
+        let saved = reidentify(&native, ids.each_ref().map(String::as_str))?;
+        let entry = Entry::decode_target(saved.into(), self.state.device_profile()?)?;
+        let response = packet::simulated_response(&self.state.list, slot, old, &entry)?;
+        self.state.entries.insert(slot, entry);
+        self.state.manifest = None;
+        Ok(response)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::h90::{
+        Buffer,
+        builder::{
+            self,
+            factory_tests::{count, setup},
+        },
+        comparison, factory,
+        install::{
+            Catalog, EMPTY, ProgramChange, RecallObservation, RecallTransport, Selection,
+            WorkingObservation, guarded_target,
+        },
+        source::Definition,
+        sysex,
+    };
+
+    const SOURCE: &[u8] = br#"format: rigzen.h90.draft
+version: 1
+name: New pair
+routing: parallel
+a: {algorithm: Room, reference: 3, controls: {Mix: 21}}
+b: {algorithm: Spring, reference: 2}
+"#;
+
+    fn fixture() -> Result<(Playlist, Library)> {
+        let (profile, directory, files) = setup()?;
+        let library = Library::replay(
+            &profile,
+            2,
+            count(3),
+            directory,
+            (1..=3).zip(files).collect(),
+        )?;
+        let mut base = guarded_target()?;
+        let active = Entry::decode_target(library.programs[&3].clone().into(), &profile)?;
+        let blank = Ids {
+            program: synthetic("init"),
+            sides: [EMPTY.into(), EMPTY.into()],
+            scope: active.ids.scope.clone(),
+            references: [
+                active.ids.references[1].clone(),
+                active.ids.references[1].clone(),
+            ],
+        };
+        let init = Entry::decode_target(builder::empty(&blank)?.into(), &profile)?;
+        base.profile = None;
+        base.catalog = Catalog::default();
+        base.catalog.register(&init.ids, init.codes)?;
+        base.catalog.register(&active.ids, active.codes)?;
+        base.working_performance = Some(builder::performance_example(&active.raw, 99)?);
+        base.entries = (1..=98).map(|n| (n, init.clone())).collect();
+        base.entries.insert(99, active);
+        Ok((base.with_profile(profile)?, library))
+    }
+
+    struct Selector {
+        log: RecallObservation,
+        check: Playlist,
+        sent: Vec<[u8; 2]>,
+    }
+
+    impl Selector {
+        fn new(before: &Playlist, after: &Playlist) -> Self {
+            Self {
+                log: RecallObservation {
+                    before: before.clone(),
+                    intent: Vec::new(),
+                    after: after.clone(),
+                },
+                check: before.clone(),
+                sent: Vec::new(),
+            }
+        }
+
+        fn send(&mut self, selection: Selection<'_>, approval: &str) -> Result<Value> {
+            selection.deliver(approval, true, true, true, |permit| permit.deliver(self))
+        }
+    }
+
+    impl RecallTransport for Selector {
+        fn observe(&mut self, step: CaptureStep) -> Result<Playlist> {
+            Ok(match step {
+                CaptureStep::Before => self.log.before.clone(),
+                CaptureStep::Check => self.check.clone(),
+                CaptureStep::After => self.log.after.clone(),
+            })
+        }
+
+        fn journal(&mut self, intent: &Value) -> Result<()> {
+            assert!(self.sent.is_empty() && self.log.intent.is_empty());
+            self.log.intent = serde_json::to_vec_pretty(intent)?;
+            Ok(())
+        }
+
+        fn select(&mut self, change: ProgramChange) -> Result<()> {
+            assert!(!self.log.intent.is_empty());
+            self.sent.push(change.into_bytes());
+            Ok(())
+        }
+    }
+
+    // Build a working observation and both notifications from synthetic
+    // data. Each read decodes all saved entries and compares actual knobs.
+    fn observation(
+        saved: &Playlist,
+        slot: u8,
+        values: &[([u32; 3], f32)],
+    ) -> Result<(Playlist, Vec<u8>, Vec<u8>)> {
+        let selected = &saved.entries[&slot];
+        let snapshot = builder::working_recall(
+            &saved.list,
+            saved.entries.values().map(|e| (&e.ids, e.name.as_str())),
+            &selected.raw,
+            slot,
+            None,
+            values,
+            |_| {},
+        )?;
+        let (_, mut after) = WorkingObservation::test_capture(saved, snapshot.clone())?;
+        // test_capture attaches the device profile after decoding the wire
+        // reply. Apply its two effect references to that same comparison.
+        let profile = saved.device_profile()?;
+        let names = selected
+            .ids
+            .references
+            .each_ref()
+            .map(|r| profile.effect_name(r).unwrap());
+        let working = sysex::inspect(&snapshot)?.working.unwrap();
+        after.library_working = Some(comparison::performance::library(
+            &factory::program(&selected.raw)?,
+            &working,
+            names,
+        )?);
+        let reply = snapshot.split_inclusive(|&b| b == 0xf7).nth(1).unwrap();
+        let mut budget = crate::MAX_INPUT_BYTES;
+        let (_, mut body) = sysex::wire::decode(reply, &mut budget)?;
+        let b = Buffer(&body);
+        let tag = b.field_pos(b.follow(0)?, 0, 1)?.unwrap();
+        body[tag] = 0x17;
+        let tempo = working
+            .controls
+            .iter()
+            .find(|c| c.address == [0, 0, 23])
+            .and_then(|c| c.value.as_f64())
+            .unwrap() as f32;
+        let mut events = sysex::wire::frame_body(1, 0x17, body);
+        events.extend(builder::tempo_event(tempo, 9));
+        Ok((after, snapshot, events))
+    }
+
+    #[test]
+    fn library_selection_and_return_replay_distinct_pcs_and_preserve_the_whole_playlist()
+    -> Result<()> {
+        let (base, library) = fixture()?;
+        let slot = 42;
+        let review = LibraryCreation::prepare(&base, &library, SOURCE, slot, None)?;
+        let mut creation = Probe::new(base.clone(), slot, "ok");
+        let approval = review.preview()["create_id"].as_str().unwrap().to_owned();
+        review
+            .authorize(&approval, true, true)?
+            .deliver(&mut creation)?;
+        let draft = NativeLibrary::new(&library)?.compile(SOURCE, None)?;
+        let (saved, original_snapshot, original_events) =
+            observation(&creation.sim.state, 99, &[])?;
+        // Correct identity, routing and both side bindings, with a real
+        // discrepancy in one control. It can only support a reviewed return.
+        let (selected, snapshot, events) = observation(&saved, slot, &[([0, 6, 0], 22.)])?;
+        let recall = || draft.library_selection(&saved, slot);
+        let first = recall()?;
+        let id = first.preview()["selection_id"].as_str().unwrap();
+        assert_eq!(first.preview()["library_trial"], "recall");
+        assert_eq!(first.preview()["automatic_return"], false);
+        assert!(draft.library_selection(&saved, 1).is_err());
+        assert!(draft.library_selection(&saved, 99).is_err());
+
+        let mut pedal = Selector::new(&saved, &selected);
+        assert!(pedal.send(recall()?, "wrong").is_err());
+        assert!(pedal.log.intent.is_empty() && pedal.sent.is_empty());
+        pedal.check.working_sha256 = digest(b"changed before recall");
+        assert!(pedal.send(recall()?, id).is_err());
+        assert!(!pedal.log.intent.is_empty() && pedal.sent.is_empty());
+        let mut pedal = Selector::new(&saved, &selected);
+        let mut receipt = pedal.send(recall()?, id)?;
+        assert_eq!(pedal.sent, [[0xc0, 41]]);
+        let log = &pedal.log;
+        receipt["feedback"] = Value::Null;
+        assert_eq!(log.selection_receipt(slot, None)?, receipt);
+        let proof = first.verify(log)?;
+        assert_eq!(proof["saved_positions_compared"], 99);
+        assert_eq!(proof["persistent_write"], false);
+        assert_eq!(proof["working"]["knobs"]["complete"], false);
+        assert_eq!(proof["working"]["knobs"]["working_write_allowed"], false);
+        assert_eq!(proof["complete_working_state_verified"], false);
+        let events_checked = log.selection_receipt(slot, Some((&snapshot, &events)))?;
+        assert_eq!(events_checked["feedback"]["working_body_match"], true);
+        assert_eq!(events_checked["feedback"]["property_value_match"], true);
+        assert!(
+            log.selection_receipt(slot, Some((&original_snapshot, &events)))
+                .is_err()
+        );
+        assert!(
+            log.selection_receipt(slot, Some((&snapshot, &original_events)))
+                .is_err()
+        );
+        assert!(
+            log.selection_receipt(slot, Some((&snapshot, &events[1..])))
+                .is_err()
+        );
+
+        assert!(selected.checked_working().is_none());
+        assert!(selected.require_known_start().is_err());
+        assert!(saved.reference_observation(&selected).is_err());
+        let original = Definition::read(&saved.entries[&99].raw)?;
+        assert!(Selection::new(&selected, 99, &original, &digest(b"ordinary")).is_err());
+        assert!(LibraryCreation::prepare(&selected, &library, SOURCE, 1, None).is_err());
+        assert!(draft.library_return(&saved, log, 98).is_err());
+        let mut dirty = saved.clone();
+        dirty.edit_marker = Some(1);
+        assert!(draft.library_selection(&dirty, slot).is_err());
+        assert!(draft.library_return(&dirty, log, 99).is_err());
+        for fault in ["intent", "original", "dirty", "missing", "unexpected"] {
+            let mut bad = log.clone();
+            match fault {
+                "intent" => bad.intent.push(b' '),
+                "original" => {
+                    bad.after.entries.insert(99, saved.entries[&1].clone());
+                }
+                "dirty" => bad.after.edit_marker = Some(1),
+                "missing" => bad.after.library_working = None,
+                _ => bad.after.working = Some(1),
+            }
+            assert!(first.verify(&bad).is_err(), "{fault}");
+            assert!(bad.selection_receipt(slot, None).is_err(), "{fault}");
+            assert!(draft.library_return(&saved, &bad, 99).is_err(), "{fault}");
+        }
+
+        let back = || draft.library_return(&saved, log, 99);
+        let review = back()?;
+        let return_id = review.preview()["selection_id"].as_str().unwrap();
+        assert_eq!(review.preview()["return_from_selection"], id);
+        assert_eq!(review.preview()["library_trial"], "return");
+        assert_ne!(id, return_id);
+        let mut stale = Selector::new(&selected, &saved);
+        assert!(stale.send(back()?, id).is_err());
+        stale.check.edit_marker = Some(1);
+        assert!(stale.send(back()?, return_id).is_err());
+        assert!(stale.sent.is_empty());
+        let mut returning = Selector::new(&selected, &saved);
+        let mut receipt = returning.send(back()?, return_id)?;
+        assert_eq!(returning.sent, [[0xc0, 98]]);
+        receipt["feedback"] = Value::Null;
+        assert_eq!(returning.log.selection_receipt(99, None)?, receipt);
+        assert_eq!(
+            review.verify(&returning.log)?["saved_positions_compared"],
+            99
+        );
+        returning
+            .log
+            .selection_receipt(99, Some((&original_snapshot, &original_events)))?;
+        assert!(review.verify(log).is_err());
+        returning.log.after.edit_marker = Some(1);
+        assert!(review.verify(&returning.log).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn one_bound_candidate_requires_a_clean_unambiguous_target_and_exact_approval() -> Result<()> {
+        let (base, library) = fixture()?;
+        let prepare =
+            |slot, source, native| LibraryCreation::prepare(&base, &library, source, slot, native);
+        let first = prepare(1, SOURCE, None)?;
+        let candidate = || Some(first.candidate().to_vec());
+        let id = first.preview()["create_id"].as_str().unwrap();
+        assert_eq!(prepare(1, SOURCE, candidate())?.preview(), first.preview());
+        assert!(prepare(1, SOURCE, None)?.authorize(id, true, true).is_err());
+        assert!(
+            prepare(2, SOURCE, candidate())?
+                .authorize(id, true, true)
+                .is_err()
+        );
+        let whitespace = [SOURCE, b"\n"].concat();
+        assert!(
+            prepare(1, &whitespace, candidate())?
+                .authorize(id, true, true)
+                .is_err()
+        );
+        assert!(
+            prepare(1, SOURCE, candidate())?
+                .authorize(id, false, true)
+                .is_err()
+        );
+        assert!(
+            prepare(1, SOURCE, candidate())?
+                .authorize(id, true, false)
+                .is_err()
+        );
+        let mut altered = candidate().unwrap();
+        altered.extend([0; 4]);
+        assert!(prepare(1, SOURCE, Some(altered)).is_err());
+        let mut reused = first.candidate.ids.clone();
+        reused.sides[0].clone_from(&base.entries[&99].ids.program);
+        let collision = first.draft.build_with(base.device_profile()?, &reused)?;
+        assert!(prepare(1, SOURCE, Some(collision)).is_err());
+        for slot in [0, 99, 100] {
+            assert!(prepare(slot, SOURCE, None).is_err());
+        }
+        for name in ["INIT Program", "SAME PRIVATE TITLE"] {
+            let text = std::str::from_utf8(SOURCE)?.replace("New pair", name);
+            assert!(LibraryCreation::prepare(&base, &library, text.as_bytes(), 1, None).is_err());
+        }
+        for issue in [
+            "marker",
+            "unverified",
+            "active_alias",
+            "wrong_profile",
+            "no_manifest",
+        ] {
+            let mut bad = base.clone();
+            match issue {
+                "marker" => bad.edit_marker = Some(1),
+                "unverified" => bad.working_controls = None,
+                "active_alias" => bad.working = Some(2),
+                "wrong_profile" => bad.profile = guarded_target()?.profile,
+                _ => bad.manifest = None,
+            }
+            assert!(
+                LibraryCreation::prepare(&bad, &library, SOURCE, 1, None).is_err(),
+                "{issue}"
+            );
+        }
+        let result = first.simulate()?;
+        assert_eq!(result["simulated_submissions"], 1);
+        assert_eq!(result["other_slots_unchanged"], 98);
+        assert_eq!(result["device_writes"], 0);
+        assert_eq!(result["saved"], false);
+        assert_eq!(result["saved_readback_verified"], false);
+        assert_eq!(result["recall_verified"], false);
+        Ok(())
+    }
+
+    // Use the same receiver as rehearsal, adding synthetic archive
+    // fingerprints only in tests so production replay cannot accept it.
+    struct Probe<'a> {
+        sim: Simulation,
+        fault: &'a str,
+        reads: usize,
+        submissions: usize,
+        intent: Vec<u8>,
+        response: Vec<u8>,
+    }
+
+    impl<'a> Probe<'a> {
+        fn new(state: Playlist, slot: u8, fault: &'a str) -> Self {
+            Self {
+                sim: Simulation { state, slot },
+                fault,
+                reads: 0,
+                submissions: 0,
+                intent: vec![],
+                response: vec![],
+            }
+        }
+    }
+
+    impl Delivery for Probe<'_> {
+        fn observe(&mut self, step: CaptureStep) -> Result<Playlist> {
+            self.reads += 1;
+            let mut state = self.sim.observe(step)?;
+            match (step, self.fault) {
+                (CaptureStep::Before, "stale") | (CaptureStep::Check, "race") => {
+                    state.working_sha256 = digest(b"different");
+                }
+                (CaptureStep::After, "unrelated") => {
+                    state.entries.insert(4, state.entries[&99].clone());
+                }
+                (CaptureStep::After, "lost_read") => anyhow::bail!("missing readback"),
+                (CaptureStep::After, "working") => state.working_sha256 = digest(b"different"),
+                (CaptureStep::After, "marker") => state.edit_marker = Some(1),
+                (CaptureStep::After, "unsaved") => {
+                    state
+                        .entries
+                        .insert(self.sim.slot, state.entries[&1].clone());
+                }
+                _ => {}
+            }
+            Ok(state)
+        }
+
+        fn journal(&mut self, intent: &Value) -> Result<()> {
+            ensure!(
+                self.fault != "journal" && self.intent.is_empty(),
+                "cannot journal"
+            );
+            self.intent = serde_json::to_vec_pretty(intent)?;
+            Ok(())
+        }
+
+        fn submit(&mut self, request: Submission<'_>) -> Result<Vec<u8>> {
+            self.submissions += 1;
+            ensure!(
+                !self.intent.is_empty() && self.submissions == 1,
+                "unexpected submission"
+            );
+            self.response = self.sim.submit(request)?;
+            self.sim.state.manifest = Some(digest(&self.intent));
+            ensure!(self.fault != "lost", "lost response");
+            if self.fault == "invalid" {
+                self.response[6] ^= 1;
+            }
+            Ok(self.response.clone())
+        }
+    }
+
+    #[test]
+    fn successive_saves_detach_one_init_alias_and_require_the_new_baseline() -> Result<()> {
+        let (mut state, library) = fixture()?;
+        let old = state.entries[&1].clone();
+        // An ID reviewed against the first playlist must be stale even
+        // if the next INIT is still byte-for-byte identical.
+        let original = state.clone();
+        let stale = LibraryCreation::prepare(&original, &library, SOURCE, 98, None)?;
+        let old_id = stale.preview()["create_id"].as_str().unwrap().to_owned();
+        for slot in 1..=38 {
+            let text = std::str::from_utf8(SOURCE)?.replace("New pair", &format!("Pair {slot}"));
+            let review = LibraryCreation::prepare(&state, &library, text.as_bytes(), slot, None)?;
+            let approval = review.preview()["create_id"].as_str().unwrap().to_owned();
+            let mut session = Probe::new(state.clone(), slot, "ok");
+            let result = review
+                .authorize(&approval, true, true)?
+                .deliver(&mut session)?;
+            assert_eq!(result["other_slots_unchanged"], 98);
+            state = session.sim.state;
+            assert_eq!(state.aliases(slot), [slot]);
+            assert_eq!(state.aliases(98), (slot + 1..=98).collect::<Vec<_>>());
+            assert!(state.entries[&98] == old);
+        }
+        let mut session = Probe::new(state.clone(), 98, "ok");
+        assert!(
+            stale
+                .authorize(&old_id, true, true)?
+                .deliver(&mut session)
+                .is_err()
+        );
+        assert_eq!(session.submissions, 0);
+        assert!(
+            LibraryCreation::prepare(&state, &library, SOURCE, 98, None)?
+                .simulate()
+                .is_ok()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn stale_or_ambiguous_delivery_never_retries_and_replay_rechecks_all_evidence() -> Result<()> {
+        let (base, library) = fixture()?;
+        let slot = 42;
+        let review = LibraryCreation::prepare(&base, &library, SOURCE, slot, None)?;
+        let id = review.preview()["create_id"].as_str().unwrap();
+        for fault in [
+            "stale",
+            "race",
+            "journal",
+            "lost",
+            "invalid",
+            "lost_read",
+            "unrelated",
+            "working",
+            "marker",
+            "unsaved",
+            "ok",
+        ] {
+            let mut session = Probe::new(base.clone(), slot, fault);
+            let permit = LibraryCreation::prepare(
+                &base,
+                &library,
+                SOURCE,
+                slot,
+                Some(review.candidate().to_vec()),
+            )?
+            .authorize(id, true, true)?;
+            let result = permit.deliver(&mut session);
+            if matches!(fault, "stale" | "race" | "journal") {
+                assert_eq!(session.submissions, 0, "{fault}");
+            } else {
+                assert_eq!((session.submissions, session.reads), (1, 3), "{fault}");
+            }
+            if fault != "ok" {
+                assert!(result.is_err(), "{fault}");
+                continue;
+            }
+            let after = &session.sim.state;
+            let reply = &session.response;
+            let intent = &session.intent;
+            let replay = review.verify(&base, intent, after, reply)?;
+            assert_eq!(result?, replay);
+            assert_eq!(replay["saved_readback_verified"], true);
+            assert_eq!(replay["recall_verified"], false);
+            assert_eq!(replay["other_slots_unchanged"], 98);
+            assert!(review.verify(&base, b"{}", after, reply).is_err());
+            assert!(review.verify(&base, intent, after, &[]).is_err());
+            assert!(review.verify(after, intent, after, reply).is_err());
+            assert!(review.verify(&base, intent, &base, reply).is_err());
+            assert!(review.draft.verify_saved_for(after, slot).is_ok());
+            assert!(review.draft.verify_saved_for(after, 99).is_err());
+            assert!(LibraryCreation::prepare(after, &library, SOURCE, slot, None).is_err());
+            for bad in ["alias", "role", "collision", "setting"] {
+                let mut changed = after.clone();
+                let entry = &after.entries[&slot];
+                let mut ids = entry.ids.clone();
+                let mut program = review.draft.program.clone();
+                match bad {
+                    "alias" => {
+                        changed.entries.insert(5, entry.clone());
+                    }
+                    "role" => ids.sides[0].clone_from(&review.candidate.ids.program),
+                    "collision" => ids.sides[0].clone_from(&after.entries[&99].ids.program),
+                    _ => program.routing = "series".into(),
+                }
+                let saved =
+                    Entry::decode_target(program.build_with(&ids)?.into(), base.device_profile()?)?;
+                let response =
+                    packet::simulated_response(&base.list, slot, &base.entries[&slot], &saved)?;
+                changed.entries.insert(slot, saved);
+                assert!(
+                    review.verify(&base, intent, &changed, &response).is_err(),
+                    "{bad}"
+                );
+            }
+        }
+        Ok(())
+    }
+}

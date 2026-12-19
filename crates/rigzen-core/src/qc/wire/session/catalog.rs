@@ -1,4 +1,4 @@
-//! Only the serial catalog planner can authorize these operations. Keep
+//! Only the connected catalog planner can authorize these operations. Keep
 //! the QC open exclusively from the fresh preflight through final readback.
 //! Every write has an intent, an exact guard and an independent observation.
 use super::*;

@@ -23,7 +23,7 @@ impl Buffer<'_> {
                 .all(|(bytes, word)| *bytes == word.to_le_bytes()))
     }
 
-    fn route(&self) -> Result<&'static str> {
+    pub(super) fn route(&self) -> Result<&'static str> {
         let meta = self.required(self.follow(0)?, 0)?;
         self.routing_metadata(meta)
     }

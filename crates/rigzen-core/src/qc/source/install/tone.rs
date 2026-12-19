@@ -305,6 +305,18 @@ fn verify_controls(at: &str, id: u32, controls: &Controls, catalog_block: bool) 
 }
 
 impl Document {
+    fn linked(&self) -> bool {
+        self.blocks.keys().any(|s| s.starts_with("R3"))
+    }
+
+    fn layout(&self) -> StudyLayout {
+        if self.linked() {
+            StudyLayout::LinkedSerial
+        } else {
+            StudyLayout::SingleRow
+        }
+    }
+
     fn validate(
         bytes: &[u8],
         mut bind: impl FnMut(&str, &mut Block) -> Result<()>,
@@ -666,11 +678,7 @@ impl Tone {
     }
 
     fn layout(&self) -> StudyLayout {
-        if self.0.blocks.keys().any(|s| s.starts_with("R3")) {
-            StudyLayout::LinkedSerial
-        } else {
-            StudyLayout::SingleRow
-        }
+        self.0.layout()
     }
     pub(super) fn grid(&self) -> BTreeMap<String, u32> {
         self.0

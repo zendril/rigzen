@@ -145,15 +145,11 @@ impl Buffer<'_> {
         let mut addresses = BTreeSet::new();
         let mut controls = Vec::new();
         for table in self.tables(program, 1, 1024)? {
-            let control = self.control(table)?;
+            let control = self.control(table, &mut tables)?;
             ensure!(
                 addresses.insert(control.address),
                 "duplicate H90 control address"
             );
-            if let Some(pos) = self.field(table, 4)? {
-                // The control parser already requires exactly one record.
-                tables.mappings.insert(control.address, self.read(pos + 4)?);
-            }
             controls.push(control);
         }
         Ok(Working {
@@ -168,16 +164,30 @@ impl Buffer<'_> {
         })
     }
 
-    fn control(&self, table: usize) -> Result<Control> {
+    fn control(&self, table: usize, tables: &mut super::comparison::Tables) -> Result<Control> {
         let address = [
             self.byte(table, 0)?.into(),
             self.byte(table, 1)?.into(),
             self.uint(table, 2)?,
         ];
+        let properties = self.tables(table, 3, 128)?;
+        let mut object_mode = false;
+        for &p in &properties {
+            if self.uint(p, 0)? == 2 && self.byte(p, 1)? == 3 {
+                ensure!(
+                    address[0] <= 1 && address[1] == 6,
+                    "unexpected H90 object group"
+                );
+                object_mode = true;
+            }
+        }
         let mut props = BTreeMap::new();
-        for prop in self.tables(table, 3, 128)? {
+        for prop in properties {
             let key = i32::from_le_bytes(self.scalar(prop, 0)?);
-            if !matches!(key, WORKING_VALUE | 2 | -65536 | -65531 | -65526) {
+            if !(matches!(key, WORKING_VALUE | 2 | -65536 | -65531 | -65526)
+                || object_mode && matches!(key, 3 | 4)
+                || key == 1 && address[0] <= 1 && address[1] == 6)
+            {
                 continue;
             }
             let value = self.required(prop, 2)?;
@@ -207,16 +217,61 @@ impl Buffer<'_> {
                 })
                 .transpose()
         };
+        let object = text(-65526)?.context("missing H90 control object")?;
+        if object_mode || (object.ends_with("-obj") && props.contains_key(&1)) {
+            ensure!(
+                object.ends_with("-obj") && props.get(&WORKING_VALUE).is_some_and(Value::is_f64),
+                "invalid H90 object control"
+            );
+            let position = props
+                .get(&1)
+                .filter(|v| v.is_f64())
+                .and_then(Value::as_f64)
+                .filter(|v| (0.0..=1.0).contains(v))
+                .context("invalid H90 object position")?;
+            tables
+                .object_modes
+                .entry(address)
+                .or_default()
+                .insert(1, (position as f32).to_bits());
+        }
+        let display = if object_mode {
+            let mode = props
+                .get(&2)
+                .and_then(Value::as_u64)
+                .filter(|n| *n < 32)
+                .context("invalid H90 object subdivision")?;
+            let flag = props
+                .get(&4)
+                .and_then(Value::as_u64)
+                .filter(|n| *n <= 1)
+                .context("invalid H90 object mode flag")?;
+            tables
+                .object_modes
+                .entry(address)
+                .or_default()
+                .extend([(2, mode as u32), (4, flag as u32)]);
+            Some(text(3)?.context("missing H90 object display")?)
+        } else {
+            text(2)?
+        };
         let mapping = self.field(table, 4)?;
         let midi_cc = if let Some(pos) = mapping {
-            self.mapping(pos)?
+            if self.number(pos)? == 1 {
+                tables.mappings.insert(address, self.read(pos + 4)?);
+                self.midi_record(pos + 4)?
+            } else {
+                let records = self.multiple_mappings(pos, address)?;
+                tables.multiple_mappings.insert(address, records);
+                None
+            }
         } else {
             None
         };
         Ok(Control {
             address,
-            object: text(-65526)?.context("missing H90 control object")?,
-            display: text(2)?,
+            object,
+            display,
             key: text(-65531)?,
             label: text(-65536)?,
             value: props
@@ -227,9 +282,29 @@ impl Buffer<'_> {
         })
     }
 
-    fn mapping(&self, pos: usize) -> Result<Option<MidiCc>> {
-        ensure!(self.number(pos)? == 1, "unsupported mapping count");
-        self.midi_record(pos + 4)
+    // Keep every source in order for read-only comparison. Do not project
+    // an individual MIDI CC out of a potentially compound controller.
+    fn multiple_mappings(&self, pos: usize, address: [u32; 3]) -> Result<Vec<[u8; 36]>> {
+        let count = self.number(pos)?;
+        ensure!(
+            (2..=4).contains(&count) && address[0] <= 1 && address[1] == 6,
+            "unsupported H90 multiple mapping layout"
+        );
+        let mut records = Vec::with_capacity(count);
+        let mut seen = BTreeSet::new();
+        for index in 0..count {
+            let start = pos + 4 + 36 * index;
+            let kind = u32::from_le_bytes(self.read(start)?);
+            let data = self.read(start + 4)?;
+            super::builder::Assignment::validate_range(kind, &data)?;
+            ensure!(
+                seen.insert(self.read::<20>(start)?),
+                "duplicate H90 working mapping source"
+            );
+            self.midi_record(start)?;
+            records.push(self.read(start)?);
+        }
+        Ok(records)
     }
 
     pub(super) fn midi_record(&self, pos: usize) -> Result<Option<MidiCc>> {
@@ -274,8 +349,9 @@ impl Buffer<'_> {
 fn saved_native(native: &[u8]) -> Result<(Program, String)> {
     let standalone = Buffer(native);
     ensure!(
-        standalone.follow(0)? == 16
-            && standalone.slice(4, 12)? == [12, 0, 20, 0, 4, 0, 8, 0, 12, 0, 16, 0],
+        (standalone.follow(0)? == 16
+            && standalone.slice(4, 12)? == [12, 0, 20, 0, 4, 0, 8, 0, 12, 0, 16, 0])
+            || standalone.aligned_native_root()?,
         "unsupported H90 native layout"
     );
     let meta = standalone.required(16, 0)?;

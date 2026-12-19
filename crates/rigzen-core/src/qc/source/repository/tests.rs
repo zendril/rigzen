@@ -398,8 +398,19 @@ pub(crate) fn example(blob: &str, omit_tempo: bool) -> Vec<u8> {
     )
 }
 pub(crate) fn example_for(grid: &[u8], blob: &str, omit_tempo: bool) -> Vec<u8> {
+    example_with_models(grid, blob, omit_tempo, "")
+}
+
+pub(crate) fn routing_catalog(grid: &[u8]) -> Vec<u8> {
+    let extra = format!(
+        r#"{DRIVE}<Model id="37" name="Test"><Parameter defaultValue="0" max="12" min="-12" name="Level" skew="2" type="float" units="dB"/></Model>"#
+    );
+    example_with_models(grid, "abc", false, &extra)
+}
+
+fn example_with_models(grid: &[u8], blob: &str, omit_tempo: bool, extra: &str) -> Vec<u8> {
     let d = Definition::read(grid).unwrap();
-    let mut body = String::new();
+    let mut body = extra.to_owned();
     let mut seen = BTreeSet::new();
     d.visit_layout(|_, m, _| {
         if (omit_tempo && m.id == 25000) || !seen.insert(m.id) {

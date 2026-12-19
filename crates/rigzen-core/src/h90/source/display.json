@@ -56,7 +56,6 @@
     "chapter": "Delay",
     "controls": {
       "Boil Time": {"kind": "number", "min": 200, "max": 10000, "unit": "ms"},
-      "Break Time": {"kind": "number", "min": 200, "max": 10000, "unit": "ms"},
       "Delay Time": {"kind": "number", "min": 200, "max": 3000, "unit": "ms"},
       "Filter": {"kind": "number", "min": -10, "max": 10},
       "Mix": {"kind": "number", "min": 0, "max": 10},
@@ -269,7 +268,6 @@
   "PolyFlex": {
     "chapter": "Harmonizer",
     "controls": {
-      "Detune": {"kind": "number", "min": -50, "max": 50, "unit": "cents"},
       "Flex Time": {"kind": "number", "min": 0, "max": 2, "unit": "s"},
       "Return Time": {"kind": "number", "min": 0, "max": 2, "unit": "s"},
       "Shift A": {"kind": "choice", "choices": ["-2 Oct", "-P12", "-P11", "-Oct", "-M7", "-m7", "-M6", "-m6", "-P5", "-Tri", "-P4", "-M3", "-m3", "-M2", "-m2", "Uni", "m2", "M2", "m3", "M3", "P4", "Tri", "P5", "m6", "M6", "m7", "M7", "Oct", "P11", "P12", "2 Oct"]},

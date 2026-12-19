@@ -17,6 +17,9 @@ impl Binding {
             let Step::Edit((col, Key::Numeric(name, None)), _) = step else {
                 continue;
             };
+            if *col == Slot::MIXER {
+                continue;
+            }
             let scale = &self.controls[col].numeric[name];
             if let Some((mode, polarity)) = scale.mode() {
                 let key = (*col, Key::Numeric(mode.to_owned(), None));

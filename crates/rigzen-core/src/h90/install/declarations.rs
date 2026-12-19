@@ -85,13 +85,15 @@ impl Buffer<'_> {
 }
 
 impl WorkingObservation {
-    pub(in crate::h90) fn draft_algorithms(&self) -> Result<std::collections::BTreeSet<&str>> {
-        Ok(self
-            .inventory
+    pub fn profile(&self) -> Result<&crate::h90::install::DeviceProfile> {
+        self.inventory
             .profile
             .as_ref()
-            .context("a complete H90 target is required")?
-            .algorithm_names())
+            .context("a complete H90 target is required")
+    }
+
+    pub(in crate::h90) fn draft_algorithms(&self) -> Result<std::collections::BTreeSet<&str>> {
+        Ok(self.profile()?.algorithm_names())
     }
 
     pub fn models(&self, query: Option<&str>) -> Result<Value> {

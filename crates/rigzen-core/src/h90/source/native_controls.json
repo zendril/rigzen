@@ -1,0 +1,324 @@
+{
+  "Aggravate": {
+    "codes": [0],
+    "objects": {
+      "Mids":"MIDS-obj",
+      "Tone":"TONE-obj",
+      "Mix":"MIX-obj",
+      "Fuzz":"FUZZ-obj",
+      "Filter Env":"FILTERENV-obj",
+      "Resonance":"RESONANCE-obj",
+      "Release":"RELEASE-obj"
+    }
+  },
+  "Bouquet Delay": {
+    "codes": [0],
+    "objects": {
+      "Mix":"Mix-obj",
+      "LFO Rate":"LFORate-obj",
+      "Feedback":"FeedBack-obj"
+    }
+  },
+  "Cosmic Web": {
+    "codes": [6513409],
+    "objects": {
+      "Mix":"Mix-obj",
+      "Feedback A":"FeedbackA-obj",
+      "Feedback B":"FeedbackB-obj"
+    }
+  },
+  "Glitch": {
+    "codes": [0],
+    "objects": {"Glitch Time":"LENGTH_ms-obj","Glitch Fade":"FADE-obj","Filter":"FILTER-obj"}
+  },
+  "GrainMod": {
+    "codes": [0],
+    "objects": {
+      "Delay":"DELAY_ms-obj","Direction Mod":"DIR_MOD-obj","Direction Mod Rate":"DIR_MOD_RATE-obj",
+      "Trigger Rate":"TRIGGER_RATE-obj","Trigger Mod":"TRIG_DEPTH-obj","Trigger Mod Rate":"TRIG_MOD_RATE-obj",
+      "Grain Duration":"GRAIN_DUR-obj","Grain Duration Mod":"DUR_DEPTH-obj","Grain Duration Mod Rate":"DUR_MOD_RATE-obj",
+      "Filter":"FILTER-obj","Filter Mod":"FILT_DEPTH-obj","Filter Mod Rate":"FILT_MOD_RATE-obj"
+    }
+  },
+  "Head Space": {
+    "codes": [6513409],
+    "objects": {
+      "Boil Time":"BoilTime-obj",
+      "Break Time":"BreakdownTime-obj",
+      "Delay Time":"DelayTime-obj",
+      "Filter":"FILTER-obj",
+      "Mix":"Mix:1-obj",
+      "Tape Hiss":"TapeHiss-obj",
+      "Wow & Flutter":"wowAndFlutter-obj",
+      "Head 1 Lvl":"TAP1-obj",
+      "Pan 1":"PAN1-obj",
+      "Head 2 Lvl":"TAP2-obj",
+      "Pan 2":"PAN2-obj",
+      "Head 3 Lvl":"TAP3-obj",
+      "Pan 3":"PAN3-obj",
+      "Head 4 Lvl":"TAP4-obj",
+      "Pan 4":"PAN4-obj"
+    }
+  },
+  "Instant Flanger": {
+    "codes": [0],
+    "objects": {"Depth":"dpth-obj","Feedback":"fdbk-obj"}
+  },
+  "Instant Phaser": {
+    "codes": [0],
+    "objects": {
+      "Age":"agee-obj",
+      "Feedback":"fdbk-obj",
+      "Depth":"dpth-obj"
+    }
+  },
+  "PolyFlex": {
+    "codes": [0],
+    "objects": {
+      "Detune":"Detune-obj",
+      "Flex Time":"FlexTime-obj",
+      "Return Time":"ReturnTime-obj",
+      "Level A":"LevelA-obj",
+      "Level B":"LevelB-obj",
+      "Pan A":"PanA-obj",
+      "Pan B":"PanB-obj"
+    }
+  },
+  "Polyphony": {
+    "codes": [0],
+    "objects": {
+      "Detune A":"Detune1-obj",
+      "Detune B":"Detune2-obj",
+      "Level A":"LevelA-obj",
+      "Level B":"LevelB-obj",
+      "Pan A":"Pan1:1-obj",
+      "Pan B":"Pan2:1-obj"
+    }
+  },
+  "PolySynth": {
+    "codes": [0],
+    "objects": {
+      "Mix":"Mix:1-obj","Attack":"Attack-obj","Resonance":"Resonance-obj","Cutoff":"Cutoff-obj",
+      "Env Amount":"CutoffEnvAmount-obj","Env Sense":"EnvSens-obj","LFO Amount":"LFOAmount-obj",
+      "LFO Rate":"LFORate-obj","Detune":"Detune-obj","Spread":"Spread-obj",
+      "Level 1":"Level1-obj","Level 2":"Level2-obj","Level 3":"Level3-obj"
+    }
+  },
+  "Prism Shift": {
+    "codes": [0],
+    "objects": {
+      "Spread":"Spread-obj",
+      "Gain Low":"GainLow-obj",
+      "Gain Mid":"GainUni-obj",
+      "Gain High":"GainHigh-obj",
+      "Fdbck Low":"FeedLow-obj",
+      "Fdbck Mid":"FeedUni-obj",
+      "Fdbck High":"FeedHigh-obj",
+      "Slew Time":"SlewTimeSec-obj"
+    }
+  },
+  "Quadravox+": {
+    "codes": [0],
+    "objects": {
+      "Unison Formant":"Formant-obj",
+      "Tuning Speed":"tune_speed-obj",
+      "Detune":"detune-obj",
+      "Unison Mix":"Mix-obj",
+      "Feedback":"FeedbackA-obj",
+      "Auto EQ":"AutoEq-obj"
+    }
+  },
+  "Sticky Tape": {
+    "codes": [6513409],
+    "objects": {
+      "W&F Rate":"WowFlutterRate-obj",
+      "Machine 2 Offset":"Machine2Offset-obj",
+      "Mix":"Mix:1-obj",
+      "Compression":"Compression-obj",
+      "Rec Drive":"recordDrive-obj",
+      "W&F Amount":"WowFlutAmt-obj",
+      "Filter":"FILTER-obj",
+      "Width":"Width-obj",
+      "Gate Thresh":"gateThr:1-obj"
+    }
+  },
+  "SP2016 Reverb": {
+    "codes": [0],
+    "objects": {
+      "Mix":"mmix-obj",
+      "Decay":"decy-obj",
+      "Position":"pstn-obj",
+      "Diffusion":"dffn-obj",
+      "Pre Delay":"pdly-obj"
+    }
+  },
+  "Stutter": {
+    "codes": [0],
+    "objects": {
+      "Filter":"FILTER-obj",
+      "Smear":"SMEAR-obj",
+      "LFO Rate":"LFO_RATE-obj",
+      "Mix":"MIX-obj",
+      "Length":"LENGTH_ms-obj",
+      "Width":"WIDTH-obj",
+      "Reverb Mix":"REVERB-obj",
+      "Reverb Decay":"DECAY-obj"
+    }
+  },
+  "VocalShift": {
+    "codes": [0],
+    "objects": {
+      "Pan A":"PanA-obj",
+      "Pan B":"PanB-obj",
+      "Pan C":"PanC-obj",
+      "Detune":"detune-obj",
+      "Tuning Speed":"tune_speed-obj",
+      "Mix":"Mix-obj",
+      "Delay A":"DelayA:1-obj",
+      "Delay B":"DelayB:2-obj",
+      "Delay C":"DelayC-obj",
+      "Feedback A":"FeedbackA-obj",
+      "Feedback B":"FeedbackB-obj",
+      "Feedback C":"FeedbackC-obj",
+      "Gain A":"GainA-obj",
+      "Gain B":"GainB-obj",
+      "Gain C":"GainC-obj"
+    }
+  },
+  "VocalShiftMIDI": {
+    "codes": [0],
+    "objects": {
+      "Unison Formant":"Formant-obj",
+      "Tuning Speed":"tune_speed:1-obj",
+      "Velocity Sens":"VelSens-obj",
+      "Vibe Rate":"VibeRate-obj",
+      "Vibe Depth":"VibeDepth-obj",
+      "Vibe Slew":"VibeSlew-obj",
+      "Unison Mix":"UniMix-obj",
+      "Delay":"DelayA:1-obj",
+      "Feedback":"FeedbackA-obj",
+      "Attack":"attack-obj",
+      "Release":"release-obj",
+      "Gate Thresh":"gateThresh-obj",
+      "Gate Attack":"gateAttack-obj",
+      "Gate Release":"gateRelease-obj",
+      "Glide":"Glide-obj",
+      "Auto EQ":"AutoEq-obj"
+    }
+  },
+  "VocalTune": {
+    "codes": [0],
+    "objects": {
+      "Quant Error":"quant_thresh-obj",
+      "Formant":"Formant:1-obj",
+      "Tuning Speed":"tune_speed-obj",
+      "Bass":"BassBoost:1-obj",
+      "Treble":"TrebBoost:1-obj",
+      "Ratio":"Ratio:1-obj",
+      "Attack":"Att:1-obj",
+      "Gain":"Gain:1-obj",
+      "TuneRef":"tunref:1-obj",
+      "Comp Thresh":"Thresh:1-obj",
+      "Release":"Decay:1-obj",
+      "Gate Thresh":"gatethresh:1-obj"
+    }
+  },
+  "WeedWacker": {
+    "codes": [0],
+    "objects": {
+      "Stage 1 Drive":"drive1-obj",
+      "Stage 1 Tone":"tone1Control-obj",
+      "Stage 1 Mids":"midEQLvl1-obj",
+      "Mix":"mix-obj",
+      "Gate Thresh":"gateThr-obj",
+      "Level 1":"level1Out-obj",
+      "Drive 2":"drive2-obj",
+      "Tone 2":"tone2Control-obj",
+      "Mids 2":"midEQLvl2-obj",
+      "Level 2":"level2Out-obj"
+    }
+  },
+  "Wormhole": {
+    "codes": [0,6513665],
+    "objects": {
+      "Mix":"AllMixIt-obj",
+      "Length":"decayLength-obj",
+      "Lo Decay":"lowDecay-obj",
+      "Hi Decay":"highDecay-obj",
+      "Entry Field":"entryField-obj",
+      "Diameter":"roomSize-obj",
+      "Pre Delay":"preDelay3-obj",
+      "Stability":"moddepth-obj",
+      "Stability Rate":"modrate-obj",
+      "Warp Accel":"attackTime2:2-obj",
+      "Warp Factor":"warpFactor-obj",
+      "Warp Mix":"warpMix-obj",
+      "Warp Bass":"warpBass-obj",
+      "Warp Treble":"warpTreble-obj"
+    }
+  },
+  "Ducked Delay": {
+    "codes": [5965058],
+    "product": "com.eventide.h9.duckeddelay",
+    "version": "3",
+    "integer_tokens": ["dlya","fltr","rlse","trsh"],
+    "expression": {"5":"fbkb","6":"fbka"},
+    "fields": {"Delay A":"dlya","Delay B":"dlyb","Delay Mix":"dmix","Filter":"fltr","Release Time":"rlse","Threshold":"trsh"}
+  },
+  "Hall": {
+    "codes": [6160654],
+    "product": "com.eventide.h9.hall",
+    "version": "3",
+    "expression": {"5":"hilv"},
+    "hot_switch_2": {"8":"size"},
+    "fields": {
+      "Decay":"dcay","Low Decay":"ldcy","High Decay":"hdcy","Pre Delay":"pdly",
+      "Low Level":"lolv","Mid Level":"mdlv","Mod Level":"mod_"
+    }
+  },
+  "MangledVerb": {
+    "codes": [6162689],
+    "product": "com.eventide.h9.mangledverb",
+    "version": "3",
+    "fields": {"Decay":"dcay","Pre Delay":"pdly","Distortion Output Level":"otlv"}
+  },
+  "MicroPitch": {
+    "codes": [6095873],
+    "product": "com.eventide.h9.micropitch",
+    "version": "3",
+    "expression": {"5":"dlyb"},
+    "fields": {"Pitch A":"pcha"}
+  },
+  "Mod Delay": {
+    "codes": [5964801,5964802],
+    "product": "com.eventide.h9.moddelay",
+    "version": "3",
+    "integer_tokens": ["dlyb","fltr"],
+    "expression": {"9":"dmix","10":"mmix"},
+    "fields": {"Delay A":"dlya","Delay B":"dlyb","Delay Mix":"dmix","Filter":"fltr","Modulation Depth":"mdpt","Modulation Speed":"mspd"}
+  },
+  "Synthonizer": {
+    "codes": [6097413],
+    "product": "com.eventide.h9.synthonizer",
+    "version": "3",
+    "expression": {"10":"mmix"},
+    "fields": {"Sweep B":"swep"}
+  },
+  "UltraTap": {
+    "codes": [6226185],
+    "product": "com.eventide.h9.ultratap",
+    "version": "3",
+    "fields": {
+      "Taps":"taps","Pre Delay":"pdly","Spread":"sprd","Taper":"tapr",
+      "Feedback":"fdbk","Width":"wdth"
+    }
+  },
+  "Vintage Delay": {
+    "codes": [5964289,5964299],
+    "product": "com.eventide.h9.vintageddl",
+    "version": "3",
+    "integer_tokens": ["dlya","dlyb","dmix"],
+    "expression": {"2":"mdpt","5":"fbkb","9":"dmix"},
+    "fields": {"Delay A":"dlya","Delay B":"dlyb","Delay Mix":"dmix","Modulation Depth":"mdpt","Modulation Speed":"mspd"}
+  }
+}

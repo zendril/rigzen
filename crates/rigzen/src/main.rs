@@ -2,6 +2,10 @@ mod archive;
 mod audio;
 mod h90_create;
 mod h90_edit;
+mod h90_factory;
+mod h90_library_audit;
+mod h90_library_create;
+mod h90_library_edit;
 mod h90_pair;
 mod h90_select;
 #[cfg(any(windows, target_os = "macos"))]
@@ -236,6 +240,14 @@ enum Command {
     H90Install(Box<h90_pair::Install>),
     /// Preview or verify the recall of one exact saved H90 source. Windows execution is explicit.
     H90Select(Box<h90_select::Select>),
+    /// Read private native H90 library examples or replay a completed read offline.
+    H90Library(Box<h90_factory::ReadLibrary>),
+    /// Replay an ordered series of H90 library saves, selections and returns offline.
+    H90LibraryAudit(Box<h90_library_audit::Audit>),
+    /// Stage a native library draft for one inactive INIT. Only --execute can open MIDI.
+    H90LibraryCreate(Box<h90_library_create::Create>),
+    /// Review, verify or explicitly trial Hall A Mod Level on one selected library draft.
+    H90LibraryEdit(Box<h90_library_edit::Edit>),
     /// Trial one unsaved, reversible Room A Mix change. Offline until --execute.
     H90Edit(Box<h90_edit::Edit>),
     /// Compare two complete H90 working and saved observations offline.
@@ -922,6 +934,16 @@ fn dispatch(command: Command) -> Result<()> {
         Command::RigAudit(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::H90Install(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::H90Select(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
+        Command::H90Library(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
+        Command::H90LibraryAudit(args) => {
+            println!("{}", serde_json::to_string_pretty(&args.run()?)?)
+        }
+        Command::H90LibraryCreate(args) => {
+            println!("{}", serde_json::to_string_pretty(&args.run()?)?)
+        }
+        Command::H90LibraryEdit(args) => {
+            println!("{}", serde_json::to_string_pretty(&args.run()?)?)
+        }
         Command::H90Edit(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::H90WorkingCheck {
             before,

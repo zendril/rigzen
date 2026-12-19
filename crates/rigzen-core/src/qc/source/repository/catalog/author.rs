@@ -405,12 +405,35 @@ impl Catalog {
         json!({"cells":cells,"scopes":scopes,"catalog_controls":controls,"excluded":excluded})
     }
 
+    pub(in crate::qc) fn check_linked_declarations(&self, parallel: bool) -> Result<()> {
+        for role in [
+            Role::Input,
+            Role::Output,
+            Role::Splitter,
+            Role::CombinedSplitter,
+            Role::Mixer,
+        ] {
+            if !parallel && !matches!(role, Role::Input | Role::Output) {
+                continue;
+            }
+            let id = models::lane(role);
+            ensure!(
+                self.0.definitions.models.contains_key(&id)
+                    && self.0.definitions.view(id, true, true)["status"] == "checked_declarations",
+                "missing or conflicting QC routing declaration for {id}"
+            );
+        }
+        Ok(())
+    }
+
     /// Intentionally distinct from the registry and target-backed discovery.
     pub fn tone_models(&self, id: Option<u32>) -> Result<Value> {
         let row = |key: u32, spec: Spec<'_>| -> Result<Value> {
             let mut row = spec.row(key, id.map(|_| &self.0.definitions))?;
             if spec.role == Role::Cell {
                 row["catalog_session"] = self.session_summary(key, id.is_some())?;
+            } else if spec.role == Role::Mixer && self.check_linked_declarations(true).is_ok() {
+                row["catalog_session"] = crate::tone::catalog_session::mixer_scope();
             }
             self.annotate(&mut row, key, id.is_some());
             Ok(row)
@@ -434,6 +457,17 @@ impl Catalog {
                 "reviewed":"Use registered settings and scene scopes. Catalog drafts exclude latches.",
                 "microphones":"Use a shared {label: ...} or {key: ...} only for catalog_session.mic_keys. Inspect the selector choices for that cabinet and channel. A label must be unique. Omit the selector to inherit the insertion value."},
             "device_access":false,"device_write_allowed":false,"licenses_confirmed":false,"installed_assets_verified":false});
+        report["routing"] = json!({"single_row":true,
+            "linked_serial":self.check_linked_declarations(false).is_ok(),
+            "linked_parallel":self.check_linked_declarations(true).is_ok(),
+            "scope":"matching connected route declarations only"});
+        report["authoring"]["parallel"] = json!({"example":{"split":2,"merge":6},
+            "columns":"one-based inclusive, 2 <= split < merge <= 8",
+            "a":"row 3 within the split","b":"row 4 within the same span",
+            "common":"row 1 and the rest of row 3",
+            "requires":"an active block in each branch in every scene",
+            "mixer":{"at":"R3.mixer","id":models::lane(Role::Mixer)},
+            "connected":"Add a link or split with new cells. Keep existing split points. Attached MCP requires --allow-routing and --allow-inserts to change the route."});
         self.observed_coverage(&mut report);
         report["verified_structural_operations"] = json!(self.verified_structural_operations());
         if let Some(library) = self.library() {

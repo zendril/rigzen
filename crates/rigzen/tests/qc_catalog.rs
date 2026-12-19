@@ -429,6 +429,7 @@ fn recorded_discovery_matches_cli_and_offline_mcp() {
     assert_eq!(fs::read_dir(dir.join("grid")).unwrap().count(), 2);
     mixed_catalog_revision(&dir, &cli, &mut tool);
     chain::proposals(&dir, &cli, &mut tool);
+    chain::parallel(&dir, &cli, &mut tool);
     let status = tool("tone_status", json!({}), true);
     assert_eq!(
         status["definition"],

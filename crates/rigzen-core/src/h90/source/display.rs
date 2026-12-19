@@ -1,4 +1,5 @@
-//! A subset of display controls from the Eventide H90 Algorithm Guide.
+//! Display controls from the Eventide H90 Algorithm Guide and independently
+//! observed numeric ranges from the supported firmware.
 //! See docs/h90.md for the chapters and scope. No device keys, native
 //! defaults, encoders or assignments can be derived from these domains.
 use super::*;
@@ -40,12 +41,36 @@ pub(super) struct Condition {
 #[serde(deny_unknown_fields)]
 pub(super) struct Display {
     chapter: String,
+    #[serde(skip_deserializing, skip_serializing_if = "BTreeSet::is_empty")]
+    working_ranges: BTreeSet<String>,
     pub(super) controls: BTreeMap<String, Domain>,
 }
 
 pub(super) static DISPLAY: LazyLock<BTreeMap<String, Display>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("display.json"))
-        .expect("invalid bundled H90 display profiles")
+    let parse = |raw| {
+        serde_json::from_str::<BTreeMap<String, Display>>(raw)
+            .expect("invalid bundled H90 display profiles")
+    };
+    let mut profiles = parse(include_str!("display.json"));
+    for raw in [
+        include_str!("display_working.json"),
+        include_str!("display_objects.json"),
+    ] {
+        for (name, supplemental) in parse(raw) {
+            let profile = profiles.entry(name).or_insert_with(|| Display {
+                chapter: supplemental.chapter.clone(),
+                working_ranges: BTreeSet::new(),
+                controls: BTreeMap::new(),
+            });
+            assert_eq!(profile.chapter, supplemental.chapter);
+            for (label, domain) in supplemental.controls {
+                assert!(matches!(domain, Domain::Number { requires: None, .. }));
+                profile.working_ranges.insert(label.clone());
+                assert!(profile.controls.insert(label, domain).is_none());
+            }
+        }
+    }
+    profiles
 });
 
 pub(super) fn discovery(query: Option<&str>) -> Value {
@@ -54,6 +79,7 @@ pub(super) fn discovery(query: Option<&str>) -> Value {
         .filter(|(name, _)| query.is_none_or(|q| name.eq_ignore_ascii_case(q)))
         .collect::<BTreeMap<_, _>>();
     json!({"algorithms":algorithms,"source":"Eventide H90 Algorithm Guide","manual_version":"1.12.5",
+        "working_ranges_source":"H90 1.13.3.91 working control metadata for listed working_ranges",
         "scope":"draft_only","partial":true,"tempo_sync":false,
         "mode_only":"choose the named mode without an amount",
         "number":"inclusive bounds, step from min when listed",
@@ -61,6 +87,28 @@ pub(super) fn discovery(query: Option<&str>) -> Value {
         "requires":"same side control must have a listed value in the revised draft",
         "native_layout":false,"device_write_allowed":false,"assignments":false,
         "remove_control":{"remove":true}})
+}
+
+impl Domain {
+    /// Validate a numeric spelling independently of the draft's mode.
+    /// Callers must also establish any selector requirements.
+    pub(super) fn accepts_number(&self, n: f64) -> bool {
+        match self {
+            Self::Number {
+                min,
+                max,
+                integer,
+                step,
+                ..
+            } => {
+                (*min..=*max).contains(&n)
+                    && (!integer || n.fract() == 0.)
+                    && step.is_none_or(|s| (n - min) % f64::from(s) == 0.)
+            }
+            Self::Values { values, .. } => values.contains(&n),
+            Self::Choice { .. } => false,
+        }
+    }
 }
 
 pub(super) fn validate(side: char, bank: &Bank) -> Result<()> {
@@ -79,7 +127,7 @@ pub(super) fn validate(side: char, bank: &Bank) -> Result<()> {
                 "{side}.{key} needs one of {choices:?}"
             ),
             Domain::Values { values, .. } => ensure!(
-                matches!(value, ControlValue::Number(v) if values.contains(v)),
+                matches!(value, ControlValue::Number(v) if domain.accepts_number(*v)),
                 "{side}.{key} needs one of {values:?}"
             ),
             Domain::Number {
@@ -94,16 +142,12 @@ pub(super) fn validate(side: char, bank: &Bank) -> Result<()> {
                     bail!("{side}.{key} needs a number");
                 };
                 ensure!(
-                    (*min..=*max).contains(n) && (!integer || n.fract() == 0.),
-                    "{side}.{key} needs {} between {min} and {max}",
-                    if *integer { "an integer" } else { "a number" }
+                    domain.accepts_number(*n),
+                    "{side}.{key} needs {} between {min} and {max}{}",
+                    if *integer { "an integer" } else { "a number" },
+                    step.map(|s| format!(" in steps of {s}"))
+                        .unwrap_or_default()
                 );
-                if let Some(step) = step {
-                    ensure!(
-                        (n - min) % f64::from(*step) == 0.,
-                        "{side}.{key} needs steps of {step}"
-                    );
-                }
                 if let Some(c) = requires {
                     ensure!(
                         matches!(bank.controls.get(&c.control), Some(ControlValue::Label(v)) if c.any_of.contains(v)),
@@ -124,9 +168,32 @@ mod tests {
     use crate::source::Adjustment;
 
     #[test]
+    fn measured_domains_distinguish_polyflex_from_signed_detune_and_break_from_boil() {
+        for (name, control, unit, min, max) in [
+            ("PolyFlex", "Detune", "raw", 0., 100.),
+            ("Head Space", "Break Time", "ms", 200., 5000.),
+        ] {
+            let profile = &DISPLAY[name];
+            assert!(profile.working_ranges.contains(control));
+            let domain = &profile.controls[control];
+            assert_eq!(json!(domain)["unit"], unit);
+            assert!(domain.accepts_number(min) && domain.accepts_number(max));
+            assert!(!domain.accepts_number(min - 1.) && !domain.accepts_number(max + 1.));
+        }
+        assert!(DISPLAY["Head Space"].controls["Boil Time"].accepts_number(10000.));
+        assert!(DISPLAY["Polyphony"].controls["Detune B"].accepts_number(-50.));
+    }
+
+    #[test]
     fn display_domains_are_strict_and_never_imply_native_layouts() -> Result<()> {
         // Parse through the same duplicate-key checks as a user document.
-        let _: Value = crate::source::change_document(include_bytes!("display.json"))?;
+        for file in [
+            include_bytes!("display.json").as_slice(),
+            include_bytes!("display_working.json"),
+            include_bytes!("display_objects.json"),
+        ] {
+            let _: Value = crate::source::change_document(file)?;
+        }
         let mut doc = json!({"format":draft::FORMAT,"version":1,"name":"Display test"});
         let inspect = |d: &Value| draft::draft(&serde_json::to_vec(d)?, None, None, false);
         for (name, profile) in DISPLAY.iter() {

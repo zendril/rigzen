@@ -99,7 +99,7 @@ impl Menu {
 
     pub fn project(&self, grid: &[u8], row: u8, column: u8, to: &str) -> Result<(String, Vec<u8>)> {
         ensure!(
-            matches!(row, 0 | 2)
+            matches!(row, 0 | 2 | 3)
                 && column < 8
                 && matches!(self.index, 1 | 9)
                 && models::factory_cabinet(self.model)

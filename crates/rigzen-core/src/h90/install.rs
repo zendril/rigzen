@@ -24,6 +24,8 @@ mod installed;
 mod inventory;
 use inventory::Entry;
 pub use inventory::Playlist;
+mod library_create;
+pub use library_create::{LibraryCreation, LibraryPermit};
 mod packet;
 mod pair;
 #[cfg(test)]
@@ -44,6 +46,14 @@ pub(crate) use readiness::creation_supported;
 pub use working::{
     ActiveSave, ActiveSaveWrite, ParameterTrial, ParameterWrite, ToneUpdate, WorkingObservation,
 };
+
+/// A replayed edit and reversal bound to the original library selection.
+/// Only a checked pair of working readbacks can construct this proof.
+pub struct RestoredLibrary {
+    pub(in crate::h90) playlist: Playlist,
+    pub(in crate::h90) digest: String,
+    pub(in crate::h90) selection_id: String,
+}
 
 // Create synthetic, independently verifiable saved and working H90
 // evidence before reviewing QC load settings. No real device endpoints.

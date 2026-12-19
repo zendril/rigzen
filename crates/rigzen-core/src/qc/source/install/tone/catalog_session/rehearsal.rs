@@ -24,32 +24,64 @@ fn apply(binding: &Binding, delta: &Delta, grid: &[u8]) -> Result<Vec<u8>> {
     Ok(current)
 }
 
+#[cfg(test)]
 pub(super) fn inserted(binding: &Binding) -> Result<Vec<u8>> {
-    let mut grid = catalog_rehearse::blank();
+    let grid = blank(binding.draft.doc.linked())?;
+    insert(binding, grid, None).map(|(data, _)| data)
+}
+
+pub(super) fn blank(linked: bool) -> Result<Preset> {
+    let mut grid = if linked {
+        let neutral = super::super::simulation::neutral_grid("QC test", true)?;
+        crate::qc::decode_binary(&neutral.encode()?)?
+    } else {
+        catalog_rehearse::blank()
+    };
+    grid.name.clear();
     grid.chains[0].in_portid = 1;
     grid.chains[0].out_portid = 19;
     grid.scene_labels = vec![String::new(); 8];
-    insert(binding, grid, |_| true)
+    Ok(grid)
 }
 
-fn insert(binding: &Binding, mut grid: Preset, includes: impl Fn(u8) -> bool) -> Result<Vec<u8>> {
-    for (&column, block) in &binding.blocks {
-        if !includes(column) {
-            continue;
-        }
-        let index = usize::from(column);
-        let step = Step::Insert(column);
-        step.request(binding, 1 + u64::from(column), index)?;
+fn insert(
+    binding: &Binding,
+    mut grid: Preset,
+    prior: Option<&Binding>,
+) -> Result<(Vec<u8>, usize)> {
+    let routes = binding.routes(&grid.encode_to_vec(), prior)?;
+    let count = routes.len();
+    for (i, action) in routes.into_iter().enumerate() {
         let before = grid.encode_to_vec();
-        grid.chains[0].models[index] = catalog_rehearse::synthetic(block);
+        action.request(i as u64 + 1, 'A')?;
+        match &action {
+            Action::Ports { row, input, output } => {
+                let lane = &mut grid.chains[usize::from(*row)];
+                lane.in_portid = *input;
+                lane.out_portid = *output;
+            }
+            Action::Split { row: 2, points } => {
+                grid.chains[2].split_control_points = vec![points.clone()]
+            }
+            _ => anyhow::bail!("unexpected rehearsal route"),
+        }
+        routing::compare_action(&action, &before, &grid.encode_to_vec())?;
+    }
+    for (i, column) in binding.insertions(prior).into_iter().enumerate() {
+        let block = &binding.blocks[&column];
+        let (row, index) = (usize::from(column.row()), usize::from(column.column()));
+        let step = Step::Insert(column);
+        step.request(binding, 1 + (count + i) as u64, i)?;
+        let before = grid.encode_to_vec();
+        grid.chains[row].models[index] = catalog_rehearse::synthetic(block);
         if let Some(menus) = binding.microphones.menus.get(&column) {
             for (&i, menu) in menus {
-                grid.chains[0].models[index].params[i]
+                grid.chains[row].models[index].params[i]
                     .param_values
                     .fill(ParamValue::from_text(menu.default_key.clone()));
             }
         }
-        let trailer = grid.chains[0].models[index]
+        let trailer = grid.chains[row].models[index]
             .params
             .last_mut()
             .context("missing QC trailer")?;
@@ -57,16 +89,16 @@ fn insert(binding: &Binding, mut grid: Preset, includes: impl Fn(u8) -> bool) ->
         trailer.expression_min = Some(0.);
         trailer.expression_max = Some(1.);
         trailer.param_values.fill(ParamValue::from_float(0.));
-        let bypass = &mut grid.bypass[0].columns[index];
+        let bypass = &mut grid.bypass[row].columns[index];
         bypass.scene_mode = Some(false);
         bypass.scenes = vec![Flag { bypass: false }; 8];
         step.compare(binding, &before, &grid.encode_to_vec())?;
     }
-    Ok(grid.encode_to_vec())
+    Ok((grid.encode_to_vec(), count))
 }
 
 /// Rehearse insertion, a settings pass, one revision and an exact replay
-/// entirely on a synthetic serial row. No evidence or permission is created.
+/// entirely on a synthetic grid. No evidence or permission is created.
 pub fn rehearse(catalog: &Catalog, first: &Draft, revision: &Draft) -> Result<Value> {
     let purpose = if catalog.has_model_trials() {
         Purpose::Working
@@ -79,16 +111,15 @@ pub fn rehearse(catalog: &Catalog, first: &Draft, revision: &Draft) -> Result<Va
     } else {
         source.continuation(revision, catalog, purpose)?
     };
-    let bytes = inserted(&source)?;
+    let (bytes, initial_routes) = insert(&source, blank(next.draft.doc.linked())?, None)?;
     let mut defaults = source.inspect(&bytes, true)?;
     let first = Delta::new(&defaults, &defaults, &defaults, &source, &bytes, None)?;
     let mut working = apply(&source, &first, &bytes)?;
     let mut now = source.inspect(&working, false)?;
     let insertions = next.blocks.len() - source.blocks.len();
+    let mut routing = 0;
     if insertions != 0 {
-        working = insert(&next, crate::qc::decode_binary(&working)?, |col| {
-            !source.blocks.contains_key(&col)
-        })?;
+        (working, routing) = insert(&next, crate::qc::decode_binary(&working)?, Some(&source))?;
         let added = next.added_defaults(&source, &working)?;
         now.extend(added.clone());
         defaults.extend(added);
@@ -121,9 +152,9 @@ pub fn rehearse(catalog: &Catalog, first: &Draft, revision: &Draft) -> Result<Va
     ensure!(collateral, "rehearsal missed an unrelated routing change");
     Ok(
         json!({"format":"rigzen.tone.catalog.rehearsal","version":1,"mode":"synthetic",
-        "insertions":source.blocks.len(),"initial_requests":first.steps.len(),
+        "insertions":source.blocks.len(),"initial_routing_requests":initial_routes,"initial_requests":first.steps.len()+initial_routes,
         "revision_insertions":insertions,"revision_settings_requests":updated.steps.len(),
-        "revision_requests":insertions + updated.steps.len(),"repeat_requests":repeat.steps.len(),
+        "revision_routing_requests":routing,"revision_requests":routing+insertions + updated.steps.len(),"repeat_requests":repeat.steps.len(),
         "collateral_rejected":collateral,"device_access":false,"device_writes":0,
         "working_scope_checked":catalog.has_model_trials(),
         "hardware_verified":false,"saved_on_device":false}),

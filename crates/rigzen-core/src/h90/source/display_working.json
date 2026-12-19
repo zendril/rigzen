@@ -1,0 +1,205 @@
+{
+  "Head Space": {
+    "chapter": "Delay",
+    "controls": {
+      "Break Time": {"kind": "number", "min": 200, "max": 5000, "unit": "ms"}
+    }
+  },
+  "PolyFlex": {
+    "chapter": "Harmonizer",
+    "controls": {
+      "Detune": {"kind": "number", "min": 0, "max": 100, "unit": "raw"}
+    }
+  },
+  "Hall": {
+    "chapter": "Reverb",
+    "controls": {
+      "Decay": {"kind":"number","min":0,"max":99,"unit":"s"},
+      "Low Decay": {"kind":"number","min":0.1,"max":5.2,"unit":"x Decay"},
+      "High Decay": {"kind":"number","min":0.1,"max":5.2,"unit":"x Decay"},
+      "Pre Delay": {"kind":"number","min":0,"max":1500,"unit":"ms"},
+      "Low Level": {"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "Mid Level": {"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "Mod Level": {"kind": "number", "min": 0, "max": 100, "unit": "raw"}
+    }
+  },
+  "Vibrato": {
+    "chapter":"Modulation",
+    "controls":{"Speed Mod":{"kind":"number","min":0,"max":99,"unit":"raw"}}
+  },
+  "Phaser": {
+    "chapter":"Modulation",
+    "controls":{
+      "Depth Mod":{"kind":"number","min":0,"max":99,"unit":"raw"},
+      "Speed Mod":{"kind":"number","min":0,"max":99,"unit":"raw"}
+    }
+  },
+  "Undulator": {
+    "chapter":"Modulation",
+    "controls":{
+      "Depth":{"kind":"number","min":0,"max":99,"unit":"raw"},
+      "Spread":{"kind":"number","min":0,"max":99,"unit":"raw"},
+      "Depth Mod":{"kind":"number","min":0,"max":99,"unit":"raw"},
+      "Speed Mod":{"kind":"number","min":0,"max":99,"unit":"raw"}
+    }
+  },
+  "ModEchoVerb": {
+    "chapter":"Reverb",
+    "controls":{
+      "Size":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Echo Tone":{"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "Low Level":{"kind":"number","min":-100,"max":100,"unit":"raw"}
+    }
+  },
+  "Q-Wah": {
+    "chapter":"Modulation",
+    "controls":{"Q-Intensity":{"kind":"number","min":0,"max":99,"unit":"raw"}}
+  },
+  "Flanger": {
+    "chapter":"Modulation",
+    "controls":{
+      "Depth Mod":{"kind":"number","min":0,"max":99,"unit":"raw"},
+      "Speed Mod":{"kind":"number","min":0,"max":99,"unit":"raw"}
+    }
+  },
+  "Octaver": {
+    "chapter":"Harmonizer",
+    "controls":{
+      "Envelope":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Sensitivity":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Fuzz":{"kind":"number","min":0,"max":11,"unit":"raw"},
+      "Filter A":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Filter B":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Resonance A":{"kind":"number","min":0,"max":10,"unit":"raw"},
+      "Resonance B":{"kind":"number","min":0,"max":10,"unit":"raw"}
+    }
+  },
+  "DynaVerb": {
+    "chapter":"Reverb",
+    "controls":{
+      "Threshold":{"kind":"number","min":-80,"max":0,"unit":"dB"},
+      "Low Level":{"kind":"number","min":-100,"max":100,"unit":"raw"}
+    }
+  },
+  "TremoloVerb": {
+    "chapter":"Reverb",
+    "controls":{
+      "Pre Delay":{"kind":"number","min":0,"max":1500,"unit":"ms"},
+      "Low Level":{"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "High Level":{"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "High Freq":{"kind":"number","min":300,"max":8000,"unit":"raw"}
+    }
+  },
+  "Plate": {
+    "chapter":"Reverb",
+    "controls":{"Low Damp":{"kind":"number","min":0,"max":100,"unit":"raw"}}
+  },
+  "UltraTap": {
+    "chapter":"Delay",
+    "controls":{
+      "Pre Delay":{"kind":"number","min":0,"max":1000,"unit":"ms"},
+      "Spread":{"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "Taper":{"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "Feedback":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Width":{"kind":"number","min":-100,"max":100,"unit":"raw"}
+    }
+  },
+  "MicroPitch": {
+    "chapter":"Harmonizer",
+    "controls":{
+      "Pitch Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Delay A":{"kind":"number","min":0,"max":2000,"unit":"ms"},
+      "Feedback":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Tone":{"kind":"number","min":-100,"max":100,"unit":"raw"}
+    }
+  },
+  "Synthonizer": {
+    "chapter":"Synth",
+    "controls":{
+      "Vox Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Wave Mix A":{"kind":"number","min":100,"max":600,"unit":"raw"},
+      "Octave B":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Verb Level":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Verb Decay":{"kind":"number","min":0.1,"max":10,"unit":"s"}
+    }
+  },
+  "EQ Compressor": {
+    "chapter":"EQ",
+    "controls":{"Width 2":{"kind":"number","min":1,"max":10,"unit":"raw"}}
+  },
+  "RingMod": {
+    "chapter":"Modulation",
+    "controls":{
+      "Tone":{"kind":"number","min":0,"max":99,"unit":"raw"},
+      "Depth Mod":{"kind":"number","min":0,"max":99,"unit":"raw"}
+    }
+  },
+  "Crystals": {
+    "chapter":"Harmonizer",
+    "controls":{
+      "Pitch Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Pitch A":{"kind":"number","min":-2410,"max":2410,"unit":"cents","integer":true},
+      "Pitch B":{"kind":"number","min":-2410,"max":2410,"unit":"cents","integer":true},
+      "Rev Delay A":{"kind":"number","min":0,"max":2000,"unit":"ms"},
+      "Feedback A":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Feedback B":{"kind":"number","min":0,"max":100,"unit":"raw"}
+    }
+  },
+  "H910 H949": {
+    "chapter":"Harmonizer",
+    "controls":{
+      "Pitch Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Delay A":{"kind":"number","min":0,"max":2000,"unit":"ms"},
+      "Delay B":{"kind":"number","min":0,"max":2000,"unit":"ms"}
+    }
+  },
+  "MangledVerb": {
+    "chapter":"Reverb",
+    "controls":{
+      "Low Level":{"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "Mid Level":{"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "High Level":{"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "Wobble":{"kind":"number","min":0,"max":100,"unit":"raw"}
+    }
+  },
+  "Chorus": {
+    "chapter":"Modulation",
+    "controls":{
+      "Depth":{"kind":"number","min":0,"max":99,"unit":"raw"},
+      "Feedback":{"kind":"number","min":-100,"max":100,"unit":"raw"}
+    }
+  },
+  "Mod Delay": {
+    "chapter":"Delay",
+    "controls":{
+      "Feedback A":{"kind":"number","min":0,"max":110,"unit":"raw"},
+      "Feedback B":{"kind":"number","min":0,"max":110,"unit":"raw"}
+    }
+  },
+  "CrushStation": {
+    "chapter":"Distortion",
+    "controls":{
+      "Drive":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Bass":{"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "Mid":{"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "Mid Freq":{"kind":"number","min":200,"max":3000,"unit":"Hz"},
+      "Treble":{"kind":"number","min":-100,"max":100,"unit":"raw"}
+    }
+  },
+  "Quadravox": {
+    "chapter":"Harmonizer",
+    "controls":{"Pitch Mix":{"kind":"number","min":0,"max":100,"unit":"raw"}}
+  },
+  "HarModulator": {
+    "chapter":"Harmonizer",
+    "controls":{"Mod Speed":{"kind":"number","min":0,"max":100,"unit":"raw"}}
+  },
+  "PitchFlex": {
+    "chapter":"Harmonizer",
+    "controls":{
+      "H-T Gliss":{"kind":"number","min":0,"max":200,"unit":"raw"},
+      "T-H Gliss":{"kind":"number","min":0,"max":200,"unit":"raw"},
+      "Shape":{"kind":"number","min":-10,"max":10,"unit":"raw"}
+    }
+  }
+}

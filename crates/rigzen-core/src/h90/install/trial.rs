@@ -154,7 +154,11 @@ fn evidence(target: &Playlist, proposed: &Definition) -> Result<Value> {
         "only unregistered series pairs can be trialed"
     );
     let mut supported = [false; 2];
-    for entry in target.entries.values().filter(|row| !row.blank) {
+    for entry in target
+        .entries
+        .values()
+        .filter(|row| !row.blank && !row.catalog_only)
+    {
         let Some(layout) = BOOK.layout(entry.codes) else {
             continue;
         };

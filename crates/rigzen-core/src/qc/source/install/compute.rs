@@ -65,40 +65,53 @@ pub(super) fn check_target(d: &Definition) -> Result<()> {
     Ok(())
 }
 
+/// Connect the downstream lane before directing signal into it.
+pub(super) fn connect_ports(
+    before: [(u32, u32); 4],
+    target: [(u32, u32); 4],
+) -> Result<Vec<Action>> {
+    let mut routes = vec![];
+    for row in [2u8, 0, 1, 3] {
+        if before[row as usize] != target[row as usize] {
+            ensure!(row == 0 || row == 2, "unrecognized QC port change");
+            let (input, output) = target[row as usize];
+            routes.push(Action::Ports { row, input, output });
+        }
+    }
+    Ok(routes)
+}
+
+pub(super) fn connect_split(before: &[Split], points: &Split) -> Result<Action> {
+    ensure!(
+        matches!(before, [point] if point.split == -1 && point.mix == -1)
+            && (1..8).contains(&points.split)
+            && (points.split + 1..8).contains(&points.mix),
+        "unverified QC split change"
+    );
+    Ok(Action::Split {
+        row: 2,
+        points: points.clone(),
+    })
+}
+
 /// A phase boundary is deliberate. Every insertion must return a complete
 /// independent parameter table before another block can be requested.
 pub(super) fn topology(
     target: &Definition,
     base: &Definition,
 ) -> Result<(Vec<Action>, Vec<Action>)> {
-    let mut routes = vec![];
+    let mut routes = connect_ports(
+        base.rows.each_ref().map(ports),
+        target.rows.each_ref().map(ports),
+    )?;
     let mut order = vec![];
-    // Connect the downstream lane before directing signal into it.
-    for row in [2u8, 0, 1, 3] {
-        let from = &base.rows[row as usize];
-        let to = &target.rows[row as usize];
-        if ports(from) != ports(to) {
-            ensure!(row == 0 || row == 2, "unrecognized QC port change");
-            let (input, output) = ports(to);
-            routes.push(Action::Ports { row, input, output });
-        }
-    }
     for (i, (from, to)) in base.rows.iter().zip(&target.rows).enumerate() {
         if from.split_points != to.split_points {
             let [points] = to.split_points.as_slice() else {
                 anyhow::bail!("unrecognized QC split change")
             };
-            ensure!(
-                i == 2
-                    && matches!(from.split_points.as_slice(),[point] if point.split == -1 && point.mix == -1)
-                    && (1..8).contains(&points.split)
-                    && (points.split + 1..8).contains(&points.mix),
-                "unverified QC split change"
-            );
-            routes.push(Action::Split {
-                row: i as u8,
-                points: points.clone(),
-            });
+            ensure!(i == 2, "unverified QC split change");
+            routes.push(connect_split(&from.split_points, points)?);
         }
         for (c, (current, goal)) in from.cells.iter().zip(&to.cells).enumerate() {
             let Some(cell) = goal else {
@@ -120,13 +133,16 @@ pub(super) fn topology(
 
 /// Use the same order with observed native targets and newly authored IDs.
 /// Finish both branches before placing the shared output.
-pub(super) fn insertions(target: &Definition, mut cells: Vec<(u8, u8, u32)>) -> Vec<Action> {
+pub(super) fn insertions(target: &Definition, cells: Vec<(u8, u8, u32)>) -> Vec<Action> {
+    ordered_insertions(target.rows[2].split_points.first(), cells)
+}
+
+pub(super) fn ordered_insertions(
+    points: Option<&Split>,
+    mut cells: Vec<(u8, u8, u32)>,
+) -> Vec<Action> {
     cells.sort_unstable_by_key(|&(row, column, _)| {
-        let after = row == 2
-            && target.rows[2]
-                .split_points
-                .first()
-                .is_some_and(|p| p.mix < i32::from(column));
+        let after = row == 2 && points.is_some_and(|p| p.mix < i32::from(column));
         (if after { 4 } else { row }, column)
     });
     cells

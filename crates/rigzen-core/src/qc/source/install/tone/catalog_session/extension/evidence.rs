@@ -23,10 +23,11 @@ fn checked_grid(bound: &Binding, sample: &VacantGrid, affected: &[usize]) -> Res
     ensure!(
         (row.in_portid, row.out_portid) == (1, 19)
             && row.split_control_points.is_empty()
+            && !bound.draft.doc.linked()
             && bound
                 .blocks
                 .iter()
-                .all(|(&column, trial)| row.models[usize::from(column)].hash == trial.id),
+                .all(|(&column, trial)| row.models[usize::from(column.column())].hash == trial.id),
         "observed working row differs from the QC chain"
     );
     for &column in affected {
@@ -60,7 +61,7 @@ fn checked_grid(bound: &Binding, sample: &VacantGrid, affected: &[usize]) -> Res
                 "unexpected retained state in empty QC cell"
             );
         } else {
-            let trial = &bound.blocks[&u8::try_from(column)?];
+            let trial = &bound.blocks[&Slot::cell(0, u8::try_from(column)?)];
             ensure!(
                 block.params.len() == trial.count + 1 && mask.scenes.len() == 8,
                 "unexpected model or bypass layout in observed QC cell"
@@ -90,7 +91,10 @@ impl Draft {
         let original = Binding::new(self, catalog, Purpose::Rehearsal)?;
         let revised = Binding::new(&next, catalog, Purpose::Rehearsal)?;
         let affected = (0_u8..8)
-            .filter(|c| original.blocks.get(c).map(|b| b.id) != revised.blocks.get(c).map(|b| b.id))
+            .filter(|c| {
+                original.blocks.get(&Slot::cell(0, *c)).map(|b| b.id)
+                    != revised.blocks.get(&Slot::cell(0, *c)).map(|b| b.id)
+            })
             .map(usize::from)
             .collect::<Vec<_>>();
         ensure!(
@@ -111,7 +115,7 @@ impl Draft {
                 );
             }
             [c] if new.chains[0].models[*c].hash != 0 => {
-                let col = u8::try_from(*c)?;
+                let col = Slot::cell(0, u8::try_from(*c)?);
                 if old.chains[0].models[*c].hash == 0 {
                     compare::insertion(a, b, &revised.blocks[&col], 0, *c, (1, 19))?;
                 }

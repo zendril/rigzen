@@ -91,6 +91,11 @@ fn assess(
     if effects.contains(&None) {
         return Err("missing_catalog_reference");
     }
+    // An object effect can share Thru's zero code. The target decoder
+    // has already checked its catalog reference and native payload.
+    if row.catalog_only {
+        return Err("catalog_only_algorithm");
+    }
     if row.codes == [BOOK.thru.code; 2] {
         return Err("no_effect_payload");
     }
@@ -341,6 +346,20 @@ mod tests {
             assert_eq!(
                 assess(&wrong, [Some("Room"), Some("Spring")], Some(route)),
                 Err("unsupported_side_combination")
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn zero_code_object_effect_is_neither_thru_nor_a_reference_conflict() -> anyhow::Result<()> {
+        let mut row = guarded_target()?.entries[&99].clone();
+        row.catalog_only = true;
+        for (code, other) in [(0, "Thru"), (SPRING, "Spring")] {
+            row.codes = [0, code];
+            assert_eq!(
+                assess(&row, [Some("Example Echo"), Some(other)], routing(&row)),
+                Err("catalog_only_algorithm")
             );
         }
         Ok(())

@@ -118,3 +118,92 @@ pub(super) fn proposals(
     );
     assert!(updated["definition"]["blocks"].get("R1C2").is_none());
 }
+
+/// The catalog here only has grid cells. It can draft parallel paths, but
+/// cannot authorize a connected split without the registered lane models.
+pub(super) fn parallel(
+    dir: &std::path::Path,
+    cli: &impl Fn(&[&str]) -> Value,
+    tool: &mut impl FnMut(&str, Value, bool) -> Value,
+) {
+    assert_eq!(cli(&["models"])["routing"]["linked_parallel"], false);
+    let mut d = tool("tone_status", json!({}), true)["definition"].clone();
+    d["parallel"] = json!({"split":2,"merge":5});
+    for at in ["R3C2", "R4C2", "R3C8"] {
+        d["blocks"][at] = json!({"id":50123,"controls":{"Gain":2}});
+    }
+    let preview = tool("tone_preview", json!({"definition":d.to_string()}), true);
+    assert_eq!(preview["routing_change"]["before"], "single_row");
+    assert_eq!(preview["branch_a"], json!(["R3C2"]));
+    assert_eq!(preview["branch_b"], json!(["R4C2"]));
+    assert_eq!(preview["common_output"], json!(["R3C8"]));
+    assert_eq!(preview["insertions"], 3);
+    let apply = |tool: &mut dyn FnMut(&str, Value, bool) -> Value, p: &Value| {
+        fs::write(dir.join("tone.yaml"), p["yaml"].as_str().unwrap()).unwrap();
+        let id = p["preview_id"].as_str().unwrap();
+        assert_eq!(
+            cli(&["preview", "tone.yaml", "--session", "grid"])["preview_id"],
+            id
+        );
+        let accepted = tool("tone_apply", json!({"preview_id":id}), true);
+        assert_eq!(
+            accepted,
+            cli(&[
+                "apply",
+                "tone.yaml",
+                "--simulate",
+                "--session",
+                "grid",
+                "--approve",
+                id
+            ])
+        );
+    };
+    apply(tool, &preview);
+    let revision = tool(
+        "tone_adjust",
+        json!({"at":"R4C2","control":"Gain","value":3.5}),
+        true,
+    );
+    assert_eq!(revision["change_count"], 1);
+    assert_eq!(revision["changes"][0]["at"], "R4C2");
+    apply(tool, &revision);
+    let repeat = tool("tone_preview", json!({"definition":revision["yaml"]}), true);
+    assert_eq!(repeat["change_count"], 0);
+    assert_eq!(repeat["request_count"], 0);
+    apply(tool, &repeat);
+    d["parallel"]["merge"] = 6.into();
+    tool("tone_preview", json!({"definition":d.to_string()}), false);
+}
+
+#[test]
+fn attached_routing_permission_requires_explicit_insert_and_catalog_permissions() {
+    for missing in [
+        "--catalog",
+        "--allow-inserts",
+        "--device",
+        "--muted",
+        "--approve",
+        "--session",
+    ] {
+        let mut args = vec!["tone", "mcp", "--allow-routing"];
+        for (flag, value) in [
+            ("--catalog", "none"),
+            ("--allow-inserts", ""),
+            ("--device", ""),
+            ("--muted", ""),
+            ("--approve", "unused"),
+            ("--session", "absent"),
+        ] {
+            if flag == missing {
+                continue;
+            }
+            args.push(flag);
+            if !value.is_empty() {
+                args.push(value);
+            }
+        }
+        let result = rigzen().args(&args).output().unwrap();
+        assert_eq!(result.status.code(), Some(2), "{args:?}");
+    }
+}

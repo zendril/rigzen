@@ -31,6 +31,7 @@ impl Playlist {
             self.manifest.is_some()
                 && self.profile.is_some()
                 && !entry.blank
+                && !entry.catalog_only
                 && self.aliases(slot) == [slot],
             "detour requires a unique non-INIT H90 program on the reviewed target"
         );
@@ -74,6 +75,10 @@ impl Playlist {
         );
         result["observation_sha256"] = observed.fingerprint()?.into();
         result["saved_positions_compared"] = self.entries.len().into();
+        if observed.trial_rounded_mix {
+            result["working_controls_exact"] = 9.into();
+            result["trial_readback_rounding"] = json!({"side":"A","control":"mmis","saved":20.0,"working":f64::from(20.0f32.next_up()),"unit":"%"});
+        }
         Ok(result)
     }
 

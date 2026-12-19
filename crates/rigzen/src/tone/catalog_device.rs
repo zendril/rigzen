@@ -101,7 +101,7 @@ pub(super) fn run(
         Task::Discard => journal.discard(session()?, draft, isolation, approval),
         Task::Preview if !options.device => session()?.preview_cached(draft, catalog),
         Task::Preview => Ok(journal
-            .observe(session()?, draft, isolation, true, true)?
+            .observe(session()?, draft, isolation, Permissions::REVIEWED)?
             .review()
             .clone()),
         Task::Apply => {
@@ -110,7 +110,7 @@ pub(super) fn run(
                 id != journal.id,
                 "review this revision and approve its exact preview_id"
             );
-            let change = journal.observe(session()?, draft, isolation, true, true)?;
+            let change = journal.observe(session()?, draft, isolation, Permissions::REVIEWED)?;
             journal.commit(count, draft, change, id, isolation)
         }
     }
@@ -119,6 +119,23 @@ pub(super) fn run(
 // One operator-pinned session, declaration set, inventory and expiry.
 // Attachment and status only replay local records. The assistant can never
 // provide a path, position or approval for selection, discard or save.
+#[derive(Clone, Copy)]
+pub(super) struct Permissions {
+    pub allow_inserts: bool,
+    pub allow_structure: bool,
+    pub allow_routing: bool,
+}
+
+impl Permissions {
+    // The CLI operator reviews each exact preview. MCP grants are fixed
+    // when launching the server, before any assistant request.
+    const REVIEWED: Self = Self {
+        allow_inserts: true,
+        allow_structure: true,
+        allow_routing: true,
+    };
+}
+
 pub(super) struct Editor {
     dir: PathBuf,
     id: String,
@@ -127,8 +144,7 @@ pub(super) struct Editor {
     checkpoint: String,
     catalog: Arc<Catalog>,
     isolation: Isolation,
-    allow_inserts: bool,
-    allow_structure: bool,
+    permissions: Permissions,
     expires: Instant,
 }
 
@@ -144,8 +160,7 @@ impl Editor {
         id: String,
         catalog: Arc<Catalog>,
         isolation: Isolation,
-        allow_inserts: bool,
-        allow_structure: bool,
+        permissions: Permissions,
     ) -> Result<Self> {
         ensure!(cfg!(windows), "live QC catalog sessions require Windows");
         let journal = Journal::open(&dir, &catalog)?;
@@ -175,8 +190,7 @@ impl Editor {
             checkpoint,
             catalog,
             isolation,
-            allow_inserts,
-            allow_structure,
+            permissions,
             expires: Instant::now() + Duration::from_secs(3600),
         })
     }
@@ -212,36 +226,30 @@ impl Editor {
         data["device_access"] = false.into();
         data["permits_save"] = false.into();
         data["permits_discard"] = false.into();
-        data["permits_insertions"] = self.allow_inserts.into();
+        data["permits_insertions"] = self.permissions.allow_inserts.into();
+        data["permits_routing"] = (self.permissions.allow_inserts
+            && self.permissions.allow_routing
+            && data["routing"] != "linked_parallel")
+            .into();
         let verified = self.catalog.verified_structural_operations();
         data["verified_structural_operations"] = serde_json::json!(verified);
-        data["permits_structure"] = (self.allow_structure && !verified.is_empty()).into();
+        data["permits_structure"] =
+            (self.permissions.allow_structure && !verified.is_empty() && data["routing"].is_null())
+                .into();
         Ok(data)
     }
 
     pub(super) fn preview(&self, draft: &Draft) -> Result<Value> {
         let (journal, session) = self.open()?;
         Ok(journal
-            .observe(
-                session,
-                draft,
-                self.isolation,
-                self.allow_inserts,
-                self.allow_structure,
-            )?
+            .observe(session, draft, self.isolation, self.permissions)?
             .review()
             .clone())
     }
 
     pub(super) fn apply(&mut self, draft: &Draft, id: &str) -> Result<Value> {
         let (journal, session) = self.open()?;
-        let change = journal.observe(
-            session,
-            draft,
-            self.isolation,
-            self.allow_inserts,
-            self.allow_structure,
-        )?;
+        let change = journal.observe(session, draft, self.isolation, self.permissions)?;
         ensure!(
             Instant::now() < self.expires,
             "catalog authorization expired"

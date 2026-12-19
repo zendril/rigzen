@@ -66,6 +66,14 @@ fn payload(buf: &Buffer<'_>) -> Result<usize> {
 // The observed encoder emits compact JSON. Preserve whitespace, ordering,
 // unrecognized fields and number spelling everywhere outside the requested tokens.
 pub(super) fn replace(raw: &mut String, key: &str, value: f64) -> Result<()> {
+    let token = number_token(raw, key)?;
+    raw.replace_range(token, &serde_json::to_string(&value)?);
+    Ok(())
+}
+
+/// A top-level field in an already validated, flat algorithm payload. Keep
+/// whitespace intact, including in older library examples.
+pub(super) fn number_token(raw: &str, key: &str) -> Result<std::ops::Range<usize>> {
     let needle = format!(r#""{key}":"#);
     let mut hits = raw.match_indices(&needle);
     let start = hits.next().context("unsupported H90 field encoding")?.0 + needle.len();
@@ -73,10 +81,11 @@ pub(super) fn replace(raw: &mut String, key: &str, value: f64) -> Result<()> {
     let digits = raw[start..]
         .find([',', '}'])
         .context("unterminated H90 field")?;
-    let end = start + digits;
-    serde_json::from_str::<f64>(&raw[start..end])?;
-    raw.replace_range(start..end, &serde_json::to_string(&value)?);
-    Ok(())
+    let slice = &raw[start..start + digits];
+    let token = slice.trim();
+    serde_json::from_str::<serde_json::Number>(token)?;
+    let first = start + slice.len() - slice.trim_start().len();
+    Ok(first..first + token.len())
 }
 
 pub(super) fn checked_displacement(

@@ -2,7 +2,7 @@
 //! reopened offline. Every executable operation is derived again from the
 //! supplied source, verified archives and the exact two staged candidates.
 mod run;
-pub(crate) use run::recorded_recall;
+pub(crate) use run::{recorded_library, recorded_recall, recorded_trial};
 mod status;
 
 use crate::{

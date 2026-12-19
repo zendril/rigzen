@@ -1,4 +1,4 @@
-//! One connected serial row on a QC with a known empty return position.
+//! One connected QC grid with a known empty return position.
 //! Creation and revisions have separate approvals. A session can be
 //! reconstructed only by checking every original native readback.
 use super::{Address, Draft, Operation, action::Action, blank_review, mics, setting_key, sparse};
@@ -18,15 +18,18 @@ use std::collections::BTreeMap;
 mod binding;
 mod changes;
 mod extension;
+mod lanes;
 mod microphones;
 mod modes;
 mod permit;
 mod rehearsal;
+mod routing;
+pub(in crate::qc) use lanes::scope as mixer_scope;
 mod scenes;
 mod start;
 #[cfg(test)]
 mod tests;
-use binding::{Binding, Purpose};
+use binding::{Binding, Purpose, Slot};
 use changes::{Addressed, Delta, Key, Raw, Settings, Step};
 pub use extension::Extension;
 pub use permit::Permit;
@@ -130,6 +133,9 @@ impl Session {
             "audio_verified":false,"initial_settings_verified":self.history.revision>0});
         if let Some(proposal) = &self.manual_revision {
             result["manual_revision"] = proposal.clone();
+        }
+        if draft.doc.linked() {
+            draft.describe_route(&mut result)?;
         }
         self.bound.pin_mic_scope(&mut result)?;
         Ok(result)

@@ -4,6 +4,7 @@ mod builder;
 pub mod comparison;
 pub mod edit;
 pub mod effects;
+pub mod factory;
 mod general;
 pub mod install;
 pub(crate) mod models;
@@ -149,9 +150,8 @@ impl Buffer<'_> {
         Ok(STANDARD.decode(encoded)?)
     }
 
-    fn algorithm(&self, pos: usize) -> Result<Map<String, Value>> {
-        let raw = self.algorithm_bytes(pos)?;
-        let mut decoder = serde_json::Deserializer::from_slice(&raw);
+    fn algorithm(raw: &[u8]) -> Result<Map<String, Value>> {
+        let mut decoder = serde_json::Deserializer::from_slice(raw);
         let fields = serde::Deserializer::deserialize_map(&mut decoder, UniqueFields)?;
         decoder.end()?;
         ensure!(
@@ -191,6 +191,13 @@ pub fn parse(bytes: &[u8]) -> Result<Program> {
 
 // Saved program replies can include native empty placeholders.
 fn parse_native(bytes: &[u8]) -> Result<Program> {
+    parse_with(bytes, |b, pos| b.algorithm_bytes(pos))
+}
+
+fn parse_with(
+    bytes: &[u8],
+    payload: impl Fn(&Buffer<'_>, usize) -> Result<Vec<u8>>,
+) -> Result<Program> {
     crate::check_size(bytes)?;
     let buf = Buffer(bytes);
     let root = buf.follow(0)?;
@@ -214,7 +221,9 @@ fn parse_native(bytes: &[u8]) -> Result<Program> {
         program.preset_labels.insert(side, label);
         let block = buf.required(root, 2 + index)?;
         if let Some(pos) = buf.field(block, 0)? {
-            program.algorithm_data.insert(side, buf.algorithm(pos)?);
+            program
+                .algorithm_data
+                .insert(side, Buffer::algorithm(&payload(&buf, pos)?)?);
         }
     }
     Ok(program)

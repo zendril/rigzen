@@ -23,6 +23,66 @@ pub(crate) fn recorded_recall(dir: &Path, slot: u8) -> Result<(RecallObservation
     recall(dir, slot, VERSION)
 }
 
+// A trial can stop after capturing both archives and the complete event
+// pair, before writing a final receipt. Recheck the evidence offline without
+// creating a receipt or issuing another selection. A mismatching receipt
+// must never fall back to this path.
+pub(crate) fn recorded_trial(dir: &Path, slot: u8) -> Result<(RecallObservation, Value)> {
+    observed_trial(dir, slot, false)
+}
+
+// A previously unsupported working control can interrupt decoding after
+// a PC. Only an exact notification body match with a separate complete
+// capture can establish the later observation. Never issue a second PC.
+pub(crate) fn recorded_library(dir: &Path, slot: u8) -> Result<(RecallObservation, Value)> {
+    observed_trial(dir, slot, true)
+}
+
+fn observed_trial(dir: &Path, slot: u8, library: bool) -> Result<(RecallObservation, Value)> {
+    if crate::h90_library_create::result_recorded(dir)? {
+        return recorded_recall(dir, slot);
+    }
+    ensure!(
+        dir.symlink_metadata()?.is_dir(),
+        "expected H90 trial journal"
+    );
+    let log = RecallObservation {
+        before: playlist_capture(&dir.join("before"))?,
+        after: playlist_capture(&dir.join("after"))?,
+        intent: archive::member(dir, "intent.json")?,
+    };
+    let intent: Value = serde_json::from_slice(&log.intent)?;
+    ensure!(
+        intent["slot"] == slot
+            && if library {
+                intent["format"] == "rigzen.h90-library-selection"
+                    && intent["library_trial"] == "recall"
+            } else {
+                intent["pair_trial"] == "recall_trial"
+            },
+        "missing exact trial recall intent"
+    );
+    let events = archive::member(dir, "events.syx")?;
+    let observed = log.selection_receipt(
+        slot,
+        Some((
+            &archive::member(&dir.join("after"), "snapshot.syx")?,
+            &events,
+        )),
+    )?;
+    ensure!(
+        if library {
+            observed["working_identity_and_labels_match"] == true
+                && observed["routing_match"] == true
+                && observed["saved_positions_compared"] == 99
+        } else {
+            observed["trial_readback_rounding"].is_object()
+        },
+        "missing completed H90 trial receipt"
+    );
+    Ok((log, observed["feedback"].clone()))
+}
+
 fn recall(dir: &Path, slot: u8, version: u8) -> Result<(RecallObservation, Value)> {
     ensure!(
         dir.symlink_metadata()?.is_dir(),

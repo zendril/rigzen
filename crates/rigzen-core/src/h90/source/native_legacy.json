@@ -1,0 +1,127 @@
+{
+  "Vibrato": {
+    "side":"A","code":6031363,
+    "controllers":{"alg-hotknob-obj":[2],"itsy":[0],"dpth":[0],"sped":[4],"wdth":[4],"dmod":[4],"msrc":[4]},
+    "fields":{"Speed Mod":"smod"}
+  },
+  "Phaser": {
+    "side":"B","code":6029825,
+    "controllers":{"alg-hotknob-obj":[2],"itsy":[5],"type":[5],"dpth":[5],"sped":[5],"shpe":[5],"stgs":[5]},
+    "fields":{"Depth Mod":"dmod","Speed Mod":"smod"}
+  },
+  "Undulator": {
+    "side":"B","code":6031621,
+    "controllers":{"alg-hotknob-obj":[2],"itsy":[3,4,5],"type":[5],"sped":[1]},
+    "fields":{"Depth":"dpth","Spread":"fdbk","Depth Mod":"dmod","Speed Mod":"smod"}
+  },
+  "ModEchoVerb": {
+    "side":"B","code":6162177,
+    "controllers":{"mmix":[2,3],"dcay":[3],"pdly":[3],"efbk":[3],"fxmx":[1],"hilv":[1]},
+    "fields":{"Size":"size","Echo Tone":"eton","Modulation Rate":"mrat","Low Level":"lolv"}
+  },
+  "Q-Wah": {
+    "side":"B","code":6030085,
+    "controllers":{"base":[3,5],"dpth":[3,5],"sped":[2],"dmod":[4],"smod":[4],"mrat":[4],"msrc":[4]},
+    "fields":{"Q-Intensity":"itsy"}
+  },
+  "Flanger": {
+    "side":"B","code":6030338,
+    "controllers":{"alg-hotknob-obj":[2],"itsy":[3,5],"type":[3,5],"dpth":[3,5],"sped":[3,5]},
+    "fields":{"Depth Mod":"dmod","Speed Mod":"smod"}
+  },
+  "SpaceTime": {
+    "side":"B","code":6226966,
+    "controllers":{"alg-hotknob-obj":[2],"mmix":[4,5],"lmod":[4],"rate":[4],"lvrb":[5],"decy":[4],"ldly":[4,5],"fbck":[1]},
+    "fields":{"Delay A":"dlya","Delay B":"dlyb"}
+  },
+  "Octaver": {
+    "side":"A","code":6096645,
+    "controllers":{"pmix":[0]},
+    "fields":{"Envelope":"atck","Sensitivity":"sens","Fuzz":"fuzz","Filter A":"flta","Filter B":"fltb","Resonance A":"resa","Resonance B":"resb"}
+  },
+  "DynaVerb": {
+    "side":"B","code":6163202,
+    "controllers":{"mmix":[3],"size":[2],"rtio":[3,4],"atck":[3,4,5],"rlse":[3,4,5],"cpin":[4,5]},
+    "fields":{"Threshold":"thrs","Low Level":"lolv"}
+  },
+  "TremoloVerb": {
+    "side":"B","code":6162945,
+    "controllers":{"mmix":[1,4],"dcay":[3,4,5],"size":[3,4,5],"sped":[2,3,4,5],"shap":[4]},
+    "fields":{"Pre Delay":"pdly","Low Level":"lolv","High Level":"hilv","High Freq":"hifq"}
+  },
+  "Plate": {
+    "side":"B","code":6161154,
+    "controllers":{"alg-hotknob-obj":[2],"mmix":[3,4],"dcay":[4],"size":[4],"pdly":[4],"hidp":[1,4],"dist":[4],"diff":[4],"mod_":[4],"tone":[1,4]},
+    "fields":{"Low Damp":"lodp"}
+  },
+  "Filter Pong": {
+    "side":"A","code":5965575,
+    "controllers":{"alg-hotknob-obj":[2],"mmix":[3],"dlya":[3],"dlyb":[3],"fdbk":[0,3,5],"slur":[0],"mshp":[5],"mdpt":[5],"mspd":[5],"fltr":[3,4]},
+    "fields":{"Delay Mix":"dmix"}
+  },
+  "MicroPitch": {
+    "side":"B","code":6095873,
+    "controllers":{"dlyb":[1]},"preserved_expression":["dlyb"],
+    "fields":{"Pitch A":"pcha","Pitch Mix":"pmix","Delay A":"dlya","Feedback":"fdbk","Tone":"tone"}
+  },
+  "Synthonizer": {
+    "side":"A","code":6097413,
+    "controllers":{"mmix":[0]},"preserved_expression":["mmix"],
+    "fields":{"Vox Mix":"vmix","Wave Mix A":"wavs","Sweep B":"swep","Octave B":"octv","Verb Level":"verb","Verb Decay":"vdcy"}
+  },
+  "EQ Compressor": {
+    "side":"A","code":6226700,
+    "controllers":{"wid1":[0]},
+    "fields":{"Gain 1":"gan1","Gain 2":"gan2","Width 2":"wid2","Bass":"bass","Trim":"trim"}
+  },
+  "RingMod": {
+    "side":"A","code":6031886,
+    "controllers":{"alg-hotknob-obj":[2],"itsy":[0]},"selectors":{"type":2},
+    "fields":{"Tone":"tone","Depth Mod":"dmod"}
+  },
+  "Crystals": {
+    "side":"B","code":6096899,
+    "controllers":{"vmix":[1],"vdcy":[1]},"preserved_expression":["vmix","vdcy"],
+    "fields":{"Pitch Mix":"pmix","Pitch A":"pcha","Pitch B":"pchb","Rev Delay A":"dlya","Feedback A":"fbka","Feedback B":"fbkb"}
+  },
+  "H910 H949": {
+    "side":"B","code":6096141,
+    "controllers":{"fbka":[1],"fbkb":[1]},"preserved_expression":["fbka","fbkb"],
+    "fields":{"Pitch Mix":"pmix","Delay A":"dlya","Delay B":"dlyb"}
+  },
+  "MangledVerb": {
+    "side":"B","code":6162690,
+    "controllers":{"size":[3],"odrv":[1]},"preserved_expression":["odrv"],
+    "fields":{"Decay":"dcay","Pre Delay":"pdly","Low Level":"lolv","Mid Level":"mdlv","High Level":"hilv","Wobble":"wble"}
+  },
+  "Chorus": {
+    "side":"B","code":6029573,
+    "controllers":{"itsy":[1],"dmod":[5],"smod":[5]},
+    "fields":{"Depth":"dpth","Feedback":"fdbk"}
+  },
+  "Mod Delay": {
+    "side":"A","code":5964802,
+    "controllers":{"alg-hotknob-obj":[2],"mmix":[0]},"preserved_expression":["mmix","dlya","dlyb"],
+    "fields":{"Delay Mix":"dmix","Feedback A":"fbka","Feedback B":"fbkb","Modulation Depth":"mdpt","Modulation Speed":"mspd","Filter":"fltr"}
+  },
+  "CrushStation": {
+    "side":"B","code":6227458,
+    "controllers":{"alg-out-gain-obj":[3],"alg-hotknob-obj":[2],"mmix":[3],"ssag":[4],"cntr":[1]},"preserved_expression":["cntr"],"preserved_switch":["ssag"],
+    "fields":{"Drive":"drve","Bass":"bass","Mid":"mids","Mid Freq":"mfrq","Treble":"trbl"}
+  },
+  "Quadravox": {
+    "side":"A","code":6095363,
+    "controllers":{"alg-hotknob-obj":[2],"pchb":[3],"pchd":[3],"dlyg":[0]},"preserved_expression":["pchb","pchc"],
+    "fields":{"Pitch Mix":"pmix"}
+  },
+  "HarModulator": {
+    "side":"B","code":6095622,
+    "controllers":{"alg-hotknob-obj":[2],"mmix":[5],"dlya":[5],"dlyb":[5],"fdbk":[5]},"preserved_expression":["pmix"],"selectors":{"shap":3},
+    "fields":{"Mod Speed":"mspd"}
+  },
+  "PitchFlex": {
+    "side":"B","code":6096394,
+    "controllers":{"alg-hotknob-obj":[2],"mmix":[4],"pmix":[4],"hela":[4],"helb":[4],"fltr":[1]},
+    "fields":{"H-T Gliss":"htgs","T-H Gliss":"thgs","Shape":"shap"}
+  }
+}

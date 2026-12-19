@@ -87,7 +87,7 @@ impl FactoryMic {
         to: &str,
     ) -> Result<Self> {
         ensure!(
-            matches!(row, 0 | 2)
+            matches!(row, 0 | 2 | 3)
                 && column < 8
                 && from != to
                 && menu.choices.contains_key(from)

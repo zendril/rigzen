@@ -110,9 +110,9 @@ fn blank(name: &str) -> Result<Definition> {
     })
 }
 
-fn neutral_grid(tone: &Tone) -> Result<Definition> {
-    let mut d = blank(tone.name())?;
-    if tone.split().is_some() {
+pub(super) fn neutral_grid(name: &str, parallel: bool) -> Result<Definition> {
+    let mut d = blank(name)?;
+    if parallel {
         let lane = &mut d.rows[2];
         lane.splitter = Some(model(models::lane(Role::Splitter))?);
         lane.combined_splitter = Some(model(models::lane(Role::CombinedSplitter))?);
@@ -124,7 +124,7 @@ fn neutral_grid(tone: &Tone) -> Result<Definition> {
 }
 
 pub(super) fn placement(tone: &Tone) -> Result<Definition> {
-    let neutral = neutral_grid(tone)?;
+    let neutral = neutral_grid(tone.name(), tone.split().is_some())?;
     let mut d = neutral.clone();
     for (at, id) in tone.grid() {
         let (r, c) = grid_address(&at)?;
@@ -349,7 +349,10 @@ impl Simulation {
                     (working, vec![])
                 }
             }
-            None => place(neutral_grid(tone)?, &defaults)?,
+            None => place(
+                neutral_grid(tone.name(), tone.split().is_some())?,
+                &defaults,
+            )?,
         };
         let delta = tone.diff(extended.as_ref().or(previous), &defaults, &actual)?;
         let next = if delta.report["can_apply"] == true {

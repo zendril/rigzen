@@ -226,10 +226,10 @@ impl Draft {
         })
     }
 
-    fn route(&self) -> &'static str {
+    pub(super) fn route(&self) -> &'static str {
         if self.doc.parallel.is_some() {
             "linked_parallel"
-        } else if self.doc.blocks.keys().any(|s| s.starts_with("R3")) {
+        } else if self.doc.linked() {
             "linked_serial"
         } else {
             "single_row"
@@ -376,6 +376,30 @@ impl Draft {
         Ok(report)
     }
 
+    pub(super) fn describe_route(&self, report: &mut Value) -> Result<()> {
+        report["routing"] = self.route().into();
+        if let Some(p) = self.doc.parallel {
+            report["parallel"] = json!(p);
+            for key in ["common_input", "branch_a", "branch_b", "common_output"] {
+                report[key] = json!([]);
+            }
+            for at in self.doc.blocks.keys() {
+                let (r, c) = grid_address(at)?;
+                let key = match (r, c + 1) {
+                    (3, _) => "branch_b",
+                    (2, i) if i > usize::from(p.merge) => "common_output",
+                    (2, i) if i >= usize::from(p.split) => "branch_a",
+                    _ => "common_input",
+                };
+                report[key]
+                    .as_array_mut()
+                    .context("missing QC signal path")?
+                    .push(json!(at));
+            }
+        }
+        Ok(())
+    }
+
     pub fn check(&self) -> Result<Value> {
         let mut report = json!({"format":"rigzen.tone.check","valid":true,"definition_id":self.id()?,
             "name":self.doc.name,"firmware":crate::firmware::COROS,"catalog_sha256":self.doc.catalog_sha256,
@@ -383,6 +407,7 @@ impl Draft {
             "device_access":false,"device_write_allowed":false,"target_checked":false,
             "licenses_confirmed":false,"dsp_capacity_confirmed":false,"installed_assets_verified":false,
             "defaults":"inherited_unknown","native_encoding_verified":false});
+        self.describe_route(&mut report)?;
         if !self.doc.scenes.is_empty() {
             report["scenes"] = json!(self.doc.scenes);
         }
@@ -450,10 +475,16 @@ impl DraftGrid {
                     || next.doc.blocks.values().all(|b| b.assets.is_empty()),
                 "different QC library for this simulation"
             );
-            ensure!(
-                old.route() == next.route() && old.doc.parallel == next.doc.parallel,
-                "keep the same QC draft routing"
-            );
+            if old.route() != next.route() || old.doc.parallel != next.doc.parallel {
+                ensure!(
+                    old.doc.parallel.is_none()
+                        && next.doc.linked()
+                        && next.doc.blocks.len() > old.doc.blocks.len(),
+                    "keep existing QC split points and linked rows"
+                );
+                old.check_retained(next)?;
+                report["routing_change"] = json!({"before":old.route(),"after":next.route()});
+            }
             structure::check_files(old, next)?;
         }
         let previous = self.current.as_ref().map(Draft::comparable);

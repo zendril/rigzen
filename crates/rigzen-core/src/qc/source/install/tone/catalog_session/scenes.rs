@@ -8,9 +8,9 @@ use crate::qc::{
 use std::collections::BTreeSet;
 
 pub(super) struct Assignment {
-    pub column: u8,
+    pub column: Slot,
     // None is the registered bypass address for the model.
-    control: Option<String>,
+    pub control: Option<String>,
     pub values: BTreeMap<char, Raw>,
 }
 
@@ -18,7 +18,7 @@ impl Assignment {
     pub fn bind(
         draft: &Draft,
         catalog: &Catalog,
-        column: u8,
+        column: Slot,
         scope: &SessionControls,
     ) -> Result<Vec<Self>> {
         let block = &draft.doc.blocks[&binding::at(column)];
@@ -123,16 +123,35 @@ impl Assignment {
 
     pub fn read(&self, bound: &Binding, data: &[u8], settings: &mut Settings) -> Result<()> {
         let c = self.column;
+        if c == Slot::MIXER {
+            let index = lanes::index(
+                self.control
+                    .as_deref()
+                    .context("expected a QC mixer control")?,
+            )?;
+            let table = compare::mixer_table(data, lanes::id(), index, true)?;
+            for (scene, value) in SCENES.into_iter().zip(table.values) {
+                settings.insert(self.key(Some(scene)), Raw::Number(value.to_bits()));
+            }
+            return Ok(());
+        }
         let id = bound.blocks[&c].id;
         if let Some(name) = &self.control {
             let scale = &bound.controls[&c].numeric[name];
-            let table = compare::numeric_table(data, 0, c.into(), id, scale.index, true)?;
+            let table = compare::numeric_table(
+                data,
+                usize::from(c.row()),
+                c.column().into(),
+                id,
+                scale.index,
+                true,
+            )?;
             for (scene, value) in SCENES.into_iter().zip(table.values) {
                 scale.check_step(value)?;
                 settings.insert(self.key(Some(scene)), Raw::Number(value.to_bits()));
             }
         } else {
-            compare::with_bypass(data, 0, c, id, |b| {
+            compare::with_bypass(data, usize::from(c.row()), c.column(), id, |b| {
                 ensure!(b.scene_mode == Some(true), "missing QC bypass assignment");
                 for (scene, value) in SCENES.into_iter().zip(&b.scenes) {
                     settings.insert(self.key(Some(scene)), Raw::Bypass(value.bypass));
@@ -164,8 +183,8 @@ impl Binding {
         self.max_column_requests(|_| true) + self.draft.doc.scenes.len()
     }
 
-    pub(super) fn max_column_requests(&self, includes: impl Fn(u8) -> bool) -> usize {
-        let settings: usize = self
+    pub(super) fn max_column_requests(&self, includes: impl Fn(Slot) -> bool) -> usize {
+        let mut settings: usize = self
             .blocks
             .keys()
             .copied()
@@ -173,6 +192,14 @@ impl Binding {
             .map(|c| &self.draft.doc.blocks[&binding::at(c)])
             .map(|b| b.controls.len() + usize::from(b.bypass.is_some()) + b.assets.len())
             .sum();
+        if includes(Slot::MIXER) {
+            settings += self
+                .draft
+                .doc
+                .lanes
+                .get(lanes::MIXER)
+                .map_or(0, BTreeMap::len);
+        }
         // Each table counted above is one assignment. Add only its explicit
         // overrides and one round through the applicable non-A scenes.
         let mut overrides = 0;
@@ -187,16 +214,13 @@ impl Binding {
 
 pub(super) fn operation(bound: &Binding, address @ (column, key): &Addressed) -> Result<Operation> {
     ensure!(bound.assigned(address), "unapproved QC scene assignment");
-    let model = bound.blocks[column].id;
-    let at = Address::Cell {
-        row: 0,
-        column: *column,
-    };
+    let model = bound.model(*column);
+    let at = column.address();
     Ok(match key {
         Key::Numeric(name, None) => Operation::Parameter {
             at,
             model,
-            index: bound.controls[column].numeric[name].index,
+            index: bound.parameter(*column, name)?,
             scene_assigned: true,
             expression: crate::qc::source::plain_expression(),
         },
@@ -215,7 +239,7 @@ pub(super) fn assign(
     data: &[u8],
 ) -> Result<Vec<u8>> {
     let op = operation(bound, address)?;
-    let model = bound.blocks[column].id;
+    let model = bound.model(*column);
     // Check the same native address, trailer and expression requirements
     // as registered tones before projecting the exact changed bytes.
     ensure!(
@@ -224,8 +248,19 @@ pub(super) fn assign(
     );
     match key {
         Key::Numeric(name, None) => {
-            let index = bound.controls[column].numeric[name].index;
-            let table = compare::numeric_table(data, 0, (*column).into(), model, index, false)?;
+            let index = bound.parameter(*column, name)?;
+            let table = if *column == Slot::MIXER {
+                compare::mixer_table(data, model, index, false)?
+            } else {
+                compare::numeric_table(
+                    data,
+                    usize::from(column.row()),
+                    column.column().into(),
+                    model,
+                    index,
+                    false,
+                )?
+            };
             let mode = table.mode.context("missing QC scene assignment field")?;
             ensure!(
                 data[mode.clone()] == [0],
@@ -235,15 +270,21 @@ pub(super) fn assign(
             next[mode.start] = 1;
             Ok(next)
         }
-        Key::Bypass(None) => Ok(compare::with_bypass(data, 0, *column, model, |b| {
-            ensure!(
-                b.scene_mode == Some(false)
-                    && b.scenes.iter().all(|f| f.bypass == b.scenes[0].bypass),
-                "unverified shared QC bypass"
-            );
-            b.scene_mode = Some(true);
-            Ok(())
-        })?
+        Key::Bypass(None) => Ok(compare::with_bypass(
+            data,
+            usize::from(column.row()),
+            column.column(),
+            model,
+            |b| {
+                ensure!(
+                    b.scene_mode == Some(false)
+                        && b.scenes.iter().all(|f| f.bypass == b.scenes[0].bypass),
+                    "unverified shared QC bypass"
+                );
+                b.scene_mode = Some(true);
+                Ok(())
+            },
+        )?
         .1),
         _ => anyhow::bail!("unsupported QC scene assignment"),
     }
@@ -258,7 +299,7 @@ pub(super) fn index(scene: char) -> Result<usize> {
 
 // Scene labels live at preset scope, outside the eight grid columns.
 pub(super) fn label(scene: char) -> Addressed {
-    (u8::MAX, Key::Label(scene))
+    (Slot::GLOBAL, Key::Label(scene))
 }
 
 pub(super) fn read_labels(data: &[u8], settings: &mut Settings, required: bool) -> Result<()> {

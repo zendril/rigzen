@@ -2,8 +2,17 @@
 #[cfg(windows)]
 mod create;
 #[cfg(windows)]
-pub(crate) use create::{h90_create, h90_role};
+pub(crate) use create::{h90_create, h90_library_create, h90_role};
 mod midi;
+
+pub(crate) fn h90_library(
+    examples: usize,
+) -> anyhow::Result<(
+    rigzen_core::h90::install::TargetRead,
+    rigzen_core::h90::factory::Library,
+)> {
+    midi::MidiSession::open()?.read_library(examples)
+}
 pub(crate) mod quad;
 pub(crate) use crate::archive::{record_intent, save_created, save_vacant};
 use crate::{

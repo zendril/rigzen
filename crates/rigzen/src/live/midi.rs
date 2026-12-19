@@ -314,6 +314,29 @@ impl MidiSession {
         self.inbox.receive(Duration::from_secs(5))
     }
 
+    /// Only the core library reader can construct this sequence of queries.
+    pub(crate) fn read_library(
+        &mut self,
+        examples: usize,
+    ) -> Result<(
+        rigzen_core::h90::install::TargetRead,
+        rigzen_core::h90::factory::Library,
+    )> {
+        use rigzen_core::h90::{factory, install::read_target};
+        let first = read_target(|q| self.query(q))?;
+        let before = self.read(false, false)?;
+        let library = factory::read_library(&first.profile()?, examples, |q| self.query(q))?;
+        let after = self.read(false, false)?;
+        let last = read_target(|q| self.query(q))?;
+        ensure!(
+            first.effects == last.effects
+                && first.identity == last.identity
+                && before.snapshot == after.snapshot,
+            "H90 identity, catalog, playlist or working state changed during library read"
+        );
+        Ok((first, library))
+    }
+
     pub(super) fn read(&mut self, playlist: bool, target: bool) -> Result<Observation> {
         use rigzen_core::h90::install::read_target;
         ensure!(!target || playlist, "target read requires a playlist");

@@ -8,6 +8,9 @@ use crate::h90::{
 };
 use crate::source::Source;
 
+#[path = "library_edit.rs"]
+mod library_edit;
+
 pub struct ParameterWrite(Vec<u8>);
 impl ParameterWrite {
     pub fn into_bytes(self) -> Vec<u8> {
@@ -31,6 +34,7 @@ pub struct ParameterTrial<'a> {
     // calculate a position using a guessed taper, even for Mix.
     completed: Vec<f32>,
     stopped: bool,
+    library: Option<library_edit::Trial>,
 }
 
 impl WorkingObservation {
@@ -171,6 +175,7 @@ impl WorkingObservation {
             initial,
             completed: Vec::new(),
             stopped: false,
+            library: None,
         })
     }
 
@@ -288,6 +293,10 @@ impl ParameterTrial<'_> {
                 "unexpected H90 knob position"
             );
         }
+        if let Some(trial) = &self.library {
+            trial.readback(self, working, &observed)?;
+            return Ok(observed.positions);
+        }
         let Comparison::Controls {
             differences,
             unresolved,
@@ -357,6 +366,9 @@ impl ParameterTrial<'_> {
            "other_properties_unchanged":true,"assignments_unchanged":true,
            "saved_programs_unchanged":after.inventory.entries.len(),
            "matches_supported_saved_settings":after.inventory.working_controls.is_some()});
+        if let Some(trial) = &self.library {
+            trial.verification(&mut result["verification"]);
+        }
         if self.steps.len() == 1 && self.steps[0].input.address() == mix::ROW {
             result["verification"]["working_mix"] = self.steps[0].desired.into();
         } else {

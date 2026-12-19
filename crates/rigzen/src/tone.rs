@@ -44,6 +44,9 @@ pub enum Action {
         /// Check an additional private .pgm90 reference file offline. Repeat for more files.
         #[arg(long, requires = "h90")]
         h90_reference: Vec<PathBuf>,
+        /// Include verified H90 library examples for native draft construction.
+        #[arg(long,requires_all=["h90","capture"])]
+        h90_library: Option<PathBuf>,
         /// Optional private target archive for declared defaults and active controls.
         #[arg(long)]
         capture: Option<PathBuf>,
@@ -54,6 +57,9 @@ pub enum Action {
     /// Check or revise a rigzen.h90.draft arrangement without device access.
     H90Draft {
         file: PathBuf,
+        /// Build from checked H90 library examples and verify the native round trip offline.
+        #[arg(long,requires="capture",conflicts_with_all=["reviewed","trial_slot"])]
+        h90_library: Option<PathBuf>,
         /// Rehearse one opt-in series trial against a verified INIT in the archive.
         #[arg(long, value_parser=clap::value_parser!(u8).range(1..=99),requires="capture",conflicts_with_all=["changes","reviewed","yaml"])]
         trial_slot: Option<u8>,
@@ -75,6 +81,12 @@ pub enum Action {
     },
     /// Exercise all reviewed H90 programs and reversible controls offline.
     H90Regression {
+        /// Prepare numbered private YAML cases for separately approved device tests.
+        #[arg(long, requires = "h90_library")]
+        cases: Option<PathBuf>,
+        /// Rebuild examples from a checked H90 library, including parallel routing.
+        #[arg(long, requires = "capture")]
+        h90_library: Option<PathBuf>,
         /// Include a private native .pgm90 reference. Repeat for more files.
         #[arg(long)]
         h90_reference: Vec<PathBuf>,
@@ -164,6 +176,9 @@ pub enum Action {
         /// Precheck a private .pgm90 file for offline H90 discovery. Repeat for more files.
         #[arg(long, requires = "h90", conflicts_with_all = ["simulate", "session", "device"])]
         h90_reference: Vec<PathBuf>,
+        /// Preload a verified private H90 library for offline native drafts.
+        #[arg(long,requires_all=["h90","capture"],conflicts_with_all=["simulate","session","device"])]
+        h90_library: Option<PathBuf>,
         /// Search this private QC catalog and use it in a draft or attached session.
         #[arg(long, conflicts_with_all=["capture","h90","mic_map"])]
         catalog: Option<PathBuf>,
@@ -196,6 +211,9 @@ pub enum Action {
         /// Permit reviewed structural changes with matching isolated QC evidence.
         #[arg(long,requires_all=["catalog","device","session","muted","approve"])]
         allow_structure: bool,
+        /// Also permit a verified QC link or split while adding new blocks.
+        #[arg(long,requires_all=["allow_inserts","catalog","device","session","muted","approve"])]
+        allow_routing: bool,
         /// Operator-approved start_id for the same active session.
         #[arg(long, requires = "device")]
         approve: Option<String>,
@@ -481,12 +499,17 @@ impl Action {
                 evidence,
                 h90,
                 algorithm,
+                h90_library,
                 h90_reference,
                 capture,
                 mic_map,
             } => {
                 if h90 {
-                    let report = h90::models(algorithm.as_deref(), capture.as_deref())?;
+                    let report = h90::models(
+                        algorithm.as_deref(),
+                        capture.as_deref(),
+                        h90_library.as_deref(),
+                    )?;
                     h90::references(h90_reference)?.include(report, algorithm.as_deref())
                 } else if let Some(c) = snapshot(book.as_deref(), library.as_deref())? {
                     crate::qc_catalog::with_evidence(c, evidence)?.tone_models(id)?
@@ -500,6 +523,7 @@ impl Action {
             }
             Self::H90Draft {
                 file,
+                h90_library,
                 trial_slot,
                 simulate_clean,
                 capture,
@@ -514,6 +538,7 @@ impl Action {
                     reviewed,
                     trial_slot,
                     simulate_clean,
+                    h90_library.as_deref(),
                 )?;
                 if yaml {
                     let key = if reviewed { "reviewed_yaml" } else { "yaml" };
@@ -523,13 +548,20 @@ impl Action {
                 report
             }
             Self::H90Regression {
+                cases,
                 capture,
+                h90_library,
                 h90_reference,
                 expect_algorithms,
             } => {
                 let references = h90::references(h90_reference)?;
                 references.include(
-                    h90::regression(capture.as_deref(), expect_algorithms)?,
+                    h90::regression(
+                        capture.as_deref(),
+                        expect_algorithms,
+                        h90_library.as_deref(),
+                        cases.as_deref(),
+                    )?,
                     None,
                 )
             }
@@ -645,6 +677,7 @@ impl Action {
                 evidence,
                 h90,
                 h90_reference,
+                h90_library,
                 simulate,
                 capture,
                 mic_map,
@@ -654,6 +687,7 @@ impl Action {
                 isolation,
                 allow_inserts,
                 allow_structure,
+                allow_routing,
                 approve,
             } => {
                 if h90 {
@@ -664,7 +698,7 @@ impl Action {
                         device,
                         muted,
                         approve,
-                        h90::references(h90_reference)?,
+                        (h90::references(h90_reference)?, h90_library),
                     );
                 }
                 let mics = microphones(mic_map.as_deref())?;
@@ -693,8 +727,11 @@ impl Action {
                                 id,
                                 c.clone(),
                                 isolation.declarations(),
-                                allow_inserts,
-                                allow_structure,
+                                catalog_device::Permissions {
+                                    allow_inserts,
+                                    allow_structure,
+                                    allow_routing,
+                                },
                             )?;
                             return assistant::serve_catalog(editor, c);
                         }

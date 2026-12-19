@@ -12,6 +12,8 @@ use crate::h90::{
 mod display;
 #[path = "draft.rs"]
 mod draft;
+#[path = "native.rs"]
+mod native;
 #[path = "regression.rs"]
 mod regression;
 #[path = "rehearsal.rs"]
@@ -19,6 +21,7 @@ mod rehearsal;
 #[path = "revision.rs"]
 mod revision;
 pub use draft::draft;
+pub use native::{NativeDraft, NativeLibrary};
 pub use regression::regression;
 pub use rehearsal::Rehearsal;
 pub(in crate::h90) use revision::Delta;
@@ -74,6 +77,9 @@ pub struct Tone {
 #[serde(deny_unknown_fields)]
 struct Bank {
     algorithm: String,
+    /// Only a library-backed draft can retain a reference to an example.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reference: Option<native::Reference>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     settings: Overrides,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -236,6 +242,10 @@ impl Bank {
         draft: bool,
         mut changes: Option<&mut Vec<Value>>,
     ) -> Result<&'static Model> {
+        ensure!(
+            draft || self.reference.is_none(),
+            "native references require an H90 library draft"
+        );
         let model = BOOK
             .named(&self.algorithm)
             .with_context(|| format!("unknown H90 algorithm on {side}"))?;

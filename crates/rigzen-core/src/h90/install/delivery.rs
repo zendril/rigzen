@@ -16,7 +16,7 @@ pub enum CaptureStep {
 /// Only the guarded core constructs this single-use request. An adapter
 /// must submit it once, even when it thinks the reply was lost.
 pub struct Submission<'a> {
-    frame: &'a [u8],
+    pub(super) frame: &'a [u8],
 }
 
 impl<'a> Submission<'a> {

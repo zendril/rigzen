@@ -46,6 +46,64 @@ pub(super) fn inserted_at(before: &[u8], after: &[u8], trial: &Trial, column: us
     insertion(before, after, trial, 2, column, (0, 0))
 }
 
+/// Port and split operations change only the named fields of this lane.
+/// Ignore device-managed DSP layout codes, including on generated models
+/// that have no standalone preset projection.
+pub(in crate::qc) fn route(
+    before: &[u8],
+    after: &[u8],
+    lane: usize,
+    ports: Option<(u32, u32)>,
+    points: Option<&crate::qc::preset::Split>,
+) -> Result<()> {
+    let skip = |tag, i| matches!(tag, 20 | 21) || (tag == 11 && i == lane);
+    ensure!(
+        unchanged_except(before, 0..before.len(), skip)?
+            == unchanged_except(after, 0..after.len(), skip)?,
+        "routing changed other QC lanes, bypass or preset metadata"
+    );
+    let a = row(before, 11, lane)?;
+    let b = row(after, 11, lane)?;
+    let omit = |tag, _| {
+        if ports.is_some() {
+            matches!(tag, 1 | 2)
+        } else {
+            tag == 6
+        }
+    };
+    ensure!(
+        unchanged_except(before, a.clone(), omit)? == unchanged_except(after, b.clone(), omit)?,
+        "routing changed another QC field on the same lane"
+    );
+    let from = fields(before, a)?;
+    let to = fields(after, b)?;
+    match (ports, points) {
+        (Some((input, output)), None) => {
+            let expected = (u64::from(input), u64::from(output));
+            ensure!(
+                (number(before, &from, 1)?, number(before, &from, 2)?) != expected
+                    && (number(after, &to, 1)?, number(after, &to, 2)?) == expected,
+                "QC ports differ from the approved route"
+            );
+        }
+        (None, Some(points)) => {
+            let prior = messages(&from, 6)?;
+            let observed = messages(&to, 6)?;
+            let neutral = crate::qc::preset::Split { split: -1, mix: -1 };
+            ensure!(
+                lane == 2
+                    && prior.len() == 1
+                    && observed.len() == 1
+                    && before[prior[0].clone()] == neutral.encode_to_vec()
+                    && after[observed[0].clone()] == points.encode_to_vec(),
+                "QC split or merge differs from the approved route"
+            );
+        }
+        _ => anyhow::bail!("ambiguous QC route change"),
+    }
+    Ok(())
+}
+
 pub(in crate::qc) fn unchanged_outside_cells(
     before: &[u8],
     after: &[u8],
@@ -325,7 +383,28 @@ pub(in crate::qc) fn numeric_table(
     assigned: bool,
 ) -> Result<NumericTable> {
     ensure!(index < 128, "invalid QC control index");
-    let m = fields(data, block(data, row, col)?)?;
+    numeric_field(data, block(data, row, col)?, model, index, assigned)
+}
+
+pub(in crate::qc) fn mixer_table(
+    data: &[u8],
+    model: u32,
+    index: usize,
+    assigned: bool,
+) -> Result<NumericTable> {
+    let mixers = messages(&fields(data, row(data, 11, 2)?)?, 8)?;
+    ensure!(mixers.len() == 1, "expected one row 3 QC mixer");
+    numeric_field(data, mixers[0].clone(), model, index, assigned)
+}
+
+fn numeric_field(
+    data: &[u8],
+    block: Range<usize>,
+    model: u32,
+    index: usize,
+    assigned: bool,
+) -> Result<NumericTable> {
+    let m = fields(data, block)?;
     ensure!(
         number(data, &m, 1)? == u64::from(model)
             && number(data, &m, 7)? == 0

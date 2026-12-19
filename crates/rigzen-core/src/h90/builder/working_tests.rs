@@ -190,12 +190,39 @@ fn working_frame(
     values: &[([u32; 3], f32)],
     edit: impl FnOnce(&mut Definition),
 ) -> Result<Vec<u8>> {
-    let mut d =
-        Definition::read(saved).or_else(|_| Definition::reference(saved, Ids::read(saved)?.1))?;
+    let (ids, codes) = Ids::read(saved)?;
+    let hall = (codes == [6160654, 0])
+        .then(|| NativeProgram::decode(saved))
+        .transpose()?;
+    let mut d = if let Some(p) = &hall {
+        let side = |e: &Effect| Side {
+            label: e.label.clone(),
+            properties: e.properties.clone(),
+            algorithm: None,
+        };
+        Definition {
+            name: p.name.clone(),
+            routing: p.routing.clone(),
+            program: p.program.clone(),
+            targets: p.targets.clone(),
+            a: side(&p.effects[0]),
+            b: side(&p.effects[1]),
+        }
+    } else {
+        Definition::read(saved).or_else(|_| Definition::reference(saved, codes))?
+    };
     edit(&mut d);
-    let (ids, _) = Ids::read(saved)?;
     let mut w = Writer::default();
-    let meta = w.metadata(&d, &ids)?;
+    let meta = if let Some(p) = &hall {
+        w.program_metadata(
+            &d.name,
+            &d.routing,
+            p.effects.each_ref().map(|e| (e.label.as_str(), e.code)),
+            &ids,
+        )?
+    } else {
+        w.metadata(&d, &ids)?
+    };
     let mut rows = vec![];
     for (bank, group, fields) in [
         (0, 0, &d.program),
@@ -230,6 +257,43 @@ fn working_frame(
             PropertyValue::Integer(n),
             None,
         ));
+    }
+    if let Some(p) = hall {
+        let fields = crate::h90::Buffer::algorithm(p.effects[0].payload.as_deref().unwrap())?;
+        let keys = [
+            "mmix", "dcay", "size", "ldcy", "hdcy", "pdly", "lolv", "mdlv", "hilv", "mod_",
+        ];
+        for (i, (key, knob)) in keys
+            .into_iter()
+            .zip([10, 9, 8, 1, 2, 7, 6, 4, 5, 3])
+            .enumerate()
+        {
+            let address = [0, 6, i as u32];
+            let object = format!("tjknobs-knob{knob}");
+            let saved = fields[key].as_f64().unwrap() as f32;
+            let value = values
+                .iter()
+                .find(|(a, _)| *a == address)
+                .map_or(saved, |(_, v)| *v);
+            let mapping = p.effects[0]
+                .assignments
+                .iter()
+                .find(|a| a.target == object)
+                .map(|a| {
+                    let mut bytes = [0; 36];
+                    bytes[..4].copy_from_slice(&a.kind.to_le_bytes());
+                    bytes[4..].copy_from_slice(&a.data);
+                    bytes
+                });
+            rows.push(control(
+                &mut w,
+                address,
+                &object,
+                Some(key),
+                PropertyValue::Float(value),
+                mapping.as_ref(),
+            ));
+        }
     }
     for (bank, side) in [&d.a, &d.b].into_iter().enumerate() {
         let Some(alg) = &side.algorithm else { continue };
@@ -362,7 +426,7 @@ pub(in crate::h90) fn knob_events(
     events
 }
 
-fn tempo_event(tempo: f32, field: u32) -> Vec<u8> {
+pub(in crate::h90) fn tempo_event(tempo: f32, field: u32) -> Vec<u8> {
     let mut w = Writer::default();
     let scalar = w.table(&[4], tempo.to_bits().to_le_bytes().to_vec(), &[]);
     let property = w.table(&[0, 7, 8], vec![0, 0, 0, 1, 0, 0, 0, 0], &[(8, scalar)]);
@@ -379,6 +443,61 @@ fn tempo_event(tempo: f32, field: u32) -> Vec<u8> {
     w.push(&(delta as u32).to_le_bytes());
     w.reversed.reverse();
     sysex::wire::frame_body(1, 0x19, w.reversed)
+}
+
+#[test]
+fn empty_looper_notice_checks_every_row_against_independent_values() -> Result<()> {
+    use sysex::recall::check_loop_status;
+    let build = |address: u32, state: &str, tempo: f32, label: &str| {
+        let mut w = Writer::default();
+        let mut rows = Vec::new();
+        for (group, index, key, word) in [
+            (6u8, address, 0u32, Some(state)),
+            (7, 9, 0, None),
+            (9, 5, 2, Some(label)),
+        ] {
+            let value = if let Some(text) = word {
+                let data = w.text(text);
+                w.table(&[4], vec![0; 4], &[(4, data)])
+            } else {
+                w.table(&[4], tempo.to_bits().to_le_bytes().to_vec(), &[])
+            };
+            let mut data = vec![0; 8];
+            data[3] = if word.is_some() { 2 } else { 1 };
+            let p = if key == 0 {
+                w.table(&[0, 7, 8], data, &[(8, value)])
+            } else {
+                data[4..].copy_from_slice(&key.to_le_bytes());
+                data.extend_from_slice(&[0; 4]);
+                w.table(&[8, 7, 12], data, &[(12, value)])
+            };
+            let fields = w.pointers(&[p]);
+            let mut body = vec![0; 12];
+            body[3] = group;
+            body[4..8].copy_from_slice(&index.to_le_bytes());
+            rows.push(w.table(&[0, 7, 8, 12], body, &[(12, fields)]));
+        }
+        let vector = w.pointers(&rows);
+        let table = w.table(&[4], vec![0; 4], &[(4, vector)]);
+        let payload = w.table(&[4], vec![0; 4], &[(4, table)]);
+        let top = w.table(&[7, 8], vec![0, 0, 0, 0x19, 0, 0, 0, 0], &[(8, payload)]);
+        let index = w.reversed.len() + 4 - top;
+        w.push(&(index as u32).to_le_bytes());
+        w.reversed.reverse();
+        w.reversed
+    };
+    let bytes = build(7, "EMPTY", 112.5, "Empty");
+    check_loop_status(&bytes, 112.5, "EMPTY", "Empty")?;
+    assert!(check_loop_status(&bytes, 112.5, "ARMED", "Empty").is_err());
+    for wrong in [
+        build(6, "EMPTY", 112.5, "Empty"),
+        build(7, "ARMED", 112.5, "Empty"),
+        build(7, "EMPTY", 112.0, "Empty"),
+        build(7, "EMPTY", 112.5, "Other"),
+    ] {
+        assert!(check_loop_status(&wrong, 112.5, "EMPTY", "Empty").is_err());
+    }
+    Ok(())
 }
 
 #[test]

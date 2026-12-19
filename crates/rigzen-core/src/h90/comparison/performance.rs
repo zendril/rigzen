@@ -16,6 +16,12 @@ pub(in crate::h90) struct Tables {
     references: Option<(Ids, [u32; 2])>,
     targets: [Option<Value>; 2],
     pub(in crate::h90) mappings: BTreeMap<[u32; 3], [u8; 36]>,
+    // Multiple sources on one knob are kept apart from single-record
+    // working edits, even when the first source looks familiar.
+    pub(in crate::h90) multiple_mappings: BTreeMap<[u32; 3], Vec<[u8; 36]>>,
+    // Named object controls can put a subdivision in property 2, followed
+    // by display text in property 3. Keep their auxiliary values read-only.
+    pub(in crate::h90) object_modes: BTreeMap<[u32; 3], BTreeMap<u32, u32>>,
 }
 
 impl Tables {
@@ -30,6 +36,8 @@ impl Tables {
             references: Ids::metadata(b, meta).ok(),
             targets: [1, 2].map(|i| b.target_objects(program, i, true).ok()),
             mappings: BTreeMap::new(),
+            multiple_mappings: BTreeMap::new(),
+            object_modes: BTreeMap::new(),
         }
     }
 }
@@ -225,6 +233,101 @@ impl Performance {
     }
 }
 
+// A library selection can establish identity and routing separately from
+// individual knobs. Unmapped controls must never grant ordinary edit access.
+pub(in crate::h90) fn library(
+    program: &Program,
+    work: &Working,
+    names: [&str; 2],
+) -> anyhow::Result<Value> {
+    let routing = Buffer(&program.native).route()?;
+    anyhow::ensure!(
+        work.edit_marker.is_none()
+            && work.tables.layout
+            && work.tables.references == Some(Ids::read(&program.native)?)
+            && program.id.as_ref() == Some(&work.id)
+            && program.name == work.name
+            && program.preset_ids == work.preset_ids
+            && program.preset_labels == work.preset_labels
+            && work.tables.routing == Some(routing)
+            && control(work, [0, 0, 4]).and_then(|c| c.value.as_i64())
+                == Some(i64::from(routing == "parallel")),
+        "H90 library working identity, sides or routing disagree"
+    );
+    let knobs = super::native_controls(program, work, names)?;
+    let records = controller_records(program, work)?;
+    Ok(
+        serde_json::json!({"routing":routing,"knobs":knobs,"performance":compare(program,work),
+        "controller_records":records}),
+    )
+}
+
+// Match the full native source, input range and both endpoints on each
+// side and target. Record equality does not give an unknown source a name
+// or authorize writing it. Device order can differ for a shared target.
+fn controller_records(program: &Program, work: &Working) -> anyhow::Result<Value> {
+    use crate::h90::builder::Effect;
+    type Index<'a> = BTreeMap<(u32, &'a str), Vec<[u8; 36]>>;
+    let effects = [Effect::read(program, 0)?, Effect::read(program, 1)?];
+    let mut saved = Index::new();
+    let mut working = Index::new();
+    for (bank, effect) in effects.iter().enumerate() {
+        for record in &effect.assignments {
+            let mut packed = [0; 36];
+            packed[..4].copy_from_slice(&record.kind.to_le_bytes());
+            packed[4..].copy_from_slice(&record.data);
+            saved
+                .entry((bank as u32, &record.target))
+                .or_default()
+                .push(packed);
+        }
+    }
+    let mut unresolved = 0;
+    let mut seen = BTreeSet::new();
+    for c in &work.controls {
+        let [bank, group, _] = c.address;
+        let key = (bank, c.object.as_str());
+        if !c.has_mapping && !saved.contains_key(&key) {
+            continue;
+        }
+        let effect_property = group == 4 && object(group, c.address[2]) == Some(c.object.as_str());
+        if bank > 1 || !(group == 6 || effect_property) || !seen.insert(key) {
+            unresolved += 1;
+            continue;
+        }
+        match (
+            work.tables.mappings.get(&c.address),
+            work.tables.multiple_mappings.get(&c.address),
+        ) {
+            (Some(bytes), None) if c.has_mapping => {
+                working.insert(key, vec![*bytes]);
+            }
+            (None, Some(records)) if c.has_mapping => {
+                working.insert(key, records.clone());
+            }
+            (None, None) if !c.has_mapping => {}
+            _ => unresolved += 1,
+        }
+    }
+    let expected = saved.values().map(Vec::len).sum::<usize>();
+    let observed = working.values().map(Vec::len).sum::<usize>();
+    let mut matched = 0;
+    for (key, mut original) in saved {
+        if let Some(mut now) = working.remove(&key) {
+            original.sort_unstable();
+            now.sort_unstable();
+            if original == now {
+                matched += original.len();
+            }
+        }
+    }
+    Ok(
+        serde_json::json!({"saved":expected,"working":observed,"matched":matched,
+        "unresolved":unresolved,"all_match":matched==expected && matched==observed && unresolved==0,
+        "assignment_semantics_verified":false}),
+    )
+}
+
 pub(super) fn compare(program: &Program, work: &Working) -> Performance {
     let saved = if let Some(codes) = super::trial_codes(program) {
         assignments::performance_with(program, |side| {
@@ -239,6 +342,11 @@ pub(super) fn compare(program: &Program, work: &Working) -> Performance {
     };
     if !work.tables.layout {
         result.unresolved.push("working_layout".into());
+    }
+    if !work.tables.multiple_mappings.is_empty() {
+        result
+            .unresolved
+            .push("multiple_controller_mappings".into());
     }
     for key in saved["unresolved"]
         .as_array()

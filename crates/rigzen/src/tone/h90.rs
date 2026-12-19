@@ -30,13 +30,33 @@ pub(super) fn references(paths: Vec<PathBuf>) -> Result<References> {
     Ok(references)
 }
 
-pub(super) fn models(algorithm: Option<&str>, path: Option<&Path>) -> Result<Value> {
-    match path {
-        Some(p) => archive::checked(p)?
-            .working_observation()?
-            .models(algorithm),
-        None => Ok(format::discover(algorithm)),
+pub(super) fn library(
+    dir: Option<&Path>,
+    obs: Option<&WorkingObservation>,
+) -> Result<Option<format::NativeLibrary>> {
+    dir.map(|path| {
+        let profile = obs
+            .context("H90 library drafts require a target archive")?
+            .profile()?;
+        format::NativeLibrary::new(&crate::h90_factory::load(path, profile)?)
+    })
+    .transpose()
+}
+
+pub(super) fn models(
+    algorithm: Option<&str>,
+    path: Option<&Path>,
+    dir: Option<&Path>,
+) -> Result<Value> {
+    let observation = target_observation(path)?;
+    let mut report = match &observation {
+        Some(obs) => obs.models(algorithm)?,
+        None => format::discover(algorithm),
+    };
+    if let Some(library) = library(dir, observation.as_ref())? {
+        report["native_library"] = library.summary(algorithm);
     }
+    Ok(report)
 }
 
 fn target_observation(path: Option<&Path>) -> Result<Option<WorkingObservation>> {
@@ -51,6 +71,7 @@ pub(super) fn draft(
     reviewed: bool,
     trial_slot: Option<u8>,
     simulate_clean: bool,
+    dir: Option<&Path>,
 ) -> Result<Value> {
     if let Some(slot) = trial_slot {
         let checked = target(path.context("H90 trial rehearsal needs a target archive")?)?;
@@ -70,12 +91,33 @@ pub(super) fn draft(
     let edits = changes
         .map(|s| Change::parse_list(s.as_bytes()))
         .transpose()?;
+    if let Some(library) = library(dir, observation.as_ref())? {
+        return library.draft(bytes, edits.as_deref());
+    }
     format::draft(bytes, observation.as_ref(), edits.as_deref(), reviewed)
 }
 
-pub(super) fn regression(path: Option<&Path>, expected: Option<usize>) -> Result<Value> {
+pub(super) fn regression(
+    path: Option<&Path>,
+    expected: Option<usize>,
+    dir: Option<&Path>,
+    cases: Option<&Path>,
+) -> Result<Value> {
     let observation = target_observation(path)?;
-    format::regression(observation.as_ref(), expected)
+    let mut report = format::regression(observation.as_ref(), expected)?;
+    if let Some(library) = library(dir, observation.as_ref())? {
+        report["native_library"] = library.regression(expected)?;
+        if let Some(out) = cases {
+            let docs = library.trial_cases()?;
+            stage::create(out)?;
+            for (index, doc) in docs.iter().enumerate() {
+                crate::write_new(&out.join(format!("{:02}.yaml", index + 1)), doc.as_bytes())?;
+            }
+            report["trial_cases"] = json!({"definitions":docs.len(),"slot_allocations":0,
+                "device_writes":0,"separate_save_reviews_required":true});
+        }
+    }
+    Ok(report)
 }
 
 fn id<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
@@ -845,6 +887,12 @@ fn assumed_clean_state_and_approval_are_exclusive() {
     ];
     assert!(parse("h90-draft", &draft).is_ok());
     assert!(parse("h90-draft", &["--simulate-clean"]).is_err());
+    let native = ["--capture", "target", "--h90-library", "examples"];
+    assert!(parse("h90-draft", &native).is_ok());
+    assert!(parse("h90-draft", &["--h90-library", "examples"]).is_err());
+    for flags in [&["--reviewed"][..], &["--trial-slot", "8"], &["--device"]] {
+        assert!(parse("h90-draft", &[&native[..], flags].concat()).is_err());
+    }
     for flag in ["--device", "--reviewed", "--yaml", "--trial-h90-pair"] {
         assert!(parse("h90-draft", &[&draft[..], &[flag]].concat()).is_err());
     }

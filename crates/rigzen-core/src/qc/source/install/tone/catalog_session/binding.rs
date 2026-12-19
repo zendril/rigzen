@@ -2,11 +2,46 @@
 //! private inventory. Never resolve library keys or raw addresses from YAML.
 use super::*;
 
+/// Use the row-major grid index for private map keys. This keeps the
+/// original row-one journal fingerprints. Only a decoded address goes
+/// into a request or a readback comparison.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(transparent)]
+pub(super) struct Slot(u8);
+
+impl Slot {
+    pub const MIXER: Self = Self(u8::MAX - 1);
+    pub const GLOBAL: Self = Self(u8::MAX);
+
+    pub fn cell(row: u8, column: u8) -> Self {
+        Self(row * 8 + column)
+    }
+
+    pub fn row(self) -> u8 {
+        self.0 / 8
+    }
+    pub fn column(self) -> u8 {
+        self.0 % 8
+    }
+
+    pub fn address(self) -> Address {
+        if self == Self::MIXER {
+            Address::Mixer { row: 2 }
+        } else {
+            Address::Cell {
+                row: self.row(),
+                column: self.column(),
+            }
+        }
+    }
+}
+
 pub(super) struct Binding {
     pub draft: Draft,
-    pub blocks: BTreeMap<u8, Trial>,
-    pub controls: BTreeMap<u8, SessionControls>,
+    pub blocks: BTreeMap<Slot, Trial>,
+    pub controls: BTreeMap<Slot, SessionControls>,
     pub microphones: microphones::Microphones,
+    mixer: Settings,
     pub library: Option<AssetLibrary>,
     pub assignments: Vec<scenes::Assignment>,
 }
@@ -29,7 +64,18 @@ impl Binding {
         let mut microphones = microphones::Microphones::default();
         let mut needs_library = false;
         let mut assignments = vec![];
-        for (col, (id, values, bypass, assets)) in draft.serial_settings(true)? {
+        let mixer = lanes::bind(draft, catalog, &mut assignments)?;
+        for (name, block) in &draft.doc.blocks {
+            let (r, c) = crate::qc::source::grid_address(name)?;
+            let col = Slot::cell(r.try_into()?, c.try_into()?);
+            let id = block.id;
+            let values = block
+                .controls
+                .iter()
+                .filter(|(_, v)| !v.is_object())
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            let bypass = block.bypass.as_ref().and_then(Value::as_bool);
             let mut all = catalog.trial(id)?;
             let scope = catalog.session_controls(&all)?;
             ensure!(
@@ -44,11 +90,11 @@ impl Binding {
             microphones.bind(draft, catalog, col, &all)?;
             assignments.extend(scenes::Assignment::bind(draft, catalog, col, &scope)?);
             all.bypass = bypass;
-            needs_library |= catalog.bind_assets(&mut all, &assets)? > 0;
+            needs_library |= catalog.bind_assets(&mut all, &block.assets)? > 0;
             for selection in &all.assets {
                 // Check the real maximum selector ID size before selecting a
                 // slot. Never truncate the display name to fit one report.
-                sparse::asset(16383, 0, col, &selection.fields()[0])?;
+                sparse::asset(16383, col.row(), col.column(), &selection.fields()[0])?;
             }
             blocks.insert(col, all);
             controls.insert(col, scope);
@@ -65,6 +111,7 @@ impl Binding {
         };
         Ok(Self {
             draft: checked,
+            mixer,
             blocks,
             controls,
             microphones,
@@ -77,7 +124,8 @@ impl Binding {
         self.draft.check_retained(draft)?;
         let next = Self::new(draft, catalog, purpose)?;
         ensure!(
-            next.grid() == self.grid()
+            next.draft.doc.parallel == self.draft.doc.parallel
+                && next.grid() == self.grid()
                 && next.draft.doc.name == self.draft.doc.name
                 && next.draft.doc.catalog_sha256 == self.draft.doc.catalog_sha256
                 && self.controls == next.controls
@@ -99,6 +147,7 @@ impl Binding {
     pub fn requested(&self, defaults: &Settings) -> Settings {
         let mut values = defaults.clone();
         values.extend(self.microphones.requested.clone());
+        values.extend(self.mixer.clone());
         for (&col, block) in &self.blocks {
             let doc = &self.draft.doc.blocks[&at(col)];
             for (channel, file) in block.assets.iter().enumerate() {
@@ -130,6 +179,9 @@ impl Binding {
 
     pub fn inspect(&self, bytes: &[u8], insertion: bool) -> Result<Settings> {
         let mut values = self.inspect_columns(bytes, insertion, |_| true)?;
+        if !insertion {
+            self.check_branches(bytes, false)?;
+        }
         scenes::read_labels(bytes, &mut values, !self.draft.doc.scenes.is_empty())?;
         Ok(values)
     }
@@ -138,21 +190,22 @@ impl Binding {
         &self,
         bytes: &[u8],
         insertion: bool,
-        includes: impl Fn(u8) -> bool,
+        includes: impl Fn(Slot) -> bool,
     ) -> Result<Settings> {
         let mut values = BTreeMap::new();
         for (&column, block) in &self.blocks {
             if !includes(column) {
                 continue;
             }
+            let (row, c) = (usize::from(column.row()), column.column());
             self.microphones
                 .read(column, bytes, insertion, &mut values)?;
             for (channel, selector) in block.assets.iter().enumerate() {
                 let key = &selector.fields()[0];
-                let (old, _) = compare::selector_at(bytes, 0, column, key, insertion)?;
+                let (old, _) = compare::selector_at(bytes, row, c, key, insertion)?;
                 let file = if insertion {
                     for companion in selector.fields().iter().skip(1) {
-                        compare::selector_at(bytes, 0, column, companion, true)?;
+                        compare::selector_at(bytes, row, c, companion, true)?;
                     }
                     None
                 } else {
@@ -163,7 +216,7 @@ impl Binding {
                         .identify(block.id, channel, &old)?;
                     for field in known.fields() {
                         ensure!(
-                            compare::selector_at(bytes, 0, column, &field, false)?.1 == bytes,
+                            compare::selector_at(bytes, row, c, &field, false)?.1 == bytes,
                             "mismatched QC file key and name"
                         );
                     }
@@ -174,7 +227,7 @@ impl Binding {
             if self.controls[&column].bypass
                 && (insertion || !self.assigned(&(column, Key::Bypass(None))))
             {
-                let value = compare::bypass_at(bytes, 0, column, block.id)?.0;
+                let value = compare::bypass_at(bytes, row, c, block.id)?.0;
                 values.insert((column, Key::Bypass(None)), Raw::Bypass(value));
             }
             for probe in &block.probes {
@@ -182,14 +235,8 @@ impl Binding {
                 if !insertion && self.assigned(&key) {
                     continue;
                 }
-                let (raw, _) = compare::scalar_at(
-                    bytes,
-                    0,
-                    column.into(),
-                    block.id,
-                    probe.index,
-                    probe.target,
-                )?;
+                let (raw, _) =
+                    compare::scalar_at(bytes, row, c.into(), block.id, probe.index, probe.target)?;
                 self.controls[&column].numeric[&probe.key].check_step(raw)?;
                 if insertion {
                     ensure!(
@@ -206,6 +253,9 @@ impl Binding {
                 values.insert(key, Raw::Number(raw.to_bits()));
             }
         }
+        if includes(Slot::MIXER) {
+            self.read_mixer(bytes, insertion, &mut values)?;
+        }
         if !insertion {
             for table in self.assignments.iter().filter(|a| includes(a.column)) {
                 table.read(self, bytes, &mut values)?;
@@ -216,6 +266,9 @@ impl Binding {
 
     fn display(&self, (col, key): &Addressed, value: &Raw) -> Value {
         match (key, value) {
+            (Key::Numeric(name, _), Raw::Number(bits)) if *col == Slot::MIXER => {
+                lanes::display(name, *bits)
+            }
             (Key::Numeric(name, _), Raw::Number(bits)) => {
                 self.controls[col].numeric[name].value(f32::from_bits(*bits))
             }
@@ -232,6 +285,9 @@ impl Binding {
         for (&c, t) in &self.blocks {
             result[at(c)] =
                 json!({"id":t.id,"controls":{},"assets":vec![Value::Null;t.assets.len()]});
+        }
+        if self.draft.doc.parallel.is_some() {
+            result[lanes::MIXER] = json!({"id":lanes::id(),"controls":{}});
         }
         for (address @ (column, key), value) in values {
             let display = self.display(address, value);
@@ -268,13 +324,22 @@ impl Binding {
                 "previous":self.display(address,prior),"before":self.display(address,actual),
                 "after":self.display(address,next)});
         }
-        let mut row = json!({"at":at(*column),"model":self.blocks[column].id,
+        let mut row = json!({"at":at(*column),"model":self.model(*column),
             "previous":self.display(address,prior),"before":self.display(address,actual),
             "after":self.display(address,next)});
         match key {
             Key::Numeric(name, _) => {
                 row["control"] = json!(name);
-                row["unit"] = json!(self.controls[column].numeric[name].unit);
+                row["unit"] = if *column == Slot::MIXER {
+                    json!(
+                        lanes::index(name)
+                            .ok()
+                            .and_then(|i| crate::qc::catalog::range(lanes::id(), i))
+                            .map(|r| r.unit)
+                    )
+                } else {
+                    json!(self.controls[column].numeric[name].unit)
+                };
             }
             Key::Bypass(_) => row["control"] = "bypass".into(),
             Key::Mic(i) => row["control"] = setting_key(self.blocks[column].id, *i).into(),
@@ -303,6 +368,24 @@ impl Binding {
             }
             if let (Key::Label(scene), Raw::Label(label)) = (key, raw) {
                 doc.scenes.insert(*scene, label.clone());
+                continue;
+            }
+            if *column == Slot::MIXER
+                && let Key::Numeric(key, scene) = key
+            {
+                let value = self.display(address, raw);
+                ensure!(
+                    !value.is_null(),
+                    "manual mixer control has no exact display value"
+                );
+                let controls = doc.lanes.entry(lanes::MIXER.into()).or_default();
+                if let Some(scene) = scene {
+                    controls
+                        .get_mut(key)
+                        .context("missing QC mixer scene table")?[scene.to_string()] = value;
+                } else {
+                    controls.insert(key.clone(), value);
+                }
                 continue;
             }
             let block = doc
@@ -343,6 +426,9 @@ impl Binding {
     }
 }
 
-pub(super) fn at(column: u8) -> String {
-    format!("R1C{}", column + 1)
+pub(super) fn at(slot: Slot) -> String {
+    if slot == Slot::MIXER {
+        return lanes::MIXER.into();
+    }
+    format!("R{}C{}", slot.row() + 1, slot.column() + 1)
 }

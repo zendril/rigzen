@@ -381,20 +381,25 @@ impl<'a> Journal<'a> {
         session: Session,
         draft: &Draft,
         isolation: Isolation,
-        allow_inserts: bool,
-        allow_structure: bool,
+        permissions: Permissions,
     ) -> Result<Change> {
         // Validate the whole revision before even opening the explicit live preview.
         let cached = session.preview_cached(draft, self.catalog)?;
         let extends = session.needs_extension(draft);
+        if session.changes_routing(draft) {
+            ensure!(
+                permissions.allow_routing && permissions.allow_inserts,
+                "adding a QC link or split requires --allow-routing and --allow-inserts"
+            );
+        }
         if session.changes_existing_block(draft) {
             ensure!(
-                allow_structure,
+                permissions.allow_structure,
                 "restart the catalog editor with --allow-structure to change an existing block"
             );
         } else {
             ensure!(
-                !extends || allow_inserts,
+                !extends || permissions.allow_inserts,
                 "restart the catalog editor with --allow-inserts to add models"
             );
         }
@@ -459,6 +464,8 @@ impl<'a> Journal<'a> {
         );
         let placement = plan.review()["placement"].clone();
         let structural = plan.review().get("structural_change").cloned();
+        let routes = plan.review().get("routing_changes").cloned();
+        let insertions = plan.review()["insertions"].clone();
         let requests = requests(plan.review())?;
         let dir = self.create_revision(n, draft, Some(plan.observed()))?;
         transport::build(&dir.join("extension"), plan.authorize(id)?, isolation)?;
@@ -474,7 +481,10 @@ impl<'a> Journal<'a> {
             result["structural_change"] = operation;
             result["insertions"] = 0.into();
         } else {
-            result["insertions"] = requests.into();
+            result["insertions"] = insertions;
+        }
+        if let Some(routes) = routes {
+            result["routing_changes"] = routes;
         }
         count_writes(result, requests, 0)
     }

@@ -145,6 +145,42 @@ impl Model {
 }
 
 impl Entry {
+    /// One independently identified display layout. Kept outside the normal
+    /// model book so it cannot expand a tone session or active-save scope.
+    pub(in crate::h90) fn library_hall() -> Self {
+        static FIELD: Field = Field {
+            key: "mod_",
+            name: "Mod Level",
+            unit: "raw",
+            min: 0.,
+            max: 100.,
+            integer: false,
+            choices: Vec::new(),
+            working_switch: None,
+            labels: None,
+        };
+        static RULE: Rule = Rule {
+            control: "mod_",
+            index: 9,
+            knob: 3,
+            sides: Vec::new(),
+            label: None,
+            width: 3,
+            trailing_space: false,
+            inverted: false,
+        };
+        Self {
+            rule: &RULE,
+            field: &FIELD,
+            side: 'A',
+            verified: &[],
+        }
+    }
+
+    pub(in crate::h90) fn knob(self) -> u8 {
+        self.rule.knob
+    }
+
     pub fn address(self) -> [u32; 3] {
         [u32::from(self.side == 'B'), 6, u32::from(self.rule.index)]
     }

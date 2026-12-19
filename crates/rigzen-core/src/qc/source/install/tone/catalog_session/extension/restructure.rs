@@ -5,6 +5,10 @@ use super::*;
 use wire::catalog_structure::Change;
 
 pub(super) fn operation(old: &Binding, new: &Binding) -> Result<Change> {
+    ensure!(
+        !old.draft.doc.linked() && !new.draft.doc.linked(),
+        "move, replace and remove need a verified single-row QC layout"
+    );
     let changed = |left: &Binding, right: &Binding| {
         left.blocks
             .iter()
@@ -15,7 +19,7 @@ pub(super) fn operation(old: &Binding, new: &Binding) -> Result<Change> {
     let removed = changed(old, new);
     let added = changed(new, old);
     let mut expected = old.draft.doc.clone();
-    let check = |binding: &Binding, col: u8| -> Result<()> {
+    let check = |binding: &Binding, col: Slot| -> Result<()> {
         let b = &binding.blocks[&col];
         ensure!(
             !b.plugin
@@ -30,7 +34,7 @@ pub(super) fn operation(old: &Binding, new: &Binding) -> Result<Change> {
             check(old, *column)?;
             expected.blocks.remove(&binding::at(*column));
             Change::Remove {
-                column: *column,
+                column: column.column(),
                 id: *id,
             }
         }
@@ -45,8 +49,8 @@ pub(super) fn operation(old: &Binding, new: &Binding) -> Result<Change> {
                 .context("unknown QC move source")?;
             expected.blocks.insert(binding::at(*to), block);
             Change::Move {
-                from: *from,
-                to: *to,
+                from: from.column(),
+                to: to.column(),
                 id: *id,
             }
         }
@@ -58,7 +62,7 @@ pub(super) fn operation(old: &Binding, new: &Binding) -> Result<Change> {
                 .blocks
                 .insert(at.clone(), new.draft.doc.blocks[&at].clone());
             Change::Replace {
-                column: *column,
+                column: column.column(),
                 before: *before,
                 after: *after,
             }
@@ -80,8 +84,8 @@ pub(super) fn remap(change: Change, values: &mut Settings) -> Result<()> {
     };
     let previous = std::mem::take(values);
     for ((col, key), value) in previous {
-        let target = if col == column {
-            destination
+        let target = if col == Slot::cell(0, column) {
+            destination.map(|c| Slot::cell(0, c))
         } else {
             Some(col)
         };
@@ -98,16 +102,18 @@ pub(super) fn remap(change: Change, values: &mut Settings) -> Result<()> {
 fn describe(op: Change) -> Value {
     match op {
         Change::Move { from, to, id } => {
-            json!({"operation":"move","from":binding::at(from),"to":binding::at(to),"id":id})
+            json!({"operation":"move","from":binding::at(Slot::cell(0,from)),"to":binding::at(Slot::cell(0,to)),"id":id})
         }
         Change::Remove { column, id } => {
-            json!({"operation":"remove","at":binding::at(column),"id":id})
+            json!({"operation":"remove","at":binding::at(Slot::cell(0,column)),"id":id})
         }
         Change::Replace {
             column,
             before,
             after,
-        } => json!({"operation":"replace","at":binding::at(column),"before":before,"after":after}),
+        } => {
+            json!({"operation":"replace","at":binding::at(Slot::cell(0,column)),"before":before,"after":after})
+        }
     }
 }
 
@@ -152,12 +158,12 @@ impl Session {
                 ensure!(
                     prior
                         .iter()
-                        .filter(|((c, _), _)| *c == column)
+                        .filter(|((c, _), _)| *c == Slot::cell(0, column))
                         .all(|(key, was)| existing.result.get(key) == Some(was)),
                     "adopt or resolve manual changes on {} before removing or replacing it",
-                    binding::at(column)
+                    binding::at(Slot::cell(0, column))
                 );
-                next.max_column_requests(|c| c == column)
+                next.max_column_requests(|c| c == Slot::cell(0, column))
             }
             Change::Move { .. } => 0,
         };
@@ -166,8 +172,10 @@ impl Session {
         // including when two cells happen to use the same model.
         for (&col, controls) in &self.bound.controls {
             let to = match op {
-                Change::Move { from, to, .. } if col == from => to,
-                Change::Replace { column, .. } | Change::Remove { column, .. } if col == column => {
+                Change::Move { from, to, .. } if col == Slot::cell(0, from) => Slot::cell(0, to),
+                Change::Replace { column, .. } | Change::Remove { column, .. }
+                    if col == Slot::cell(0, column) =>
+                {
                     continue;
                 }
                 _ => col,

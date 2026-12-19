@@ -52,7 +52,76 @@ pub(in crate::h90) fn check_working_event(snapshot: &mut [u8], observed: &[u8]) 
     Ok(())
 }
 
+// A Looper in A reports a transport monitor and the one-button label
+// alongside tempo. These are notifications only, never transport commands.
+pub(in crate::h90) fn check_loop_status(
+    bytes: &[u8],
+    tempo: f32,
+    monitor: &str,
+    label: &str,
+) -> Result<()> {
+    let b = Buffer(bytes);
+    let top = b.follow(0)?;
+    let payload = b.payload(PROPERTY)?;
+    let table = b.required(payload, 0)?;
+    let rows = b.tables(table, 0, 3)?;
+    ensure!(
+        bytes.len() == 272
+            && rows.len() == 3
+            && top == 12
+            && tempo.is_finite()
+            && b.has_shape(top, &[8, 12, 7, 8])?
+            && b.has_shape(payload, &[6, 8, 4])?
+            && b.has_shape(table, &[6, 8, 4])?
+            && monitor == "EMPTY"
+            && label == "Empty",
+        "expected empty H90 Looper notification"
+    );
+    for (i, (group, index, key, kind)) in [(6, 7, 0, 2), (7, 9, 0, 1), (9, 5, 2, 2)]
+        .into_iter()
+        .enumerate()
+    {
+        let row = rows[i];
+        let property = b.tables(row, 3, 1)?[0];
+        let value = b.required(property, 2)?;
+        let layout = match i {
+            0 => [10, 14, 0, 7, 8],
+            1 => [10, 12, 0, 7, 8],
+            _ => [10, 16, 8, 7, 12],
+        };
+        ensure!(
+            b.has_shape(row, &[12, 16, 0, 7, 8, 12])?
+                && b.byte(row, 0)? == 0
+                && b.byte(row, 1)? == group
+                && b.uint(row, 2)? == index
+                && b.has_shape(property, &layout)?
+                && b.uint(property, 0)? == key
+                && b.byte(property, 1)? == kind
+                && b.has_shape(value, &[6, 8, 4])?
+                && match i {
+                    0 => b.text(value, 0)? == monitor,
+                    1 => b.uint(value, 0)? == tempo.to_bits(),
+                    _ => b.text(value, 0)? == label,
+                },
+            "unexpected Looper transport, tempo or label notification"
+        );
+    }
+    Ok(())
+}
+
+pub(in crate::h90) fn compare_empty_looper(
+    events: &[u8],
+    working: &[u8],
+    slot: u8,
+) -> Result<Value> {
+    compare_selected(events, working, slot, true)
+}
+
 pub(in crate::h90) fn compare(events: &[u8], working: &[u8], slot: u8) -> Result<Value> {
+    compare_selected(events, working, slot, false)
+}
+
+fn compare_selected(events: &[u8], working: &[u8], slot: u8, looper: bool) -> Result<Value> {
     check_size(events)?;
     check_size(working)?;
     let mut frames = events.split_inclusive(|b| *b == 0xf7);
@@ -88,11 +157,34 @@ pub(in crate::h90) fn compare(events: &[u8], working: &[u8], slot: u8) -> Result
         .find(|c| c.address == [0, 0, 23] && c.object == "program-tempo-obj")
         .and_then(|c| c.value.as_f64())
         .context("missing H90 working tempo")?;
-    check_property(&delta, value as f32)?;
-    Ok(
-        json!({"format":"rigzen.h90-recall-events","version":1,"slot":slot,
+    if looper {
+        let row = |index, object: &str, key: &str| {
+            readback.controls.iter().find(|c| {
+                c.address == [0, 13, index] && c.object == object && c.key.as_deref() == Some(key)
+            })
+        };
+        let monitor = row(7, "transportmonitor-obj", "transportmonitor")
+            .and_then(|c| c.value.as_str())
+            .context("missing Looper monitor")?;
+        let label = row(5, "one_button_looper-obj", "1-button looper")
+            .filter(|c| c.value.as_i64() == Some(0))
+            .and_then(|c| c.display.as_deref())
+            .context("missing Looper status")?;
+        ensure!(
+            row(6, "transportstate-obj", "transportstate").and_then(|c| c.value.as_f64())
+                == Some(0.0),
+            "unexpected Looper transport state"
+        );
+        check_loop_status(&delta, value as f32, monitor, label)?;
+    } else {
+        check_property(&delta, value as f32)?;
+    }
+    let mut result = json!({"format":"rigzen.h90-recall-events","version":1,"slot":slot,
         "event_sha256":digest(events),"working_sha256":digest(working),
         "notification_types":["17","19"],"working_body_match":true,"property_value_match":true,
-        "independent_read_required":true,"physical_cause_verified":false}),
-    )
+        "independent_read_required":true,"physical_cause_verified":false});
+    if looper {
+        result["empty_looper_status_verified"] = true.into();
+    }
+    Ok(result)
 }

@@ -13,6 +13,63 @@ use std::{
     sync::Arc,
 };
 
+// Firmware 1.13.3.91 reports the next higher f32 for 20% on this exact
+// Rotary A control after recall. Leave the raw comparison and every other
+// value exact, including adjacent floats on other controls.
+fn observed_rotary_mix(diffs: &[comparison::Difference], controls: &[h90::sysex::Control]) -> bool {
+    let [diff] = diffs else { return false };
+    diff.side == 'A'
+        && diff.key == "mmis"
+        && diff.unit == "%"
+        && diff.saved == 20.0
+        && diff.working == 20.0f32.next_up()
+        && controls.iter().any(|c| {
+            c.address == [0, 6, 0]
+                && c.key.as_deref() == Some("mmis")
+                && c.object == "tjknobs-knob10"
+                && c.display.as_deref() == Some("20")
+                && c.label.as_deref() == Some("Mix")
+                && c.value.as_f64() == Some(f64::from(diff.working))
+        })
+}
+
+#[cfg(test)]
+mod trial_accuracy {
+    use super::*;
+    #[test]
+    fn limited_rotary_recall_equivalence_never_hides_other_differences() {
+        let sample = |working: f32| comparison::Difference {
+            side: 'A',
+            key: "mmis",
+            unit: "%",
+            saved: 20.,
+            working,
+        };
+        let adjacent = 20.0f32.next_up();
+        let mut c = h90::sysex::Control {
+            address: [0, 6, 0],
+            object: "tjknobs-knob10".into(),
+            value: json!(adjacent),
+            label: Some("Mix".into()),
+            key: Some("mmis".into()),
+            display: Some("20".into()),
+            has_mapping: false,
+            midi_cc: None,
+        };
+        let test = |d: &[comparison::Difference], c: &h90::sysex::Control| {
+            observed_rotary_mix(d, std::slice::from_ref(c))
+        };
+        assert!(test(&[sample(adjacent)], &c));
+        assert!(!test(&[sample(adjacent), sample(adjacent)], &c));
+        assert!(!test(&[sample(adjacent.next_up())], &c));
+        assert!(!test(&[sample(20.0f32.next_down())], &c));
+        let mut wrong = sample(adjacent);
+        wrong.saved = 19.999;
+        assert!(!test(&[wrong], &c));
+        c.address[0] = 1;
+        assert!(!test(&[sample(adjacent)], &c));
+    }
+}
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Entry {
     pub raw: Arc<[u8]>,
@@ -20,9 +77,79 @@ pub(super) struct Entry {
     pub ids: Ids,
     pub codes: [u32; 2],
     pub blank: bool,
+    pub catalog_only: bool,
 }
 
 impl Entry {
+    /// Library effects can share numeric codes, even with Thru. Require a
+    /// matching device catalog and keep these entries out of legacy bindings.
+    pub(super) fn decode_target(raw: Arc<[u8]>, profile: &super::DeviceProfile) -> Result<Self> {
+        let (ids, codes) = Ids::read(&raw)?;
+        let mut extended = false;
+        let book = &h90::models::BOOK;
+        for (i, reference) in ids.references.iter().enumerate() {
+            let name = profile
+                .effect_name(reference)
+                .context("saved H90 effect is missing from target catalog")?;
+            if name == book.thru.name {
+                ensure!(codes[i] == book.thru.code, "conflicting Thru code");
+            } else if let Some(m) = book.named(name) {
+                extended |= m.code != codes[i];
+            } else {
+                extended = true;
+            }
+        }
+        if !extended {
+            return Self::decode(raw);
+        }
+        let p = h90::factory::program(&raw)?;
+        for i in 0..2 {
+            let fx = builder::Effect::read(&p, i)?;
+            let has_payload = fx.payload.is_some() || !fx.objects.is_empty();
+            let name = profile
+                .effect_name(&ids.references[i])
+                .context("unknown H90 effect")?;
+            let empty = name == book.thru.name || name == "Mute";
+            ensure!(
+                has_payload != empty && fx.code == codes[i],
+                "inconsistent H90 library effect payload"
+            );
+            if let Some(model) = book.named(name) {
+                let data = p
+                    .algorithm_data
+                    .get(&['A', 'B'][i])
+                    .context("absent registered H90 effect")?;
+                ensure!(
+                    (model.code == fx.code || book.code(fx.code).is_none())
+                        && data.get("product_id").and_then(Value::as_str) == Some(model.product)
+                        && data.get("version").and_then(Value::as_str) == Some(model.version)
+                        && data.get("algorithm_name").and_then(Value::as_str) == Some(name),
+                    "conflicting registered H90 identity"
+                );
+            } else {
+                ensure!(book.code(fx.code).is_none(), "conflicting H90 library code");
+                if let Some(data) = p.algorithm_data.get(&['A', 'B'][i]) {
+                    let product = data
+                        .get("product_id")
+                        .and_then(Value::as_str)
+                        .context("absent product")?;
+                    ensure!(
+                        data.get("algorithm_name").and_then(Value::as_str) == Some(name)
+                            && book.algorithms.iter().all(|m| m.product != product),
+                        "conflicting H90 library identity"
+                    );
+                }
+            }
+        }
+        Ok(Self {
+            raw,
+            name: p.name,
+            ids,
+            codes,
+            blank: false,
+            catalog_only: true,
+        })
+    }
     pub(super) fn decode(raw: Arc<[u8]>) -> Result<Self> {
         let program = h90::parse_native(&raw)?;
         let (ids, codes) = Ids::read(&raw)?;
@@ -68,11 +195,13 @@ impl Entry {
             ids,
             codes,
             blank,
+            catalog_only: false,
         })
     }
 
     pub(super) fn matches(&self, requested: &Definition) -> bool {
-        if self.name != requested.name || self.codes != super::codes(requested) {
+        if self.catalog_only || self.name != requested.name || self.codes != super::codes(requested)
+        {
             return false;
         }
         if requested.routing == "series" && h90::models::BOOK.series_trial(self.codes).is_some() {
@@ -92,12 +221,23 @@ pub struct Playlist {
     pub(super) working: Option<u8>,
     pub(super) working_sha256: String,
     pub(super) working_controls: Option<usize>,
+    // Optional diagnostics for a draft-bound selection only.
+    pub(super) library_working: Option<Value>,
+    // Kept apart from exact matches. This is only used to verify a trial
+    // recall and its return. Never grants an edit, save or install.
+    pub(super) trial_rounded_mix: bool,
     pub(super) working_performance: Option<Box<comparison::Performance>>,
     pub(super) edit_marker: Option<u8>,
     pub(super) manifest: Option<String>,
 }
 
 impl Playlist {
+    pub fn device_profile(&self) -> Result<&super::DeviceProfile> {
+        self.profile
+            .as_ref()
+            .context("complete H90 target profile required")
+    }
+
     /// Recheck the saved files, playlist table, active program and both
     /// effect references in every row of a checksum-checked archive.
     pub fn from_capture(manifest: String, files: &BTreeMap<String, Vec<u8>>) -> Result<Self> {
@@ -125,6 +265,11 @@ impl Playlist {
             canonical_id(&list) && list != EMPTY,
             "invalid H90 playlist identity"
         );
+        let profile = match (files.get("identity.syx"), files.get("effects.syx")) {
+            (None, None) => None,
+            (Some(device), Some(effects)) => Some(super::DeviceProfile::decode(device, effects)?),
+            _ => anyhow::bail!("incomplete H90 target profile"),
+        };
         let mut catalog = Catalog::default();
         let mut entries = BTreeMap::new();
         let mut unique = BTreeMap::<String, Entry>::new();
@@ -138,9 +283,16 @@ impl Playlist {
                 ensure!(&*v.raw == native.as_slice(), "inconsistent H90 alias");
                 v.clone()
             } else {
-                let v = Entry::decode(Arc::from(native.as_slice()))
-                    .with_context(|| format!("reading H90 slot {slot}"))?;
-                catalog.register(&v.ids, v.codes)?;
+                let v = match &profile {
+                    Some(p) => Entry::decode_target(Arc::from(native.as_slice()), p),
+                    None => Entry::decode(Arc::from(native.as_slice())),
+                }
+                .with_context(|| format!("reading H90 slot {slot}"))?;
+                if v.catalog_only {
+                    catalog.check_scope(&v.ids)?;
+                } else {
+                    catalog.register(&v.ids, v.codes)?;
+                }
                 unique.insert(id.clone(), v.clone());
                 v
             };
@@ -158,24 +310,49 @@ impl Playlist {
         }
         ensure!(entries.len() == 99, "incomplete H90 installation inventory");
         let slot = u8::try_from(working.slot)?;
-        let active = h90::parse_native(&entries.get(&slot).context("missing active entry")?.raw)?;
-        let (working_controls, working_performance) =
-            match comparison::from_inputs(Some(&active), Some(&report)) {
+        let selected = entries.get(&slot).context("missing active entry")?;
+        let active = if selected.catalog_only {
+            None
+        } else {
+            Some(h90::parse_native(&selected.raw)?)
+        };
+        let mut trial_rounded_mix = false;
+        let (working_controls, working_performance) = match (
+            &active,
+            comparison::from_inputs(active.as_ref(), Some(&report)),
+        ) {
+            (
+                Some(active),
                 Some(comparison::Comparison::Controls {
                     matched,
                     differences,
                     unresolved,
                     performance,
-                }) => {
-                    let complete = matched > 0
-                        && differences.is_empty()
-                        && unresolved.is_empty()
-                        && active.preset_ids == working.preset_ids
-                        && active.preset_labels == working.preset_labels;
-                    (complete.then_some(matched), Some(performance))
-                }
-                _ => (None, None),
-            };
+                }),
+            ) => {
+                let complete = matched > 0
+                    && unresolved.is_empty()
+                    && active.preset_ids == working.preset_ids
+                    && active.preset_labels == working.preset_labels;
+                trial_rounded_mix = complete
+                    && matched == 9
+                    && working.edit_marker.is_none()
+                    && h90::models::BOOK.series_trial(entries[&slot].codes)
+                        == Some(["Rotary", "Thru"])
+                    && observed_rotary_mix(&differences, &working.controls);
+                (
+                    (complete && differences.is_empty()).then_some(matched),
+                    Some(performance),
+                )
+            }
+            _ => (None, None),
+        };
+        let library_working = profile.as_ref().and_then(|p| {
+            let refs = &selected.ids.references;
+            let names = [p.effect_name(&refs[0])?, p.effect_name(&refs[1])?];
+            let saved = h90::factory::program(&selected.raw).ok()?;
+            comparison::performance::library(&saved, working, names).ok()
+        });
         let playlist = Self {
             profile: None,
             list,
@@ -184,17 +361,16 @@ impl Playlist {
             catalog,
             working: Some(slot),
             working_controls,
+            library_working,
+            trial_rounded_mix,
             working_performance,
             working_sha256: digest(last),
             edit_marker: working.edit_marker,
             manifest: Some(manifest),
         };
-        match (files.get("identity.syx"), files.get("effects.syx")) {
-            (None, None) => Ok(playlist),
-            (Some(device), Some(effects)) => {
-                playlist.with_profile(super::DeviceProfile::decode(device, effects)?)
-            }
-            _ => anyhow::bail!("incomplete H90 target profile"),
+        match profile {
+            None => Ok(playlist),
+            Some(p) => playlist.with_profile(p),
         }
     }
 
@@ -216,6 +392,8 @@ impl Playlist {
             working: None,
             working_sha256: String::new(),
             working_controls: None,
+            library_working: None,
+            trial_rounded_mix: false,
             working_performance: None,
             edit_marker: None,
             manifest: None,
@@ -228,6 +406,17 @@ impl Playlist {
         // Notifications are corroboration only. They can be compared
         // after a trial PC without enabling another ordinary operation.
         self.check_selection_for(&self.fingerprint()?, self, Some(slot), self.active_trial())?;
+        self.compare_recall_events(slot, snapshot, events)
+    }
+
+    /// Validate notifications for a clean library recall. No ordinary
+    /// working capabilities are inferred from the independent observation.
+    pub fn check_library_events(&self, slot: u8, snapshot: &[u8], events: &[u8]) -> Result<Value> {
+        self.library_observation(self, slot)?;
+        self.compare_recall_events(slot, snapshot, events)
+    }
+
+    fn compare_recall_events(&self, slot: u8, snapshot: &[u8], events: &[u8]) -> Result<Value> {
         ensure!(
             self.working == Some(slot),
             "wrong H90 program in independent snapshot"
@@ -242,11 +431,23 @@ impl Playlist {
             digest(reply) == self.working_sha256,
             "working reply differs from target archive"
         );
+        if self.library_working.is_some()
+            && self.entries[&slot].catalog_only
+            && self
+                .device_profile()?
+                .effect_name(&self.entries[&slot].ids.references[0])
+                == Some("Looper")
+        {
+            return h90::sysex::recall::compare_empty_looper(events, reply, slot);
+        }
         h90::sysex::recall::compare(events, reply, slot)
     }
 
     pub(super) fn active_trial(&self) -> Option<u8> {
         let slot = self.working?;
+        if self.entries.get(&slot)?.catalog_only {
+            return None;
+        }
         h90::models::BOOK.series_trial(self.entries.get(&slot)?.codes)?;
         Some(slot)
     }
@@ -261,11 +462,16 @@ impl Playlist {
         if self.active_trial() != trial_slot {
             return None;
         }
-        self.working_controls.filter(|_| {
-            self.working_performance
-                .as_ref()
-                .is_some_and(|p| p.supported_fields_match)
-        })
+        self.working_controls
+            .or_else(|| {
+                (self.trial_rounded_mix && trial_slot.is_some() && self.edit_marker.is_none())
+                    .then_some(10)
+            })
+            .filter(|_| {
+                self.working_performance
+                    .as_ref()
+                    .is_some_and(|p| p.supported_fields_match)
+            })
     }
 
     pub(super) fn reserved(&self) -> BTreeSet<String> {

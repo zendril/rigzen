@@ -247,12 +247,13 @@ pub(super) fn factory_mic(id: u64, selection: &super::tone::FactoryMic) -> Resul
 /// control layout. Require both encoders to agree before every shared edit.
 pub(super) fn catalog_scalar(
     id: u64,
+    row: u8,
     column: u8,
     index: usize,
     normalized: f32,
 ) -> Result<Vec<u8>> {
     ensure!((0.0..=1.0).contains(&normalized), "invalid QC scalar");
-    let at = Address::Cell { row: 0, column };
+    let at = Address::Cell { row, column };
     let update = Update::new(
         id,
         at,
@@ -260,7 +261,7 @@ pub(super) fn catalog_scalar(
         Action::Set(ParamValue::from_float(normalized)),
     )?;
     let data = wire::check_grid_report(&update.encode_to_vec())?;
-    wire::match_scalar(&data, id, 0, column, index, normalized)?;
+    wire::match_scalar(&data, id, row, column, index, normalized)?;
     Ok(data)
 }
 

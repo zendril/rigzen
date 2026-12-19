@@ -128,7 +128,7 @@ pub(in crate::h90) fn canonical_id(id: &str) -> bool {
         })
 }
 
-pub(super) fn saved_query(id: &str) -> Vec<u8> {
+pub(in crate::h90) fn saved_query(id: &str) -> Vec<u8> {
     debug_assert!(canonical_id(id));
     let mut body = vec![
         12, 0, 0, 0, 8, 0, 14, 0, 7, 0, 8, 0, 8, 0, 0, 0, 0, 0, 0, 0x2e, 12, 0, 0, 0, 0, 0, 6, 0,

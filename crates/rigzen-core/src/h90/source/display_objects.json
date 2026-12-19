@@ -1,0 +1,175 @@
+{
+  "Aggravate": {
+    "chapter": "Distortion",
+    "controls": {
+      "Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Fuzz":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Filter Env":{"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "Resonance":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Release":{"kind":"number","min":0,"max":100,"unit":"raw"}
+    }
+  },
+  "Bouquet Delay": {
+    "chapter": "Delay",
+    "controls": {
+      "Feedback":{"kind":"number","min":0,"max":10,"unit":"raw"}
+    }
+  },
+  "Cosmic Web": {
+    "chapter": "Granular",
+    "controls": {
+      "Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Feedback A":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Feedback B":{"kind":"number","min":0,"max":100,"unit":"raw"}
+    }
+  },
+  "Head Space": {
+    "chapter": "Delay",
+    "controls": {
+      "Head 1 Lvl":{"kind":"number","min":0,"max":10,"unit":"raw"},
+      "Pan 1":{"kind":"number","min":-10,"max":10,"unit":"raw"},
+      "Head 2 Lvl":{"kind":"number","min":0,"max":10,"unit":"raw"},
+      "Pan 2":{"kind":"number","min":-10,"max":10,"unit":"raw"},
+      "Head 3 Lvl":{"kind":"number","min":0,"max":10,"unit":"raw"},
+      "Pan 3":{"kind":"number","min":-10,"max":10,"unit":"raw"},
+      "Head 4 Lvl":{"kind":"number","min":0,"max":10,"unit":"raw"},
+      "Pan 4":{"kind":"number","min":-10,"max":10,"unit":"raw"}
+    }
+  },
+  "Instant Phaser": {
+    "chapter": "Modulation",
+    "controls": {
+      "Depth":{"kind":"number","min":0,"max":100,"unit":"raw"}
+    }
+  },
+  "PolyFlex": {
+    "chapter": "Harmonizer",
+    "controls": {
+      "Level A":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Level B":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Pan A":{"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "Pan B":{"kind":"number","min":-100,"max":100,"unit":"raw"}
+    }
+  },
+  "Polyphony": {
+    "chapter": "Harmonizer",
+    "controls": {
+      "Level A":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Level B":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Pan A":{"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "Pan B":{"kind":"number","min":-100,"max":100,"unit":"raw"}
+    }
+  },
+  "Prism Shift": {
+    "chapter": "Harmonizer",
+    "controls": {
+      "Gain Low":{"kind":"number","min":-90,"max":12,"unit":"dB"},
+      "Gain Mid":{"kind":"number","min":-90,"max":12,"unit":"dB"},
+      "Gain High":{"kind":"number","min":-90,"max":12,"unit":"dB"},
+      "Fdbck Low":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Fdbck Mid":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Fdbck High":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Slew Time":{"kind":"number","min":0,"max":1,"unit":"s"}
+    }
+  },
+  "Quadravox+": {
+    "chapter": "Harmonizer+",
+    "controls": {
+      "Unison Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Feedback":{"kind":"number","min":0,"max":99,"unit":"raw"},
+      "Auto EQ":{"kind":"number","min":0,"max":100,"unit":"raw"}
+    }
+  },
+  "SP2016 Reverb": {
+    "chapter": "Reverb",
+    "controls": {
+      "Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Decay":{"kind":"number","min":0.2,"max":100,"unit":"s"},
+      "Position":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Diffusion":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Pre Delay":{"kind":"number","min":1,"max":999,"unit":"ms"}
+    }
+  },
+  "Sticky Tape": {
+    "chapter": "Modulation",
+    "controls": {
+      "Mix":{"kind":"number","min":0,"max":10,"unit":"raw"},
+      "Compression":{"kind":"number","min":0,"max":10,"unit":"raw"},
+      "Rec Drive":{"kind":"number","min":0,"max":10,"unit":"raw"},
+      "W&F Amount":{"kind":"number","min":0,"max":10,"unit":"raw"},
+      "Filter":{"kind":"number","min":-10,"max":10,"unit":"raw"},
+      "Width":{"kind":"number","min":-10,"max":10,"unit":"raw"},
+      "Gate Thresh":{"kind":"number","min":-90,"max":-10,"unit":"dB"}
+    }
+  },
+  "Stutter": {
+    "chapter": "Granular",
+    "controls": {
+      "Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Length":{"kind":"number","min":60,"max":8000,"unit":"ms"},
+      "Width":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Reverb Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Reverb Decay":{"kind":"number","min":0.01,"max":30,"unit":"s"}
+    }
+  },
+  "VocalShift": {
+    "chapter": "Harmonizer+",
+    "controls": {
+      "Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Delay A":{"kind":"number","min":0,"max":1000,"unit":"ms"},
+      "Delay B":{"kind":"number","min":0,"max":1000,"unit":"ms"},
+      "Delay C":{"kind":"number","min":0,"max":1000,"unit":"ms"},
+      "Feedback A":{"kind":"number","min":0,"max":99,"unit":"raw"},
+      "Feedback B":{"kind":"number","min":0,"max":99,"unit":"raw"},
+      "Feedback C":{"kind":"number","min":0,"max":99,"unit":"raw"},
+      "Gain A":{"kind":"number","min":-60,"max":6,"unit":"dB"},
+      "Gain B":{"kind":"number","min":-60,"max":6,"unit":"dB"},
+      "Gain C":{"kind":"number","min":-60,"max":6,"unit":"dB"}
+    }
+  },
+  "VocalShiftMIDI": {
+    "chapter": "Harmonizer+",
+    "controls": {
+      "Unison Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Delay":{"kind":"number","min":0,"max":1000,"unit":"ms"},
+      "Feedback":{"kind":"number","min":0,"max":99,"unit":"raw"},
+      "Attack":{"kind":"number","min":2,"max":3000,"unit":"ms"},
+      "Release":{"kind":"number","min":1,"max":3000,"unit":"ms"},
+      "Gate Thresh":{"kind":"number","min":-100,"max":0,"unit":"dB"},
+      "Gate Attack":{"kind":"number","min":1,"max":500,"unit":"ms"},
+      "Gate Release":{"kind":"number","min":1,"max":500,"unit":"ms"},
+      "Glide":{"kind":"number","min":0,"max":5000,"unit":"raw"},
+      "Auto EQ":{"kind":"number","min":0,"max":100,"unit":"raw"}
+    }
+  },
+  "VocalTune": {
+    "chapter": "Harmonizer+",
+    "controls": {
+      "TuneRef":{"kind":"number","min":400,"max":480,"unit":"Hz"},
+      "Comp Thresh":{"kind":"number","min":-100,"max":0,"unit":"dB"},
+      "Gate Thresh":{"kind":"number","min":-90,"max":0,"unit":"dB"}
+    }
+  },
+  "WeedWacker": {
+    "chapter": "Distortion",
+    "controls": {
+      "Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Gate Thresh":{"kind":"number","min":-90,"max":-10,"unit":"dB"},
+      "Level 1":{"kind":"number","min":-30,"max":12,"unit":"dB"},
+      "Drive 2":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Tone 2":{"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "Mids 2":{"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "Level 2":{"kind":"number","min":-30,"max":12,"unit":"dB"}
+    }
+  },
+  "Wormhole": {
+    "chapter": "Reverb",
+    "controls": {
+      "Warp Accel":{"kind":"number","min":1,"max":10,"unit":"s"},
+      "Warp Factor":{"kind":"number","min":5,"max":10,"unit":"raw"},
+      "Warp Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Warp Bass":{"kind":"number","min":-6,"max":6,"unit":"dB"},
+      "Warp Treble":{"kind":"number","min":-6,"max":6,"unit":"dB"}
+    }
+  }
+}

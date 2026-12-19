@@ -5,12 +5,18 @@ use crate::qc::catalog_mic::Menu;
 
 #[derive(Default)]
 pub(super) struct Microphones {
-    pub menus: BTreeMap<u8, BTreeMap<usize, Menu>>,
+    pub menus: BTreeMap<Slot, BTreeMap<usize, Menu>>,
     pub requested: Settings,
 }
 
 impl Microphones {
-    pub fn bind(&mut self, draft: &Draft, catalog: &Catalog, col: u8, trial: &Trial) -> Result<()> {
+    pub fn bind(
+        &mut self,
+        draft: &Draft,
+        catalog: &Catalog,
+        col: Slot,
+        trial: &Trial,
+    ) -> Result<()> {
         let id = trial.id;
         let menus = catalog.verified_mics(id);
         for (&index, menu) in &menus {
@@ -35,7 +41,7 @@ impl Microphones {
             if key != menu.default_key {
                 // Check the longest possible request ID before selecting a
                 // slot. A revision also checks its actual pair of keys.
-                menu.packet(u64::MAX, 0, col, &menu.default_key, &key)?;
+                menu.packet(u64::MAX, col.row(), col.column(), &menu.default_key, &key)?;
             }
             self.requested.insert((col, Key::Mic(index)), Raw::Mic(key));
         }
@@ -45,12 +51,18 @@ impl Microphones {
         Ok(())
     }
 
-    pub fn read(&self, col: u8, grid: &[u8], insertion: bool, values: &mut Settings) -> Result<()> {
+    pub fn read(
+        &self,
+        col: Slot,
+        grid: &[u8],
+        insertion: bool,
+        values: &mut Settings,
+    ) -> Result<()> {
         let Some(menus) = self.menus.get(&col) else {
             return Ok(());
         };
         for (&index, menu) in menus {
-            let (key, _) = menu.project(grid, 0, col, &menu.default_key)?;
+            let (key, _) = menu.project(grid, col.row(), col.column(), &menu.default_key)?;
             ensure!(
                 !insertion || key == menu.default_key,
                 "unexpected QC insertion microphone at {} selector {index}",
@@ -61,7 +73,7 @@ impl Microphones {
         Ok(())
     }
 
-    pub fn menu(&self, col: u8, index: usize) -> Result<&Menu> {
+    pub fn menu(&self, col: Slot, index: usize) -> Result<&Menu> {
         self.menus
             .get(&col)
             .and_then(|m| m.get(&index))

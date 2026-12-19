@@ -44,30 +44,33 @@ pub(super) fn property_name(program: bool, id: u32) -> Option<(&'static str, u8)
 }
 
 impl Buffer<'_> {
-    fn properties(&self, owner: usize, program: bool) -> Result<Value> {
+    pub(super) fn property_value(&self, p: usize) -> Result<(u32, u8, u32)> {
+        ensure!(
+            self.has_shape(p, &[10, 12, 0, 7, 8])?
+                || self.has_shape(p, &[10, 14, 0, 7, 8])?
+                || self.has_shape(p, &[10, 16, 8, 7, 12])?
+                || self.has_shape(p, &[10, 18, 8, 7, 12])?,
+            "unknown H90 property layout"
+        );
+        let v = self.required(p, 2)?;
+        ensure!(
+            self.has_shape(v, &[4, 4])?
+                || self.has_shape(v, &[4, 6])?
+                || self.has_shape(v, &[6, 8, 4])?
+                || self.has_shape(v, &[6, 10, 4])?,
+            "unknown H90 property value layout"
+        );
+        Ok((self.uint(p, 0)?, self.byte(p, 1)?, self.uint(v, 0)?))
+    }
+
+    pub(super) fn property_rows(&self, owner: usize, program: bool) -> Result<Value> {
         let count = if program { 25 } else { 7 };
         let mut map = BTreeMap::new();
         let field = usize::from(!program);
         for p in self.tables(owner, field, count)? {
-            ensure!(
-                self.has_shape(p, &[10, 12, 0, 7, 8])?
-                    || self.has_shape(p, &[10, 14, 0, 7, 8])?
-                    || self.has_shape(p, &[10, 16, 8, 7, 12])?
-                    || self.has_shape(p, &[10, 18, 8, 7, 12])?,
-                "unknown H90 property layout"
-            );
-            let id = self.uint(p, 0)?;
+            let (id, observed_kind, word) = self.property_value(p)?;
             let (name, kind) = property_name(program, id).context("unknown H90 property index")?;
-            ensure!(kind == self.byte(p, 1)?, "unexpected property type");
-            let v = self.required(p, 2)?;
-            ensure!(
-                self.has_shape(v, &[4, 4])?
-                    || self.has_shape(v, &[4, 6])?
-                    || self.has_shape(v, &[6, 8, 4])?
-                    || self.has_shape(v, &[6, 10, 4])?,
-                "unknown H90 property value layout"
-            );
-            let word = self.uint(v, 0)?;
+            ensure!(kind == observed_kind, "unexpected property type");
             let (ty, value) = if kind == 1 {
                 let f = f32::from_bits(word);
                 ensure!(f.is_finite(), "non-finite H90 property");
@@ -78,8 +81,17 @@ impl Buffer<'_> {
             let item = json!({"name":name,"type":ty,"value":value,"editable":false});
             ensure!(map.insert(id, item).is_none(), "duplicate H90 property");
         }
-        ensure!(map.len() == count, "incomplete H90 property table");
         Ok(json!(map))
+    }
+
+    pub(super) fn properties(&self, owner: usize, program: bool) -> Result<Value> {
+        let rows = self.property_rows(owner, program)?;
+        let count = if program { 25 } else { 7 };
+        ensure!(
+            rows.as_object().is_some_and(|m| m.len() == count),
+            "incomplete H90 property table"
+        );
+        Ok(rows)
     }
 
     // These two vectors describe target objects. Their presence says

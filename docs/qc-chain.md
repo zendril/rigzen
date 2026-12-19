@@ -4,7 +4,7 @@ Use `tone chain` to change one block in a catalog draft. It returns a proposed Y
 
 | Player request | Example edit | Connected catalog session |
 | --- | --- | --- |
-| Add a drive | `{"operation":"insert","at":"R1C5","block":{"id":10}}` | Supported in an empty cell on the current serial row |
+| Add a drive | `{"operation":"insert","at":"R1C5","block":{"id":10}}` | Supported in an empty cell on a supported path |
 | Move that drive | `{"operation":"move","at":"R1C5","to":"R1C2"}` | Requires the move trial and a vacant destination |
 | Replace a pedal | `{"operation":"replace","at":"R1C3","block":{"id":10}}` | Requires the replace trial and a different supported model |
 | Remove a pedal | `{"operation":"remove","at":"R1C3"}` | Requires the remove trial. Keep at least one other block |
@@ -17,7 +17,7 @@ Choose the actual model ID and supported controls with `tone models` or `tone_ca
 rigzen tone chain private/tone.yaml --catalog private/catalog.json --evidence private/trials --edit '{"operation":"insert","at":"R1C5","block":{"id":10}}'
 ```
 
-An insert or replacement accepts a complete `block`, including any controls, bypass or asset names. A move carries the entire block to an empty cell. Replacement requires a different model. Keep at least one block and the same routing. Use `tone adjust` for a settings change on an existing model.
+An insert or replacement accepts a complete `block`, including any controls, bypass or asset names. A move carries the entire block to an empty cell. Replacement requires a different model. Keep at least one block and the same routing. To [add a linked row or a parallel path](qc-routing.md), preview the complete revised definition. Use `tone adjust` for a settings change on an existing model.
 
 Read `structural_changes` and `yaml`. Pass `--yaml` to print only the requested definition. To edit several cells together, provide a complete revised definition to `tone preview` or `tone_preview`. A separate `--simulate` catalog session can accept all four operations. With multiple indistinguishable copies, the preview lists cell changes where it cannot identify a unique move.
 

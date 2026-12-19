@@ -102,13 +102,19 @@ impl Start {
             Catalog::from_target(raw)?.draft_sha() == target,
             "QC target catalog differs from the authoring declarations"
         );
-        let placements = bound.blocks.len();
+        let routing = if draft.doc.linked() {
+            bound.routes(check.working_grid(), None)?
+        } else {
+            vec![]
+        };
+        let placements = bound.blocks.len() + routing.len();
+        let optional_port = usize::from(!draft.doc.linked());
         let settings = bound.max_settings_requests();
         ensure!(settings <= 998, "catalog tone exceeds QC journal capacity");
         let mut review = json!({
             "format":"rigzen.tone.catalog.start","version":1,"mode":"qc_catalog",
             "firmware":crate::firmware::COROS, "name":name,"definition_id":draft.id()?,
-            "requested":draft.doc, "grid":bound.grid(), "routing":"single_row",
+            "requested":draft.doc, "grid":bound.grid(), "routing":draft.route(),
             "signal_chain":draft.check()?["signal_chain"],
             "from":before.position(),"position":position,"catalog_sha256":target,
             "library_sha256":draft.library, "control_scope_sha256":bound.control_scope()?,
@@ -116,13 +122,17 @@ impl Start {
                 "before_observation_sha256":fingerprint(&before)?,"check_observation_sha256":fingerprint(&check)?},
             "working_sha256":digest(check.working_grid()),"max_preset_switches":1,
             "selection_requests":1,"min_placement_requests":placements,
-            "max_placement_requests":placements+1,"max_settings_requests":settings,
-            "min_grid_requests":placements,"max_grid_requests":placements+1+settings,
-            "min_request_count":placements+1,"max_request_count":placements+2+settings,
+            "max_placement_requests":placements+optional_port,"max_settings_requests":settings,
+            "min_grid_requests":placements,"max_grid_requests":placements+optional_port+settings,
+            "min_request_count":placements+1,"max_request_count":placements+1+optional_port+settings,
             "can_apply":true,"saves":0,"midi_writes":false,
             "requires_muted_monitoring":true,"reads_h90":false,"license_confirmed":false,
             "dsp_capacity_confirmed":false,"looper_transport":false,"working_only":true
         });
+        if draft.doc.linked() {
+            review["routing_changes"] = json!(routing);
+            draft.describe_route(&mut review)?;
+        }
         review["start_id"] = digest(&serde_json::to_vec(&review)?).into();
         Ok(Self {
             review,
@@ -156,25 +166,22 @@ impl Start {
         let permit = self.selection(id)?;
         permit.verify_vacant(&source, &selected)?;
         let bound = permit.plan.bound;
-        let mut steps = Vec::new();
-        let actual = crate::qc::decode_binary(selected.working_grid())?;
-        let lane = &actual.chains[0];
-        let route = (lane.in_portid, lane.out_portid) != (1, 19);
-        if route {
-            ensure!(
-                (lane.in_portid, lane.out_portid) == (0, 0),
-                "unknown QC routing"
-            );
-            steps.push(Step::Route);
-        }
-        steps.extend(bound.blocks.keys().copied().map(Step::Insert));
+        let routes = bound.routes(selected.working_grid(), None)?;
+        let route = routes
+            .iter()
+            .any(|a| matches!(a, Action::Ports { row: 0, .. }));
+        let mut steps = routes.into_iter().map(Step::Route).collect::<Vec<_>>();
+        steps.extend(bound.insertions(None).into_iter().map(Step::Insert));
         for (i, step) in steps.iter().enumerate() {
             step.request(&bound, u64::MAX, i)?;
         }
         let mut review = json!({"format":"rigzen.tone.catalog.placement","version":1,"phase":"placement",
             "start_id":id,"definition_id":bound.draft.id()?,"grid":bound.grid(),"destination":selected.position(),
-            "routing":"single_row","route_row_1":route,"request_count":steps.len(),"can_apply":true,
+            "routing":bound.draft.route(),"route_row_1":route,"request_count":steps.len(),"can_apply":true,
             "working_only":true,"includes_save":false});
+        if bound.draft.doc.linked() {
+            bound.draft.describe_route(&mut review)?;
+        }
         bound.pin_mic_scope(&mut review)?;
         let phase = Phase::new(review, bound, selected, steps)?;
         Ok(Placement {

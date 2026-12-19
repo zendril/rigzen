@@ -1,4 +1,4 @@
-//! Edit the same dirty row. First check every change against the
+//! Edit the same dirty grid. First check every change against the
 //! existing cells. Only the QC can supply the new insertion defaults,
 //! so settings form a separate, bounded phase after verified placement.
 use super::*;
@@ -28,17 +28,30 @@ impl Binding {
         // Project the revision onto the old cells for the same catalog,
         // inventory, measured-control and three-way checks as a normal edit.
         retained.blocks.retain(|at, _| original.contains_key(at));
+        if self.draft.doc.parallel.is_none() {
+            retained.parallel = None;
+            retained.lanes.remove(lanes::MIXER);
+        }
         let retained = Draft::parse(&serde_json::to_vec(&retained)?, catalog)?;
         let existing = self.continuation(&retained, catalog, purpose)?;
         Ok((existing, expanded))
     }
 
+    fn contains(&self, c: Slot) -> bool {
+        self.blocks.contains_key(&c) || (c == Slot::MIXER && self.draft.doc.parallel.is_some())
+    }
+
     pub(super) fn added_defaults(&self, previous: &Self, bytes: &[u8]) -> Result<Settings> {
-        self.inspect_columns(bytes, true, |col| !previous.blocks.contains_key(&col))
+        self.inspect_columns(bytes, true, |col| !previous.contains(col))
     }
 }
 
 impl Session {
+    pub fn changes_routing(&self, draft: &Draft) -> bool {
+        self.bound.draft.route() != draft.route()
+            || self.bound.draft.doc.parallel != draft.doc.parallel
+    }
+
     pub fn changes_existing_block(&self, draft: &Draft) -> bool {
         self.bound.draft.doc.blocks.iter().any(|(at, block)| {
             draft
@@ -72,52 +85,63 @@ impl Session {
         }
         let (retained, expanded) = self.bound.extension(draft, catalog, Purpose::Working)?;
         let existing = self.delta(&retained, observed, None)?;
-        let mut steps = vec![];
+        let routes = expanded.routes(observed.working_grid(), Some(&self.bound))?;
+        if existing.review["can_apply"] == true {
+            expanded.check_branches(&existing.projected, true)?;
+        }
+        let route_actions = json!(routes);
+        let mut steps = routes.into_iter().map(Step::Route).collect::<Vec<_>>();
         let mut placement = vec![];
-        for (&column, block) in &expanded.blocks {
-            if !self.bound.blocks.contains_key(&column) {
-                let step = Step::Insert(column);
-                step.request(&expanded, u64::MAX, steps.len())?;
-                steps.push(step);
-                placement.push(json!({"at":binding::at(column),"id":block.id}));
-            }
+        for column in expanded.insertions(Some(&self.bound)) {
+            let step = Step::Insert(column);
+            step.request(&expanded, u64::MAX, steps.len())?;
+            steps.push(step);
+            placement.push(json!({"at":binding::at(column),"id":expanded.blocks[&column].id}));
         }
         // A new scene assignment may require visiting B even if an
         // unchanged existing assignment already uses B. Count the new
         // visits separately from the checked edits to the retained row.
-        let max_settings = existing.steps.len()
-            + expanded.max_column_requests(|col| !self.bound.blocks.contains_key(&col));
+        let max_settings =
+            existing.steps.len() + expanded.max_column_requests(|col| !self.bound.contains(col));
         ensure!(
             max_settings <= 998,
             "catalog tone exceeds QC journal capacity"
         );
         let r = existing.review;
         let allowed = r["can_apply"] == true;
-        let insertions = if allowed { steps.len() } else { 0 };
+        let placement_requests = if allowed { steps.len() } else { 0 };
         let mut review = json!({
             "format":"rigzen.tone.catalog.extension","version":1,"mode":"qc_catalog","phase":"extension",
             "revision":r["revision"],"start_id":r["start_id"],"position":self.position(),"destination":self.position(),
             "previous_definition_id":r["previous_definition_id"],"definition_id":draft.id()?,
-            "requested":draft.doc,"grid":expanded.grid(),"placement":placement,"insertions":steps.len(),
+            "requested":draft.doc,"grid":expanded.grid(),"placement":placement,"insertions":placement.len(),
             "library_sha256":draft.library,"control_scope_sha256":expanded.control_scope()?,
             "working_sha256":r["working_sha256"],"working_changed_since_last_revision":r["working_changed_since_last_revision"],
             "can_apply":allowed,"conflicts":r["conflicts"],"changes":r["changes"],
             "manual_changes":r["manual_changes"],"pending_manual_changes":r["pending_manual_changes"],
-            "selection_requests":0,"request_count":insertions,"placement_requests":insertions,
+            "selection_requests":0,"request_count":placement_requests,"placement_requests":placement_requests,
             "request_count_scope":"insertions_only","known_setting_requests":existing.steps.len(),
-            "min_request_count":if allowed { insertions + existing.steps.len() } else { 0 },
-            "max_request_count":if allowed { insertions + max_settings } else { 0 },
+            "min_request_count":if allowed { placement_requests + existing.steps.len() } else { 0 },
+            "max_request_count":if allowed { placement_requests + max_settings } else { 0 },
             "max_settings_requests":if allowed { max_settings } else { 0 },
             "new_settings_require_readback":true,"requires_insertion_approval":true,
             "requires_muted_monitoring":true,"rebuild":false,
             "saved":false,"includes_save":false,"working_only":true,"midi_writes":false,
             "reads_h90":false,"dsp_capacity_confirmed":false
         });
+        if draft.doc.linked() {
+            draft.describe_route(&mut review)?;
+            if self.changes_routing(draft) {
+                review["request_count_scope"] = "routing_and_insertions".into();
+                review["routing_changes"] = route_actions;
+                review["requires_routing_approval"] = true.into();
+            }
+        }
         if expanded.has_scenes() {
             let visits = expanded
                 .assignments
                 .iter()
-                .filter(|a| !self.bound.blocks.contains_key(&a.column))
+                .filter(|a| !self.bound.contains(a.column))
                 .flat_map(|a| a.values.keys().copied())
                 .filter(|s| *s != 'A')
                 .collect::<std::collections::BTreeSet<_>>();
@@ -193,7 +217,7 @@ impl Extension {
             match operation {
                 wire::catalog_structure::Change::Replace { column, .. } => phase
                     .bound
-                    .inspect_columns(current, true, |col| col == column)?,
+                    .inspect_columns(current, true, |col| col == Slot::cell(0, column))?,
                 _ => Settings::new(),
             }
         } else {

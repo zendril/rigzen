@@ -37,6 +37,17 @@ fn drafts_do_not_bypass_standalone_program_validation() {
     fs::remove_file(reference).unwrap();
     assert_eq!(models, call("h90_models", json!({})));
     let doc = models["draft"]["example_yaml"].as_str().unwrap();
+    // A loose reference never substitutes for the prechecked library.
+    for reviewed in [false, true] {
+        assert!(
+            call(
+                "h90_draft",
+                json!({"definition":doc,"native":true,"reviewed":reviewed})
+            )
+            .get("error")
+            .is_some()
+        );
+    }
     let file = work.join("pair.yaml");
     fs::write(&file, doc).unwrap();
     let assignments = json!([
@@ -257,7 +268,22 @@ fn offline_regression_counts_effects_without_thru_or_device_access() {
     );
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["algorithms"], report["registered_algorithms"]);
-    assert_eq!(report["drafts"]["display"].as_array().unwrap().len(), 65);
+    let profiles = report["drafts"]["display"].as_array().unwrap();
+    let names = profiles
+        .iter()
+        .map(|p| p["algorithm"].as_str().unwrap())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names.len(), profiles.len());
+    assert!(names.len() >= 68);
+    for name in ["Hall", "Octaver", "DynaVerb"] {
+        assert!(names.contains(name));
+    }
+    assert!(
+        profiles
+            .iter()
+            .all(|p| p["controls_on_each_side"].as_u64().unwrap() > 0
+                && p["unchanged_repeat"] == true)
+    );
     assert_eq!(
         report["algorithms"],
         report["drafts"]["algorithms_on_both_sides"]

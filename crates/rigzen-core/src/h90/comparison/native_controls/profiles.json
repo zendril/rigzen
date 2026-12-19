@@ -1,0 +1,1255 @@
+{
+  "version": 1,
+  "firmware": "1.13.3.91",
+  "effects": {
+    "Aggravate": {
+      "code": 0,
+      "controls": [
+        {"object":"MIX-obj","key":"MIX","kind":"float","saved":"MIX-obj"},
+        {"object":"FUZZ-obj","key":"FUZZ","kind":"float","saved":"FUZZ-obj"},
+        {"object":"OCTAVE-obj","key":"Octave","kind":"integer","saved":"OCTAVE-obj"},
+        {"object":"THICK-obj","key":"Thick","kind":"integer","saved":"THICK-obj"},
+        {"object":"MIDS-obj","key":"MIDS","kind":"float","saved":"MIDS-obj"},
+        {"object":"TONE-obj","key":"TONE","kind":"float","saved":"TONE-obj"},
+        {"object":"BIAS-obj","key":"BIAS","kind":"float","saved":"BIAS-obj"},
+        {"object":"FILTERENV-obj","key":"FILTERENV","kind":"float","saved":"FILTERENV-obj"},
+        {"object":"ENVSHAPE-obj","key":"Env Shape","kind":"integer","saved":"ENVSHAPE-obj"},
+        {"object":"RESONANCE-obj","key":"RESONANCE","kind":"float","saved":"RESONANCE-obj"},
+        {"object":"DEPTH-obj","key":"DEPTH","kind":"float","saved":"DEPTH-obj"},
+        {"object":"PUMPSOURCE-obj","key":"Pump Control","kind":"integer","saved":"PUMPSOURCE-obj"},
+        {"object":"RATE-obj","key":"RATE","kind":"float","saved":"RATE-obj"},
+        {"object":"RELEASE-obj","key":"RELEASE","kind":"float","saved":"RELEASE-obj"}
+      ]
+    },
+    "Band Delay": {
+      "code": 5965313, "product": "com.eventide.h9.banddelay", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"dmix","kind":"float","saved":"dmix"},
+        {"object":"tjknobs-knob8","key":"dlya","kind":"float","saved":"dlya"},
+        {"object":"tjknobs-knob7","key":"dlyb","kind":"float","saved":"dlyb"},
+        {"object":"tjknobs-knob6","key":"fbka","kind":"float","saved":"fbka"},
+        {"object":"tjknobs-knob5","key":"fbkb","kind":"float","saved":"fbkb"},
+        {"object":"tjknobs-knob2","key":"mdpt","kind":"float","saved":"mdpt"},
+        {"object":"tjknobs-knob3","key":"mspd","kind":"float","saved":"mspd"},
+        {"object":"tjknobs-knob1","key":"reso","kind":"float","saved":"reso"},
+        {"object":"tjknobs-knob4","key":"ftyp","kind":"float","saved":"ftyp"}
+      ]
+    },
+    "Blackhole": {
+      "code": 6162433, "product": "com.eventide.h9.blackhole", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"grav","kind":"float","saved":"grav"},
+        {"object":"tjknobs-knob8","key":"size","kind":"float","saved":"size"},
+        {"object":"tjknobs-knob3","key":"fdbk","kind":"float","saved":"fdbk"},
+        {"object":"tjknobs-knob7","key":"pdly","kind":"float","saved":"pdly"},
+        {"object":"tjknobs-knob1","key":"mdpt","kind":"float","saved":"mdpt"},
+        {"object":"tjknobs-knob2","key":"mrat","kind":"float","saved":"mrat"},
+        {"object":"tjknobs-knob6","key":"lolv","kind":"float","saved":"lolv"},
+        {"object":"tjknobs-knob5","key":"hilv","kind":"float","saved":"hilv"},
+        {"object":"tjknobs-knob4","key":"reso","kind":"float","saved":"reso"}
+      ]
+    },
+    "Bouquet Delay": {
+      "code": 0,
+      "controls": [
+        {"object":"Mix-obj","key":"Mix","kind":"float","saved":"Mix-obj"},
+        {"object":"Delay-obj","key":"Delay","kind":"float","saved":"Delay-obj"},
+        {"object":"FeedBack-obj","key":"FeedBack","kind":"float","saved":"FeedBack-obj"},
+        {"object":"Depth-obj","key":"Depth","kind":"float","saved":"Depth-obj"},
+        {"object":"LFORate-obj","key":"LFORate","kind":"float","saved":"LFORate-obj"},
+        {"object":"LFOShape-obj","key":"LFO Shape","kind":"integer","saved":"LFOShape-obj"},
+        {"object":"DELAYMODE-obj","key":"Delay Mode","kind":"integer","saved":"DELAYMODE-obj"},
+        {"object":"PitchJumpInterval-obj","key":"PitchJumpInterval","kind":"integer","saved":"PitchJumpInterval-obj"},
+        {"object":"Tap2DelayDivision-obj","key":"Stereo Tap","kind":"integer","saved":"Tap2DelayDivision-obj"}
+      ]
+    },
+    "Chorus": {
+      "code": 6029573, "product": "com.eventide.h9.chorus", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"itsy","kind":"float","saved":"itsy"},
+        {"object":"tjknobs-knob9","key":"type","kind":"float","saved":"type"},
+        {"object":"tjknobs-knob8","key":"dpth","kind":"float","saved":"dpth"},
+        {"object":"tjknobs-knob7","key":"sped","kind":"float","saved":"sped"},
+        {"object":"tjknobs-knob6","key":"shpe","kind":"float","saved":"shpe"},
+        {"object":"tjknobs-knob5","key":"fdbk","kind":"float","saved":"fdbk"},
+        {"object":"tjknobs-knob1","key":"dmod","kind":"float","saved":"dmod"},
+        {"object":"tjknobs-knob2","key":"smod","kind":"float","saved":"smod"},
+        {"object":"tjknobs-knob3","key":"mrat","kind":"float","saved":"mrat"},
+        {"object":"tjknobs-knob4","key":"msrc","kind":"float","saved":"msrc"},
+        {"object":"pedal-obj","key":"Manual Mod","kind":"float","saved":"pedal"}
+      ]
+    },
+    "Cosmic Web": {
+      "code": 6513409,
+      "controls": [
+        {"object":"Mix-obj","key":"Mix","kind":"float","saved":"Mix-obj"},
+        {"object":"RevTaper-obj","key":"RevTaper","kind":"float","saved":"RevTaper-obj"},
+        {"object":"AutoRetrig-obj","key":"AutoRetrig","kind":"float","saved":"AutoRetrig-obj"},
+        {"object":"LevelA-obj","key":"LevelA","kind":"float","saved":"LevelA-obj"},
+        {"object":"LevelB-obj","key":"LevelB","kind":"float","saved":"LevelB-obj"},
+        {"object":"LengthA-obj","key":"LengthA","kind":"float","saved":"LengthA-obj"},
+        {"object":"LengthB-obj","key":"LengthB","kind":"float","saved":"LengthB-obj"},
+        {"object":"PitchA-obj","key":"Pitch A","kind":"integer","saved":"PitchA-obj"},
+        {"object":"PitchB-obj","key":"Pitch B","kind":"integer","saved":"PitchB-obj"},
+        {"object":"DetuneA-obj","key":"DetuneA","kind":"float","saved":"DetuneA-obj"},
+        {"object":"DetuneB-obj","key":"DetuneB","kind":"float","saved":"DetuneB-obj"},
+        {"object":"FeedbackA-obj","key":"FeedbackA","kind":"float","saved":"FeedbackA-obj"},
+        {"object":"FeedbackB-obj","key":"FeedbackB","kind":"float","saved":"FeedbackB-obj"},
+        {"object":"Reverse-obj","key":"Reverse","kind":"integer","saved":"Reverse-obj"},
+        {"object":"Crystals-obj","key":"Crystals","kind":"integer","saved":"Crystals-obj"},
+        {"object":"PingPong-obj","key":"Ping Pong","kind":"integer","saved":"PingPong-obj"}
+      ]
+    },
+    "CrushStation": {
+      "code": 6227458, "product": "com.eventide.h9.crushstation", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"drve","kind":"float","saved":"drve"},
+        {"object":"tjknobs-knob8","key":"sstn","kind":"float","saved":"sstn"},
+        {"object":"tjknobs-knob7","key":"ssag","kind":"float","saved":"ssag"},
+        {"object":"tjknobs-knob6","key":"octv","kind":"float","saved":"octv"},
+        {"object":"tjknobs-knob5","key":"cntr","kind":"float","saved":"cntr"},
+        {"object":"tjknobs-knob1","key":"bass","kind":"float","saved":"bass"},
+        {"object":"tjknobs-knob2","key":"mids","kind":"float","saved":"mids"},
+        {"object":"tjknobs-knob3","key":"mfrq","kind":"float","saved":"mfrq"},
+        {"object":"tjknobs-knob4","key":"trbl","kind":"float","saved":"trbl"},
+        {"object":"threshold-obj","key":"threshold","kind":"float","saved":"gthr"}
+      ]
+    },
+    "Crystals": {
+      "code": 6096899, "product": "com.eventide.h9.crystals", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"pmix","kind":"float","saved":"pmix"},
+        {"object":"tjknobs-knob8","key":"pcha","kind":"float","saved":"pcha"},
+        {"object":"tjknobs-knob7","key":"pchb","kind":"float","saved":"pchb"},
+        {"object":"tjknobs-knob6","key":"dlya","kind":"float","saved":"dlya"},
+        {"object":"tjknobs-knob5","key":"dlyb","kind":"float","saved":"dlyb"},
+        {"object":"tjknobs-knob1","key":"vmix","kind":"float","saved":"vmix"},
+        {"object":"tjknobs-knob2","key":"vdcy","kind":"float","saved":"vdcy"},
+        {"object":"tjknobs-knob3","key":"fbka","kind":"float","saved":"fbka"},
+        {"object":"tjknobs-knob4","key":"fbkb","kind":"float","saved":"fbkb"}
+      ]
+    },
+    "Diatonic": {
+      "code": 6095105, "product": "com.eventide.h9.diatonic", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"pmix","kind":"float","saved":"pmix"},
+        {"object":"tjknobs-knob8","key":"pcha","kind":"float","saved":"pcha"},
+        {"object":"tjknobs-knob7","key":"pchb","kind":"float","saved":"pchb"},
+        {"object":"tjknobs-knob6","key":"dlya","kind":"float","saved":"dlya"},
+        {"object":"tjknobs-knob5","key":"dlyb","kind":"float","saved":"dlyb"},
+        {"object":"tjknobs-knob3","key":"fbka","kind":"float","saved":"fbka"},
+        {"object":"tjknobs-knob4","key":"fbkb","kind":"float","saved":"fbkb"},
+        {"object":"Quant-obj","key":"Quant","kind":"integer","saved":"Quant"},
+        {"object":"tjknobs-knob1","key":"key_","kind":"float","saved":"key_"},
+        {"object":"tjknobs-knob2","key":"scal","kind":"float","saved":"scal"}
+      ]
+    },
+    "Digital Delay": {
+      "code": 5964038, "product": "com.eventide.h9.digitaldelay", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"dmix","kind":"float","saved":"dmix"},
+        {"object":"tjknobs-knob8","key":"dlya","kind":"float","saved":"dlya"},
+        {"object":"tjknobs-knob7","key":"dlyb","kind":"float","saved":"dlyb"},
+        {"object":"tjknobs-knob6","key":"fbka","kind":"float","saved":"fbka"},
+        {"object":"tjknobs-knob5","key":"fbkb","kind":"float","saved":"fbkb"},
+        {"object":"tjknobs-knob1","key":"xfad","kind":"float","saved":"xfad"},
+        {"object":"tjknobs-knob2","key":"mdpt","kind":"float","saved":"mdpt"},
+        {"object":"tjknobs-knob3","key":"mspd","kind":"float","saved":"mspd"},
+        {"object":"tjknobs-knob4","key":"fltr","kind":"float","saved":"fltr"}
+      ]
+    },
+    "DualVerb": {
+      "code": 6161665, "product": "com.eventide.h9.dualverb", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob3","key":"abmx","kind":"float","saved":"abmx"},
+        {"object":"tjknobs-knob8","key":"size","kind":"float","saved":"size"},
+        {"object":"tjknobs-knob9","key":"adcy","kind":"float","saved":"adcy"},
+        {"object":"tjknobs-knob1","key":"bdcy","kind":"float","saved":"bdcy"},
+        {"object":"tjknobs-knob7","key":"apdy","kind":"float","saved":"apdy"},
+        {"object":"tjknobs-knob2","key":"bpdy","kind":"float","saved":"bpdy"},
+        {"object":"tjknobs-knob6","key":"aton","kind":"float","saved":"aton"},
+        {"object":"tjknobs-knob5","key":"bton","kind":"float","saved":"bton"},
+        {"object":"tjknobs-knob4","key":"reso","kind":"float","saved":"reso"}
+      ]
+    },
+    "Ducked Delay": {
+      "code": 5965057, "product": "com.eventide.h9.duckeddelay", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"dmix","kind":"float","saved":"dmix"},
+        {"object":"tjknobs-knob8","key":"dlya","kind":"float","saved":"dlya"},
+        {"object":"tjknobs-knob7","key":"dlyb","kind":"float","saved":"dlyb"},
+        {"object":"tjknobs-knob6","key":"fbka","kind":"float","saved":"fbka"},
+        {"object":"tjknobs-knob5","key":"fbkb","kind":"float","saved":"fbkb"},
+        {"object":"tjknobs-knob1","key":"rtio","kind":"float","saved":"rtio"},
+        {"object":"tjknobs-knob2","key":"trsh","kind":"float","saved":"trsh"},
+        {"object":"tjknobs-knob3","key":"rlse","kind":"float","saved":"rlse"},
+        {"object":"tjknobs-knob4","key":"fltr","kind":"float","saved":"fltr"}
+      ]
+    },
+    "DynaVerb": {
+      "code": 6163202, "product": "com.eventide.h9.dynaverb", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"dcay","kind":"float","saved":"dcay"},
+        {"object":"tjknobs-knob8","key":"size","kind":"float","saved":"size"},
+        {"object":"tjknobs-knob1","key":"rtio","kind":"float","saved":"rtio"},
+        {"object":"tjknobs-knob3","key":"thrs","kind":"float","saved":"thrs"},
+        {"object":"tjknobs-knob7","key":"atck","kind":"float","saved":"atck"},
+        {"object":"tjknobs-knob2","key":"rlse","kind":"float","saved":"rlse"},
+        {"object":"tjknobs-knob4","key":"cpin","kind":"float","saved":"cpin"},
+        {"object":"tjknobs-knob6","key":"lolv","kind":"float","saved":"lolv"},
+        {"object":"tjknobs-knob5","key":"hilv","kind":"float","saved":"hilv"}
+      ]
+    },
+    "EQ Compressor": {
+      "code": 6226700, "product": "com.eventide.h9.eqcompressor", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"gan1","kind":"float","saved":"gan1"},
+        {"object":"tjknobs-knob9","key":"frq1","kind":"float","saved":"frq1"},
+        {"object":"tjknobs-knob8","key":"wid1","kind":"float","saved":"wid1"},
+        {"object":"tjknobs-knob7","key":"gan2","kind":"float","saved":"gan2"},
+        {"object":"tjknobs-knob6","key":"frq2","kind":"float","saved":"frq2"},
+        {"object":"tjknobs-knob5","key":"wid2","kind":"float","saved":"wid2"},
+        {"object":"tjknobs-knob1","key":"bass","kind":"float","saved":"bass"},
+        {"object":"tjknobs-knob2","key":"trbl","kind":"float","saved":"trbl"},
+        {"object":"tjknobs-knob3","key":"comp","kind":"float","saved":"comp"},
+        {"object":"tjknobs-knob4","key":"trim","kind":"float","saved":"trim"},
+        {"object":"threshold-obj","key":"threshold","kind":"float","saved":"gthr"}
+      ]
+    },
+    "Even-Vibe": {
+      "code": 0,
+      "controls": [
+        {"object":"mix-obj","key":"mix","kind":"float","saved":"mix-obj"},
+        {"object":"speed-obj","key":"speed","kind":"float","saved":"speed-obj"},
+        {"object":"intensity-obj","key":"intensity","kind":"float","saved":"intensity-obj"},
+        {"object":"Width-obj","key":"Width","kind":"float","saved":"Width-obj"},
+        {"object":"EnvSpeed-obj","key":"EnvSpeed","kind":"float","saved":"EnvSpeed-obj"},
+        {"object":"EnvInten-obj","key":"EnvInten","kind":"float","saved":"EnvInten-obj"},
+        {"object":"softclip-obj","key":"softclip","kind":"float","saved":"softclip-obj"}
+      ]
+    },
+    "Filter Pong": {
+      "code": 5965575, "product": "com.eventide.h9.filterpong", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"dmix","kind":"float","saved":"dmix"},
+        {"object":"tjknobs-knob8","key":"dlya","kind":"float","saved":"dlya"},
+        {"object":"tjknobs-knob7","key":"dlyb","kind":"float","saved":"dlyb"},
+        {"object":"tjknobs-knob6","key":"fdbk","kind":"float","saved":"fdbk"},
+        {"object":"tjknobs-knob5","key":"slur","kind":"float","saved":"slur"},
+        {"object":"tjknobs-knob1","key":"mshp","kind":"float","saved":"mshp"},
+        {"object":"tjknobs-knob2","key":"mdpt","kind":"float","saved":"mdpt"},
+        {"object":"tjknobs-knob3","key":"mspd","kind":"float","saved":"mspd"},
+        {"object":"tjknobs-knob4","key":"fltr","kind":"float","saved":"fltr"}
+      ]
+    },
+    "Flanger": {
+      "code": 6030338, "product": "com.eventide.h9.flanger", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"itsy","kind":"float","saved":"itsy"},
+        {"object":"tjknobs-knob9","key":"type","kind":"float","saved":"type"},
+        {"object":"tjknobs-knob8","key":"dpth","kind":"float","saved":"dpth"},
+        {"object":"tjknobs-knob7","key":"sped","kind":"float","saved":"sped"},
+        {"object":"tjknobs-knob6","key":"shpe","kind":"float","saved":"shpe"},
+        {"object":"tjknobs-knob5","key":"dlbs","kind":"float","saved":"dlbs"},
+        {"object":"tjknobs-knob1","key":"dmod","kind":"float","saved":"dmod"},
+        {"object":"tjknobs-knob2","key":"smod","kind":"float","saved":"smod"},
+        {"object":"tjknobs-knob3","key":"mrat","kind":"float","saved":"mrat"},
+        {"object":"tjknobs-knob4","key":"msrc","kind":"float","saved":"msrc"},
+        {"object":"pedal-obj","key":"Manual Mod","kind":"float","saved":"pedal"}
+      ]
+    },
+    "Glitch": {
+      "code": 0,
+      "controls": [
+        {"object":"MIX-obj","key":"MIX","kind":"float","saved":"MIX-obj"},
+        {"object":"INTERRUPT-obj","key":"Interrupt","kind":"integer","saved":"INTERRUPT-obj"},
+        {"object":"ACTV_GLITCHES-obj","key":"Glitch Type","kind":"integer","saved":"ACTV_GLITCHES-obj"},
+        {"object":"TRIGMODE-obj","key":"Trigger Mode","kind":"integer","saved":"TRIGMODE-obj"},
+        {"object":"GLITCH_CHANCE-obj","key":"GLITCH_CHANCE","kind":"float","saved":"GLITCH_CHANCE-obj"},
+        {"object":"ENVSENS-obj","key":"ENVSENS","kind":"float","saved":"ENVSENS-obj"},
+        {"object":"LENGTH_ms-obj","key":"LENGTH_ms","kind":"float","saved":"LENGTH_ms-obj"},
+        {"object":"FADE-obj","key":"FADE","kind":"float","saved":"FADE-obj"},
+        {"object":"FLUX_DEST-obj","key":"Flux Dest","kind":"integer","saved":"FLUX_DEST-obj"},
+        {"object":"FLUX-obj","key":"FLUX","kind":"float","saved":"FLUX-obj"},
+        {"object":"ALIAS_AMT-obj","key":"ALIAS_AMT","kind":"float","saved":"ALIAS_AMT-obj"},
+        {"object":"BURST_RATE-obj","key":"BURST_RATE","kind":"float","saved":"BURST_RATE-obj"},
+        {"object":"BURST_PITCH-obj","key":"Burst Pitch","kind":"integer","saved":"BURST_PITCH-obj"},
+        {"object":"CLOCK_TARGET-obj","key":"Clock Target","kind":"integer","saved":"CLOCK_TARGET-obj"},
+        {"object":"CLOCK_SLEW-obj","key":"CLOCK_SLEW","kind":"float","saved":"CLOCK_SLEW-obj"},
+        {"object":"REVERB-obj","key":"REVERB","kind":"float","saved":"REVERB-obj"},
+        {"object":"DECAY-obj","key":"DECAY","kind":"float","saved":"DECAY-obj"},
+        {"object":"WIDTH-obj","key":"WIDTH","kind":"float","saved":"WIDTH-obj"},
+        {"object":"FILTER-obj","key":"FILTER","kind":"float","saved":"FILTER-obj"}
+      ]
+    },
+    "GrainMod": {
+      "code": 0,
+      "controls": [
+        {"object":"MIX-obj","key":"MIX","kind":"float","saved":"MIX-obj"},
+        {"object":"WIDTH-obj","key":"WIDTH","kind":"float","saved":"WIDTH-obj"},
+        {"object":"DELAY_ms-obj","key":"DELAY_ms","kind":"float","saved":"DELAY_ms-obj"},
+        {"object":"RETRIG_SRC-obj","key":"Retrig Src","kind":"integer","saved":"RETRIG_SRC-obj"},
+        {"object":"REVERB-obj","key":"REVERB","kind":"float","saved":"REVERB-obj"},
+        {"object":"DIR_MOD-obj","key":"DIR_MOD","kind":"float","saved":"DIR_MOD-obj"},
+        {"object":"DIR_MOD_RATE-obj","key":"DIR_MOD_RATE","kind":"float","saved":"DIR_MOD_RATE-obj"},
+        {"object":"TRIGGER_RATE-obj","key":"TRIGGER_RATE","kind":"float","saved":"TRIGGER_RATE-obj"},
+        {"object":"TRIG_DEPTH-obj","key":"TRIG_DEPTH","kind":"float","saved":"TRIG_DEPTH-obj"},
+        {"object":"TRIG_MOD_RATE-obj","key":"TRIG_MOD_RATE","kind":"float","saved":"TRIG_MOD_RATE-obj"},
+        {"object":"TRIG_MOD_SHAPE-obj","key":"Trig Shape","kind":"integer","saved":"TRIG_MOD_SHAPE-obj"},
+        {"object":"GRAIN_DUR-obj","key":"GRAIN_DUR","kind":"float","saved":"GRAIN_DUR-obj"},
+        {"object":"DUR_DEPTH-obj","key":"DUR_DEPTH","kind":"float","saved":"DUR_DEPTH-obj"},
+        {"object":"DUR_MOD_RATE-obj","key":"DUR_MOD_RATE","kind":"float","saved":"DUR_MOD_RATE-obj"},
+        {"object":"DUR_MOD_SHAPE-obj","key":"Dur Shape","kind":"integer","saved":"DUR_MOD_SHAPE-obj"},
+        {"object":"FILTER-obj","key":"FILTER","kind":"float","saved":"FILTER-obj"},
+        {"object":"FILT_DEPTH-obj","key":"FILT_DEPTH","kind":"float","saved":"FILT_DEPTH-obj"},
+        {"object":"FILT_MOD_RATE-obj","key":"FILT_MOD_RATE","kind":"float","saved":"FILT_MOD_RATE-obj"},
+        {"object":"FILT_MOD_SHAPE-obj","key":"Filter Shape","kind":"integer","saved":"FILT_MOD_SHAPE-obj"}
+      ]
+    },
+    "H910 H949": {
+      "code": 6096141, "product": "com.eventide.h9.h910h949", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"pmix","kind":"float","saved":"pmix"},
+        {"object":"tjknobs-knob8","key":"pcha","kind":"float","saved":"pcha"},
+        {"object":"tjknobs-knob7","key":"pchb","kind":"float","saved":"pchb"},
+        {"object":"tjknobs-knob6","key":"dlya","kind":"float","saved":"dlya"},
+        {"object":"tjknobs-knob5","key":"dlyb","kind":"float","saved":"dlyb"},
+        {"object":"tjknobs-knob3","key":"fbka","kind":"float","saved":"fbka"},
+        {"object":"tjknobs-knob4","key":"fbkb","kind":"float","saved":"fbkb"},
+        {"object":"tjknobs-knob1","key":"type","kind":"float","saved":"type"},
+        {"object":"tjknobs-knob2","key":"pctl","kind":"float","saved":"pctl"}
+      ]
+    },
+    "Hall": {
+      "code": 6160654, "product": "com.eventide.h9.hall", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"dcay","kind":"float","saved":"dcay"},
+        {"object":"tjknobs-knob8","key":"size","kind":"float","saved":"size"},
+        {"object":"tjknobs-knob1","key":"ldcy","kind":"float","saved":"ldcy"},
+        {"object":"tjknobs-knob2","key":"hdcy","kind":"float","saved":"hdcy"},
+        {"object":"tjknobs-knob7","key":"pdly","kind":"float","saved":"pdly"},
+        {"object":"tjknobs-knob6","key":"lolv","kind":"float","saved":"lolv"},
+        {"object":"tjknobs-knob4","key":"mdlv","kind":"float","saved":"mdlv"},
+        {"object":"tjknobs-knob5","key":"hilv","kind":"float","saved":"hilv"},
+        {"object":"tjknobs-knob3","key":"mod_","kind":"float","saved":"mod_"}
+      ]
+    },
+    "HarModulator": {
+      "code": 6095622, "product": "com.eventide.h9.harmodulator", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"pmix","kind":"float","saved":"pmix"},
+        {"object":"tjknobs-knob8","key":"pcha","kind":"float","saved":"pcha"},
+        {"object":"tjknobs-knob7","key":"pchb","kind":"float","saved":"pchb"},
+        {"object":"tjknobs-knob6","key":"dlya","kind":"float","saved":"dlya"},
+        {"object":"tjknobs-knob5","key":"dlyb","kind":"float","saved":"dlyb"},
+        {"object":"tjknobs-knob1","key":"mdpt","kind":"float","saved":"mdpt"},
+        {"object":"tjknobs-knob2","key":"mspd","kind":"float","saved":"mspd"},
+        {"object":"tjknobs-knob3","key":"shap","kind":"float","saved":"shap"},
+        {"object":"tjknobs-knob4","key":"fdbk","kind":"float","saved":"fdbk"}
+      ]
+    },
+    "HarPeggiator": {
+      "code": 6097160, "product": "com.eventide.h9.harpeggiator", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"amix","kind":"float","saved":"amix"},
+        {"object":"tjknobs-knob2","key":"lnth","kind":"float","saved":"lnth"},
+        {"object":"tjknobs-knob8","key":"arpa","kind":"float","saved":"arpa"},
+        {"object":"tjknobs-knob7","key":"arpb","kind":"float","saved":"arpb"},
+        {"object":"tjknobs-knob6","key":"rtma","kind":"float","saved":"rtma"},
+        {"object":"tjknobs-knob5","key":"rtmb","kind":"float","saved":"rtmb"},
+        {"object":"tjknobs-knob3","key":"efxa","kind":"float","saved":"efxa"},
+        {"object":"tjknobs-knob4","key":"efxb","kind":"float","saved":"efxb"},
+        {"object":"tjknobs-knob1","key":"dyns","kind":"float","saved":"dyns"}
+      ]
+    },
+    "Harmadillo": {
+      "code": 6228246, "product": "com.eventide.h9.harmadillo", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"dpth","kind":"float","saved":"dpth"},
+        {"object":"tjknobs-knob9","key":"rate","kind":"float","saved":"rate"},
+        {"object":"tjknobs-knob8","key":"shpe","kind":"float","saved":"shpe"},
+        {"object":"tjknobs-knob7","key":"xovr","kind":"float","saved":"xovr"},
+        {"object":"tjknobs-knob6","key":"xolp","kind":"float","saved":"xolp"},
+        {"object":"tjknobs-knob5","key":"drve","kind":"float","saved":"drve"},
+        {"object":"tjknobs-knob1","key":"envd","kind":"float","saved":"envd"},
+        {"object":"tjknobs-knob2","key":"envr","kind":"float","saved":"envr"},
+        {"object":"tjknobs-knob3","key":"envf","kind":"float","saved":"envf"},
+        {"object":"tjknobs-knob4","key":"tone","kind":"float","saved":"tone"}
+      ]
+    },
+    "Head Space": {
+      "code": 6513409,
+      "controls": [
+        {"object":"Mix:1-obj","key":"Mix:1","kind":"float","saved":"Mix:1-obj"},
+        {"object":"DelayTime-obj","key":"DelayTime","kind":"float","saved":"DelayTime-obj"},
+        {"object":"Speed-obj","key":"Speed","kind":"integer","saved":"Speed-obj"},
+        {"object":"recordDrive-obj","key":"recordDrive","kind":"float","saved":"recordDrive-obj"},
+        {"object":"Feedback-obj","key":"Feedback","kind":"float","saved":"Feedback-obj"},
+        {"object":"FeedbackSelect-obj","key":"Fdbk Path","kind":"integer","saved":"FeedbackSelect-obj"},
+        {"object":"wowAndFlutter-obj","key":"wowAndFlutter","kind":"float","saved":"wowAndFlutter-obj"},
+        {"object":"TapeHiss-obj","key":"TapeHiss","kind":"float","saved":"TapeHiss-obj"},
+        {"object":"FILTER-obj","key":"FILTER","kind":"float","saved":"FILTER-obj"},
+        {"object":"TAP1-obj","key":"TAP1","kind":"float","saved":"TAP1-obj"},
+        {"object":"Head1Div-obj","key":"Head1Div","kind":"float","saved":"Head1Div-obj"},
+        {"object":"PAN1-obj","key":"PAN1","kind":"float","saved":"PAN1-obj"},
+        {"object":"TAP2-obj","key":"TAP2","kind":"float","saved":"TAP2-obj"},
+        {"object":"Head2Div-obj","key":"Head2Div","kind":"float","saved":"Head2Div-obj"},
+        {"object":"PAN2-obj","key":"PAN2","kind":"float","saved":"PAN2-obj"},
+        {"object":"TAP3-obj","key":"TAP3","kind":"float","saved":"TAP3-obj"},
+        {"object":"Head3Div-obj","key":"Head3Div","kind":"float","saved":"Head3Div-obj"},
+        {"object":"PAN3-obj","key":"PAN3","kind":"float","saved":"PAN3-obj"},
+        {"object":"TAP4-obj","key":"TAP4","kind":"float","saved":"TAP4-obj"},
+        {"object":"Head4Div-obj","key":"Head4Div","kind":"float","saved":"Head4Div-obj"},
+        {"object":"PAN4-obj","key":"PAN4","kind":"float","saved":"PAN4-obj"},
+        {"object":"BoilTime-obj","key":"BoilTime","kind":"float","saved":"BoilTime-obj"},
+        {"object":"BreakdownTime-obj","key":"BreakdownTime","kind":"float","saved":"BreakdownTime-obj"}
+      ]
+    },
+    "HotSawz": {
+      "code": 6227973, "product": "com.eventide.h9.hotsawz", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"omix","kind":"float","saved":"omix"},
+        {"object":"tjknobs-knob9","key":"odep","kind":"float","saved":"odep"},
+        {"object":"tjknobs-knob8","key":"cuto","kind":"float","saved":"cuto"},
+        {"object":"tjknobs-knob7","key":"reso","kind":"float","saved":"reso"},
+        {"object":"tjknobs-knob6","key":"sped","kind":"float","saved":"sped"},
+        {"object":"tjknobs-knob5","key":"lfoa","kind":"float","saved":"lfoa"},
+        {"object":"tjknobs-knob1","key":"atck","kind":"float","saved":"atck"},
+        {"object":"tjknobs-knob2","key":"decy","kind":"float","saved":"decy"},
+        {"object":"tjknobs-knob3","key":"sust","kind":"float","saved":"sust"},
+        {"object":"tjknobs-knob4","key":"envl","kind":"float","saved":"envl"}
+      ]
+    },
+    "Instant Flanger": {
+      "code": 0,
+      "controls": [
+        {"object":"dpth-obj","key":"dpth","kind":"float","saved":"dpth-obj"},
+        {"object":"msrc-obj","key":"Source","kind":"integer","saved":"msrc-obj"},
+        {"object":"Mode-obj","key":"Mode","kind":"integer","saved":"Mode-obj"},
+        {"object":"LFORate-obj","key":"LFORate","kind":"float","saved":"LFORate-obj"},
+        {"object":"Width-obj","key":"Width","kind":"float","saved":"Width-obj"},
+        {"object":"thrs-obj","key":"thrs","kind":"float","saved":"thrs-obj"},
+        {"object":"rels-obj","key":"rels","kind":"float","saved":"rels-obj"},
+        {"object":"fdbk-obj","key":"fdbk","kind":"float","saved":"fdbk-obj"},
+        {"object":"hipc-obj","key":"hipc","kind":"float","saved":"hipc-obj"},
+        {"object":"ctrl-obj","key":"ctrl","kind":"float","saved":"ctrl-obj"}
+      ]
+    },
+    "Instant Phaser": {
+      "code": 0,
+      "controls": [
+        {"object":"dpth-obj","key":"dpth","kind":"float","saved":"dpth-obj"},
+        {"object":"Source-obj","key":"Source","kind":"integer","saved":"Source-obj"},
+        {"object":"Mode-obj","key":"Mode","kind":"integer","saved":"Mode-obj"},
+        {"object":"rate-obj","key":"rate","kind":"float","saved":"rate-obj"},
+        {"object":"LFOWidth-obj","key":"LFOWidth","kind":"float","saved":"LFOWidth-obj"},
+        {"object":"thrs-obj","key":"thrs","kind":"float","saved":"thrs-obj"},
+        {"object":"rels-obj","key":"rels","kind":"float","saved":"rels-obj"},
+        {"object":"fdbk-obj","key":"fdbk","kind":"float","saved":"fdbk-obj"},
+        {"object":"agee-obj","key":"agee","kind":"float","saved":"agee-obj"},
+        {"object":"ctrl-obj","key":"ctrl","kind":"float","saved":"ctrl-obj"}
+      ]
+    },
+    "Looper": {
+      "code": 5966337, "product": "com.eventide.h9.looper", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"rlen","kind":"float","saved":"rlen"},
+        {"object":"tjknobs-knob3","key":"sped","kind":"float","saved":"sped"},
+        {"object":"tjknobs-knob2","key":"sres","kind":"float","saved":"sres"},
+        {"object":"playspeed-obj","key":"playspeed","kind":"float"},
+        {"object":"tjknobs-knob8","key":"strt","kind":"float","saved":"strt"},
+        {"object":"tjknobs-knob7","key":"plen","kind":"float","saved":"plen"},
+        {"object":"tjknobs-knob1","key":"plmd","kind":"float","saved":"plmd"},
+        {"object":"tjknobs-knob5","key":"dbmd","kind":"float","saved":"dbmd"},
+        {"object":"tjknobs-knob6","key":"dcay","kind":"float","saved":"dcay"},
+        {"object":"tjknobs-knob4","key":"fltr","kind":"float","saved":"fltr"}
+      ]
+    },
+    "MangledVerb": {
+      "code": 6162690, "product": "com.eventide.h9.mangledverb", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"dcay","kind":"float","saved":"dcay"},
+        {"object":"tjknobs-knob8","key":"size","kind":"float","saved":"size"},
+        {"object":"tjknobs-knob7","key":"pdly","kind":"float","saved":"pdly"},
+        {"object":"tjknobs-knob1","key":"odrv","kind":"float","saved":"odrv"},
+        {"object":"tjknobs-knob2","key":"otlv","kind":"float","saved":"otlv"},
+        {"object":"tjknobs-knob6","key":"lolv","kind":"float","saved":"lolv"},
+        {"object":"tjknobs-knob4","key":"mdlv","kind":"float","saved":"mdlv"},
+        {"object":"tjknobs-knob5","key":"hilv","kind":"float","saved":"hilv"},
+        {"object":"tjknobs-knob3","key":"wble","kind":"float","saved":"wble"}
+      ]
+    },
+    "MicroPitch": {
+      "code": 6095873, "product": "com.eventide.h9.micropitch", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"pmix","kind":"float","saved":"pmix"},
+        {"object":"tjknobs-knob8","key":"pcha","kind":"float","saved":"pcha"},
+        {"object":"tjknobs-knob7","key":"pchb","kind":"float","saved":"pchb"},
+        {"object":"tjknobs-knob6","key":"dlya","kind":"float","saved":"dlya"},
+        {"object":"tjknobs-knob5","key":"dlyb","kind":"float","saved":"dlyb"},
+        {"object":"shape-obj","key":"shape","kind":"integer","saved":"shape"},
+        {"object":"tjknobs-knob1","key":"mdpt","kind":"float","saved":"mdpt"},
+        {"object":"tjknobs-knob2","key":"mrat","kind":"float","saved":"mrat"},
+        {"object":"tjknobs-knob3","key":"fdbk","kind":"float","saved":"fdbk"},
+        {"object":"tjknobs-knob4","key":"tone","kind":"float","saved":"tone"}
+      ]
+    },
+    "Mod Delay": {
+      "code": 5964802, "product": "com.eventide.h9.moddelay", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"dmix","kind":"float","saved":"dmix"},
+        {"object":"tjknobs-knob8","key":"dlya","kind":"float","saved":"dlya"},
+        {"object":"tjknobs-knob7","key":"dlyb","kind":"float","saved":"dlyb"},
+        {"object":"tjknobs-knob6","key":"fbka","kind":"float","saved":"fbka"},
+        {"object":"tjknobs-knob5","key":"fbkb","kind":"float","saved":"fbkb"},
+        {"object":"tjknobs-knob1","key":"mshp","kind":"float","saved":"mshp"},
+        {"object":"tjknobs-knob2","key":"mdpt","kind":"float","saved":"mdpt"},
+        {"object":"tjknobs-knob3","key":"mspd","kind":"float","saved":"mspd"},
+        {"object":"tjknobs-knob4","key":"fltr","kind":"float","saved":"fltr"}
+      ]
+    },
+    "ModEchoVerb": {
+      "code": 6162177, "product": "com.eventide.h9.modechoverb", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"dcay","kind":"float","saved":"dcay"},
+        {"object":"tjknobs-knob8","key":"size","kind":"float","saved":"size"},
+        {"object":"tjknobs-knob7","key":"pdly","kind":"float","saved":"pdly"},
+        {"object":"tjknobs-knob1","key":"efbk","kind":"float","saved":"efbk"},
+        {"object":"tjknobs-knob4","key":"eton","kind":"float","saved":"eton"},
+        {"object":"tjknobs-knob3","key":"fxmx","kind":"float","saved":"fxmx"},
+        {"object":"tjknobs-knob2","key":"mrat","kind":"float","saved":"mrat"},
+        {"object":"tjknobs-knob6","key":"lolv","kind":"float","saved":"lolv"},
+        {"object":"tjknobs-knob5","key":"hilv","kind":"float","saved":"hilv"}
+      ]
+    },
+    "ModFilter": {
+      "code": 6030593, "product": "com.eventide.h9.modfilter", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"itsy","kind":"float","saved":"itsy"},
+        {"object":"tjknobs-knob9","key":"type","kind":"float","saved":"type"},
+        {"object":"tjknobs-knob8","key":"dpth","kind":"float","saved":"dpth"},
+        {"object":"tjknobs-knob7","key":"sped","kind":"float","saved":"sped"},
+        {"object":"tjknobs-knob6","key":"shpe","kind":"float","saved":"shpe"},
+        {"object":"tjknobs-knob5","key":"wdth","kind":"float","saved":"wdth"},
+        {"object":"tjknobs-knob1","key":"dmod","kind":"float","saved":"dmod"},
+        {"object":"tjknobs-knob2","key":"smod","kind":"float","saved":"smod"},
+        {"object":"tjknobs-knob3","key":"mrat","kind":"float","saved":"mrat"},
+        {"object":"tjknobs-knob4","key":"msrc","kind":"float","saved":"msrc"},
+        {"object":"pedal-obj","key":"Manual Mod","kind":"float","saved":"pedal"}
+      ]
+    },
+    "MultiTap": {
+      "code": 5965828, "product": "com.eventide.h9.multitap", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"dmix","kind":"float","saved":"dmix"},
+        {"object":"tjknobs-knob8","key":"dlya","kind":"float","saved":"dlya"},
+        {"object":"tjknobs-knob7","key":"dlyb","kind":"float","saved":"dlyb"},
+        {"object":"tjknobs-knob6","key":"fbka","kind":"float","saved":"fbka"},
+        {"object":"tjknobs-knob5","key":"fbkb","kind":"float","saved":"fbkb"},
+        {"object":"tjknobs-knob1","key":"slur","kind":"float","saved":"slur"},
+        {"object":"tjknobs-knob2","key":"tapr","kind":"float","saved":"tapr"},
+        {"object":"tjknobs-knob3","key":"sprd","kind":"float","saved":"sprd"},
+        {"object":"tjknobs-knob4","key":"fltr","kind":"float","saved":"fltr"}
+      ]
+    },
+    "Octaver": {
+      "code": 6096645, "product": "com.eventide.h9.octaver", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"pmix","kind":"float","saved":"pmix"},
+        {"object":"tjknobs-knob4","key":"fzmx","kind":"float","saved":"fzmx"},
+        {"object":"tjknobs-knob1","key":"atck","kind":"float","saved":"atck"},
+        {"object":"tjknobs-knob2","key":"sens","kind":"float","saved":"sens"},
+        {"object":"tjknobs-knob3","key":"fuzz","kind":"float","saved":"fuzz"},
+        {"object":"tjknobs-knob8","key":"flta","kind":"float","saved":"flta"},
+        {"object":"tjknobs-knob7","key":"fltb","kind":"float","saved":"fltb"},
+        {"object":"tjknobs-knob6","key":"resa","kind":"float","saved":"resa"},
+        {"object":"tjknobs-knob5","key":"resb","kind":"float","saved":"resb"}
+      ]
+    },
+    "Phaser": {
+      "code": 6029825, "product": "com.eventide.h9.phaser", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"itsy","kind":"float","saved":"itsy"},
+        {"object":"tjknobs-knob9","key":"type","kind":"float","saved":"type"},
+        {"object":"tjknobs-knob8","key":"dpth","kind":"float","saved":"dpth"},
+        {"object":"tjknobs-knob7","key":"sped","kind":"float","saved":"sped"},
+        {"object":"tjknobs-knob6","key":"shpe","kind":"float","saved":"shpe"},
+        {"object":"tjknobs-knob5","key":"stgs","kind":"float","saved":"stgs"},
+        {"object":"tjknobs-knob1","key":"dmod","kind":"float","saved":"dmod"},
+        {"object":"tjknobs-knob2","key":"smod","kind":"float","saved":"smod"},
+        {"object":"tjknobs-knob3","key":"mrat","kind":"float","saved":"mrat"},
+        {"object":"tjknobs-knob4","key":"msrc","kind":"float","saved":"msrc"},
+        {"object":"pedal-obj","key":"Manual Mod","kind":"float","saved":"pedal"}
+      ]
+    },
+    "PitchFlex": {
+      "code": 6096394, "product": "com.eventide.h9.pitchflex", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"pmix","kind":"float","saved":"pmix"},
+        {"object":"pedal-obj","key":"Manual Shift","kind":"float","saved":"pedal"},
+        {"object":"tjknobs-knob8","key":"hela","kind":"float","saved":"hela"},
+        {"object":"tjknobs-knob7","key":"helb","kind":"float","saved":"helb"},
+        {"object":"tjknobs-knob3","key":"toea","kind":"float","saved":"toea"},
+        {"object":"tjknobs-knob4","key":"toeb","kind":"float","saved":"toeb"},
+        {"object":"tjknobs-knob6","key":"htgs","kind":"float","saved":"htgs"},
+        {"object":"tjknobs-knob5","key":"thgs","kind":"float","saved":"thgs"},
+        {"object":"tjknobs-knob2","key":"shap","kind":"float","saved":"shap"},
+        {"object":"tjknobs-knob1","key":"fltr","kind":"float","saved":"fltr"}
+      ]
+    },
+    "PitchFuzz": {
+      "code": 6227723, "product": "com.eventide.h9.pitchfuzz", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"fuzz","kind":"float","saved":"fuzz"},
+        {"object":"tjknobs-knob9","key":"fztn","kind":"float","saved":"fztn"},
+        {"object":"tjknobs-knob8","key":"lpit","kind":"float","saved":"lpit"},
+        {"object":"tjknobs-knob7","key":"pita","kind":"float","saved":"pita"},
+        {"object":"tjknobs-knob6","key":"pitb","kind":"float","saved":"pitb"},
+        {"object":"tjknobs-knob5","key":"pitc","kind":"float","saved":"pitc"},
+        {"object":"tjknobs-knob1","key":"ldly","kind":"float","saved":"ldly"},
+        {"object":"tjknobs-knob2","key":"dlya","kind":"float","saved":"dlya"},
+        {"object":"tjknobs-knob3","key":"dlyb","kind":"float","saved":"dlyb"},
+        {"object":"tjknobs-knob4","key":"fbck","kind":"float","saved":"fbck"},
+        {"object":"threshold-obj","key":"threshold","kind":"float","saved":"gthr"}
+      ]
+    },
+    "Plate": {
+      "code": 6161154, "product": "com.eventide.h9.plate", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"dcay","kind":"float","saved":"dcay"},
+        {"object":"tjknobs-knob8","key":"size","kind":"float","saved":"size"},
+        {"object":"tjknobs-knob7","key":"pdly","kind":"float","saved":"pdly"},
+        {"object":"tjknobs-knob6","key":"lodp","kind":"float","saved":"lodp"},
+        {"object":"tjknobs-knob5","key":"hidp","kind":"float","saved":"hidp"},
+        {"object":"tjknobs-knob1","key":"dist","kind":"float","saved":"dist"},
+        {"object":"tjknobs-knob2","key":"diff","kind":"float","saved":"diff"},
+        {"object":"tjknobs-knob3","key":"mod_","kind":"float","saved":"mod_"},
+        {"object":"tjknobs-knob4","key":"tone","kind":"float","saved":"tone"}
+      ]
+    },
+    "PolyFlex": {
+      "code": 0,
+      "controls": [
+        {"object":"Mix:1-obj","key":"Mix:1","kind":"float","saved":"Mix:1-obj"},
+        {"object":"LevelA-obj","key":"LevelA","kind":"float","saved":"LevelA-obj"},
+        {"object":"LevelB-obj","key":"LevelB","kind":"float","saved":"LevelB-obj"},
+        {"object":"ShiftA-obj","key":"Shift A","kind":"integer","saved":"ShiftA-obj"},
+        {"object":"FlexA-obj","key":"Flex A","kind":"integer","saved":"FlexA-obj"},
+        {"object":"PanA-obj","key":"PanA","kind":"float","saved":"PanA-obj"},
+        {"object":"ShiftB-obj","key":"Shift B","kind":"integer","saved":"ShiftB-obj"},
+        {"object":"FlexB-obj","key":"Flex B","kind":"integer","saved":"FlexB-obj"},
+        {"object":"PanB-obj","key":"PanB","kind":"float","saved":"PanB-obj"},
+        {"object":"Detune-obj","key":"Detune","kind":"float","saved":"Detune-obj"},
+        {"object":"ManualFlexA-obj","key":"ManualFlexA","kind":"float","saved":"ManualFlexA-obj"},
+        {"object":"ManualFlexB-obj","key":"ManualFlexB","kind":"float","saved":"ManualFlexB-obj"},
+        {"object":"FlexTime-obj","key":"FlexTime","kind":"float","saved":"FlexTime-obj"},
+        {"object":"ReturnTime-obj","key":"ReturnTime","kind":"float","saved":"ReturnTime-obj"},
+        {"object":"AutoEngage:1-obj","key":"Auto Engage","kind":"integer","saved":"AutoEngage:1-obj"},
+        {"object":"AutoEngageHold-obj","key":"AutoEngageHold","kind":"float","saved":"AutoEngageHold-obj"}
+      ]
+    },
+    "PolySynth": {
+      "code": 0,
+      "controls": [
+        {"object":"Mix:1-obj","key":"Mix:1","kind":"float","saved":"Mix:1-obj"},
+        {"object":"Attack-obj","key":"Attack","kind":"float","saved":"Attack-obj"},
+        {"object":"Cutoff-obj","key":"Cutoff","kind":"float","saved":"Cutoff-obj"},
+        {"object":"Resonance-obj","key":"Resonance","kind":"float","saved":"Resonance-obj"},
+        {"object":"CutoffEnvAmount-obj","key":"CutoffEnvAmount","kind":"float","saved":"CutoffEnvAmount-obj"},
+        {"object":"EnvSens-obj","key":"EnvSens","kind":"float","saved":"EnvSens-obj"},
+        {"object":"LFODestination-obj","key":"LFO Dest","kind":"integer","saved":"LFODestination-obj"},
+        {"object":"LFOAmount-obj","key":"LFOAmount","kind":"float","saved":"LFOAmount-obj"},
+        {"object":"LFORate-obj","key":"LFORate","kind":"float","saved":"LFORate-obj"},
+        {"object":"LFOShape-obj","key":"LFO Shape","kind":"integer","saved":"LFOShape-obj"},
+        {"object":"Spread-obj","key":"Spread","kind":"float","saved":"Spread-obj"},
+        {"object":"Detune-obj","key":"Detune","kind":"float","saved":"Detune-obj"},
+        {"object":"Level1-obj","key":"Level1","kind":"float","saved":"Level1-obj"},
+        {"object":"Level2-obj","key":"Level2","kind":"float","saved":"Level2-obj"},
+        {"object":"Level3-obj","key":"Level3","kind":"float","saved":"Level3-obj"},
+        {"object":"Shift1-obj","key":"Shift 1","kind":"integer","saved":"Shift1-obj"},
+        {"object":"Shift2-obj","key":"Shift 2","kind":"integer","saved":"Shift2-obj"},
+        {"object":"Shift3-obj","key":"Shift 3","kind":"integer","saved":"Shift3-obj"},
+        {"object":"Wave1-obj","key":"Wave 1","kind":"integer","saved":"Wave1-obj"},
+        {"object":"Wave2-obj","key":"Wave 2","kind":"integer","saved":"Wave2-obj"},
+        {"object":"Wave3-obj","key":"Wave 3","kind":"integer","saved":"Wave3-obj"},
+        {"object":"Tracking-obj","key":"Tracking","kind":"float","saved":"Tracking-obj"},
+        {"object":"FreezeRelease-obj","key":"FreezeRelease","kind":"float","saved":"FreezeRelease-obj"},
+        {"object":"PitchWheel-obj","key":"PitchWheel","kind":"float","saved":"PitchWheel-obj"}
+      ]
+    },
+    "Polyphony": {
+      "code": 0,
+      "controls": [
+        {"object":"Mix-obj","key":"Mix","kind":"float","saved":"Mix-obj"},
+        {"object":"LevelA-obj","key":"LevelA","kind":"float","saved":"LevelA-obj"},
+        {"object":"LevelB-obj","key":"LevelB","kind":"float","saved":"LevelB-obj"},
+        {"object":"Shift1-obj","key":"Shift A","kind":"integer","saved":"Shift1-obj"},
+        {"object":"Detune1-obj","key":"Detune1","kind":"float","saved":"Detune1-obj"},
+        {"object":"Shift2-obj","key":"Shift B","kind":"integer","saved":"Shift2-obj"},
+        {"object":"Detune2-obj","key":"Detune2","kind":"float","saved":"Detune2-obj"},
+        {"object":"DelayA-obj","key":"DelayA","kind":"float","saved":"DelayA-obj"},
+        {"object":"DelayB-obj","key":"DelayB","kind":"float","saved":"DelayB-obj"},
+        {"object":"Fdbk1-obj","key":"Fdbk1","kind":"float","saved":"Fdbk1-obj"},
+        {"object":"Fdbk2-obj","key":"Fdbk2","kind":"float","saved":"Fdbk2-obj"},
+        {"object":"Pan1:1-obj","key":"Pan1:1","kind":"float","saved":"Pan1:1-obj"},
+        {"object":"Pan2:1-obj","key":"Pan2:1","kind":"float","saved":"Pan2:1-obj"},
+        {"object":"InstType-obj","key":"Inst Type","kind":"integer","saved":"InstType-obj"},
+        {"object":"FeedbackSwitch-obj","key":"Feedback Sw","kind":"integer","saved":"FeedbackSwitch-obj"},
+        {"object":"AutoEQAmount-obj","key":"AutoEQAmount","kind":"float","saved":"AutoEQAmount-obj"}
+      ]
+    },
+    "Prism Shift": {
+      "code": 0,
+      "controls": [
+        {"object":"Mix-obj","key":"Mix","kind":"float","saved":"Mix-obj"},
+        {"object":"ArpType-obj","key":"Arp Type","kind":"integer","saved":"ArpType-obj"},
+        {"object":"StepLen-obj","key":"StepLen","kind":"float","saved":"StepLen-obj"},
+        {"object":"Shift-obj","key":"Shift Type","kind":"integer","saved":"Shift-obj"},
+        {"object":"ArpOrder-obj","key":"Arp Order","kind":"integer","saved":"ArpOrder-obj"},
+        {"object":"AutoEQAmount:1-obj","key":"AutoEQAmount:1","kind":"float","saved":"AutoEQAmount:1-obj"},
+        {"object":"GainLow-obj","key":"GainLow","kind":"float","saved":"GainLow-obj"},
+        {"object":"GainUni-obj","key":"GainUni","kind":"float","saved":"GainUni-obj"},
+        {"object":"GainHigh-obj","key":"GainHigh","kind":"float","saved":"GainHigh-obj"},
+        {"object":"FeedLow-obj","key":"FeedLow","kind":"float","saved":"FeedLow-obj"},
+        {"object":"FeedUni-obj","key":"FeedUni","kind":"float","saved":"FeedUni-obj"},
+        {"object":"FeedHigh-obj","key":"FeedHigh","kind":"float","saved":"FeedHigh-obj"},
+        {"object":"FeedTap-obj","key":"Feed Tap","kind":"integer","saved":"FeedTap-obj"},
+        {"object":"Spread-obj","key":"Spread","kind":"float","saved":"Spread-obj"},
+        {"object":"SlewTimeSec-obj","key":"SlewTimeSec","kind":"float","saved":"SlewTimeSec-obj"}
+      ]
+    },
+    "Q-Wah": {
+      "code": 6030085, "product": "com.eventide.h9.qwah", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"itsy","kind":"float","saved":"itsy"},
+        {"object":"tjknobs-knob9","key":"type","kind":"float","saved":"type"},
+        {"object":"tjknobs-knob6","key":"shpe","kind":"float","saved":"shpe"},
+        {"object":"tjknobs-knob5","key":"base","kind":"float","saved":"base"},
+        {"object":"tjknobs-knob8","key":"dpth","kind":"float","saved":"dpth"},
+        {"object":"tjknobs-knob7","key":"sped","kind":"float","saved":"sped"},
+        {"object":"tjknobs-knob1","key":"dmod","kind":"float","saved":"dmod"},
+        {"object":"tjknobs-knob2","key":"smod","kind":"float","saved":"smod"},
+        {"object":"tjknobs-knob3","key":"mrat","kind":"float","saved":"mrat"},
+        {"object":"tjknobs-knob4","key":"msrc","kind":"float","saved":"msrc"},
+        {"object":"pedal-obj","key":"Manual Mod","kind":"float","saved":"pedal"}
+      ]
+    },
+    "Quadravox": {
+      "code": 6095363, "product": "com.eventide.h9.quadravox", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"pmix","kind":"float","saved":"pmix"},
+        {"object":"tjknobs-knob8","key":"pcha","kind":"float","saved":"pcha"},
+        {"object":"tjknobs-knob7","key":"pchb","kind":"float","saved":"pchb"},
+        {"object":"tjknobs-knob3","key":"pchc","kind":"float","saved":"pchc"},
+        {"object":"tjknobs-knob4","key":"pchd","kind":"float","saved":"pchd"},
+        {"object":"tjknobs-knob6","key":"dlyl","kind":"float","saved":"dlyl"},
+        {"object":"tjknobs-knob5","key":"dlyg","kind":"float","saved":"dlyg"},
+        {"object":"Quant-obj","key":"Quant","kind":"integer","saved":"Quant"},
+        {"object":"tjknobs-knob1","key":"key_","kind":"float","saved":"key_"},
+        {"object":"tjknobs-knob2","key":"scal","kind":"float","saved":"scal"}
+      ]
+    },
+    "Quadravox+": {
+      "code": 0,
+      "controls": [
+        {"object":"Mix-obj","key":"Mix","kind":"float","saved":"Mix-obj"},
+        {"object":"PitchMix-obj","key":"PitchMix","kind":"float","saved":"PitchMix-obj"},
+        {"object":"Quant-obj","key":"Quant","kind":"integer","saved":"Quant-obj"},
+        {"object":"Root-obj","key":"Root","kind":"integer","saved":"Root-obj"},
+        {"object":"Scale-obj","key":"Scale","kind":"integer","saved":"Scale-obj"},
+        {"object":"tune_speed-obj","key":"tune_speed","kind":"float","saved":"tune_speed-obj"},
+        {"object":"Formant-obj","key":"Formant","kind":"float","saved":"Formant-obj"},
+        {"object":"FormantSpread:2-obj","key":"FormantSpread:2","kind":"float","saved":"FormantSpread:2-obj"},
+        {"object":"Spread-obj","key":"Spread","kind":"integer","saved":"Spread-obj"},
+        {"object":"ShiftA-obj","key":"ShiftA","kind":"integer","saved":"ShiftA-obj"},
+        {"object":"ShiftB-obj","key":"Shift B","kind":"integer","saved":"ShiftB-obj"},
+        {"object":"ShiftC-obj","key":"ShiftC","kind":"integer","saved":"ShiftC-obj"},
+        {"object":"ShiftD-obj","key":"Shift D","kind":"integer","saved":"ShiftD-obj"},
+        {"object":"DelayD-obj","key":"DelayD","kind":"float","saved":"DelayD-obj"},
+        {"object":"DelayGroup-obj","key":"DelayGroup","kind":"float","saved":"DelayGroup-obj"},
+        {"object":"FeedbackA-obj","key":"FeedbackA","kind":"float","saved":"FeedbackA-obj"},
+        {"object":"Feedpath-obj","key":"Feedback Path","kind":"integer","saved":"Feedpath-obj"},
+        {"object":"detune-obj","key":"detune","kind":"float","saved":"detune-obj"},
+        {"object":"GlideA-obj","key":"Glide A","kind":"integer","saved":"GlideA-obj"},
+        {"object":"GlideB-obj","key":"Glide B","kind":"integer","saved":"GlideB-obj"},
+        {"object":"GlideC-obj","key":"Glide C","kind":"integer","saved":"GlideC-obj"},
+        {"object":"GlideD-obj","key":"Glide D","kind":"integer","saved":"GlideD-obj"},
+        {"object":"RiseA-obj","key":"RiseA","kind":"float","saved":"RiseA-obj"},
+        {"object":"FallA-obj","key":"FallA","kind":"float","saved":"FallA-obj"},
+        {"object":"AutoEq-obj","key":"AutoEq","kind":"float","saved":"AutoEq-obj"}
+      ]
+    },
+    "Resonator": {
+      "code": 6226450, "product": "com.eventide.h9.resonator", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"lnth","kind":"float","saved":"lnth"},
+        {"object":"tjknobs-knob8","key":"rthm","kind":"float","saved":"rthm"},
+        {"object":"tjknobs-knob7","key":"fdbk","kind":"float","saved":"fdbk"},
+        {"object":"tjknobs-knob6","key":"resn","kind":"float","saved":"resn"},
+        {"object":"tjknobs-knob5","key":"rvrb","kind":"float","saved":"rvrb"},
+        {"object":"tjknobs-knob1","key":"nte1","kind":"float","saved":"nte1"},
+        {"object":"tjknobs-knob2","key":"nte2","kind":"float","saved":"nte2"},
+        {"object":"tjknobs-knob3","key":"nte3","kind":"float","saved":"nte3"},
+        {"object":"tjknobs-knob4","key":"nte4","kind":"float","saved":"nte4"}
+      ]
+    },
+    "Reverse": {
+      "code": 5966086, "product": "com.eventide.h9.tfreverse", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"dmix","kind":"float","saved":"dmix"},
+        {"object":"tjknobs-knob8","key":"dlya","kind":"float","saved":"dlya"},
+        {"object":"tjknobs-knob7","key":"dlyb","kind":"float","saved":"dlyb"},
+        {"object":"tjknobs-knob6","key":"fbka","kind":"float","saved":"fbka"},
+        {"object":"tjknobs-knob5","key":"fbkb","kind":"float","saved":"fbkb"},
+        {"object":"tjknobs-knob1","key":"xfad","kind":"float","saved":"xfad"},
+        {"object":"tjknobs-knob2","key":"mdpt","kind":"float","saved":"mdpt"},
+        {"object":"tjknobs-knob3","key":"mspd","kind":"float","saved":"mspd"},
+        {"object":"tjknobs-knob4","key":"fltr","kind":"float","saved":"fltr"}
+      ]
+    },
+    "Reverse Reverb": {
+      "code": 0, "product": "com.eventide.h9.reversereverb", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"dcay","kind":"float","saved":"dcay"},
+        {"object":"tjknobs-knob8","key":"size","kind":"float","saved":"size"},
+        {"object":"tjknobs-knob1","key":"ldry","kind":"float","saved":"ldry"},
+        {"object":"tjknobs-knob7","key":"fdbk","kind":"float","saved":"fdbk"},
+        {"object":"tjknobs-knob2","key":"dify","kind":"float","saved":"dify"},
+        {"object":"tjknobs-knob6","key":"lolv","kind":"float","saved":"lolv"},
+        {"object":"tjknobs-knob5","key":"hilv","kind":"float","saved":"hilv"},
+        {"object":"tjknobs-knob4","key":"cntr","kind":"float","saved":"cntr"},
+        {"object":"tjknobs-knob3","key":"mod_","kind":"float","saved":"mod_"}
+      ]
+    },
+    "RingMod": {
+      "code": 6031886, "product": "com.eventide.h9.ringmod", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"itsy","kind":"float","saved":"itsy"},
+        {"object":"tjknobs-knob9","key":"type","kind":"float","saved":"type"},
+        {"object":"tjknobs-knob8","key":"dpth","kind":"float","saved":"dpth"},
+        {"object":"tjknobs-knob7","key":"sped","kind":"float","saved":"sped"},
+        {"object":"tjknobs-knob6","key":"shpe","kind":"float","saved":"shpe"},
+        {"object":"tjknobs-knob5","key":"tone","kind":"float","saved":"tone"},
+        {"object":"tjknobs-knob1","key":"dmod","kind":"float","saved":"dmod"},
+        {"object":"tjknobs-knob2","key":"smod","kind":"float","saved":"smod"},
+        {"object":"tjknobs-knob3","key":"mrat","kind":"float","saved":"mrat"},
+        {"object":"tjknobs-knob4","key":"msrc","kind":"float","saved":"msrc"},
+        {"object":"pedal-obj","key":"Manual Mod","kind":"float","saved":"pedal"}
+      ]
+    },
+    "Rotary": {
+      "code": 6030850, "product": "com.eventide.h9.rotary", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmis","kind":"float","saved":"mmis"},
+        {"object":"tjknobs-knob9","key":"type","kind":"float","saved":"type"},
+        {"object":"tjknobs-knob6","key":"rhmx","kind":"float","saved":"rhmx"},
+        {"object":"tjknobs-knob8","key":"rspd","kind":"float","saved":"rspd"},
+        {"object":"tjknobs-knob7","key":"hspd","kind":"float","saved":"hspd"},
+        {"object":"tjknobs-knob5","key":"tone","kind":"float","saved":"tone"},
+        {"object":"tjknobs-knob1","key":"dmod","kind":"float","saved":"dmod"},
+        {"object":"tjknobs-knob2","key":"smod","kind":"float","saved":"smod"},
+        {"object":"tjknobs-knob3","key":"mrat","kind":"float","saved":"mrat"},
+        {"object":"tjknobs-knob4","key":"msrc","kind":"float","saved":"msrc"},
+        {"object":"pedal-obj","key":"Manual Mod","kind":"float","saved":"pedal"}
+      ]
+    },
+    "SP2016 Reverb": {
+      "code": 0,
+      "controls": [
+        {"object":"mmix-obj","key":"mmix","kind":"float","saved":"mmix-obj"},
+        {"object":"algo-obj","key":"ReverbType","kind":"integer","saved":"algo-obj"},
+        {"object":"decy-obj","key":"decy","kind":"float","saved":"decy-obj"},
+        {"object":"pstn-obj","key":"pstn","kind":"float","saved":"pstn-obj"},
+        {"object":"dffn-obj","key":"dffn","kind":"float","saved":"dffn-obj"},
+        {"object":"pdly-obj","key":"pdly","kind":"float","saved":"pdly-obj"},
+        {"object":"eqlf-obj","key":"eqlf","kind":"float","saved":"eqlf-obj"},
+        {"object":"eqls-obj","key":"eqls","kind":"float","saved":"eqls-obj"},
+        {"object":"eqhf-obj","key":"eqhf","kind":"float","saved":"eqhf-obj"},
+        {"object":"eqhs-obj","key":"eqhs","kind":"float","saved":"eqhs-obj"}
+      ]
+    },
+    "Sculpt": {
+      "code": 6227215, "product": "com.eventide.h9.sculpt", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"bdmx","kind":"float","saved":"bdmx"},
+        {"object":"tjknobs-knob8","key":"xovr","kind":"float","saved":"xovr"},
+        {"object":"tjknobs-knob7","key":"ldrv","kind":"float","saved":"ldrv"},
+        {"object":"tjknobs-knob1","key":"lbst","kind":"float","saved":"lbst"},
+        {"object":"tjknobs-knob6","key":"hdrv","kind":"float","saved":"hdrv"},
+        {"object":"tjknobs-knob2","key":"prpk","kind":"float","saved":"prpk"},
+        {"object":"tjknobs-knob3","key":"pspk","kind":"float","saved":"pspk"},
+        {"object":"tjknobs-knob4","key":"penv","kind":"float","saved":"penv"},
+        {"object":"tjknobs-knob5","key":"cmpr","kind":"float","saved":"cmpr"},
+        {"object":"threshold-obj","key":"threshold","kind":"float","saved":"gthr"},
+        {"object":"stereo_mode-obj","key":"stereomode","kind":"integer","saved":"stereo_mode"}
+      ]
+    },
+    "Shimmer": {
+      "code": 6163457, "product": "com.eventide.h9.shimmer", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"dcay","kind":"float","saved":"dcay"},
+        {"object":"tjknobs-knob8","key":"size","kind":"float","saved":"size"},
+        {"object":"tjknobs-knob6","key":"ldcy","kind":"float","saved":"ldcy"},
+        {"object":"tjknobs-knob3","key":"pdcy","kind":"float","saved":"pdcy"},
+        {"object":"tjknobs-knob5","key":"hdcy","kind":"float","saved":"hdcy"},
+        {"object":"tjknobs-knob1","key":"apch","kind":"float","saved":"apch"},
+        {"object":"tjknobs-knob2","key":"bpch","kind":"float","saved":"bpch"},
+        {"object":"tjknobs-knob4","key":"mdcy","kind":"float","saved":"mdcy"},
+        {"object":"tjknobs-knob7","key":"dlay","kind":"float","saved":"dlay"}
+      ]
+    },
+    "SpaceTime": {
+      "code": 6226966, "product": "com.eventide.h9.spacetime", "version": "2",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"lmod","kind":"float","saved":"lmod"},
+        {"object":"tjknobs-knob8","key":"rate","kind":"float","saved":"rate"},
+        {"object":"tjknobs-knob7","key":"lvrb","kind":"float","saved":"lvrb"},
+        {"object":"tjknobs-knob6","key":"decy","kind":"float","saved":"decy"},
+        {"object":"tjknobs-knob5","key":"colr","kind":"float","saved":"colr"},
+        {"object":"tjknobs-knob1","key":"ldly","kind":"float","saved":"ldly"},
+        {"object":"tjknobs-knob2","key":"dlya","kind":"float","saved":"dlya"},
+        {"object":"tjknobs-knob3","key":"dlyb","kind":"float","saved":"dlyb"},
+        {"object":"tjknobs-knob4","key":"fbck","kind":"float","saved":"fbck"}
+      ]
+    },
+    "Sticky Tape": {
+      "code": 6513409,
+      "controls": [
+        {"object":"Mix:1-obj","key":"Mix:1","kind":"float","saved":"Mix:1-obj"},
+        {"object":"Compression-obj","key":"Compression","kind":"float","saved":"Compression-obj"},
+        {"object":"recordDrive-obj","key":"recordDrive","kind":"float","saved":"recordDrive-obj"},
+        {"object":"Machine2Offset-obj","key":"Machine2Offset","kind":"float","saved":"Machine2Offset-obj"},
+        {"object":"WowFlutAmt-obj","key":"WowFlutAmt","kind":"float","saved":"WowFlutAmt-obj"},
+        {"object":"WowFlutterRate-obj","key":"WowFlutterRate","kind":"float","saved":"WowFlutterRate-obj"},
+        {"object":"NomTapeSpeed-obj","key":"Tape Speed","kind":"integer","saved":"NomTapeSpeed-obj"},
+        {"object":"FILTER-obj","key":"FILTER","kind":"float","saved":"FILTER-obj"},
+        {"object":"Width-obj","key":"Width","kind":"float","saved":"Width-obj"},
+        {"object":"gateThr:1-obj","key":"gateThr:1","kind":"float","saved":"gateThr:1-obj"},
+        {"object":"FlangeLength:1-obj","key":"FlangeLength:1","kind":"float","saved":"FlangeLength:1-obj"}
+      ]
+    },
+    "Stutter": {
+      "code": 0,
+      "controls": [
+        {"object":"MIX-obj","key":"MIX","kind":"float","saved":"MIX-obj"},
+        {"object":"INTERRUPT-obj","key":"Interrupt","kind":"integer","saved":"INTERRUPT-obj"},
+        {"object":"FILTER-obj","key":"FILTER","kind":"float","saved":"FILTER-obj"},
+        {"object":"TRIGMODE-obj","key":"Trigger Mode","kind":"integer","saved":"TRIGMODE-obj"},
+        {"object":"CHANCE-obj","key":"CHANCE","kind":"float","saved":"CHANCE-obj"},
+        {"object":"ENVSENS-obj","key":"ENVSENS","kind":"float","saved":"ENVSENS-obj"},
+        {"object":"LENGTH_ms-obj","key":"LENGTH_ms","kind":"float","saved":"LENGTH_ms-obj"},
+        {"object":"RATE_ms-obj","key":"RATE_ms","kind":"float","saved":"RATE_ms-obj"},
+        {"object":"SMEAR-obj","key":"SMEAR","kind":"float","saved":"SMEAR-obj"},
+        {"object":"PITCH_CHANCE-obj","key":"PITCH_CHANCE","kind":"float","saved":"PITCH_CHANCE-obj"},
+        {"object":"PITCH-obj","key":"Pitch","kind":"integer","saved":"PITCH-obj"},
+        {"object":"DETUNE-obj","key":"DETUNE","kind":"float","saved":"DETUNE-obj"},
+        {"object":"SPREAD_TYPE-obj","key":"Spread Type","kind":"integer","saved":"SPREAD_TYPE-obj"},
+        {"object":"SPREAD_AMT-obj","key":"SPREAD_AMT","kind":"float","saved":"SPREAD_AMT-obj"},
+        {"object":"WIDTH-obj","key":"WIDTH","kind":"float","saved":"WIDTH-obj"},
+        {"object":"LFO_DEST-obj","key":"LFO Dest","kind":"integer","saved":"LFO_DEST-obj"},
+        {"object":"LFO_RATE-obj","key":"LFO_RATE","kind":"float","saved":"LFO_RATE-obj"},
+        {"object":"LFO_AMT-obj","key":"LFO_AMT","kind":"float","saved":"LFO_AMT-obj"},
+        {"object":"LFO_WAVE-obj","key":"LFO Shape","kind":"integer","saved":"LFO_WAVE-obj"},
+        {"object":"REVERB-obj","key":"REVERB","kind":"float","saved":"REVERB-obj"},
+        {"object":"DECAY-obj","key":"DECAY","kind":"float","saved":"DECAY-obj"}
+      ]
+    },
+    "Synthonizer": {
+      "code": 6097413, "product": "com.eventide.h9.synthonizer", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"vmix","kind":"float","saved":"vmix"},
+        {"object":"tjknobs-knob3","key":"shap","kind":"float","saved":"shap"},
+        {"object":"tjknobs-knob8","key":"wavs","kind":"float","saved":"wavs"},
+        {"object":"tjknobs-knob4","key":"swep","kind":"float","saved":"swep"},
+        {"object":"tjknobs-knob7","key":"octv","kind":"float","saved":"octv"},
+        {"object":"tjknobs-knob6","key":"acka","kind":"float","saved":"acka"},
+        {"object":"tjknobs-knob5","key":"ackb","kind":"float","saved":"ackb"},
+        {"object":"tjknobs-knob1","key":"verb","kind":"float","saved":"verb"},
+        {"object":"tjknobs-knob2","key":"vdcy","kind":"float","saved":"vdcy"}
+      ]
+    },
+    "Tape Echo": {
+      "code": 5964548, "product": "com.eventide.h9.tapeecho", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"dmix","kind":"float","saved":"dmix"},
+        {"object":"tjknobs-knob8","key":"dlya","kind":"float","saved":"dlya"},
+        {"object":"tjknobs-knob7","key":"dlyb","kind":"float","saved":"dlyb"},
+        {"object":"tjknobs-knob6","key":"fbka","kind":"float","saved":"fbka"},
+        {"object":"tjknobs-knob5","key":"fbkb","kind":"float","saved":"fbkb"},
+        {"object":"tjknobs-knob1","key":"satr","kind":"float","saved":"satr"},
+        {"object":"tjknobs-knob2","key":"wow_","kind":"float","saved":"wow_"},
+        {"object":"tjknobs-knob3","key":"flut","kind":"float","saved":"flut"},
+        {"object":"tjknobs-knob4","key":"fltr","kind":"float","saved":"fltr"}
+      ]
+    },
+    "TremoloPan": {
+      "code": 6031107, "product": "com.eventide.h9.tremolopan", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"itsy","kind":"float","saved":"itsy"},
+        {"object":"tjknobs-knob9","key":"type","kind":"float","saved":"type"},
+        {"object":"tjknobs-knob8","key":"dpth","kind":"float","saved":"dpth"},
+        {"object":"tjknobs-knob7","key":"sped","kind":"float","saved":"sped"},
+        {"object":"tjknobs-knob6","key":"shpe","kind":"float","saved":"shpe"},
+        {"object":"tjknobs-knob5","key":"wdth","kind":"float","saved":"wdth"},
+        {"object":"tjknobs-knob1","key":"dmod","kind":"float","saved":"dmod"},
+        {"object":"tjknobs-knob2","key":"smod","kind":"float","saved":"smod"},
+        {"object":"tjknobs-knob3","key":"mrat","kind":"float","saved":"mrat"},
+        {"object":"tjknobs-knob4","key":"msrc","kind":"float","saved":"msrc"},
+        {"object":"pedal-obj","key":"Manual Mod","kind":"float","saved":"pedal"}
+      ]
+    },
+    "TremoloVerb": {
+      "code": 6162945, "product": "com.eventide.h9.tremoloverb", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"dcay","kind":"float","saved":"dcay"},
+        {"object":"tjknobs-knob8","key":"size","kind":"float","saved":"size"},
+        {"object":"tjknobs-knob7","key":"pdly","kind":"float","saved":"pdly"},
+        {"object":"tjknobs-knob2","key":"sped","kind":"float","saved":"sped"},
+        {"object":"tjknobs-knob3","key":"dpth","kind":"float","saved":"dpth"},
+        {"object":"tjknobs-knob1","key":"shap","kind":"float","saved":"shap"},
+        {"object":"pedal-obj","key":"Manual Mod","kind":"float","saved":"pedal"},
+        {"object":"tjknobs-knob6","key":"lolv","kind":"float","saved":"lolv"},
+        {"object":"tjknobs-knob5","key":"hilv","kind":"float","saved":"hilv"},
+        {"object":"tjknobs-knob4","key":"hifq","kind":"float","saved":"hifq"}
+      ]
+    },
+    "TriceraChorus": {
+      "code": 6228491, "product": "com.eventide.h9.tricerachorus", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"cmix","kind":"float","saved":"cmix"},
+        {"object":"tjknobs-knob9","key":"rate","kind":"float","saved":"rate"},
+        {"object":"tjknobs-knob5","key":"dmin","kind":"float","saved":"dmin"},
+        {"object":"tjknobs-knob8","key":"ldep","kind":"float","saved":"ldep"},
+        {"object":"tjknobs-knob7","key":"cdep","kind":"float","saved":"cdep"},
+        {"object":"tjknobs-knob6","key":"rdep","kind":"float","saved":"rdep"},
+        {"object":"tjknobs-knob1","key":"dtmx","kind":"float","saved":"dtmx"},
+        {"object":"tjknobs-knob2","key":"ddep","kind":"float","saved":"ddep"},
+        {"object":"tjknobs-knob4","key":"tone","kind":"float","saved":"tone"},
+        {"object":"envm-obj","key":"envmix","kind":"float"},
+        {"object":"envr-obj","key":"envrate","kind":"float","saved":"envr"}
+      ]
+    },
+    "UltraTap": {
+      "code": 6226185, "product": "com.eventide.h9.ultratap", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"lnth","kind":"float","saved":"lnth"},
+        {"object":"tjknobs-knob8","key":"taps","kind":"float","saved":"taps"},
+        {"object":"tjknobs-knob7","key":"pdly","kind":"float","saved":"pdly"},
+        {"object":"tjknobs-knob6","key":"sprd","kind":"float","saved":"sprd"},
+        {"object":"tjknobs-knob5","key":"tapr","kind":"float","saved":"tapr"},
+        {"object":"fdbk-obj","key":"feedback","kind":"float","saved":"fdbk"},
+        {"object":"tjknobs-knob1","key":"tone","kind":"float","saved":"tone"},
+        {"object":"tjknobs-knob2","key":"slrm","kind":"float","saved":"slrm"},
+        {"object":"tjknobs-knob3","key":"chop","kind":"float","saved":"chop"},
+        {"object":"pedal-obj","key":"Manual Chop","kind":"float","saved":"pedal"},
+        {"object":"tjknobs-knob4","key":"rate","kind":"float","saved":"rate"},
+        {"object":"wdth-obj","key":"width","kind":"float","saved":"wdth"}
+      ]
+    },
+    "Undulator": {
+      "code": 6031621, "product": "com.eventide.h9.undulator", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"itsy","kind":"float","saved":"itsy"},
+        {"object":"tjknobs-knob9","key":"type","kind":"float","saved":"type"},
+        {"object":"tjknobs-knob8","key":"dpth","kind":"float","saved":"dpth"},
+        {"object":"tjknobs-knob7","key":"sped","kind":"float","saved":"sped"},
+        {"object":"tjknobs-knob6","key":"shpe","kind":"float","saved":"shpe"},
+        {"object":"tjknobs-knob5","key":"fdbk","kind":"float","saved":"fdbk"},
+        {"object":"tjknobs-knob1","key":"dmod","kind":"float","saved":"dmod"},
+        {"object":"tjknobs-knob2","key":"smod","kind":"float","saved":"smod"},
+        {"object":"tjknobs-knob3","key":"mrat","kind":"float","saved":"mrat"},
+        {"object":"tjknobs-knob4","key":"msrc","kind":"float","saved":"msrc"},
+        {"object":"pedal-obj","key":"Manual Mod","kind":"float","saved":"pedal"}
+      ]
+    },
+    "Vibrato": {
+      "code": 6031363, "product": "com.eventide.h9.vibrato", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"itsy","kind":"float","saved":"itsy"},
+        {"object":"tjknobs-knob9","key":"type","kind":"float","saved":"type"},
+        {"object":"tjknobs-knob8","key":"dpth","kind":"float","saved":"dpth"},
+        {"object":"tjknobs-knob7","key":"sped","kind":"float","saved":"sped"},
+        {"object":"tjknobs-knob6","key":"shpe","kind":"float","saved":"shpe"},
+        {"object":"tjknobs-knob5","key":"wdth","kind":"float","saved":"wdth"},
+        {"object":"tjknobs-knob1","key":"dmod","kind":"float","saved":"dmod"},
+        {"object":"tjknobs-knob2","key":"smod","kind":"float","saved":"smod"},
+        {"object":"tjknobs-knob3","key":"mrat","kind":"float","saved":"mrat"},
+        {"object":"tjknobs-knob4","key":"msrc","kind":"float","saved":"msrc"},
+        {"object":"pedal-obj","key":"Manual Mod","kind":"float","saved":"pedal"}
+      ]
+    },
+    "Vintage Delay": {
+      "code": 5964295, "product": "com.eventide.h9.vintageddl", "version": "3",
+      "controls": [
+        {"object":"tjknobs-knob10","key":"mmix","kind":"float","saved":"mmix"},
+        {"object":"tjknobs-knob9","key":"dmix","kind":"float","saved":"dmix"},
+        {"object":"tjknobs-knob8","key":"dlya","kind":"float","saved":"dlya"},
+        {"object":"tjknobs-knob7","key":"dlyb","kind":"float","saved":"dlyb"},
+        {"object":"tjknobs-knob6","key":"fbka","kind":"float","saved":"fbka"},
+        {"object":"tjknobs-knob5","key":"fbkb","kind":"float","saved":"fbkb"},
+        {"object":"tjknobs-knob1","key":"bits","kind":"float","saved":"bits"},
+        {"object":"tjknobs-knob2","key":"mdpt","kind":"float","saved":"mdpt"},
+        {"object":"tjknobs-knob3","key":"mspd","kind":"float","saved":"mspd"},
+        {"object":"tjknobs-knob4","key":"fltr","kind":"float","saved":"fltr"}
+      ]
+    },
+    "VocalShift": {
+      "code": 0,
+      "controls": [
+        {"object":"Mix-obj","key":"Mix","kind":"float","saved":"Mix-obj"},
+        {"object":"Root-obj","key":"Root","kind":"integer","saved":"Root-obj"},
+        {"object":"Scale-obj","key":"Scale","kind":"integer","saved":"Scale-obj"},
+        {"object":"tune_speed-obj","key":"tune_speed","kind":"float","saved":"tune_speed-obj"},
+        {"object":"Quant-obj","key":"Quant","kind":"integer","saved":"Quant-obj"},
+        {"object":"FormantSpread:1-obj","key":"FormantSpread:1","kind":"float","saved":"FormantSpread:1-obj"},
+        {"object":"ShiftA-obj","key":"Shift A","kind":"integer","saved":"ShiftA-obj"},
+        {"object":"ShiftB-obj","key":"Shift B","kind":"integer","saved":"ShiftB-obj"},
+        {"object":"ShiftC-obj","key":"Shift C","kind":"integer","saved":"ShiftC-obj"},
+        {"object":"FormantA-obj","key":"FormantA","kind":"float","saved":"FormantA-obj"},
+        {"object":"FormantB-obj","key":"FormantB","kind":"float","saved":"FormantB-obj"},
+        {"object":"FormantC-obj","key":"FormantC","kind":"float","saved":"FormantC-obj"},
+        {"object":"DelayA:1-obj","key":"DelayA:1","kind":"float","saved":"DelayA:1-obj"},
+        {"object":"DelayB:2-obj","key":"DelayB:2","kind":"float","saved":"DelayB:2-obj"},
+        {"object":"DelayC-obj","key":"DelayC","kind":"float","saved":"DelayC-obj"},
+        {"object":"FeedbackA-obj","key":"FeedbackA","kind":"float","saved":"FeedbackA-obj"},
+        {"object":"FeedbackB-obj","key":"FeedbackB","kind":"float","saved":"FeedbackB-obj"},
+        {"object":"FeedbackC-obj","key":"FeedbackC","kind":"float","saved":"FeedbackC-obj"},
+        {"object":"PanA-obj","key":"PanA","kind":"float","saved":"PanA-obj"},
+        {"object":"PanB-obj","key":"PanB","kind":"float","saved":"PanB-obj"},
+        {"object":"PanC-obj","key":"PanC","kind":"float","saved":"PanC-obj"},
+        {"object":"GainA-obj","key":"GainA","kind":"float","saved":"GainA-obj"},
+        {"object":"GainB-obj","key":"GainB","kind":"float","saved":"GainB-obj"},
+        {"object":"GainC-obj","key":"GainC","kind":"float","saved":"GainC-obj"},
+        {"object":"GlideA-obj","key":"Glide A","kind":"integer","saved":"GlideA-obj"},
+        {"object":"GlideB-obj","key":"Glide B","kind":"integer","saved":"GlideB-obj"},
+        {"object":"GlideC-obj","key":"Glide C","kind":"integer","saved":"GlideC-obj"},
+        {"object":"RiseA-obj","key":"RiseA","kind":"float","saved":"RiseA-obj"},
+        {"object":"FallA-obj","key":"FallA","kind":"float","saved":"FallA-obj"},
+        {"object":"quant_thresh-obj","key":"quant_thresh","kind":"float","saved":"quant_thresh-obj"},
+        {"object":"latencyMode:1-obj","key":"Latency","kind":"integer","saved":"latencyMode:1-obj"},
+        {"object":"detune-obj","key":"detune","kind":"float","saved":"detune-obj"},
+        {"object":"textknob:1-obj","key":"Hold","kind":"integer","saved":"textknob:1-obj"},
+        {"object":"SoloA-obj","key":"Solo A","kind":"integer"},
+        {"object":"SoloB-obj","key":"Solo B","kind":"integer"},
+        {"object":"SoloC-obj","key":"Solo C","kind":"integer"}
+      ]
+    },
+    "VocalShiftMIDI": {
+      "code": 0,
+      "controls": [
+        {"object":"UniMix-obj","key":"UniMix","kind":"float","saved":"UniMix-obj"},
+        {"object":"Root:1-obj","key":"Root","kind":"integer","saved":"Root:1-obj"},
+        {"object":"Scale:2-obj","key":"Scale","kind":"integer","saved":"Scale:2-obj"},
+        {"object":"Formant-obj","key":"Formant","kind":"float","saved":"Formant-obj"},
+        {"object":"Quant:1-obj","key":"Quant","kind":"integer","saved":"Quant:1-obj"},
+        {"object":"tune_speed:1-obj","key":"tune_speed:1","kind":"float","saved":"tune_speed:1-obj"},
+        {"object":"FormantSpread:1-obj","key":"FormantSpread:1","kind":"float","saved":"FormantSpread:1-obj"},
+        {"object":"DelayA:1-obj","key":"DelayA:1","kind":"float","saved":"DelayA:1-obj"},
+        {"object":"FeedbackA-obj","key":"FeedbackA","kind":"float","saved":"FeedbackA-obj"},
+        {"object":"Spread-obj","key":"Spread","kind":"integer","saved":"Spread-obj"},
+        {"object":"VelSens-obj","key":"VelSens","kind":"float","saved":"VelSens-obj"},
+        {"object":"bend:1-obj","key":"bend:1","kind":"float","saved":"bend:1-obj"},
+        {"object":"attack-obj","key":"attack","kind":"float","saved":"attack-obj"},
+        {"object":"release-obj","key":"release","kind":"float","saved":"release-obj"},
+        {"object":"Hold-obj","key":"Hold","kind":"integer","saved":"Hold-obj"},
+        {"object":"gateThresh-obj","key":"gateThresh","kind":"float","saved":"gateThresh-obj"},
+        {"object":"gateAttack-obj","key":"gateAttack","kind":"float","saved":"gateAttack-obj"},
+        {"object":"gateRelease-obj","key":"gateRelease","kind":"float","saved":"gateRelease-obj"},
+        {"object":"VibeRate-obj","key":"VibeRate","kind":"float","saved":"VibeRate-obj"},
+        {"object":"VibeDepth-obj","key":"VibeDepth","kind":"float","saved":"VibeDepth-obj"},
+        {"object":"VibeSlew-obj","key":"VibeSlew","kind":"float","saved":"VibeSlew-obj"},
+        {"object":"latencyMode-obj","key":"Latency","kind":"integer","saved":"latencyMode-obj"},
+        {"object":"Glide-obj","key":"Glide","kind":"float","saved":"Glide-obj"},
+        {"object":"AutoEq-obj","key":"AutoEq","kind":"float","saved":"AutoEq-obj"}
+      ]
+    },
+    "VocalTune": {
+      "code": 0,
+      "controls": [
+        {"object":"Root-obj","key":"Root","kind":"integer","saved":"Root-obj"},
+        {"object":"Scale:1-obj","key":"Scale","kind":"integer","saved":"Scale:1-obj"},
+        {"object":"tunref:1-obj","key":"tunref:1","kind":"float","saved":"tunref:1-obj"},
+        {"object":"tune_speed-obj","key":"tune_speed","kind":"float","saved":"tune_speed-obj"},
+        {"object":"quant_thresh-obj","key":"quant_thresh","kind":"float","saved":"quant_thresh-obj"},
+        {"object":"Formant:1-obj","key":"Formant:1","kind":"float","saved":"Formant:1-obj"},
+        {"object":"Thresh:1-obj","key":"Thresh:1","kind":"float","saved":"Thresh:1-obj"},
+        {"object":"Ratio:1-obj","key":"Ratio:1","kind":"float","saved":"Ratio:1-obj"},
+        {"object":"Att:1-obj","key":"Att:1","kind":"float","saved":"Att:1-obj"},
+        {"object":"Decay:1-obj","key":"Decay:1","kind":"float","saved":"Decay:1-obj"},
+        {"object":"Gain:1-obj","key":"Gain:1","kind":"float","saved":"Gain:1-obj"},
+        {"object":"gatethresh:1-obj","key":"gatethresh:1","kind":"float","saved":"gatethresh:1-obj"},
+        {"object":"BassBoost:1-obj","key":"BassBoost:1","kind":"float","saved":"BassBoost:1-obj"},
+        {"object":"TrebBoost:1-obj","key":"TrebBoost:1","kind":"float","saved":"TrebBoost:1-obj"}
+      ]
+    },
+    "WeedWacker": {
+      "code": 0,
+      "controls": [
+        {"object":"mix-obj","key":"mix","kind":"float","saved":"mix-obj"},
+        {"object":"gateThr-obj","key":"gateThr","kind":"float","saved":"gateThr-obj"},
+        {"object":"drive1-obj","key":"drive1","kind":"float","saved":"drive1-obj"},
+        {"object":"tone1Control-obj","key":"tone1Control","kind":"float","saved":"tone1Control-obj"},
+        {"object":"midEQLvl1-obj","key":"midEQLvl1","kind":"float","saved":"midEQLvl1-obj"},
+        {"object":"level1Out-obj","key":"level1Out","kind":"float","saved":"level1Out-obj"},
+        {"object":"stage2bypass-obj","key":"Stage 2","kind":"integer","saved":"stage2bypass-obj"},
+        {"object":"drive2-obj","key":"drive2","kind":"float","saved":"drive2-obj"},
+        {"object":"tone2Control-obj","key":"tone2Control","kind":"float","saved":"tone2Control-obj"},
+        {"object":"midEQLvl2-obj","key":"midEQLvl2","kind":"float","saved":"midEQLvl2-obj"},
+        {"object":"level2Out-obj","key":"level2Out","kind":"float","saved":"level2Out-obj"}
+      ]
+    },
+    "Wormhole": {
+      "code": 0,
+      "controls": [
+        {"object":"AllMixIt-obj","key":"AllMixIt","kind":"float","saved":"AllMixIt-obj"},
+        {"object":"decayLength-obj","key":"decayLength","kind":"float","saved":"decayLength-obj"},
+        {"object":"roomSize-obj","key":"roomSize","kind":"float","saved":"roomSize-obj"},
+        {"object":"entryField-obj","key":"entryField","kind":"float","saved":"entryField-obj"},
+        {"object":"preDelay3-obj","key":"preDelay3","kind":"float","saved":"preDelay3-obj"},
+        {"object":"lowDecay-obj","key":"lowDecay","kind":"float","saved":"lowDecay-obj"},
+        {"object":"highDecay-obj","key":"highDecay","kind":"float","saved":"highDecay-obj"},
+        {"object":"moddepth-obj","key":"moddepth","kind":"float","saved":"moddepth-obj"},
+        {"object":"modrate-obj","key":"modrate","kind":"float","saved":"modrate-obj"},
+        {"object":"attackTime2:2-obj","key":"attackTime2:2","kind":"float","saved":"attackTime2:2-obj"},
+        {"object":"warpFactor-obj","key":"warpFactor","kind":"float","saved":"warpFactor-obj"},
+        {"object":"warpMix-obj","key":"warpMix","kind":"float","saved":"warpMix-obj"},
+        {"object":"warpBass-obj","key":"warpBass","kind":"float","saved":"warpBass-obj"},
+        {"object":"warpTreble-obj","key":"warpTreble","kind":"float","saved":"warpTreble-obj"}
+      ]
+    }
+  }
+}

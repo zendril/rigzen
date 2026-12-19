@@ -2,6 +2,7 @@
 //! template nor any existing sound supplies effect references. The source
 //! contains no device IDs. Raw replies and their hashes are private evidence.
 use super::{Buffer, EMPTY, Playlist, canonical_id, catalog};
+use crate::h90::factory::ControlGroup;
 use crate::{digest, firmware, h90::sysex::wire};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -16,6 +17,7 @@ struct Effect {
     class: u8,
     has_default: bool,
     reference: String,
+    groups: Vec<ControlGroup>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -77,14 +79,18 @@ fn identity(frame: &[u8]) -> Result<BTreeSet<String>> {
 }
 
 impl DeviceProfile {
-    pub(super) fn algorithm_names(&self) -> BTreeSet<&str> {
+    pub(in crate::h90) fn owns_scope(&self, scope: &str) -> bool {
+        self.scopes.contains(scope)
+    }
+
+    pub(in crate::h90) fn algorithm_names(&self) -> BTreeSet<&str> {
         self.algorithms
             .iter()
             .map(|entry| entry.name.as_str())
             .collect()
     }
 
-    pub(super) fn algorithm_count(&self) -> usize {
+    pub(in crate::h90) fn algorithm_count(&self) -> usize {
         // The checked catalog includes exactly one Thru entry.
         self.algorithms.len() - 1
     }
@@ -142,6 +148,7 @@ impl DeviceProfile {
                 class,
                 has_default: !default.is_empty(),
                 reference: id.clone(),
+                groups: ControlGroup::decode(&b, row)?,
             });
             // The wire catalog identifies effects by class and name.
             // Numeric codes are from the verified saved layouts, not row order.
@@ -208,11 +215,27 @@ impl DeviceProfile {
     }
 
     /// Only non-identifying structure can leave a standalone inspection.
-    pub(super) fn effect_name(&self, reference: &str) -> Option<&str> {
+    pub(in crate::h90) fn effect_name(&self, reference: &str) -> Option<&str> {
         self.algorithms
             .iter()
             .find(|a| a.reference == reference)
             .map(|a| a.name.as_str())
+    }
+
+    pub(in crate::h90) fn effect_reference(&self, name: &str) -> Option<&str> {
+        self.algorithms
+            .iter()
+            .find(|a| a.name == name)
+            .map(|a| a.reference.as_str())
+    }
+
+    /// Display groups and object names supplied by this effect directory.
+    /// A group does not establish a numeric domain or a working address.
+    pub fn control_groups(&self, name: &str) -> Option<&[ControlGroup]> {
+        self.algorithms
+            .iter()
+            .find(|a| a.name == name && !a.groups.is_empty())
+            .map(|a| a.groups.as_slice())
     }
 
     pub fn overview(&self) -> Value {
@@ -267,12 +290,13 @@ impl Playlist {
             if query.is_some_and(|q| !q.eq_ignore_ascii_case(&raw.name)) {
                 continue;
             }
-            rows.insert(
-                &raw.name,
-                json!({"observed_class":raw.class,"has_default":raw.has_default,
+            let mut data = json!({"observed_class":raw.class,"has_default":raw.has_default,
                 "status":status,"registered_code":code,
-                "non_init_saved_sides":{"A":use_count[0],"B":use_count[1]}}),
-            );
+                "non_init_saved_sides":{"A":use_count[0],"B":use_count[1]}});
+            if !raw.groups.is_empty() {
+                data["control_groups"] = json!(raw.groups);
+            }
+            rows.insert(&raw.name, data);
         }
         Ok(json!({"kind":"h90_effect_catalog","firmware":firmware::H90,
             "effect_entries":profile.algorithms.len(),"registered_algorithms":registered,
@@ -291,7 +315,7 @@ impl Playlist {
         );
         for row in self.entries.values() {
             ensure!(
-                profile.scopes.contains(&row.ids.scope),
+                profile.owns_scope(&row.ids.scope),
                 "H90 program scope missing from device identity"
             );
             ensure!(

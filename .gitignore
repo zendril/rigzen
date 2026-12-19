@@ -19,6 +19,11 @@ rigzen-levels.html
 *.json
 !/crates/rigzen-core/src/h90/models.json
 !/crates/rigzen-core/src/h90/source/display.json
+!/crates/rigzen-core/src/h90/source/display_working.json
+!/crates/rigzen-core/src/h90/source/display_objects.json
+!/crates/rigzen-core/src/h90/source/native_controls.json
+!/crates/rigzen-core/src/h90/source/native_legacy.json
+!/crates/rigzen-core/src/h90/comparison/native_controls/profiles.json
 !/crates/rigzen-core/src/qc/models.json
 *.yaml
 !/crates/rigzen-core/src/qc/source/install/tone/example.yaml
