@@ -30,6 +30,8 @@ Only numeric controls and static named choices with a single binary parent quali
 
 On a full-size QC running CorOS 4.1.0, the isolated trial verified `SYNC NOTE` on model 6001 with `SYNC` on, plus `OD CONTENT` and `OD VOLUME` on model 1176 with `CHANNEL` set to `OD`. All 11 grid requests and both blank selections passed. The second control on 1176 retained the first assignment. The original blank returned byte for byte. Offline replay exposed all three controls and validated a two-block definition with A/B scene overrides. This trial covered grid readback only. Listening and saved recall of this combination remain unverified.
 
+Including that trial, 11 runs verified 66 dependent settings on 60 models. Half were named choices and half were numeric controls. All 258 grid requests and 66 selections passed. The other seven scenes and the shared parent stayed unchanged. Each run returned to the original blank with the directory intact. After replay with the matching shared evidence, the catalog offered all 66 for scene editing.
+
 ## Verify numeric controls with measured defaults
 
 Some cabinets load microphone positions and distances that differ from their declared defaults. Use a separate numeric batch after completing shared adjustment and reversal trials for *every* eligible numeric control on that model. Supply every required shared journal, including earlier trials that verified only some of the controls.
