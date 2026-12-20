@@ -397,6 +397,25 @@ fn copied_sound_checks_every_property_despite_different_slot_identity_and_marker
 }
 
 #[test]
+fn recall_inspection_keeps_a_repeated_knob_label_strict() -> Result<()> {
+    let data = room(55., None, None)?;
+    let snapshot = Snapshot::read(&data)?;
+    let at = [0, 6, 0];
+    let mut start = fields(&snapshot.b, snapshot.controls()?[&at])?;
+    start.insert(3, Property::Text(Some("Mix".into())));
+    let mut recalled = start.clone();
+    recalled.insert(0, Property::Float(55_f32.next_up().to_bits()));
+    let report = recall_knob(at, &start, &recalled)?;
+    assert_eq!(report["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(report["changes"][0]["property"], 0);
+    recalled.insert(3, Property::Text(Some("Other".into())));
+    assert!(recall_knob(at, &start, &recalled).is_err());
+    start.insert(3, Property::Text(Some("Other".into())));
+    assert!(recall_knob(at, &start, &recalled).is_err());
+    Ok(())
+}
+
+#[test]
 fn failed_recall_reports_only_typed_unmapped_knobs_and_never_becomes_a_match() -> Result<()> {
     use serde_json::json;
     let accepted = room(14., Some(1), None)?;

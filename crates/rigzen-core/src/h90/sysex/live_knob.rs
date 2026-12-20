@@ -728,7 +728,10 @@ fn recall_knob(at: Address, old: &Fields, new: &Fields) -> Result<serde_json::Va
     ensure!(
         original.widget == recalled.widget
             && old.iter().all(|(&key, value)| {
-                if key < 0 || (key == 4 && original.widget == 42) {
+                if (original.widget, key) == (31, 3) {
+                    // Some legacy controls repeat their exact name after the display.
+                    value.text() == Some(original.name.as_str()) && new[&key] == *value
+                } else if key < 0 || (key == 4 && original.widget == 42) {
                     new[&key] == *value
                 } else {
                     matches!(

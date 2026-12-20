@@ -102,6 +102,18 @@ On H90 firmware 1.13.3.91, a recalled Hall and Thru program accepted changes to 
 
 For each of the five programs, auditioning the accepted YAML again required zero edits. A single save to a distinct inactive INIT slot preserved the working edits, the source program and all 97 other slots. A separate recall verified the adjustments, the new saved identity, working controls and controller records. A final selection restored the original working data. Only the new saved file changed. These trials establish the tested combinations only. They did not assess the sound.
 
+### Broader live-save trials
+
+Including the four two-effect programs above, 38 additional saves covered the other 74 algorithms. Each of the 37 remaining pairs used at least one change on each side. One pair had a second trial with a different definition. The tests changed 137 effect-specific knobs and 27 gain or bypass settings across those saves. An assigned control stayed protected even when that left only a gain reduction or bypass available for one effect.
+
+The accepted YAML for each of the 38 saves requested zero further edits. Every new program occupied a separate verified INIT position. Save readback preserved each source and all 97 other positions. All 38 returns matched the original working program. The tests used no Looper transport actions.
+
+- **36 of 38** matched the complete audition on the first recall. The other two passed the separate selection, identity and playlist checks. The strict comparison reported the following differences.
+- **VocalShift and Bouquet Delay** matched all four requested changes. An unrelated Delay C subdivision differed with sync off. An independent selection from the saved YAML after a clean return matched all auditioned controls, including that subdivision.
+- **Prism Shift and Flanger** recalled a Speed Mod value one single-precision step above the requested 55. The display and position matched. The difference persisted on an independent selection. A different trial changing Arp Order and Depth Mod while leaving Speed Mod alone passed exact recall.
+
+These checks compare the accepted working controls with the returned program. The separate saved-knob report can still show inherited discrepancies on controls that were never edited. A later match does not replace a failed comparison. See [how to inspect a difference](#inspect-differences-after-a-recall).
+
 ## If an operation stops
 
 Keep all folders and adjacent attempt records together. Do not retry an uncertain operation, change programs or discard a marker. Inspect the pedal before taking any further action. Use the matching offline `--verify` command. A missing final receipt can be recomputed from the complete original intent, notifications and independent archives. A contradictory receipt or missing notification blocks verification. A snapshot alone cannot verify a save. Offline replay establishes agreement of the recorded observations only.
