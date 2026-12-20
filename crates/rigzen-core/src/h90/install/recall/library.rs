@@ -108,7 +108,7 @@ impl NativeDraft {
 }
 
 impl<'a> Selection<'a> {
-    fn library(
+    pub(in crate::h90::install) fn library(
         prior: &'a Playlist,
         slot: u8,
         proof: &Value,
@@ -122,6 +122,18 @@ impl<'a> Selection<'a> {
             ("return", TrialStep::RestoredReturn)
         } else if first.is_some() {
             ("return", TrialStep::LibraryReturn)
+        } else if proof["live_save"].is_object() {
+            ensure!(
+                prior.edit_marker == Some(1)
+                    && prior.working
+                        == Some(serde_json::from_value(
+                            proof["live_save"]["working_slot"].clone()
+                        )?)
+                    && proof["live_save"]["save_id"].is_string()
+                    && proof["live_save"]["post_save_sha256"] == prior.fingerprint()?,
+                "missing exact H90 saved edit and post-save inventory"
+            );
+            ("recall", TrialStep::SavedEdit)
         } else {
             ("recall", TrialStep::Library)
         };
@@ -131,6 +143,9 @@ impl<'a> Selection<'a> {
             "library_save":proof,"return_from_selection":first,"from_slot":prior.working,"slot":slot,
             "channel":1,"program_change":slot-1,"max_messages":1,"saved_programs_to_preserve":99,
             "persistent_write":false,"automatic_retry":false,"automatic_return":false});
+        if step == TrialStep::SavedEdit {
+            preview["requires_leave_saved_edit"] = true.into();
+        }
         let id = digest(&serde_json::to_vec(&preview)?);
         let mut transition = Transition::checked(prior, slot, &id, 1, Some(step))?;
         preview["selection_id"] = id.into();
@@ -148,7 +163,9 @@ impl RecallObservation {
     pub(super) fn library_receipt(&self, slot: u8, intent: &Value) -> Result<Value> {
         let first = match intent["library_trial"].as_str() {
             Some("recall") => {
-                self.before.require_known_start()?;
+                if !intent["library_save"]["live_save"].is_object() {
+                    self.before.require_known_start()?;
+                }
                 None
             }
             Some("return") => {

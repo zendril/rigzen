@@ -102,12 +102,19 @@ impl Start {
             Catalog::from_target(raw)?.draft_sha() == target,
             "QC target catalog differs from the authoring declarations"
         );
-        let routing = if draft.doc.linked() {
+        let routing = if draft.doc.routed() {
             bound.routes(check.working_grid(), None)?
         } else {
             vec![]
         };
-        let placements = bound.blocks.len() + routing.len();
+        // An unlinked destination may have row 1 already connected, even
+        // when the starting blank did not (and conversely).
+        let placements = bound.blocks.len()
+            + if draft.doc.linked() {
+                routing.len()
+            } else {
+                draft.doc.splits().count()
+            };
         let optional_port = usize::from(!draft.doc.linked());
         let settings = bound.max_settings_requests();
         ensure!(settings <= 998, "catalog tone exceeds QC journal capacity");
@@ -129,7 +136,7 @@ impl Start {
             "requires_muted_monitoring":true,"reads_h90":false,"license_confirmed":false,
             "dsp_capacity_confirmed":false,"looper_transport":false,"working_only":true
         });
-        if draft.doc.linked() {
+        if draft.doc.routed() {
             review["routing_changes"] = json!(routing);
             draft.describe_route(&mut review)?;
         }
@@ -170,7 +177,10 @@ impl Start {
         let route = routes
             .iter()
             .any(|a| matches!(a, Action::Ports { row: 0, .. }));
-        let mut steps = routes.into_iter().map(Step::Route).collect::<Vec<_>>();
+        let mut steps = routes
+            .into_iter()
+            .map(|a| Step::route(a, None))
+            .collect::<Vec<_>>();
         steps.extend(bound.insertions(None).into_iter().map(Step::Insert));
         for (i, step) in steps.iter().enumerate() {
             step.request(&bound, u64::MAX, i)?;
@@ -179,7 +189,7 @@ impl Start {
             "start_id":id,"definition_id":bound.draft.id()?,"grid":bound.grid(),"destination":selected.position(),
             "routing":bound.draft.route(),"route_row_1":route,"request_count":steps.len(),"can_apply":true,
             "working_only":true,"includes_save":false});
-        if bound.draft.doc.linked() {
+        if bound.draft.doc.routed() {
             bound.draft.describe_route(&mut review)?;
         }
         bound.pin_mic_scope(&mut review)?;

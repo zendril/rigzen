@@ -64,7 +64,9 @@ The command prints the revised YAML and leaves the input file untouched. Keep th
 | `lane` | A reviewed input, output or mixer under `lanes`. |
 | `excluded` | Search and inspect the reason. Keep the item out of the grid. |
 
-Automatic rules apply to the full-size 4.1.0 profile. Rigzen resolves clones, checks explicit units and finite bounds, validates integer displays and checks exact choice counts. It supports linear and positive skew curves and strictly increasing point tables. Float step counts describe display positions. The planner preserves the requested value without rounding it to a guessed interval. A simple shared binary dependency is included automatically. Contradictory modes fail together. Hidden, dynamic, linked, ambiguous, symbolic and unsupported controls stay protected. A registered model with conflicting declarations cannot fall back to automatic rules.
+Automatic rules apply to the full-size 4.1.0 profile. Rigzen resolves clones, checks explicit units and finite bounds, validates integer displays and checks exact choice counts. It supports linear and positive skew curves and strictly increasing point tables. Float step counts describe display positions. The planner preserves the requested value without rounding it to a guessed interval. Drafts include required switches automatically. When several named modes qualify, choose one explicitly. Contradictory modes fail together. Hidden, dynamic, linked, ambiguous, symbolic and unsupported controls stay protected. A registered model with conflicting declarations cannot fall back to automatic rules.
+
+See [linked QC settings](qc-coupled.md) for Multivoicer groups, dual delay times, named mode choices and Looper X configuration. Check `draft_only` and `working_edit_blocked` before proposing a connected change.
 
 **The draft simulator stays offline.** `change_count` counts changed settings and `insertions` counts added blocks. `request_count` is always zero. The draft simulator cannot verify DSP headroom, external routing, asset availability, licenses, insertion defaults or sound. Use a [connected catalog session](#edit-a-connected-catalog-tone) for separately approved work with measured models or the [registered tone workflow](source.md#create-and-iterate-on-a-qc-tone) for native simulation.
 
@@ -93,7 +95,7 @@ rigzen qc-catalog regression --catalog private/catalog.json --library private/fi
 
 Rigzen exercises single blocks and mixed serial grids. It checks generated control keys, invalid values, stale approvals, a sparse revision, a repeated definition, and a YAML round trip. With evidence, it also encodes working changes on synthetic grids, checks for unintended route changes and requires a zero-request repeat. The output contains counts only. These commands never open a device, reserve a slot, or prove that a particular combination fits the QC.
 
-On the full-size 4.1.0 observation, this checked 599 individual drafts and 75 mixed grids. The measured run rehearsed one representative revision per model, including 592 numeric changes and seven bypass changes. A separate pass encoded all 4,068 advertised shared numeric settings on synthetic grids. The `rehearsed_numeric_controls` count includes settings with a measured starting value whose adjustment has only been rehearsed offline. See [isolated hardware coverage](#coverage-on-coros-410) for the smaller set of controls physically adjusted and restored.
+On the full-size 4.1.0 observation, this checked 599 individual drafts and 75 mixed grids. The measured run rehearsed one representative revision per model, including 592 numeric changes and seven bypass changes. A separate pass encoded all 4,068 advertised shared numeric settings on synthetic grids. `rehearsed_numeric_controls` counts offline checks. For [isolated hardware coverage](#coverage-on-coros-410), supply the private journals and check `numeric_coverage.adjusted_and_reversed` separately.
 
 ## Edit a connected catalog tone
 
@@ -101,7 +103,7 @@ Use this workflow on a full-size QC running CorOS 4.1.0 with the Windows CLI. It
 
 1. Use `rigzen qc-catalog preflight` to inspect the current position, vacancy and output state without making changes. Keep linked outputs 3/4 muted and either mute outputs 1/2 or physically disconnect both XLR cables. Make sure headphones cannot play. If needed, add `--xlr-disconnected` or `--headphones-off` only when that physical condition is true, including for save and discard reviews. `--muted` confirms isolated monitoring. Rigzen does not change output settings.
 2. Discover supported edits with `rigzen tone models ID --catalog private/catalog.json --evidence private/trials`. Inspect `catalog_session`, especially `numeric_keys`, `shared_bypass`, and any trial or library requirements. A `session_candidate` is an example adjustment from a verified isolated trial. Use the same catalog, model evidence folders and, for loaders, `--library private/files.json` on every call. Keep all of these files private.
-3. Prepare one `rigzen.tone` definition with a unique title. Use R1C1 through R1C8 for a single row or [link row 3 and add a parallel branch](qc-routing.md). Omitted controls inherit the fresh insertion values. Supply file names in channel order. Keep the title and any existing split points. Leave a gap to [insert or move a block](qc-chain.md). Use [scene names, per-scene controls and bypass](qc-scenes.md) on the listed addresses. Shared switches and named choices require [additional trial evidence](#test-switches-and-dependent-controls). Footswitches and looper transport remain outside this workflow.
+3. Prepare one `rigzen.tone` definition with a unique title. Use R1C1 through R1C8 for a single row or [add a link or parallel branches](qc-routing.md). Omitted controls inherit the fresh insertion values. Supply file names in channel order. Keep the title and any existing row link and splits. You can [revise split and merge columns](qc-routing.md#split-before-and-after-the-row-link) while keeping both branches active. Leave a gap to [insert or move a block](qc-chain.md). Use [scene names, per-scene controls and bypass](qc-scenes.md) on the listed addresses. Shared switches and named choices require [additional trial evidence](#test-switches-and-dependent-controls). Footswitches and looper transport remain outside this workflow.
 
 Replace the example position and IDs below with the zero-based vacant position authorized by the player and the IDs returned by the reviews. Use a new directory for the initial preview. Review the exact tone, slot, routing, plugin requirements and request bounds before approving the selection, placement and initial settings.
 
@@ -255,6 +257,31 @@ Keep `plan.json`, the before archive, grids, `events.jsonl` and `result.json` pr
 
 If a test stops, independently read the selected vacant position again. Compare the grid and directory with the journal before taking any action. If the only edits belong to the interrupted test and discarding them is authorized, preview `qc-catalog verify --capture private/fresh-read --spare 8 --discard-existing --clear-only` with the correct alternate. This separate plan selects the alternate blank once and finishes there. It never retries a previous edit.
 
+### Target missing numeric tests
+
+In the [full regression](#check-the-full-catalog-offline), `numeric_coverage` separates measured insertion values, shared changes with verified reversals and separate scene trials. Check `unverified_keys` on each model. An observed default does not establish a successful adjustment. Counts refer only to the supplied model journals. Earlier standalone tone tests are separate.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 1041,1139 --unverified --evidence private/previous
+```
+
+This offline preview removes already tested shared keys and drops models with nothing left to test. Repeat `--evidence` for each relevant folder from this QC. Without evidence, all eligible numeric controls on the specified models are pending. Check `numeric_keys`, the exact model list and the write limit before approving a live run as above. A run with no eligible keys stops before device access. The journal contains an independent grid after each change and reversal. It can be replayed without the earlier journals. Include the earlier trials as well when calculating cumulative coverage.
+
+If a prior insertion disagreed with the declared value, the plan pins the measured positions in `measured_start_bits`. It computes a small adjustment from the measured value using the catalog scale and validates the requested display value again. A new insertion must reproduce every pinned value on that model exactly before the first setting change. The reversal restores the measured starting value. A changed insertion stops the trial.
+
+### Verify a numeric setting by scene
+
+A shared numeric trial alone cannot establish that assigning the control to scenes is safe. For a generated block, select one exact key from the shared controls and preview its separate trial on a disconnected row.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 1 --scene-key GAIN
+rigzen tone models 1 --catalog private/catalog.json --evidence private/shared --evidence private/scene-gain
+```
+
+For a live trial, use the same isolation declarations and approval process as above, with a new output folder. Rigzen assigns the setting to scenes, changes A, then restores A. It checks the complete grid, including B through H, before discarding the temporary assignment via the spare blank and returning to the starting blank. Supply both completed trials from the same unit to discovery and editing. Only the tested key gains scene support. See [QC scenes](qc-scenes.md) for the YAML.
+
+A full-size QC on CorOS 4.1.0 passed this trial for Myth Drive gain. A separate connected test changed that gain independently on two scenes of a [dual parallel tone](qc-routing.md). Reapplying the accepted definition took zero requests.
+
 ### Test switches and dependent controls
 
 Some named choices change several settings at once. In separate CorOS 4.1.0 trials, changing `VOICING` or `MIDI CH` on Multivoicer (18012) also changed four other parameters. Both times, Rigzen stopped at the first unexpected readback. Independent observations confirmed the exact unsaved test state and separate discards left the directory unchanged. Both selectors remain available for offline drafting. Both discovery tools mark them with `working_edit_blocked`. The isolated scalar planner and connected editor exclude them.
@@ -308,7 +335,9 @@ These local records cannot authenticate a device, grant write access, confirm a 
 
 ### Coverage on CorOS 4.1.0
 
-On a full-size 4.1.0 QC, all **599 draft blocks** inserted on the disconnected row and passed a reversible change. Model trial journals cover 834 distinct numeric controls on 592 blocks and shared bypass on the remaining seven. Of 4,068 observed numeric insertion defaults, four microphone settings differed from their declarations. A separate tone trial verified those four controls against their actual insertion values, bringing the combined total to 838. The journal checker can replay earlier model trial plans.
+On a full-size 4.1.0 QC, all **599 draft blocks** inserted on the disconnected row and passed a reversible change. Together the model trial journals verify **4,068 of 4,068 eligible shared numeric controls** on 592 blocks and shared bypass on the remaining seven. Each numeric control passed an adjustment and an exact reversal. Four microphone settings differed from the declared insertion defaults. The targeted trials required each fresh insertion to reproduce the previously measured value before testing the control.
+
+Two blank selections stopped without a confirmed reply. Two independent reads each time established which position was active and confirmed the directory. One case needed a separate reviewed discard of the temporary test block. The other had already reached the clean blank. Only completed model records contributed to coverage. The two incomplete models passed separate trials from a verified clean start. No selection was automatically retried.
 
 | Group | Models | Verified on the working grid |
 | --- | ---: | --- |
@@ -316,11 +345,11 @@ On a full-size 4.1.0 QC, all **599 draft blocks** inserted on the disconnected r
 | Capture loaders | 2 | Both generations, ten numeric controls and selection of installed captures. |
 | IR loaders | 8 | 78 numeric controls. Single and dual selections on mono, stereo and Lite variants. |
 | Sends, returns and FX loops | 9 | Mix on six blocks and bypass on three sends. External connections and signal flow remain untested. |
-| Looper X | 1 | Playback level, overdub level and threshold. Bypass produced no observed change and is excluded from new plans. No transport commands were sent. |
+| Looper X | 1 | Playback level, overdub level, threshold and [eight configuration menus](qc-coupled.md#configure-looper-x-without-starting-it). Bypass produced no observed change and is excluded from new plans. No transport commands were sent. |
 
 The amp, cab and plate chain accepted three single-setting revisions. In a second chain with a capture and dual IR, changing gain, replacing just the second IR and replacing the capture each required one update. Repeating the last definition in each trial required zero edits. The clean grid and directory matched the starting records. There were no preset saves or listening checks. These measurements do not establish license status, support for every setting or general working-grid editing permissions.
 
-The completed [extended trials](#test-switches-and-dependent-controls) verified **1,041 additional shared controls across 404 models**. Of those, 162 required a particular mode. The tests switched modes 86 times to reach the settings and restored the original values afterward. Two Multivoicer selectors with other side effects remain blocked. Only completed trials count. The offline regression then exercised all 1,041 controls with those records, 599 individual model plans and 75 mixed grids.
+The completed [extended trials](#test-switches-and-dependent-controls) verified **1,041 additional shared controls across 404 models**. Of those, 162 required a particular mode. The tests switched modes 86 times to reach the settings and restored the original values afterward. Two Multivoicer selectors with other side effects remain blocked. Only completed trials count. With the eight separately verified Looper X menus, the offline regression exercised 1,049 extended controls, 599 individual model plans and 75 mixed grids. The menu checks count separately from the ordinary `extended_candidates` list.
 
 Separate [microphone trials](#verify-a-cabinet-menu) covered cabinets 12079 and 12081. Each channel accepted ten alternatives to its insertion choice. All 40 changes and 40 reversals passed full-grid readback. Both trials finished on the original clean blank with the directory unchanged.
 
@@ -336,7 +365,7 @@ On a full-size QC running 4.1.0, the Windows catalog editor placed and adjusted 
 
 A separate trial combined a capture, dual IR and plate reverb. Changes to gain, the second IR, the capture, treble and plate mix each required one setting request and no preset switch. An identical repeat required zero writes. After a separate save review, Rigzen created the preset once in the verified vacant slot, switched to the original blank and returned. The directory had the requested name immediately. The working title refreshed on recall. The final title, settings and named file selections matched the private YAML. All 255 unrelated records stayed unchanged. An offline replay of the complete journal verified the sequence again.
 
-Monitoring was isolated. The trials did not measure audio, external signal flow, plugin activation or DSP capacity for arbitrary combinations. The Looper X trial changed only its threshold. Scene changes, recording and playback were outside the test. Recall verified the working grid after the switch. Independent extraction of the saved file remains open.
+Monitoring was isolated. The trials did not measure audio, external signal flow, plugin activation or DSP capacity for arbitrary combinations. The connected Looper X trial changed only its threshold. The separate menu trials used a disconnected row. Scene changes, recording and playback were outside these Looper X tests. Recall verified the working grid after the switch. Independent extraction of the saved file remains open.
 
 Another connected trial started with drive and bypass settings in scenes A and B. A revision changed distortion on B and returned to A. Copying B to H with a new name required two visits and two settings. Adding a delay to an empty cell took one insertion and two settings, preserving the drive and scene edits. The next subdivision change took one write. An identical repeat sent zero requests. A separate single creation and recall verified the final name and settings against the accepted definition, with all 255 unrelated directory records preserved. The title refreshed on recall. This was a device readback test without audio.
 
@@ -370,6 +399,6 @@ Two independent archived 4.1.0 target reads produced identical version 1 declara
 
 All 30 registered models passed the existing declaration checks. Of their 329 control positions, 275 were reviewed and 54 remained protected. The reviewed builder exposes 25 grid blocks and three lane roles.
 
-On the same observation, the draft planner accepted **599 grid blocks**. These comprised 25 reviewed blocks, 560 automatically editable blocks, ten editable loaders requiring named assets and four placement-only blocks. The remaining entries were three lanes, two routing helpers, 27 hidden or internal entries and two unresolved layouts. Of the grid blocks, 176 declared a direct or inherited plugin dependency. The offline check exercised 4,936 generated control keys. Across 38 simulated grids, each block took a revision, then the complete definitions reapplied without changes and round-tripped through YAML. Recompute the counts with `qc-catalog show` under `coverage.offline_authoring`.
+On the same observation, the draft planner accepted **599 grid blocks**. These comprised 25 reviewed blocks, 560 automatically editable blocks, ten editable loaders requiring named assets and four placement-only blocks. The remaining entries were three lanes, two routing helpers, 27 hidden or internal entries and two unresolved layouts. Of the grid blocks, 176 declared a direct or inherited plugin dependency. The offline check exercised 4,956 generated control keys, including [coupled and mode-dependent settings](qc-coupled.md). Across 38 simulated grids, each block took a revision, then the complete definitions reapplied without changes and round-tripped through YAML. Recompute the counts with `qc-catalog show` under `coverage.offline_authoring`.
 
 Use Neural DSP's [device list](https://neuraldsp.com/device-list) for public model names, release introductions and plugin requirements. [Plugin activation](https://neuraldsp.com/getting-started/activating-plugins-on-quad-cortex) is a separate device and account check. Installed IRs, user captures, ownership, current settings and DSP availability need separate evidence. The repository [QC catalog skill](https://github.com/zendril/rigzen/blob/main/.agents/skills/qc-catalog/SKILL.md) covers follow-up investigation.

@@ -8,9 +8,12 @@ use super::{
     CONNECTION, DEVICE, DIRTY, ERROR, FILE, Fragments, KEEP_ALIVE, PAYLOAD, POSITION, PRESET,
     SCENE, VERSION, directory, directory::Directory,
 };
+mod mapped;
 use crate::capture::{CopyCheck, CopyPermit, EditCheck, EditPermit, Qc};
 use anyhow::{Context, Result, bail, ensure};
 pub use library::read_asset_inventory;
+pub(crate) use mapped::check_scene_midi;
+pub use mapped::{SceneOutputs, select_mapped_scene};
 use prost::Message;
 use serde::Serialize;
 use std::{

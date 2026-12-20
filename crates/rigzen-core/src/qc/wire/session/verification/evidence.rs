@@ -5,7 +5,7 @@ use super::*;
 use crate::qc::{Catalog, source::repository::Measurement};
 use std::collections::BTreeMap;
 
-// A v6 journal names every gated transition. Recompute its intent and
+// A v6 or v7 journal names every gated transition. Recompute its intent and
 // readback from the model and insertion, accepting only recorder metadata.
 fn expect(events: &[Value], at: &mut usize, expected: &Value) -> Result<()> {
     let mut row = events.get(*at).context("truncated QC gated trial")?.clone();
@@ -18,6 +18,28 @@ fn expect(events: &[Value], at: &mut usize, expected: &Value) -> Result<()> {
 }
 
 impl Catalog {
+    // A single insertion can expose many additional defaults. These are
+    // observations only, even when the values agree.
+    pub(super) fn insertion_defaults(
+        &self,
+        id: u32,
+        grid: &[u8],
+    ) -> Result<BTreeMap<String, Value>> {
+        let mut defaults = BTreeMap::new();
+        for p in self.trial(id)?.probes {
+            if let Ok((actual, _)) = compare::scalar(grid, id, p.index, p.target) {
+                defaults.insert(
+                    p.key,
+                    json!({"index":p.index,"unit":p.unit,
+                    "declared_display":p.declared,"expected_normalized":p.expected,
+                    "insertion_normalized":actual,
+                    "matches_declaration":(actual-p.expected).abs()<=0.000002}),
+                );
+            }
+        }
+        Ok(defaults)
+    }
+
     pub fn with_trials(
         mut self,
         source: VacantGrid,
@@ -28,6 +50,14 @@ impl Catalog {
         crate::check_size(preview)?;
         ensure!(journal.len() <= 16 * 1024 * 1024, "oversized QC journal");
         let review: Value = serde_json::from_slice(preview)?;
+        if review["format"] == plan::looper::FORMAT {
+            plan::looper::replay(&mut self, source, &review, journal, read_grid)?;
+            return Ok(self);
+        }
+        if review["format"] == scene_control::FORMAT {
+            scene_control::replay(&mut self, source, &review, journal, read_grid)?;
+            return Ok(self);
+        }
         if review["format"] == microphones::FORMAT {
             microphones::replay(&mut self, source, &review, journal, read_grid)?;
             return Ok(self);
@@ -40,20 +70,36 @@ impl Catalog {
             review["format"] == "rigzen.qc.verification",
             "expected a model trial plan"
         );
-        let plan = VerificationPlan::for_schema(
-            source,
-            serde_json::from_value(review["alternate"].clone())?,
-            &serde_json::from_value::<Vec<u32>>(review["model_ids"].clone())?,
-            serde_json::from_value(review["per_model"].clone())?,
-            serde_json::from_value(review["discard_existing"].clone())?,
-            serde_json::from_value(review["isolation"].clone())?,
-            serde_json::from_value(review["version"].clone())?,
-        )?;
+        let plan = if review["version"] == 7 {
+            VerificationPlan::numeric_subset(
+                source,
+                serde_json::from_value(review["alternate"].clone())?,
+                &serde_json::from_value::<Vec<u32>>(review["model_ids"].clone())?,
+                serde_json::from_value(review["isolation"].clone())?,
+                serde_json::from_value(review["numeric_keys"].clone())?,
+                review
+                    .get("measured_start_bits")
+                    .cloned()
+                    .map(serde_json::from_value)
+                    .transpose()?
+                    .unwrap_or_default(),
+            )?
+        } else {
+            VerificationPlan::for_schema(
+                source,
+                serde_json::from_value(review["alternate"].clone())?,
+                &serde_json::from_value::<Vec<u32>>(review["model_ids"].clone())?,
+                serde_json::from_value(review["per_model"].clone())?,
+                serde_json::from_value(review["discard_existing"].clone())?,
+                serde_json::from_value(review["isolation"].clone())?,
+                serde_json::from_value(review["version"].clone())?,
+            )?
+        };
         ensure!(
             review["plan_id"] == plan.approval,
             "QC trial and backup differ"
         );
-        let gated = review["version"] == 6;
+        let gated = plan.records_scalar_grids();
         if gated {
             ensure!(
                 review == serde_json::from_slice::<Value>(&serde_json::to_vec(plan.review())?)?,
@@ -263,21 +309,7 @@ impl Catalog {
                     "missing verified blank after gated QC trial"
                 );
             }
-            // A single insertion can expose many additional defaults.
-            // These are observations only, even when the values agree.
-            let all = self.trial(t.id)?;
-            let mut defaults = BTreeMap::new();
-            for p in all.probes {
-                if let Ok((actual, _)) = compare::scalar(&grid, t.id, p.index, p.target) {
-                    defaults.insert(
-                        p.key,
-                        json!({"index":p.index,"unit":p.unit,
-                        "declared_display":p.declared,"expected_normalized":p.expected,
-                        "insertion_normalized":actual,
-                        "matches_declaration":(actual-p.expected).abs()<=0.000002}),
-                    );
-                }
-            }
+            let defaults = self.insertion_defaults(t.id, &grid)?;
             rows.insert(
                 t.id,
                 Measurement {

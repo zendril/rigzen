@@ -47,15 +47,23 @@ The CLI leaves the input file untouched. Save the returned `yaml` in your privat
 
 Program settings and controller targets start from the [standalone program profile](h90.md#set-program-and-effect-properties). For each effect, Rigzen keeps its original payload, ordered assignment records and observed side properties except for explicit, supported changes. A sparse example can omit settings. Rigzen preserves those omissions unless the definition supplies a supported value.
 
+For a library example with `bypass_editable: true`, add `bypass: true` or `bypass: false` under that side's `settings`. The example must contain an unassigned integer bypass field with a known active or bypassed state. The standalone program and ordinary draft formats retain their own settings.
+
 ## Adjust a knob or an existing assignment
 
 Use a control name and its exact domain from the chosen example's `editable_controls`. A control can depend on tempo mode, a linked value or an assignment. Rigzen leaves such controls out unless it can encode an independent change. Revisions stay on the pinned example even if a different example could accept the edit.
+
+For a library control with `encoding: object_integer` and `domain.kind: choice`, supply the exact label from `domain.choices` or its zero-based integer index. For example, a compatible PolySynth reference accepts `Wave 1: Triangle` or `Wave 1: 4`. Revisions preserve the native integer type. The working editor uses the index and checks the menu again after recall.
 
 The display profile marks numeric ranges obtained from H90 firmware 1.13.3.91 under `working_ranges`. For example, a compatible Hall reference can expose Mod Level, and a compatible Wormhole reference can expose Warp Bass. A unit of `raw` means to enter the number in the listed range without converting it to a percentage, time or gain. An observed range alone grants no permission to edit the working pedal.
 
 Check `editable_assignments` separately. A listed assignment allows a replacement of the same kind on the same target. Depending on the entry, you can set an expression range, a HotSwitch 2 endpoint or a listed MIDI CC and its range. Endpoints run from 0 to 1. Reversed expression ranges are valid. Adding, removing or reordering assignments is unsupported.
 
-For example, if the chosen Room A reference lists Mix as an editable control and Diffusion as an editable expression assignment, a revision can contain both changes.
+For example, a compatible Hall A can offer High Level expression and Size HotSwitch 2. Each replacement requires one matching controller record and matching endpoints in the effect payload. Rigzen rechecks both after changing the endpoints. A missing field, an additional assignment on that target or a different controller blocks the replacement. Editing the assignment leaves the assigned knob's value alone.
+
+On Windows with firmware 1.13.3.91, one Hall and Thru draft changed the Size HotSwitch 2 endpoint and both endpoints of the High Level expression range. A single import to a verified inactive INIT preserved the other 98 saved programs and the working selection. A separate recall matched both replacement records, their endpoints and all ten Hall knobs. The return restored the starting working data. This tests what the H90 stored and recalled. Physical expression and footswitch response remain untested.
+
+If the chosen Room A reference lists Mix as an editable control and Diffusion as an editable expression assignment, a revision can contain both changes.
 
 ```json
 [
@@ -93,7 +101,16 @@ rigzen h90-library --device --examples-per-algorithm 4 --out LIBRARY
 
 The library directory includes user programs. It is separate from the active 99-position playlist. Keep the original private library alongside the definition so the pinned examples remain available.
 
-The number of examples affects what the assistant can offer. On one H90 running 1.13.3.91, requesting up to four examples found 168 programs and gave 269 distinct editable knobs across 49 algorithms. Requesting up to eight found 323 programs and gave 289 knobs across 52 algorithms. Both libraries covered all 75 algorithms. The larger library provided 72 algorithms on A and 64 on B. For an effect with no editable knob, choose an existing sound, adjust its supported shared settings or change the routing.
+The number of examples affects what the assistant can offer. Two libraries collected from one H90 running 1.13.3.91 covered all 75 algorithms. The offline regression found the following independent draft controls and assignment replacements.
+
+| Examples requested per algorithm | Programs | Editable knobs | Algorithms with knobs | Assignment targets |
+| --- | ---: | ---: | ---: | ---: |
+| Up to four | 168 | 335 | 49 | 7 |
+| Up to eight | 323 | 376 | 52 | 8 |
+
+The larger library provided 72 algorithms on A and 64 on B. The regression checked unchanged revisions for all 376 controls and exact reversals for the eight assignment targets. For an effect with no editable knob, choose an existing sound, adjust its supported shared settings or change the routing.
+
+CLI and MCP agreed on all 571 choices from the larger library. Some examples could be used on either side, giving 626 combinations of example and side. An offline MCP check exercised both ends of the ranges and repeated the resulting revisions for 2,289 combinations of example, side and knob, including 405 menu controls. It also covered 570 bypass settings and 27 assignment replacements across the examples.
 
 ## Save a reviewed draft
 
@@ -137,7 +154,13 @@ Start from a verified outward [recall](#recall-and-return) on the same pedal. Ke
 rigzen h90-live pair.yaml --library LIBRARY --selection SELECT
 ```
 
-Use `controls` to find the exact side, label, unit, limits, step, last verified value and original value. The list depends on the recalled pair and its controller assignments. An unassigned control must agree with both the saved program and the working description. Ambiguous values, tempo modes, mapped controls, feedback and transport actions are excluded. A missing or unresolved knob does not disqualify unrelated controls that pass these checks. A `probe` is a suggested test value. Check the direction and magnitude before approving it.
+Use `controls` to find the exact side, label, unit, limits, step, last verified value and original value. Check `protected` before requesting a change. The display string, current position and original position are separate fields. A `probe` is a suggested test value from the original state. Check the direction and magnitude before approving it.
+
+For `mode: choice`, use the zero-based index in `choices`. The first choice has value 0. For example, if a PolySynth side lists Wave 1 with choices Saw, Square, Wide Pulse, Narrow Pulse and Triangle, a change to 2 selects Wide Pulse. Check `current_label` on readback. A selector must have the complete reviewed menu in the same order, a matching saved integer and no assignment. Rigzen sends a single typed integer and checks the returned index and menu. It rejects fractional or out-of-range requests before delivery.
+
+The `knobs` counts cover the observed effect-specific knobs on both sides. Check `read_only_controls` for the remaining knobs and any unavailable gain or bypass. Each entry includes a reason and assignment count. A mismatch also shows the saved value and linked fields when available. When a unique assigned target passes the library's source and endpoint checks, `assignment.current` shows the verified binding. Other assignments retain their count without guessing a source.
+
+An unverified domain, linked time or rate, active tempo sync, controller mapping or missing saved field can block one knob while unrelated controls remain editable. Delay A, Delay B and Rev Delay A in milliseconds require the saved effect, algorithm payload and working mode to agree that tempo sync is off. Feedback and transport actions remain excluded. A read-only display or list of choices supplies no write permission.
 
 For example, if both input gains are available, write a private revision such as `quieter.yaml`.
 
@@ -196,6 +219,16 @@ After a manual adjustment, use `h90_refresh` in an attached session. It checks t
 
 ### Exercise and restore controls
 
+Let Rigzen build the exercise from the selected program. Start with the exact recalled sound. Preview the complete list of controls and reversals. Each eligible effect knob on A and B contributes one proposed change, one repeat check and one return to its starting value. This excludes effect gains, bypass, protected controls, controller assignments and transport commands.
+
+```sh
+rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --exercise-knobs
+rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --exercise-knobs --execute --approve EDIT_ID --muted --out TEST
+rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --verify TEST
+```
+
+The first and third commands are offline. The middle command needs an isolated pedal and separate approval of the preview. In MCP, use `h90_preview` with `{"exercise_knobs":true}` for the same plan. Keep `TEST` in the history for the return. A mismatch stops the exercise. Inspect the recorded steps and an independent readback. Never resend an uncertain edit.
+
 Use `operation: exercise` in the revision document for a reversible check starting at the original working values. Each proposed change must differ. Rigzen observes the new value again, checks that a repeat needs no write, then reverses the change and compares the full working data before advancing. This tests control response and preservation. It does not test sound quality.
 
 For an ordinary adjustment use a separately reviewed `--restore`. Append each verified revision to the return preview, including the restoration. A single complete exercise needs only its own folder.
@@ -207,6 +240,10 @@ rigzen h90-select pair.yaml --library LIBRARY --playlist CREATE/after --slot ORI
 ```
 
 The return requires its own approval as in [recall and return](#recall-and-return). A retained edit marker is allowed only when journal replay and a fresh check establish full restoration. An interrupted exercise may be verified only through its observed steps. If a verified movement still needs reversal, only a new restoration review is available. A missing or contradictory observation blocks advancement.
+
+If the last playlist read failed after all control notifications, snapshots and required repeats were recorded, keep the journal intact. Only if both `EDIT/after` and `EDIT/result.json` are absent, the same pedal is still selected and no one else has edited it, collect the missing read with `rigzen read h90 --playlist --target --out EDIT/after`. Then run `rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --verify EDIT` offline. Check the observed step count, restoration result and saved files. Do not resend the edits or replace an existing observation.
+
+For a stopped exercise with a final forward notification, a complete `EDIT/after` and **neither** a snapshot nor a repeat file for that last step, a second full read can confirm the movement. With the same precautions, use `rigzen read h90 --playlist --target --out EDIT/recheck` and verify the journal offline. Look for `rechecked_probe`. Both full reads must agree with each other and the original notification. The session then allows only a separate restoration plan. Never remove or replace conflicting evidence.
 
 ## Try a reversible Hall edit
 
@@ -261,7 +298,46 @@ All 75 requested effect input gains and all 18 explicitly set algorithm knobs ma
 | No verified saved field | VocalShift Solo A, B and C, TriceraChorus Env Mix and Looper Play Speed. |
 | Controller records | All 311 matched. This checks stored assignments without exercising a pedal, footswitch or controller. |
 
+Replaying the independent working observations offline separates the 20 unresolved readings into four groups.
+
+| Comparison reason | What the observations establish |
+| --- | --- |
+| `synced_scalar_with_matching_subdivision` | Ten Glitch and GrainMod times or rates had active tempo sync and the same nonzero subdivision. Their numeric values still differed. |
+| `scalar_with_matching_position` | GrainMod Direction Mod differed by one single-precision step with the same position. |
+| `position_difference` | Instant Phaser and Instant Flanger Env Release, plus Head Space Feedback and Tape Hiss, had equal numeric values and different positions. |
+| `no_saved_knob` | The three VocalShift Solo controls, TriceraChorus Env Mix and Looper Play Speed had working values without a verified saved counterpart. |
+
+All 20 remain outside live editing. A matching subdivision or an adjacent floating-point value cannot establish an exact reversal. Determining the pedal's conversion rules and persistence for these controls requires separate device observations.
+
 The comparison also matched 1,475 properties and 456 controller targets. The general performance reader reported 327 unresolved entries, including assignment interpretations. The audit keeps them separate from the raw record checks. No listening test was performed.
+
+For the tested Sculpt Filter Post control, `allowed_values` lists the only two eligible values. A request for 99 displayed 99 but the observed scalar was about 99.05. The exercise stopped. Replaying the matching notification and two independent readbacks permitted only a separately reviewed restoration. The incorrect value did not count as a successful adjustment or a matching repeat. The factory default and the original endpoint subsequently passed an exact reversal.
+
+### Offline working previews
+
+On separate archived recalls of these 38 programs, the CLI and MCP listed all 911 effect knobs exactly once. Both produced identical previews for the 384 eligible knobs and zero edits on an unchanged request. A separate exercise preview planned a change and a reversal for each. The other 527 knobs stayed read-only.
+
+| Working controls on those examples | Count |
+| --- | ---: |
+| Direct numeric entry | 166 |
+| Whole-number display entry | 160 |
+| Integer menu selection | 58 |
+| Unverified numeric or display domain | 224 |
+| Assigned to a controller | 217 |
+| Unverified menu | 30 |
+| Linked time or rate, or active tempo sync | 28 |
+| Unsupported widget or metadata | 8 |
+| Difference or missing saved field | 20 |
+
+These counts depend on the selected examples. They exclude gain and bypass. A successful preview establishes the plan only. Actual control changes and successful reversals require separate device evidence.
+
+### Complete sweep of eligible knobs
+
+On Windows with H90 firmware 1.13.3.91, a new sweep tested **all 384 eligible knobs** on the same 38 pairs. The 166 direct numeric controls, 160 whole-number display controls and 58 menus covered 72 algorithms. The other three algorithms in this collection were Mute, which has no effect knobs, and Filter Pong and Tape Echo, which needed different examples in the earlier representative tests.
+
+For each accepted change, an independent read confirmed the repeat without another write. Each reversal had to recover the original working settings exactly. Replaying all 38 returns confirmed that the original working program matched and all 99 saved files stayed unchanged. The sweep sent no looper transport actions.
+
+Seven journals stopped. Position-based reversals of Hall Low Level, SpaceTime Delay B, Sculpt Mix and Room Mix needed individually reviewed corrections. The Sculpt Filter Post request for 99 failed as described above. Its endpoint test passed separately. One missing final read and one interrupted Auto EQ read needed independent observations before verification. Auto EQ then required a separate restoration. None of the interrupted requests were resent. These results cover the observed examples and tested values. They do not establish full ranges, persistence, listening quality or physical controller response.
 
 ### Working control results
 

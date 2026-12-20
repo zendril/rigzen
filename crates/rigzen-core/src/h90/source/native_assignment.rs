@@ -12,9 +12,74 @@ mod tests;
 
 struct Editable {
     target: &'static Binding,
-    model: &'static Model,
     index: usize,
     old: Assignment,
+}
+
+// These legacy payloads have ten numbered knobs, but no standalone
+// authoring model. Limit changes to reviewed targets on their original
+// side, backed by both an exact assignment record and its JSON mirrors.
+type Candidate = (&'static str, &'static Binding);
+type Supplement = (&'static str, &'static str, Binding);
+static SUPPLEMENTAL: std::sync::LazyLock<Vec<Supplement>> = std::sync::LazyLock::new(|| {
+    [
+        ("Hall", "Size", 8, "size", Kind::HotSwitch),
+        ("Hall", "High Level", 5, "hilv", Kind::Expression),
+        ("Looper", "Mix", 10, "mmix", Kind::Expression),
+        ("RingMod", "Speed", 7, "sped", Kind::Expression),
+        ("ModEchoVerb", "Flanger Mix", 3, "fxmx", Kind::Expression),
+    ]
+    .into_iter()
+    .map(|(name, label, knob, key, kind)| {
+        (
+            name,
+            label,
+            Binding {
+                key,
+                knob,
+                kind,
+                sides: vec!['A'],
+                editable_cc: Vec::new(),
+                variation: None,
+            },
+        )
+    })
+    .collect()
+});
+
+fn candidates(
+    name: &str,
+    side: char,
+    effect: &Effect,
+    fields: &serde_json::Map<String, Value>,
+) -> Option<Vec<Candidate>> {
+    if BOOK.named(name).is_some() {
+        let model = native_edit::registered(name, effect, fields)?;
+        native_edit::registered_targets(model, side, effect)?;
+        return model
+            .mappings
+            .iter()
+            .filter(|m| m.sides.contains(&side))
+            .map(|target| Some((model.control_by_name(target.key).ok()?.name, target)))
+            .collect();
+    }
+    if effect.properties.get(&4)?.scalar != PropertyValue::Integer(0)
+        || fields.get("tsyn")?.as_bool()?
+        || fields.values().any(|v| v.is_array() || v.is_object())
+    {
+        return None;
+    }
+    let objects = crate::h90::comparison::legacy_knobs(name, effect, fields)?;
+    let mut result = Vec::new();
+    for (algorithm, label, target) in SUPPLEMENTAL.iter() {
+        if *algorithm == name
+            && target.sides.contains(&side)
+            && *objects.get(target.key)? == format!("tjknobs-knob{}", target.knob)
+        {
+            result.push((*label, target));
+        }
+    }
+    Some(result)
 }
 
 impl Editable {
@@ -76,11 +141,10 @@ fn existing(row: &Record, kind: Kind) -> Assignment {
 fn editable(name: &str, side: char, effect: &Effect) -> Option<BTreeMap<&'static str, Editable>> {
     let raw = effect.payload.as_deref()?;
     let fields = Buffer::algorithm(raw).ok()?;
-    let model = native_edit::registered(name, effect, &fields)?;
-    native_edit::registered_targets(model, side, effect)?;
+    let targets = candidates(name, side, effect, &fields)?;
     let raw = std::str::from_utf8(raw).ok()?;
     let mut result = BTreeMap::new();
-    for target in model.mappings.iter().filter(|m| m.sides.contains(&side)) {
+    for (label, target) in targets {
         let name = format!("tjknobs-knob{}", target.knob);
         let mut records = effect
             .assignments
@@ -100,7 +164,7 @@ fn editable(name: &str, side: char, effect: &Effect) -> Option<BTreeMap<&'static
         if !fields.get(key).is_some_and(Value::is_f64) || number_token(raw, key).is_err() {
             continue;
         }
-        let Ok(mapping) = old.resolve(model, side, key) else {
+        let Ok(mapping) = old.resolve_binding(target, side) else {
             continue;
         };
         if Record::from_mapping(&mapping).ok()? != *row {
@@ -111,26 +175,32 @@ fn editable(name: &str, side: char, effect: &Effect) -> Option<BTreeMap<&'static
         if fields.keys().filter(|k| k.starts_with(&prefix)).count() != expected.len()
             || expected.iter().any(|(k, v)| {
                 number_token(raw, k).is_err()
-                    || !fields
-                        .get(k)
-                        .and_then(Value::as_f64)
-                        .is_some_and(|n| (0.0..=1.).contains(&n) && n as f32 == *v)
+                    || !fields.get(k).and_then(Value::as_f64).is_some_and(|n| {
+                        (0.0..=1.).contains(&n) && n as f32 == *v && (n == 0. || *v != 0.)
+                    })
             })
         {
             continue;
         }
-        let label = model.control_by_name(key).ok()?.name;
-        result.insert(
-            label,
-            Editable {
-                target,
-                model,
-                index,
-                old,
-            },
-        );
+        result.insert(label, Editable { target, index, old });
     }
     Some(result)
+}
+
+impl Effect {
+    /// A matching record alone cannot identify a controller. Reuse the
+    /// draft's full target and endpoint checks for read-only discovery.
+    pub(in crate::h90) fn verified_assignments(
+        &self,
+        name: &str,
+        side: char,
+    ) -> BTreeMap<&str, Value> {
+        editable(name, side, self).unwrap_or_default().into_iter().map(|(label, item)| {
+            (self.assignments[item.index].target.as_str(),json!({
+                "control":label,"kind":item.target.kind(),"current":item.old,"working_write":false
+            }))
+        }).collect()
+    }
 }
 
 pub(super) fn available(name: &str, example: &Example) -> Value {
@@ -147,6 +217,10 @@ pub(super) fn replace(effect: &mut Effect, side: char, bank: &Bank) -> Result<()
     let Some(overrides) = &bank.assignments else {
         return Ok(());
     };
+    ensure!(
+        !overrides.is_empty(),
+        "expected at least one native H90 assignment"
+    );
     let models = editable(&bank.algorithm, side, effect)
         .context("no verified assignments on this H90 library reference")?;
     let mut revised = effect.clone();
@@ -157,7 +231,7 @@ pub(super) fn replace(effect: &mut Effect, side: char, bank: &Bank) -> Result<()
             )
         })?;
         let key = slot.target.key;
-        let mapping = value.resolve(slot.model, side, key)?;
+        let mapping = value.resolve_binding(slot.target, side)?;
         let encoded = Record::from_mapping(&mapping)?;
         if encoded == effect.assignments[slot.index] {
             continue;

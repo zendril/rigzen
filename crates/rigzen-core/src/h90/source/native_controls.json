@@ -8,7 +8,9 @@
       "Fuzz":"FUZZ-obj",
       "Filter Env":"FILTERENV-obj",
       "Resonance":"RESONANCE-obj",
-      "Release":"RELEASE-obj"
+      "Release":"RELEASE-obj",
+      "Bias":"BIAS-obj",
+      "Pump Depth":"DEPTH-obj"
     }
   },
   "Bouquet Delay": {
@@ -16,7 +18,8 @@
     "objects": {
       "Mix":"Mix-obj",
       "LFO Rate":"LFORate-obj",
-      "Feedback":"FeedBack-obj"
+      "Feedback":"FeedBack-obj",
+      "Mod Depth":"Depth-obj"
     }
   },
   "Cosmic Web": {
@@ -24,20 +27,42 @@
     "objects": {
       "Mix":"Mix-obj",
       "Feedback A":"FeedbackA-obj",
-      "Feedback B":"FeedbackB-obj"
+      "Feedback B":"FeedbackB-obj",
+      "Detune A":"DetuneA-obj",
+      "Detune B":"DetuneB-obj"
     }
   },
   "Glitch": {
     "codes": [0],
-    "objects": {"Glitch Time":"LENGTH_ms-obj","Glitch Fade":"FADE-obj","Filter":"FILTER-obj"}
+    "objects": {
+      "Glitch Time":"LENGTH_ms-obj",
+      "Glitch Fade":"FADE-obj",
+      "Filter":"FILTER-obj",
+      "Mix":"MIX-obj",
+      "Chance":"GLITCH_CHANCE-obj",
+      "Env Sens":"ENVSENS-obj",
+      "Alias Amt":"ALIAS_AMT-obj",
+      "Clock Slew":"CLOCK_SLEW-obj",
+      "Width":"WIDTH-obj"
+    }
   },
   "GrainMod": {
     "codes": [0],
     "objects": {
-      "Delay":"DELAY_ms-obj","Direction Mod":"DIR_MOD-obj","Direction Mod Rate":"DIR_MOD_RATE-obj",
-      "Trigger Rate":"TRIGGER_RATE-obj","Trigger Mod":"TRIG_DEPTH-obj","Trigger Mod Rate":"TRIG_MOD_RATE-obj",
-      "Grain Duration":"GRAIN_DUR-obj","Grain Duration Mod":"DUR_DEPTH-obj","Grain Duration Mod Rate":"DUR_MOD_RATE-obj",
-      "Filter":"FILTER-obj","Filter Mod":"FILT_DEPTH-obj","Filter Mod Rate":"FILT_MOD_RATE-obj"
+      "Delay":"DELAY_ms-obj",
+      "Direction Mod":"DIR_MOD-obj",
+      "Direction Mod Rate":"DIR_MOD_RATE-obj",
+      "Trigger Rate":"TRIGGER_RATE-obj",
+      "Trigger Mod":"TRIG_DEPTH-obj",
+      "Trigger Mod Rate":"TRIG_MOD_RATE-obj",
+      "Grain Duration":"GRAIN_DUR-obj",
+      "Grain Duration Mod":"DUR_DEPTH-obj",
+      "Grain Duration Mod Rate":"DUR_MOD_RATE-obj",
+      "Filter":"FILTER-obj",
+      "Filter Mod":"FILT_DEPTH-obj",
+      "Filter Mod Rate":"FILT_MOD_RATE-obj",
+      "Mix":"MIX-obj",
+      "Width":"WIDTH-obj"
     }
   },
   "Head Space": {
@@ -57,19 +82,25 @@
       "Head 3 Lvl":"TAP3-obj",
       "Pan 3":"PAN3-obj",
       "Head 4 Lvl":"TAP4-obj",
-      "Pan 4":"PAN4-obj"
+      "Pan 4":"PAN4-obj",
+      "Rec Drive":"recordDrive-obj"
     }
   },
   "Instant Flanger": {
     "codes": [0],
-    "objects": {"Depth":"dpth-obj","Feedback":"fdbk-obj"}
+    "objects": {
+      "Depth":"dpth-obj",
+      "Feedback":"fdbk-obj",
+      "LFO Width":"Width-obj"
+    }
   },
   "Instant Phaser": {
     "codes": [0],
     "objects": {
       "Age":"agee-obj",
       "Feedback":"fdbk-obj",
-      "Depth":"dpth-obj"
+      "Depth":"dpth-obj",
+      "LFO Width":"LFOWidth-obj"
     }
   },
   "PolyFlex": {
@@ -114,7 +145,8 @@
       "Fdbck Low":"FeedLow-obj",
       "Fdbck Mid":"FeedUni-obj",
       "Fdbck High":"FeedHigh-obj",
-      "Slew Time":"SlewTimeSec-obj"
+      "Slew Time":"SlewTimeSec-obj",
+      "Mix":"Mix-obj"
     }
   },
   "Quadravox+": {
@@ -125,7 +157,10 @@
       "Detune":"detune-obj",
       "Unison Mix":"Mix-obj",
       "Feedback":"FeedbackA-obj",
-      "Auto EQ":"AutoEq-obj"
+      "Auto EQ":"AutoEq-obj",
+      "Formant Link":"FormantSpread:2-obj",
+      "Rise":"RiseA-obj",
+      "Fall":"FallA-obj"
     }
   },
   "Sticky Tape": {
@@ -162,7 +197,13 @@
       "Length":"LENGTH_ms-obj",
       "Width":"WIDTH-obj",
       "Reverb Mix":"REVERB-obj",
-      "Reverb Decay":"DECAY-obj"
+      "Reverb Decay":"DECAY-obj",
+      "Chance":"CHANCE-obj",
+      "Env Sens":"ENVSENS-obj",
+      "Pitch Chance":"PITCH_CHANCE-obj",
+      "Detune":"DETUNE-obj",
+      "Spread Amt":"SPREAD_AMT-obj",
+      "LFO Amount":"LFO_AMT-obj"
     }
   },
   "VocalShift": {
@@ -182,7 +223,13 @@
       "Feedback C":"FeedbackC-obj",
       "Gain A":"GainA-obj",
       "Gain B":"GainB-obj",
-      "Gain C":"GainC-obj"
+      "Gain C":"GainC-obj",
+      "Formant Link":"FormantSpread:1-obj",
+      "Formant A":"FormantA-obj",
+      "Formant B":"FormantB-obj",
+      "Formant C":"FormantC-obj",
+      "Rise":"RiseA-obj",
+      "Fall":"FallA-obj"
     }
   },
   "VocalShiftMIDI": {
@@ -203,7 +250,8 @@
       "Gate Attack":"gateAttack-obj",
       "Gate Release":"gateRelease-obj",
       "Glide":"Glide-obj",
-      "Auto EQ":"AutoEq-obj"
+      "Auto EQ":"AutoEq-obj",
+      "Formant Link":"FormantSpread:1-obj"
     }
   },
   "VocalTune": {

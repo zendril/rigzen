@@ -227,10 +227,8 @@ impl Editor {
         data["permits_save"] = false.into();
         data["permits_discard"] = false.into();
         data["permits_insertions"] = self.permissions.allow_inserts.into();
-        data["permits_routing"] = (self.permissions.allow_inserts
-            && self.permissions.allow_routing
-            && data["routing"] != "linked_parallel")
-            .into();
+        data["permits_routing"] =
+            (self.permissions.allow_inserts && self.permissions.allow_routing).into();
         let verified = self.catalog.verified_structural_operations();
         data["verified_structural_operations"] = serde_json::json!(verified);
         data["permits_structure"] =

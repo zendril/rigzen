@@ -1,8 +1,8 @@
 //! One separately authorized import of a library draft. Select by the
 //! target's effect references, including effects without a legacy code.
 use super::{
-    CaptureStep, Delivery, Entry, Ids, Playlist, Submission, fresh_id, packet, reidentify,
-    synthetic,
+    CaptureStep, Delivery, Entry, Ids, LiveSaved, LiveSession, Playlist, Submission, fresh_id,
+    packet, reidentify, synthetic,
 };
 use crate::{
     digest,
@@ -15,10 +15,11 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-/// The candidate and its approval are bound to one complete, clean
-/// playlist and one exact definition. The stage contains no MIDI frames.
+/// One complete playlist and exact definition. Only a verified live
+/// session can bind an import to a marked working program.
 pub struct LibraryCreation<'a> {
     target: &'a Playlist,
+    live: Option<&'a LiveSession>,
     slot: u8,
     draft: NativeDraft,
     reserved: BTreeSet<String>,
@@ -64,8 +65,21 @@ impl<'a> LibraryCreation<'a> {
         slot: u8,
         staged: Option<Vec<u8>>,
     ) -> Result<Self> {
+        Self::prepare_bound(target, library, source, slot, staged, None)
+    }
+
+    pub(super) fn prepare_bound(
+        target: &'a Playlist,
+        library: &Library,
+        source: &[u8],
+        slot: u8,
+        staged: Option<Vec<u8>>,
+        live: Option<&'a LiveSession>,
+    ) -> Result<Self> {
+        if live.is_none() {
+            target.require_known_start()?;
+        }
         let profile = target.device_profile()?;
-        target.require_known_start()?;
         let init = target.init_digest(slot)?;
         let old = &target.entries[&slot];
         let aliases = target.aliases(slot);
@@ -146,9 +160,22 @@ impl<'a> LibraryCreation<'a> {
             "auto_retry":false,"auto_recall":false,"device_access":false,
             "hardware_verified":false,"saved":false,"recall_verified":false
         });
-        preview["create_id"] = digest(&serde_json::to_vec(&preview)?).into();
+        if let Some(session) = live {
+            preview["format"] = "rigzen.h90.live-save".into();
+            preview["operation"] = "save_working_edit_to_inactive_init".into();
+            preview["requires_clean_working_confirmation"] = false.into();
+            preview["requires_init_confirmation"] = true.into();
+            preview["live"] = session.save_evidence(target, &draft)?;
+            preview["name"] = draft.program.name.clone().into();
+            preview["saved_tone"] =
+                json!({"definition":draft.report["definition"],"yaml":draft.report["yaml"]});
+            preview["save_id"] = digest(&serde_json::to_vec(&preview)?).into();
+        } else {
+            preview["create_id"] = digest(&serde_json::to_vec(&preview)?).into();
+        }
         Ok(Self {
             target,
+            live,
             slot,
             draft,
             reserved,
@@ -166,14 +193,28 @@ impl<'a> LibraryCreation<'a> {
     }
 
     fn intent(&self) -> Value {
-        json!({"create_id":self.preview["create_id"],"slot":self.slot,
+        let mut intent = json!({"slot":self.slot,
             "target_sha256":self.preview["target_sha256"],"init_sha256":self.preview["init_sha256"],
             "candidate_sha256":self.preview["candidate_sha256"],"frame_sha256":self.preview["frame_sha256"],
-            "delivery":"unknown","automatic_retry":false})
+            "delivery":"unknown","automatic_retry":false});
+        if self.live.is_some() {
+            intent["save_id"] = self.preview["save_id"].clone();
+            intent["live"] = self.preview["live"].clone();
+        } else {
+            intent["create_id"] = self.preview["create_id"].clone();
+        }
+        intent
     }
 
     fn check_before(&self, observed: &Playlist) -> Result<()> {
-        observed.require_known_start()?;
+        if self.live.is_some() {
+            ensure!(
+                observed.edit_marker == Some(1),
+                "expected the reviewed H90 working edit"
+            );
+        } else {
+            observed.require_known_start()?;
+        }
         ensure!(
             observed.fingerprint()? == self.target.fingerprint()?
                 && observed.profile == self.target.profile
@@ -186,11 +227,14 @@ impl<'a> LibraryCreation<'a> {
     fn compare(&self, after: &Playlist, response: &[u8]) -> Result<Value> {
         let slot = self.slot;
         self.target.check_others(after, &[slot].into())?;
+        let preserved = if self.live.is_some() {
+            after.edit_marker == Some(1)
+        } else {
+            after.edit_marker.is_none() && after.checked_working().is_some()
+        };
         ensure!(
-            after.edit_marker.is_none()
-                && after.checked_working().is_some()
-                && after.aliases(slot) == [slot],
-            "H90 readback has a working edit, unverified selection or duplicate destination"
+            preserved && after.aliases(slot) == [slot],
+            "unexpected H90 edit marker, unverified selection or duplicate destination"
         );
         let old = &self.target.entries[&slot];
         let saved = &after.entries[&slot];
@@ -209,15 +253,22 @@ impl<'a> LibraryCreation<'a> {
             "H90 saved identity was reused for a different role"
         );
         packet::check_response(response, &self.target.list, slot, old, saved)?;
-        Ok(
-            json!({"format":"rigzen.h90-library-create-result","version":1,
-            "create_id":self.preview["create_id"],"slot":slot,
+        let mut result = json!({"format":"rigzen.h90-library-create-result","version":1,"slot":slot,
             "candidate_sha256":self.preview["candidate_sha256"],
             "saved_sha256":digest(&saved.raw),"response_sha256":digest(response),
             "after_sha256":after.manifest,"saved_file_matches":true,
             "notification_matches":true,"working_unchanged":true,"other_slots_unchanged":98,
-            "recall_verified":false,"automatic_retry":false}),
-        )
+            "recall_verified":false,"automatic_retry":false});
+        if self.live.is_some() {
+            result["format"] = "rigzen.h90.live-save-result".into();
+            result["save_id"] = self.preview["save_id"].clone();
+            result["live"] = self.preview["live"].clone();
+            result["working_edit_preserved"] = true.into();
+            result["original_slot_unchanged"] = true.into();
+        } else {
+            result["create_id"] = self.preview["create_id"].clone();
+        }
+        Ok(result)
     }
 
     /// Replay the exact approval and journal against independent archives.
@@ -234,7 +285,14 @@ impl<'a> LibraryCreation<'a> {
             intent == serde_json::to_vec_pretty(&self.intent())?,
             "H90 operation differs from the approved library creation"
         );
-        after.require_known_start()?;
+        if self.live.is_some() {
+            ensure!(
+                after.manifest.is_some(),
+                "missing independent post-save H90 capture"
+            );
+        } else {
+            after.require_known_start()?;
+        }
         let mut receipt = self.compare(after, response)?;
         receipt["saved_readback_verified"] = true.into();
         receipt["freshness_proven"] = false.into();
@@ -243,12 +301,41 @@ impl<'a> LibraryCreation<'a> {
     }
 
     pub fn authorize(self, id: &str, muted: bool, clean: bool) -> Result<LibraryPermit<'a>> {
-        ensure!(clean && muted, "confirm the H90 is muted, clean and idle");
+        ensure!(
+            self.live.is_none() && clean && muted,
+            "confirm the H90 is muted, clean and idle"
+        );
         ensure!(
             self.preview["create_id"] == id,
             "stale H90 library creation approval"
         );
         Ok(LibraryPermit(self))
+    }
+
+    pub fn authorize_save(
+        self,
+        id: &str,
+        muted: bool,
+        confirm_init: bool,
+    ) -> Result<LibraryPermit<'a>> {
+        ensure!(
+            self.live.is_some() && muted && confirm_init && self.preview["save_id"] == id,
+            "confirm isolated monitoring, the exact H90 save approval and the inactive INIT"
+        );
+        Ok(LibraryPermit(self))
+    }
+
+    /// Only complete original observations can mint the subsequent recall review.
+    pub fn saved_live(
+        &self,
+        before: &Playlist,
+        intent: &[u8],
+        after: Playlist,
+        response: &[u8],
+    ) -> Result<LiveSaved<'a>> {
+        let session = self.live.context("expected an accepted H90 live save")?;
+        let receipt = self.verify(before, intent, &after, response)?;
+        LiveSaved::verified(session, after, &self.draft, self.slot, receipt)
     }
 
     pub fn simulate(&self) -> Result<Value> {
@@ -352,6 +439,7 @@ impl Delivery for Simulation {
 
 #[cfg(test)]
 mod tests {
+    mod live_save;
     use super::*;
     use crate::h90::{
         Buffer,

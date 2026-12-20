@@ -18,6 +18,7 @@ mod qc_select;
 const DELIVERY_INTENT: &[u8] = br#"{"delivery":"unknown","automatic_retry":false}"#;
 mod rig_audit;
 mod rig_install;
+mod rig_scene;
 mod stage;
 mod survey;
 mod tone;
@@ -251,6 +252,8 @@ enum Command {
     H90LibraryEdit(Box<h90_library_edit::Edit>),
     /// Inspect or revise the working controls of a recalled library program.
     H90Live(Box<h90_live::Edit>),
+    /// Save an accepted H90 live definition to an inactive INIT. Recall and return separately.
+    H90LiveSave(Box<h90_live::Save>),
     /// Trial one unsaved, reversible Room A Mix change. Offline until --execute.
     H90Edit(Box<h90_edit::Edit>),
     /// Compare two complete H90 working and saved observations offline.
@@ -283,6 +286,8 @@ enum Command {
     RigAudit(Box<rig_audit::Audit>),
     /// Preview a manual pairing check. Requires --observe for read-only hardware access.
     RigObserve(Box<rig_audit::Observe>),
+    /// Match a QC scene to one saved H90 program. Hardware requires a reviewed --execute.
+    RigScene(Box<rig_scene::Args>),
     /// List MIDI input names or record a short input-only PC/CC window (live).
     Monitor {
         /// List input names without opening any input.
@@ -934,6 +939,7 @@ fn dispatch(command: Command) -> Result<()> {
         Command::RigPrepare(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::RigInstall(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::RigObserve(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
+        Command::RigScene(args) => args.dispatch()?,
         Command::RigAudit(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::H90Install(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::H90Select(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
@@ -948,6 +954,7 @@ fn dispatch(command: Command) -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&args.run()?)?)
         }
         Command::H90Live(args) => args.dispatch()?,
+        Command::H90LiveSave(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::H90Edit(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::H90WorkingCheck {
             before,

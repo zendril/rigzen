@@ -2,6 +2,47 @@ use super::*;
 use crate::h90::{builder, source::tests::program};
 
 #[test]
+fn endpoint_excess_is_only_visible_for_exact_recovery() -> Result<()> {
+    let at = [0, 6, 0];
+    let level = 100.0_f32;
+    let extra = level.next_up();
+    let make = |n: f32| {
+        let text = |s: &str| Property::Text(Some(s.into()));
+        Fields::from([
+            (-65526, text("tjknobs-knob10")),
+            (-65536, text("Mix")),
+            (-65535, Property::Float(0)),
+            (-65534, Property::Float(level.to_bits())),
+            (-65520, Property::Integer(31)),
+            (0, Property::Float(n.to_bits())),
+            (1, Property::Float(1f32.to_bits())),
+            (2, text("100")),
+        ])
+    };
+    let sample = |n: f32, position: f32| {
+        let mut fields = make(n);
+        fields.insert(1, Property::Float(position.to_bits()));
+        fields.insert(2, Property::Text(Some(" 15".into())));
+        describe(at, &fields).unwrap()
+    };
+    let original = sample(15., 0.3);
+    let off = 15f32.next_up().next_up();
+    assert!(residue_pair(&original, &sample(off, 0.3)));
+    assert!(!residue_pair(&original, &sample(off.next_up(), 0.3)));
+    assert!(!residue_pair(&original, &sample(off, 0.3f32.next_up())));
+    let mut over = make(extra);
+    let mut base = make(level);
+    assert!(describe(at, &over).is_none());
+    assert!(Sample::read(at, &over).is_err());
+    assert!(describe_sample([0, 6, 1], &over, true).is_none());
+    assert!(describe_sample(at, &make(extra.next_up()), true).is_none());
+    assert!(check_target(at, &mut base.clone(), &mut over.clone(), level).is_err());
+    check_target(at, &mut over, &mut base, level)?;
+    assert_eq!(base, over);
+    Ok(())
+}
+
+#[test]
 fn gate_format_tracks_only_its_off_boundary() -> Result<()> {
     let make = |threshold: f32, label: &str| {
         let text = |s: &str| Property::Text(Some(s.into()));
@@ -26,6 +67,44 @@ fn gate_format_tracks_only_its_off_boundary() -> Result<()> {
     check([1, 6, 10], on.clone(), off.clone(), -100.)?;
     assert!(check([1, 6, 9], off.clone(), on, -85.).is_err());
     assert!(check([1, 6, 10], off, make(-85., "invalid"), -85.).is_err());
+    Ok(())
+}
+
+#[test]
+fn choice_requires_a_complete_ordered_menu_and_only_the_integer_can_change() -> Result<()> {
+    let make = |value, menu: &str| {
+        let text = |s: &str| Property::Text(Some(s.into()));
+        Fields::from([
+            (-65526, text("Wave1-obj")),
+            (-65536, text("Wave 1")),
+            (-65535, Property::Float(0)),
+            (-65534, Property::Float(2f32.to_bits())),
+            (-65520, Property::Integer(19)),
+            (-65529, text(menu)),
+            (0, Property::Integer(value)),
+        ])
+    };
+    for bank in 0..=1 {
+        let at = [bank, 6, 18];
+        let original = make(0, "A,B,C");
+        let entry = describe(at, &original).unwrap();
+        assert_eq!(entry.choices, ["A", "B", "C"]);
+        for menu in ["A,C", "A,A,C", "A,,C", "A, B,C", "A,B,C,D", "A,B,C\n"] {
+            assert!(describe(at, &make(1, menu)).is_none());
+        }
+        assert!(describe(at, &make(3, "A,B,C")).is_none());
+        let mut altered = make(1, "A,C,B");
+        assert!(check_target(at, &mut original.clone(), &mut altered, 1.).is_err());
+        let mut fractional = original.clone();
+        fractional.insert(0, Property::Float(1.5f32.to_bits()));
+        assert!(describe(at, &fractional).is_none());
+        for (a, b) in [(0, 2), (2, 0)] {
+            let mut prior = make(a, "A,B,C");
+            let mut next = make(b, "A,B,C");
+            check_target(at, &mut prior, &mut next, b as f32)?;
+            assert_eq!(prior, next);
+        }
+    }
     Ok(())
 }
 
@@ -128,6 +207,8 @@ fn command_is_one_typed_property_and_never_an_arbitrary_address() -> Result<()> 
             (4, 2, "bypass", 0., 0, 3),
             (6, 0, "display", 25., 2, 2),
             (6, 8, "float", -3.125, 0, 1),
+            (6, 18, "choice", 0., 0, 3),
+            (6, 35, "choice", 30., 0, 3),
             (6, 15, "position", 0.577_432, 1, 1),
             (6, 2, "position", 0., 1, 1),
         ] {
@@ -160,6 +241,10 @@ fn command_is_one_typed_property_and_never_an_arbitrary_address() -> Result<()> 
         ([1, 4, 0], 1., "display"),
         ([1, 4, 7], 1., "bypass"),
         ([0, 6, 2], 1., "bypass"),
+        ([0, 6, 2], 1.5, "choice"),
+        ([0, 6, 2], 31., "choice"),
+        ([0, 6, 2], -1., "choice"),
+        ([0, 4, 2], 1., "choice"),
         ([0, 6, 36], 1., "float"),
         ([1, 6, 9], f32::NAN, "float"),
         ([1, 6, 0], 1.01, "position"),
@@ -220,6 +305,42 @@ fn variation_and_reversal_require_the_same_selection_and_every_other_property() 
     let p = snapshot.b.field_pos(pos, 0, 4)?.unwrap();
     other[p..p + 4].copy_from_slice(&11.0_f32.to_le_bytes());
     assert!(changed(&before, &other, at, 16.).is_err());
+    Ok(())
+}
+
+#[test]
+fn copied_sound_checks_every_property_despite_different_slot_identity_and_marker() -> Result<()> {
+    let accepted = room(14., Some(1), Some(20))?;
+    let mut copy = room(14., None, Some(20))?;
+    let s = Snapshot::read(&copy)?;
+    let payload = s.b.payload(WORKING)?;
+    let slot = s.b.field_pos(payload, 1, 4)?.unwrap();
+    let meta = s.b.required(s.program, 0)?;
+    let id = s.b.required(meta, 0)?;
+    copy[slot..slot + 4].copy_from_slice(&2u32.to_le_bytes());
+    copy[id + 4] ^= 1;
+    same_controls(&accepted, &copy)?;
+    assert!(same(&accepted, &copy).is_err());
+    for other in [room(14., None, Some(21))?, room(15., None, Some(20))?] {
+        assert!(same_controls(&accepted, &other).is_err());
+    }
+    let s = Snapshot::read(&copy)?;
+    let row = s.controls()?[&[0, 6, 0]];
+    for prop in s.b.tables(row, 3, 128)? {
+        let key = s.b.uint(prop, 0)?;
+        if !matches!(key, 1 | 2) {
+            continue;
+        }
+        let cell = s.b.required(prop, 2)?;
+        let pos = if key == 1 {
+            s.b.field_pos(cell, 0, 4)?.unwrap()
+        } else {
+            s.b.required(cell, 0)? + 4
+        };
+        let mut altered = copy.clone();
+        altered[pos] ^= 1;
+        assert!(same_controls(&accepted, &altered).is_err());
+    }
     Ok(())
 }
 

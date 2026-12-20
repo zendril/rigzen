@@ -1,6 +1,8 @@
 //! End-to-end offline exercise of the same catalog, YAML and revision APIs
-//! used by the CLI and MCP. Reports contain counts, never local file names.
+//! used by the CLI and MCP. Reports contain counts and catalog control keys,
+//! never local file names or private asset identifiers.
 use super::*;
+mod coverage;
 use crate::{
     source::Adjustment,
     tone::{Draft, DraftGrid, catalog_session},
@@ -331,12 +333,20 @@ impl Catalog {
             "unknown setting accepted"
         );
         for field in spec.fields.iter().flatten() {
-            let revision = draft.revise(self, "R1C1", &field.key, None, example(&field.domain))?;
+            // An ambiguous mode needs an explicit choice from the caller.
+            // Pick a synthetic example here only. Real drafts never infer it.
+            let mode = field
+                .requires_one_of
+                .as_ref()
+                .map(|menu| draft.revise(self, "R1C1", &menu.control, None, json!(menu.values[0])))
+                .transpose()?;
+            let sample = mode.as_ref().unwrap_or(&draft);
+            let revision = sample.revise(self, "R1C1", &field.key, None, example(&field.domain))?;
             let reparsed = Draft::parse(revision.yaml()?.as_bytes(), self)?;
             ensure!(
                 revision.id()? == reparsed.id()?
-                    && revision.id()? != draft.id()?
-                    && draft
+                    && revision.id()? != sample.id()?
+                    && sample
                         .revise(self, "R1C1", &field.key, None, json!([]))
                         .is_err(),
                 "generated control failed validation or YAML round trip"
@@ -380,6 +390,7 @@ impl Catalog {
         let mut loaders = 0;
         let mut bypass = 0;
         let mut numeric = 0;
+        let mut coverage = coverage::Report::default();
         let mut extended = 0;
         let mut candidates = 0;
         let mut cases = Vec::with_capacity(models.len());
@@ -389,6 +400,7 @@ impl Catalog {
                 .as_u64()
                 .unwrap_or_default();
             let session = working.then_some(&cell["catalog_session"]);
+            coverage.record(self, id, &cell["catalog_session"])?;
             let case = self
                 .regression_case(id, &spec, session)
                 .with_context(|| format!("offline authoring failed for QC model {id}"))?;
@@ -415,6 +427,10 @@ impl Catalog {
                 .with_context(|| format!("mixed QC grid {} failed", mixed + 1))?;
             mixed += 1;
         }
+        ensure!(
+            !working || coverage.numeric_controls() == numeric,
+            "numeric coverage and working rehearsal disagree"
+        );
         Ok(json!({
             "format":"rigzen.qc.regression","version":1,"firmware":self.0.firmware,
             "grid_models":cases.len(),"generated_controls":controls,"file_loaders":loaders,
@@ -423,7 +439,7 @@ impl Catalog {
             "working_mixed_grids":if working {mixed}else{0},
             "numeric_working_revisions":if working {cases.len()-bypass}else{0},
             "bypass_working_revisions":if working {bypass}else{0},
-            "rehearsed_numeric_controls":numeric,
+            "rehearsed_numeric_controls":numeric, "numeric_coverage":coverage,
             "extended_candidates":candidates, "rehearsed_extended_controls":extended,
             "device_access":false,"device_writes":0,"hardware_verified":false,"saved_on_device":false
         }))
@@ -450,6 +466,21 @@ mod tests {
         assert_eq!(report["draft_roundtrips"], 3);
         assert_eq!(report["working_plans"], 0);
         assert_eq!(report["rehearsed_numeric_controls"], 0);
+        let scope = &report["numeric_coverage"];
+        assert_eq!(scope["numeric_controls"], 1);
+        assert_eq!(scope["measured_insertion_defaults"], 0);
+        assert_eq!(scope["adjusted_and_reversed"], 0);
+        assert_eq!(scope["unverified_adjustments"], 1);
+        assert_eq!(scope["scene_trials"], 0);
+        let first = &scope["models"][0];
+        assert_eq!(first["id"], 37);
+        assert_eq!(first["unverified_keys"], json!(["Level (dB)"]));
+        assert_eq!(first["unmeasured_keys"], first["unverified_keys"]);
+        assert_eq!(scope["models"][1]["id"], 38);
+        assert_eq!(scope["models"][1]["numeric_controls"], 0);
+        assert_eq!(book.unverified_numeric_keys(37)?, ["Level (dB)"]);
+        assert!(book.unverified_numeric_keys(38)?.is_empty());
+        assert!(book.unverified_numeric_keys(99999).is_err());
         assert_eq!(report["hardware_verified"], false);
         assert!(book.regression(1, false).is_err());
         assert!(book.regression(3, false).is_err());
@@ -502,6 +533,21 @@ mod tests {
         assert_eq!(report["file_loaders"], 1);
         assert_eq!(report["numeric_working_revisions"], 1);
         assert_eq!(report["rehearsed_numeric_controls"], 5);
+        let scope = &report["numeric_coverage"];
+        assert_eq!(
+            scope["numeric_controls"],
+            report["rehearsed_numeric_controls"]
+        );
+        assert_eq!(scope["measured_insertion_defaults"], 5);
+        assert_eq!(scope["adjusted_and_reversed"], 1);
+        assert_eq!(scope["unverified_adjustments"], 4);
+        let pending = measured.unverified_numeric_keys(14000)?;
+        assert_eq!(
+            pending,
+            ["Level1 (dB)", "Level2 (dB)", "Level3 (dB)", "Level4 (dB)"]
+        );
+        assert_eq!(scope["models"][0]["unverified_keys"], json!(pending));
+        assert_eq!(scope["models"][0]["unmeasured_keys"], json!([]));
         assert_eq!(report["hardware_verified"], false);
         assert!(!report.to_string().contains("Example File"));
         assert!(!report.to_string().contains(&"a".repeat(64)));

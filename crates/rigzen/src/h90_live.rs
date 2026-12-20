@@ -4,6 +4,7 @@ use crate::{archive, h90_factory, read, rig_install};
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 use rigzen_core::h90::{
+    factory::Library,
     install::{
         LiveRequest, LiveRevision, LiveSession, LiveTone, RecallObservation, RestoredLibrary,
     },
@@ -12,6 +13,8 @@ use rigzen_core::h90::{
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 mod mcp;
+mod save;
+pub(crate) use save::Save;
 
 const MAX_HISTORY: usize = 128;
 
@@ -39,6 +42,9 @@ pub(crate) struct Edit {
     /// Verify a fresh repeat and exactly reverse every change.
     #[arg(long, requires = "changes")]
     exercise: bool,
+    /// Propose one reversible test per eligible effect knob on both sides, excluding gains and bypass.
+    #[arg(long, conflicts_with_all=["changes","restore","revision","verify","mcp","exercise","audition","refresh"])]
+    exercise_knobs: bool,
     /// Revert only this verified session's edits.
     #[arg(long, requires = "history", conflicts_with = "verify")]
     restore: bool,
@@ -100,12 +106,25 @@ fn replay(session: &mut LiveSession, dir: &Path) -> Result<Value> {
     let mut expected =
         std::collections::BTreeSet::from(["review.json".to_string(), "after".to_string()]);
     let mut independent_final = false;
+    let mut recheck = None;
     for i in 1..=plan.len() {
         if !recorded && !dir.join(step_name(i, "events")).try_exists()? {
             break;
         }
         ensure!(!independent_final, "missing intermediate H90 observation");
         expected.insert(step_name(i, "events"));
+        // A missing first read also prevented the repeat read. Preserve
+        // both original files if present, even when either fails validation.
+        if !recorded
+            && plan.needs_repeat()
+            && !dir.join(step_name(i, "snapshot")).try_exists()?
+            && !dir.join(step_name(i, "repeat")).try_exists()?
+            && dir.join("recheck").try_exists()?
+        {
+            expected.insert("recheck".to_owned());
+            recheck = Some(i);
+            break;
+        }
         if plan.needs_repeat() {
             expected.insert(step_name(i, "repeat"));
         }
@@ -134,6 +153,17 @@ fn replay(session: &mut LiveSession, dir: &Path) -> Result<Value> {
             );
         }
         ensure!(expected.is_empty(), "incomplete H90 observation");
+        if let Some(i) = recheck {
+            let second = dir.join("recheck");
+            return plan.rechecked_probe(
+                session,
+                &archive::member(dir, &step_name(i, "events"))?,
+                after,
+                &archive::member(&dir.join("after"), "snapshot.syx")?,
+                archive::checked(&second)?.working_observation()?,
+                &archive::member(&second, "snapshot.syx")?,
+            );
+        }
         return plan.interrupted(session, after);
     }
     let report = plan.finish(session, after)?;
@@ -178,12 +208,12 @@ pub(crate) fn original(input: &[u8]) -> Result<Vec<u8>> {
     }
 }
 
-pub(crate) fn open(
-    source: &Path,
+fn open(
+    source: &[u8],
     library: &Path,
     selection: &Path,
     history: &[PathBuf],
-) -> Result<LiveSession> {
+) -> Result<(LiveSession, Library)> {
     let intent: Value = serde_json::from_slice(&archive::member(selection, "intent.json")?)?;
     let slot: u8 = serde_json::from_value(intent["slot"].clone())?;
     ensure!(
@@ -196,8 +226,8 @@ pub(crate) fn open(
         "require matching H90 recall notifications"
     );
     let lib = h90_factory::load(library, first.before.device_profile()?)?;
-    let draft = NativeLibrary::new(&lib)?.compile(&original(&read(source)?)?, None)?;
-    resume(&draft, &first, selection, history)
+    let draft = NativeLibrary::new(&lib)?.compile(&original(source)?, None)?;
+    Ok((resume(&draft, &first, selection, history)?, lib))
 }
 
 fn check_history(history: usize, request: &LiveRequest, empty: bool) -> Result<()> {
@@ -270,15 +300,21 @@ impl Edit {
                 self.allow_edits == self.muted && self.allow_edits == self.out.is_some(),
                 "live H90 MCP requires --allow-edits, --muted and --out together"
             );
-            let session = open(&self.source, &self.library, &self.selection, &self.history)?;
-            return mcp::serve(session, self.history.len(), self.out);
+            let (session, library) = open(
+                &read(&self.source)?,
+                &self.library,
+                &self.selection,
+                &self.history,
+            )?;
+            return mcp::serve(session, library, self.history.len(), self.out);
         }
         println!("{}", serde_json::to_string_pretty(&self.run()?)?);
         Ok(())
     }
 
     pub(crate) fn run(self) -> Result<Value> {
-        let mut session = open(&self.source, &self.library, &self.selection, &self.history)?;
+        let source = read(&self.source)?;
+        let (mut session, _) = open(&source, &self.library, &self.selection, &self.history)?;
         if let Some(dir) = self.refresh {
             return refresh(&mut session, self.history.len(), &dir);
         }
@@ -287,8 +323,10 @@ impl Edit {
             report["offline_verification"] = true.into();
             return Ok(report);
         }
-        let request = if self.audition {
-            session.tone_request(&LiveTone::parse(&read(&self.source)?)?)?
+        let request = if self.exercise_knobs {
+            session.knob_exercise()?
+        } else if self.audition {
+            session.tone_request(&LiveTone::parse(&source)?)?
         } else if let Some(path) = self.revision {
             LiveRequest::parse(&read(&path)?)?
         } else if let Some(s) = self.changes {

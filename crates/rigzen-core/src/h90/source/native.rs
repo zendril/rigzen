@@ -144,6 +144,17 @@ impl NativeDraft {
 }
 
 impl Example {
+    fn supports_bypass(&self) -> bool {
+        matches!(
+            self.effect.properties.get(&2).map(|p| p.scalar),
+            Some(PropertyValue::Integer(0 | 1))
+        ) && !self
+            .effect
+            .assignments
+            .iter()
+            .any(|r| r.target == "alg-bypass-obj")
+    }
+
     fn usable(&self, side: char) -> bool {
         // A controller can encode a source specific to one side. A legacy
         // payload may also embed endpoints without a separate record.
@@ -153,7 +164,22 @@ impl Example {
 
     fn effect(&self, side: char, bank: &Bank, profile: &DeviceProfile) -> Result<Effect> {
         let mut effect = self.effect.clone();
-        let requested = properties(false, &bank.settings)?;
+        let mut settings = bank.settings.clone();
+        if let Some(value) = settings.remove("bypass") {
+            let bypass = value
+                .as_bool()
+                .context("expected a boolean for H90 effect bypass")?;
+            ensure!(
+                self.supports_bypass(),
+                "missing, invalid or assigned H90 effect bypass"
+            );
+            effect
+                .properties
+                .get_mut(&2)
+                .context("missing H90 effect bypass")?
+                .scalar = PropertyValue::Integer(u32::from(bypass));
+        }
+        let requested = properties(false, &settings)?;
         for spec in &BOOK.settings {
             if bank.settings.contains_key(spec.key) {
                 let id = spec.index(false).context("expected an effect property")?;
@@ -280,7 +306,7 @@ impl NativeLibrary {
                         }
                         // Choose a compatible starting example only before
                         // pinning. Later edits cannot switch the reference.
-                        && ((bank.controls.is_empty() && bank.assignments.is_none())
+                        && ((bank.controls.is_empty() && bank.assignments.is_none() && bank.settings.is_empty())
                             || e.effect(side, bank, &self.profile).is_ok())
                 })
                 .min_by_key(|e| {
@@ -504,6 +530,7 @@ impl NativeLibrary {
                 "reference":e.reference.program,"side":e.reference.side,
                 "assignment_records":e.effect.assignments.len(),
                 "effect_settings":e.effect.properties.len(),
+                "bypass_editable":e.supports_bypass(),
                 "object_controls":e.effect.objects.len(),
                 "editable_controls":native_edit::available(name, e, &self.profile),
                 "editable_assignments":native_assignment::available(name, e),
@@ -524,6 +551,7 @@ impl NativeLibrary {
             .filter(|n| wanted(n) && !self.examples.contains_key(*n))
             .collect::<Vec<_>>();
         json!({"algorithms":models.len(),"effects":models,"unavailable":unavailable,
+            "bypass":{"at":["a.settings","b.settings"],"kind":"boolean","requires":"bypass_editable","working_write":false},
             "routes":["series","parallel"],"defaults_verified":false,
             "device_write_allowed":false,"hardware_verified":false})
     }

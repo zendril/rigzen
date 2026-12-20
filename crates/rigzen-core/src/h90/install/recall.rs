@@ -5,6 +5,7 @@ use super::{CaptureStep, PairReceipt, Playlist};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 mod library;
+mod scene;
 
 /// The supported installation profile uses channel one, PC zero for slot one.
 /// This type can only be constructed after recording and rechecking the intent.
@@ -38,6 +39,9 @@ impl RecallObservation {
         notifications: Option<(&[u8], &[u8])>,
     ) -> Result<Value> {
         let intent: Value = serde_json::from_slice(&self.intent)?;
+        if intent["format"] == scene::FORMAT {
+            return self.scene_receipt(slot, &intent, notifications);
+        }
         let mut checked = if intent["format"] == "rigzen.h90-library-selection" {
             self.library_receipt(slot, &intent)?
         } else if self.before.working == Some(slot) {
@@ -91,6 +95,7 @@ impl RecallObservation {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TrialStep {
     Library,
+    SavedEdit,
     LibraryReturn,
     RestoredReturn,
     Recall,
@@ -104,6 +109,7 @@ struct Transition<'a> {
     identity: String,
     intent: Value,
     trial: Option<TrialStep>,
+    scene: Option<scene::Proof>,
 }
 
 /// Exactly one transition to an unambiguous program. Never reusable.
@@ -141,6 +147,7 @@ impl<'a> Transition<'a> {
             identity,
             intent,
             trial,
+            scene: None,
         };
         transition.before(prior)?;
         Ok(transition)
@@ -152,6 +159,10 @@ impl<'a> Transition<'a> {
             "H90 working state or playlist changed before recall"
         );
         let from = self.prior.working.context("missing active H90 slot")?;
+        if self.scene.as_ref().is_some_and(|s| s.origin) {
+            self.prior.check_scene_reference(now, from)?;
+            return Ok(());
+        }
         if self.trial == Some(TrialStep::ReloadMatching) {
             return matching_marked(now, self.slot);
         }
@@ -159,17 +170,19 @@ impl<'a> Transition<'a> {
             self.prior.library_observation(now, from)?;
             return Ok(());
         }
-        // Returning from our own verified reversal may clear a residual
-        // edit marker. The proof and exact final fingerprint are both
-        // required. No other working observation can be substituted.
-        if self.trial == Some(TrialStep::RestoredReturn) {
+        // Only a verified reversal or separately proven new save may
+        // leave the exact marked state bound into its review.
+        if matches!(
+            self.trial,
+            Some(TrialStep::RestoredReturn | TrialStep::SavedEdit)
+        ) {
             ensure!(
                 now.working == Some(from)
                     && now.aliases(from) == [from]
                     && now.entries == self.prior.entries
                     && now.edit_marker == self.prior.edit_marker
                     && matches!(now.edit_marker, None | Some(1)),
-                "H90 reversed trial state changed"
+                "H90 reviewed working state changed"
             );
             return Ok(());
         }
@@ -180,7 +193,14 @@ impl<'a> Transition<'a> {
     }
 
     fn after(&self, now: &Playlist) -> Result<Value> {
-        if self.trial == Some(TrialStep::Library) {
+        if let Some(expected) = self.scene_target() {
+            ensure!(
+                now.fingerprint()? == expected,
+                "recalled H90 program differs from the clean scene reference"
+            );
+            return self.prior.check_scene_reference(now, self.slot);
+        }
+        if matches!(self.trial, Some(TrialStep::Library | TrialStep::SavedEdit)) {
             return self.prior.library_observation(now, self.slot);
         }
         let expected_trial = (self.trial == Some(TrialStep::Recall)).then_some(self.slot);
@@ -207,7 +227,11 @@ impl RecallPermit<'_> {
     /// Only this reviewed transition uses the library identity check
     /// when comparing post-selection notifications.
     pub fn library_recall(&self) -> bool {
-        self.0.trial == Some(TrialStep::Library)
+        self.0.scene_target().is_some()
+            || matches!(
+                self.0.trial,
+                Some(TrialStep::Library | TrialStep::SavedEdit)
+            )
     }
 
     pub fn deliver(self, session: &mut impl RecallTransport) -> Result<Value> {
@@ -333,7 +357,10 @@ impl<'a> Selection<'a> {
                 .context("invalid H90 recall preview")?
                 .remove("name");
             match operation {
-                TrialStep::Library | TrialStep::LibraryReturn | TrialStep::RestoredReturn => {
+                TrialStep::Library
+                | TrialStep::SavedEdit
+                | TrialStep::LibraryReturn
+                | TrialStep::RestoredReturn => {
                     anyhow::bail!("use a library draft")
                 }
                 TrialStep::Recall => preview["pair_trial"] = "recall_trial".into(),
@@ -369,8 +396,11 @@ impl<'a> Selection<'a> {
         send: impl FnOnce(RecallPermit<'_>) -> Result<Value>,
     ) -> Result<Value> {
         ensure!(
-            self.transition.trial != Some(TrialStep::ReloadMatching),
-            "reload requires separate discard approval"
+            !matches!(
+                self.transition.trial,
+                Some(TrialStep::ReloadMatching | TrialStep::SavedEdit)
+            ),
+            "leaving a marked H90 edit requires separate approval"
         );
         ensure!(
             muted && clean && isolated_map,
@@ -379,6 +409,29 @@ impl<'a> Selection<'a> {
         ensure!(
             self.preview["selection_id"] == id,
             "stale H90 selection review"
+        );
+        let result = send(RecallPermit(&self.transition))?;
+        if self.transition.scene.is_some() {
+            scene::require_pair(&result)?;
+        }
+        Ok(result)
+    }
+
+    pub fn leave_saved_edit(
+        self,
+        id: &str,
+        muted: bool,
+        leave_saved_edit: bool,
+        isolated_map: bool,
+        send: impl FnOnce(RecallPermit<'_>) -> Result<Value>,
+    ) -> Result<Value> {
+        ensure!(
+            self.transition.trial == Some(TrialStep::SavedEdit)
+                && self.preview["selection_id"] == id
+                && muted
+                && leave_saved_edit
+                && isolated_map,
+            "confirm departure from the exact saved H90 edit, muted monitoring and isolated mapping"
         );
         send(RecallPermit(&self.transition))
     }
@@ -403,8 +456,19 @@ impl<'a> Selection<'a> {
     }
 
     pub fn verify(&self, log: &RecallObservation) -> Result<Value> {
+        ensure!(
+            self.transition.scene.is_none(),
+            "H90 scene reference verification requires its recorded notification pair"
+        );
+        self.verify_log(log)
+    }
+
+    fn verify_log(&self, log: &RecallObservation) -> Result<Value> {
         let mut result = self.transition.verify(log)?;
-        if self.transition.trial == Some(TrialStep::Library) {
+        if matches!(
+            self.transition.trial,
+            Some(TrialStep::Library | TrialStep::SavedEdit)
+        ) {
             result["working"] = log
                 .after
                 .library_working

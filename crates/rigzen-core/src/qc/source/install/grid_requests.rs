@@ -440,7 +440,9 @@ pub(super) fn one(id: u64, scene: char, step: &super::action::Action) -> Result<
         }
         Action::Split { row, points } => {
             ensure!(
-                (1..8).contains(&points.split) && (points.split + 1..8).contains(&points.mix),
+                matches!(*row, 0 | 2)
+                    && (1..8).contains(&points.split)
+                    && (points.split + 1..8).contains(&points.mix),
                 "unsupported QC split"
             );
             r.lane(

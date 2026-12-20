@@ -2,6 +2,8 @@
 use super::*;
 use crate::tone::{Draft, DraftGrid, Tone};
 
+mod routing;
+
 const RULES: &str = concat!(
     r#"<Model hidden="true" id="50101" name="Root" plugin_id="7" sku="9">"#,
     r#"<Parameter defaultValue="1" max="10" min="0" name="Gain" type="float" units=""/>"#,

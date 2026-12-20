@@ -9,8 +9,11 @@ use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+mod coupled;
 mod extended;
+mod looper;
 mod regression;
+mod routing;
 mod verification;
 pub(crate) use verification::Trial;
 mod session;
@@ -26,6 +29,12 @@ struct Field<'a> {
     scenes: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     requires: Option<Requirement>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    requires_all: Vec<Requirement>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    requires_one_of: Option<coupled::Choice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    draft_only: Option<&'static str>,
 }
 #[derive(Serialize)]
 struct Requirement {
@@ -39,6 +48,7 @@ pub(crate) struct Spec<'a> {
     pub(crate) plugins: BTreeSet<(u32, u32)>,
     pub(crate) assets: Option<Assets>,
     fields: Option<Vec<Field<'a>>>,
+    coupled: Vec<coupled::Group<'a>>,
     pub(crate) category: u32,
 }
 
@@ -59,12 +69,16 @@ fn fields(index: &Index, id: u32) -> std::result::Result<Spec<'_>, &'static str>
         .layout(id, &mut parents)
         .map_err(|_| "unresolved_inheritance")?;
     let category = m.category;
+    if (id == 27000) != (category == 27) {
+        return Err("unknown_looper_layout");
+    }
     let mut spec = Spec {
         name: &m.name,
         role: Role::Cell,
         plugins: dependencies(index, id, &parents),
         assets: None,
         fields: None,
+        coupled: vec![],
         category,
     };
     if let Some(registered) = models::model(id) {
@@ -140,13 +154,22 @@ fn fields(index: &Index, id: u32) -> std::result::Result<Spec<'_>, &'static str>
     let mut keys = BTreeSet::new();
     let mut controls = BTreeMap::new();
     for (i, p) in params.iter().enumerate() {
-        let Some(domain) = Domain::parse(p) else {
-            continue;
-        };
-        // Looper transport switches are actions, not tone settings.
-        if category == 27 && !matches!(domain, Domain::Continuous { .. }) {
+        // A sidechain source is a routing dependency, including when a
+        // conflicting declaration accidentally drops the dynamic flag.
+        if m.metadata
+            .get("sidechain")
+            .and_then(|s| s.parse::<usize>().ok())
+            == Some(i)
+        {
             continue;
         }
+        if coupled::member(id, i) {
+            continue;
+        }
+        let Some(domain) = coupled::domain(category, i, p) else {
+            continue;
+        };
+        let looper_menu = category == 27 && !matches!(domain, Domain::Continuous { .. });
         let mut key = p.name.clone();
         if counts[&p.name.as_str()] > 1 {
             key.push_str(&format!(" [{i}]"));
@@ -169,56 +192,15 @@ fn fields(index: &Index, id: u32) -> std::result::Result<Spec<'_>, &'static str>
                 shared: true,
                 scenes: false,
                 requires: None,
+                requires_all: vec![],
+                requires_one_of: None,
+                draft_only: looper_menu.then_some("looper_configuration"),
             },
         );
     }
-    // Resolve only a single unconditional binary selector. Never infer the
-    // active mode from a default, or choose between conflicting requests.
-    let mut fields = Vec::new();
-    for (&i, f) in &controls {
-        let p = &params[i].fields;
-        let (source, on) = match (p.get("toggleOn"), p.get("toggleOff")) {
-            (None, None) => continue,
-            (Some(s), None) => (s, true),
-            (None, Some(s)) => (s, false),
-            _ => continue,
-        };
-        let Ok(j) = source.parse::<usize>() else {
-            continue;
-        };
-        let Some(gate) = controls.get(&j) else {
-            continue;
-        };
-        if source != &j.to_string()
-            || params[j].kind != "switch"
-            || ["toggleOn", "toggleOff"]
-                .iter()
-                .any(|&k| params[j].fields.contains_key(k))
-        {
-            continue;
-        }
-        if let Some(value) = gate.domain.gate(on) {
-            fields.push((
-                f.index,
-                Requirement {
-                    control: gate.key.clone(),
-                    value,
-                },
-            ));
-        }
-    }
-    for (i, r) in fields {
-        controls.get_mut(&i).unwrap().requires = Some(r);
-    }
-    spec.fields = Some(
-        controls
-            .into_values()
-            .filter(|f| {
-                let p = &params[f.index].fields;
-                f.requires.is_some() || !(p.contains_key("toggleOn") || p.contains_key("toggleOff"))
-            })
-            .collect(),
-    );
+    coupled::resolve_switches(id, &params, &mut controls);
+    spec.coupled = coupled::groups(id, category, &params, &controls);
+    spec.fields = Some(controls.into_values().collect());
     Ok(spec)
 }
 
@@ -241,12 +223,27 @@ impl Spec<'_> {
 
     /// Called only for generated fields. Reviewed keys still go through
     /// the same registered control validator as a standard tone.
-    pub(crate) fn bind(&self, at: &str, controls: &mut BTreeMap<String, Value>) -> Result<Value> {
+    pub(crate) fn bind(
+        &self,
+        at: &str,
+        controls: &mut BTreeMap<String, Value>,
+        row: &mut Value,
+    ) -> Result<()> {
         let fields = self.fields.as_ref().context("expected catalog controls")?;
+        // Check the player's explicit mode before another dependent setting
+        // can supply one implicitly. Declaration order must not decide it.
         for f in fields {
-            if controls.contains_key(&f.key)
-                && let Some(r) = &f.requires
+            if let Some(choice) = &f.requires_one_of
+                && controls.contains_key(&f.key)
             {
+                choice.check(at, &f.key, controls)?;
+            }
+        }
+        for f in fields {
+            if !controls.contains_key(&f.key) {
+                continue;
+            }
+            for r in f.requires.iter().chain(&f.requires_all) {
                 let actual = controls
                     .entry(r.control.clone())
                     .or_insert_with(|| r.value.clone());
@@ -259,13 +256,36 @@ impl Spec<'_> {
                 );
             }
         }
+        for group in &self.coupled {
+            group.check(at, controls, row)?;
+        }
         let mut positions = json!({});
         for (key, v) in controls {
+            if self.coupled.iter().any(|group| group.member(key)) {
+                continue;
+            }
             let field = fields.iter().find(|f| f.key == *key).with_context(|| {
                 format!(
                     "unknown or protected {at} control {key:?}. Check tone models with --catalog"
                 )
             })?;
+            if let Some(reason) = field.draft_only {
+                row["draft_only"][key] = reason.into();
+            }
+            if field.scenes
+                && let Some(table) = v.as_object()
+            {
+                ensure!(!table.is_empty(), "empty scene table for {at}.{key}");
+                for (letter, setting) in table {
+                    crate::qc::sweep::scene_index(letter.parse()?)?;
+                    let normalized = field
+                        .domain
+                        .validate(setting)?
+                        .context("scene assignment requires a continuous number")?;
+                    positions[key][letter] = json!(normalized);
+                }
+                continue;
+            }
             let position = field.domain.validate(v).with_context(|| {
                 format!(
                     "invalid shared {at} control {key:?}, expected {}",
@@ -276,7 +296,8 @@ impl Spec<'_> {
                 positions[key] = json!(pos);
             }
         }
-        Ok(positions)
+        row["estimated_positions"] = positions;
+        Ok(())
     }
 
     fn row(&self, id: u32, detail: Option<&Index>) -> Result<Value> {
@@ -366,7 +387,20 @@ impl Catalog {
         if self.0.firmware != COROS {
             return Err("unsupported_firmware");
         }
-        fields(&self.0.definitions, id)
+        let mut spec = fields(&self.0.definitions, id)?;
+        if let Some(fields) = &mut spec.fields {
+            for field in fields {
+                field.scenes = field.draft_only.is_none()
+                    && Self::coupled_settings(id, field.index).is_none()
+                    && self.scene_trial(id, field.index);
+                if field.draft_only == Some("looper_configuration")
+                    && self.looper_menu_verified(&field.key)
+                {
+                    field.draft_only = None;
+                }
+            }
+        }
+        Ok(spec)
     }
 
     pub(crate) fn spec(&self, id: u32) -> Result<Spec<'_>> {
@@ -450,24 +484,33 @@ impl Catalog {
         };
         let mut report = json!({"format":"rigzen.tone.models","version":1,"mode":"catalog_draft",
             "firmware":self.0.firmware,"catalog_sha256":self.draft_sha(),"models":rows,
-            "authoring":{"format":"rigzen.tone","version":1,"blocks":"R1C1..R1C8, optionally linked R3 and parallel R4",
+            "authoring":{"format":"rigzen.tone","version":1,"blocks":"R1C1..R1C8, optionally linked R3. R2 and R4 require parallel_r1 and parallel respectively.",
                 "catalog":"Only the listed shared settings. Use exact choice labels. Required switches appear in normalized YAML.",
                 "assets":"If required_assets is present, provide that many private names in the block's assets list. No paths. Availability is unverified.",
                 "defaults":"Unspecified settings remain inherited. Catalog defaults are declarations only.",
                 "reviewed":"Use registered settings and scene scopes. Catalog drafts exclude latches.",
                 "microphones":"Use a shared {label: ...} or {key: ...} only for catalog_session.mic_keys. Inspect the selector choices for that cabinet and channel. A label must be unique. Omit the selector to inherit the insertion value."},
             "device_access":false,"device_write_allowed":false,"licenses_confirmed":false,"installed_assets_verified":false});
+        let parallel = self.check_linked_declarations(true).is_ok();
         report["routing"] = json!({"single_row":true,
             "linked_serial":self.check_linked_declarations(false).is_ok(),
-            "linked_parallel":self.check_linked_declarations(true).is_ok(),
+            "linked_parallel":parallel,"parallel":parallel,"parallel_linked":parallel,"linked_dual_parallel":parallel,
             "scope":"matching connected route declarations only"});
         report["authoring"]["parallel"] = json!({"example":{"split":2,"merge":6},
             "columns":"one-based inclusive, 2 <= split < merge <= 8",
             "a":"row 3 within the split","b":"row 4 within the same span",
-            "common":"row 1 and the rest of row 3",
+            "common":"the output of row 1 and the rest of row 3",
             "requires":"an active block in each branch in every scene",
             "mixer":{"at":"R3.mixer","id":models::lane(Role::Mixer)},
-            "connected":"Add a link or split with new cells. Keep existing split points. Attached MCP requires --allow-routing and --allow-inserts to change the route."});
+            "connected":"Add a link or split with new cells, or revise split and merge columns. Keep all existing blocks. Attached MCP requires --allow-routing and --allow-inserts to change the route."});
+        report["authoring"]["parallel_r1"] = json!({"example":{"split":2,"merge":5},
+            "columns":"one-based inclusive, 2 <= split < merge <= 8",
+            "a":"row 1 within the split","b":"row 2 within the same span",
+            "requires":"an active block in each branch in every scene",
+            "mixer":{"at":"R1.mixer","id":models::lane(Role::Mixer)},
+            "combine":"Use with parallel to split and mix twice in series. Use tone_adjust at R1.parallel or R3.parallel with split or merge to revise a shared endpoint."});
+        report["authoring"]["sidechain"] = "Offline drafts only. Set sidechain on a block to a declared source label or an earlier block in its signal path. Dynamic source menu changes require independent verification.".into();
+        report["authoring"]["external_io"] = "Use the catalog send, return or FX Loop block ID. Review external_io and shared_jacks before connecting external devices.".into();
         self.observed_coverage(&mut report);
         report["verified_structural_operations"] = json!(self.verified_structural_operations());
         if let Some(library) = self.library() {

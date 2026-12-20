@@ -1,6 +1,9 @@
 use super::*;
 use rigzen_core::qc::{sweep::Isolation, wire::VerificationPlan};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(clap::Args)]
 pub struct Options {
     /// Exact private backup of a selected vacant QC position, from read qc --target --vacant-position.
@@ -22,20 +25,29 @@ pub struct Options {
     #[arg(long, requires = "tone")]
     catalog: Option<PathBuf>,
     /// Require a fresh exact match to the measured insertion values for this QC.
-    #[arg(long, requires = "tone")]
+    #[arg(long)]
     evidence: Vec<PathBuf>,
+    /// Only numeric controls without verified adjustment and reversal in the provided evidence.
+    #[arg(long, requires="id", conflicts_with_all=["tone","per_model","discard_existing","clear_only","extended","structure","mic_map","scene_key"])]
+    unverified: bool,
     /// Full revised tone with the same blocks and numeric keys. Repeat in order.
     #[arg(long, requires = "tone")]
     revision: Vec<PathBuf>,
     /// Separately test switches, named choices and dependent controls on an isolated row.
     #[arg(long, conflicts_with_all = ["tone","discard_existing","clear_only"])]
     extended: bool,
+    /// Test and reverse each choice of one exact Looper X configuration menu on a clean isolated blank.
+    #[arg(long,requires="id",conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only","mic_map","scene_key","unverified","evidence"])]
+    looper_menu: Option<String>,
     /// Verify structural edits on a disconnected test row using a fixed sequence.
     #[arg(long, value_parser = ["remove","replace","move"], conflicts_with_all = ["tone","id","per_model","extended","discard_existing","clear_only"])]
     structure: Option<String>,
     /// Verify both factory mic menus on a single reviewed cabinet specified with --id.
     #[arg(long, requires="id", conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only"])]
     mic_map: Option<PathBuf>,
+    /// Test assigning one ordinary catalog control to scenes, editing A and reversing it on an isolated row.
+    #[arg(long,requires="id",conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only","mic_map"])]
+    scene_key: Option<String>,
     /// Maximum number of eligible controls to exercise per model. Zero includes all.
     #[arg(long, default_value_t = 0)]
     per_model: usize,
@@ -73,7 +85,26 @@ impl Options {
             headphones_off: self.headphones_off,
             h90_slot: None,
         };
-        let plan = if self.clear_only {
+        ensure!(
+            self.evidence.is_empty() || self.tone.is_some() || self.unverified,
+            "use --evidence with --tone or --unverified"
+        );
+        let plan = if let Some(key) = self.looper_menu {
+            let [id] = self.id.as_slice() else {
+                anyhow::bail!("choose only --id 27000 with --looper-menu")
+            };
+            VerificationPlan::looper_menu(backup.vacant()?, self.spare, *id, &key, isolation)?
+        } else if self.unverified {
+            let measurements =
+                with_evidence(Catalog::from_target(backup.qc_catalog()?)?, self.evidence)?;
+            VerificationPlan::unverified(
+                backup.vacant()?,
+                self.spare,
+                &self.id,
+                isolation,
+                &measurements,
+            )?
+        } else if self.clear_only {
             VerificationPlan::clear_test(backup.vacant()?, self.spare, isolation)?
         } else if let Some(tone) = self.tone {
             ensure!(self.revision.len() < 32, "too many tone revisions");
@@ -95,6 +126,11 @@ impl Options {
         } else if let Some(operation) = self.structure {
             let kind = serde_json::from_value(operation.into())?;
             VerificationPlan::structure(backup.vacant()?, self.spare, kind, isolation)?
+        } else if let Some(key) = self.scene_key {
+            let [id] = self.id.as_slice() else {
+                anyhow::bail!("select exactly one QC model for --scene-key")
+            };
+            VerificationPlan::scene_control(backup.vacant()?, self.spare, *id, &key, isolation)?
         } else if let Some(path) = self.mic_map {
             let [model] = self.id.as_slice() else {
                 anyhow::bail!("select exactly one QC cabinet with --id for a microphone trial");

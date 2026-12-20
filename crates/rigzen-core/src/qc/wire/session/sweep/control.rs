@@ -134,6 +134,15 @@ struct Scene {
     #[prost(uint32, required, tag = "3")]
     scene: u32,
 }
+
+pub(in crate::qc::wire::session) fn scene_request(id: u64, scene: u32) -> Vec<u8> {
+    Scene {
+        action: UPDATE,
+        id,
+        scene,
+    }
+    .encode_to_vec()
+}
 #[derive(Message)]
 struct Patch {
     #[prost(uint32, tag = "1")]
@@ -446,12 +455,7 @@ impl<T: Transport, I: SweepIo> Controller<'_, '_, T, I> {
                 ensure!(!self.cancel.load(Ordering::Acquire), "sweep cancelled");
             }
             session.id += 1;
-            let cmd = Scene {
-                action: UPDATE,
-                id: session.id,
-                scene,
-            };
-            session.send(SCENE, &cmd.encode_to_vec())?;
+            session.send(SCENE, &scene_request(session.id, scene))?;
             self.current = session.poll_state(|s| {
                 ensure!(
                     s.pointer.0 == target && s.preset == self.current.preset && !s.pointer.2,

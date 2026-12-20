@@ -245,7 +245,7 @@ pub(super) fn factory_mic(id: u64, selection: &super::tone::FactoryMic) -> Resul
 
 /// Catalog sessions have independently checked the address and observed
 /// control layout. Require both encoders to agree before every shared edit.
-pub(super) fn catalog_scalar(
+pub(in crate::qc) fn catalog_scalar(
     id: u64,
     row: u8,
     column: u8,
@@ -262,6 +262,19 @@ pub(super) fn catalog_scalar(
     )?;
     let data = wire::check_grid_report(&update.encode_to_vec())?;
     wire::match_scalar(&data, id, row, column, index, normalized)?;
+    Ok(data)
+}
+
+/// Catalog scene assignments are only reachable through a scoped trial or
+/// through that precise model and key's verified connected binding.
+pub(in crate::qc) fn catalog_assign(id: u64, row: u8, column: u8, index: usize) -> Result<Vec<u8>> {
+    let at = Address::Cell { row, column };
+    let raw = Update::new(id, at, index, Action::Assign(true))?.encode_to_vec();
+    let data = wire::check_grid_report(&raw)?;
+    ensure!(
+        data == raw && matches!(Update::unpack(&data, id, at, index)?, Action::Assign(true)),
+        "QC assignment packet changed"
+    );
     Ok(data)
 }
 

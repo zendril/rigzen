@@ -25,6 +25,10 @@ pub(super) struct Target {
     pub side: char,
     pub algorithm: String,
     pub control: String,
+    // A pedal label may be abbreviated. Only an exact saved field match
+    // may translate the working name back to the registered draft name.
+    #[serde(skip)]
+    pub draft_control: Option<&'static str>,
     pub current: f32,
     pub min: f32,
     pub max: f32,
@@ -42,7 +46,11 @@ impl Target {
         self.mode == "display"
             && (matches!(
                 (self.algorithm.as_str(), self.control.as_str()),
-                ("HotSawz", "Attack") | ("H910 H949", "Mix")
+                ("HotSawz", "Attack")
+                    | ("H910 H949", "Mix")
+                    | ("SpaceTime", "Delay B")
+                    | ("Sculpt", "Mix")
+                    | ("Room", "Mix")
             ) || ((self.min, self.max) == (-100., 100.)
                 && live_knob::position_residue(self.position, self.current).is_some()))
     }
@@ -73,6 +81,29 @@ impl Target {
     /// Validate the requested number before conversion to wire precision.
     /// A generated probe can already contain the exact f32 image of a step.
     pub fn validate_requested(&self, value: f64) -> Result<()> {
+        if let Some(values) = self.verified_values() {
+            ensure!(
+                values.iter().any(|&n| f64::from(n) == value),
+                "H90 {} {} requires one of the verified values {values:?}",
+                self.algorithm,
+                self.control
+            );
+        }
+        self.validate_domain(value)
+    }
+
+    pub(super) fn verified_values(&self) -> Option<[f32; 2]> {
+        // Filter Post returned 99.05 for a display entry of 99. Only
+        // the endpoints completed an exact change and reversal.
+        (self.algorithm == "Sculpt"
+            && self.control == "Filter Post"
+            && self.address[1..] == [6, 7]
+            && self.mode == "display"
+            && (self.min, self.max) == (-100., 100.))
+            .then_some([-100., 100.])
+    }
+
+    pub(super) fn validate_domain(&self, value: f64) -> Result<()> {
         ensure!(
             value.is_finite()
                 && (f64::from(self.min)..=f64::from(self.max)).contains(&value)
@@ -101,6 +132,7 @@ impl Target {
                 "H90 gain requires increments of 0.1 dB"
             ),
             "float" => (),
+            "choice" => ensure!(value.fract() == 0., "expected an integer H90 choice index"),
             "display" => ensure!(
                 value == self.current || value.fract() == 0.,
                 "expected a whole-number H90 display entry"
@@ -139,8 +171,9 @@ impl Target {
     pub fn probe(&self) -> Option<f32> {
         let n = self.current;
         let pair = match self.mode.as_str() {
+            _ if self.verified_values().is_some() => [self.min, self.max],
             "bypass" => [1. - n; 2],
-            "display" => [n.round() - 1., n.round() + 1.],
+            "display" | "choice" => [n.round() - 1., n.round() + 1.],
             "float" if self.address[1] == 4 => {
                 let ticks = (n * 10.).round();
                 [(ticks - 5.) / 10., (ticks + 5.) / 10.]
@@ -156,7 +189,16 @@ impl Target {
     }
 }
 
+pub(super) struct Discovery {
+    pub targets: Vec<Target>,
+    pub read_only: Vec<Value>,
+}
+
 pub(super) fn discover(before: &WorkingObservation, names: [&str; 2]) -> Result<Vec<Target>> {
+    Ok(inventory(before, names)?.targets)
+}
+
+pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result<Discovery> {
     let playlist = &before.inventory;
     let profile = playlist.device_profile()?;
     let entry = playlist
@@ -189,6 +231,7 @@ pub(super) fn discover(before: &WorkingObservation, names: [&str; 2]) -> Result<
     );
     let rows = live_knob::rows(&before.working_data)?;
     let mut targets = Vec::new();
+    let mut read_only = Vec::new();
     let mut addresses = BTreeSet::new();
     let mut labels = BTreeSet::new();
     for (bank, side) in ["A", "B"].into_iter().enumerate() {
@@ -197,9 +240,20 @@ pub(super) fn discover(before: &WorkingObservation, names: [&str; 2]) -> Result<
             continue;
         }
         let effect = Effect::read(&saved, bank)?;
+        let payload = saved.algorithm_data.get(&['A', 'B'][bank]);
+        let free_time = unsynced(
+            effect.properties.get(&4).map(|v| v.scalar),
+            payload.and_then(|p| p.get("tsyn")).and_then(Value::as_bool),
+            before
+                .working
+                .controls
+                .iter()
+                .find(|c| c.address == [bank as u32, 4, 4]),
+        );
+        let bindings = effect.verified_assignments(name, ['A', 'B'][bank]);
         let variant = comparison::live_variant(
             &effect,
-            saved.algorithm_data.get(&['A', 'B'][bank]),
+            payload,
             name,
             bank as u32,
             &before.working.controls,
@@ -221,6 +275,7 @@ pub(super) fn discover(before: &WorkingObservation, names: [&str; 2]) -> Result<
                 .context("absent H90 working control")?;
             if !independent(row, observed)
                 || effect.assignments.iter().any(|m| m.target == row.object)
+                || (delay_entry(row) && !free_time)
             {
                 continue;
             }
@@ -239,7 +294,19 @@ pub(super) fn discover(before: &WorkingObservation, names: [&str; 2]) -> Result<
                 labels.insert((bank, control)),
                 "ambiguous H90 live control name"
             );
+            let draft_control = if row.address[1] == 6 {
+                crate::h90::models::BOOK.named(name).and_then(|model| {
+                    let key = controls
+                        .iter()
+                        .find(|c| c["address"] == json!(row.address))?["key"]
+                        .as_str()?;
+                    model.controls.iter().find(|f| f.key == key).map(|f| f.name)
+                })
+            } else {
+                None
+            };
             targets.push(Target {
+                draft_control,
                 address: row.address,
                 side: ['A', 'B'][bank],
                 algorithm: name.into(),
@@ -248,7 +315,7 @@ pub(super) fn discover(before: &WorkingObservation, names: [&str; 2]) -> Result<
                 min: row.min,
                 max: row.max,
                 step: match mode {
-                    "bypass" | "display" => Some(1.),
+                    "bypass" | "display" | "choice" => Some(1.),
                     "float" if row.address[1] == 4 => Some(0.1),
                     _ => None,
                 },
@@ -258,9 +325,120 @@ pub(super) fn discover(before: &WorkingObservation, names: [&str; 2]) -> Result<
                 unit: unit.into(),
             });
         }
+        // Inspect the full working list. A missing or unsupported widget must
+        // remain visible without entering the list used to authorize writes.
+        for observed in before.working.controls.iter().filter(|c| {
+            c.address[0] == bank as u32
+                && matches!(c.address, [_, 6, _] | [_, 4, 0..=2])
+                && !targets.iter().any(|t| t.address == c.address)
+        }) {
+            let assignments = effect
+                .assignments
+                .iter()
+                .filter(|m| m.target == observed.object)
+                .count();
+            let row = rows.iter().find(|row| row.address == observed.address);
+            let checked = controls
+                .iter()
+                .find(|c| c["address"] == json!(observed.address));
+            let mut info = unavailable(side, name, observed, row, checked, assignments);
+            if info["reason"] == "assigned" {
+                if let Some(binding) = bindings.get(observed.object.as_str()) {
+                    info["assignment"] = binding.clone();
+                }
+            } else if info["reason"] == "unverified_display"
+                && row.is_some_and(delay_entry)
+                && !free_time
+            {
+                info["reason"] = "requires_free_time".into();
+            }
+            read_only.push(info);
+        }
     }
     targets.sort_by_key(|t| t.address);
-    Ok(targets)
+    Ok(Discovery { targets, read_only })
+}
+
+// A legacy delay can display a number even in a synced program. Require
+// the independent mode property, saved payload and working mode to agree.
+fn unsynced(saved: Option<PropertyValue>, synced: Option<bool>, current: Option<&Control>) -> bool {
+    saved == Some(PropertyValue::Integer(0))
+        && synced == Some(false)
+        && current.is_some_and(|c| {
+            c.object == "alg-tempo-mode-obj"
+                && c.value.as_i64() == Some(0)
+                && !c.has_mapping
+                && c.midi_cc.is_none()
+        })
+}
+
+fn delay_entry(row: &Row) -> bool {
+    row.widget == 31 && matches!(row.name.as_str(), "Delay A" | "Delay B" | "Rev Delay A")
+}
+
+fn unavailable(
+    side: &str,
+    algorithm: &str,
+    observed: &Control,
+    row: Option<&Row>,
+    checked: Option<&Value>,
+    assignments: usize,
+) -> Value {
+    let reason = if let Some(check) = checked
+        && !matches!(check["status"].as_str(), Some("exact" | "precision"))
+    {
+        check["reason"]
+            .as_str()
+            .unwrap_or("saved_working_difference")
+    } else if assignments > 0 || observed.has_mapping || observed.midi_cc.is_some() {
+        "assigned"
+    } else if let Some(row) = row {
+        if row.tempo {
+            "tempo_sync"
+        } else if row.address[1] == 4 {
+            "unverified_effect_setting"
+        } else if !independent(row, observed) {
+            "inconsistent_metadata"
+        } else if row.widget == 19 {
+            "unverified_choice"
+        } else if row.widget == 42 {
+            "linked_time_or_rate"
+        } else if row.widget == 31 && domains::unit(algorithm, row).is_some() {
+            "unverified_display"
+        } else {
+            "unverified_domain"
+        }
+    } else {
+        "unsupported_widget_or_metadata"
+    };
+    let mut info = json!({"side":side,"algorithm":algorithm,"address":observed.address,
+        "control":observed.label,"current":observed.value,"assignment_count":assignments,
+        "reason":reason,"editable":false});
+    if let Some(row) = row {
+        info["min"] = json!(row.min);
+        info["max"] = json!(row.max);
+        info["default"] = json!(row.default);
+        info["tempo_sync"] = json!(row.tempo);
+        describe_value(&mut info, row);
+    }
+    if let Some(check) = checked {
+        info["comparison"] = check["status"].clone();
+        for key in ["saved", "linked", "adjacent_float"] {
+            if let Some(value) = check.get(key) {
+                info[key] = value.clone();
+            }
+        }
+    }
+    info
+}
+
+pub(super) fn describe_value(info: &mut Value, row: &Row) {
+    info["position"] = json!(row.position);
+    info["display"] = json!(row.display);
+    if !row.choices.is_empty() {
+        info["choices"] = json!(row.choices);
+        info["current_label"] = json!(row.choices.get(row.value as usize));
+    }
 }
 
 fn independent(row: &Row, observed: &Control) -> bool {
@@ -315,9 +493,6 @@ fn common(row: &Row, saved: Option<PropertyValue>) -> Option<Spec<'static>> {
 }
 
 fn knob<'a>(algorithm: &str, row: &'a Row, controls: &[Value]) -> Option<Spec<'a>> {
-    if !row.float {
-        return None;
-    }
     let address = json!(row.address);
     let checked = controls.iter().find(|v| v["address"] == address)?;
     if !matches!(checked["status"].as_str(), Some("exact" | "precision"))
@@ -327,6 +502,10 @@ fn knob<'a>(algorithm: &str, row: &'a Row, controls: &[Value]) -> Option<Spec<'a
         return None;
     }
     let label = row.name.as_str();
+    if !row.float {
+        return (checked["status"] == "exact" && domains::choice(algorithm, row))
+            .then_some((label, "choice", "index"));
+    }
     let unit = domains::unit(algorithm, row)?;
     match (row.widget, row.position) {
         (1, None) if row.object.ends_with("-obj") => Some((label, "float", unit)),
@@ -345,6 +524,8 @@ fn display_number<'a>(row: &'a Row, unit: &str) -> Option<&'a str> {
     let text = row.display.as_deref()?.trim();
     if unit == "raw" {
         Some(text)
+    } else if unit == "cents" {
+        Some(text.strip_suffix('c')?.trim())
     } else {
         Some(text.strip_suffix(unit)?.trim())
     }
@@ -370,6 +551,7 @@ mod tests {
             tempo: false,
             default: Some(0.),
             display: None,
+            choices: vec![],
         }
     }
 
@@ -468,9 +650,33 @@ mod tests {
     }
 
     #[test]
+    fn quantized_display_limits_new_work_without_losing_old_observations() {
+        let target = Target {
+            side: 'A',
+            address: [0, 6, 7],
+            algorithm: "Sculpt".into(),
+            control: "Filter Post".into(),
+            draft_control: None,
+            min: -100.,
+            max: 100.,
+            current: 100.,
+            position: Some(1.),
+            default: Some(-100.),
+            mode: "display".into(),
+            unit: "raw".into(),
+            step: Some(1.),
+        };
+        assert!(target.validate_domain(99.).is_ok());
+        assert!(target.validate_requested(99.).is_err());
+        assert!(target.validate_requested(100.).is_ok());
+        assert_eq!(target.probe(), Some(-100.));
+    }
+
+    #[test]
     fn gain_request_checks_user_precision_before_wire_conversion() -> Result<()> {
         let r = gain();
         let mut target = Target {
+            draft_control: None,
             address: r.address,
             control: "input_gain_db".into(),
             mode: "float".into(),
@@ -504,6 +710,116 @@ mod tests {
         assert!(target.validate_requested(0.25).is_err());
         assert!(target.validate_requested(1.).is_ok());
         Ok(())
+    }
+
+    #[test]
+    fn menu_entries_require_an_exact_saved_value_and_all_choices_in_order() -> Result<()> {
+        for bank in 0..=1 {
+            let mut row = gain();
+            row.address = [bank, 6, 3];
+            row.object = "THICK-obj".into();
+            row.name = "Thick".into();
+            row.widget = 19;
+            row.float = false;
+            row.value = 1.;
+            row.min = 0.;
+            row.max = 2.;
+            row.choices = ["Off", "On", "More On"].map(String::from).to_vec();
+            let mut observed = example(&row);
+            observed.value = json!(1);
+            let ok = [json!({"status":"exact","address":row.address,"working":1,"saved":1})];
+            assert!(independent(&row, &observed));
+            assert_eq!(
+                knob("Aggravate", &row, &ok),
+                Some(("Thick", "choice", "index"))
+            );
+            let mut info = json!({});
+            describe_value(&mut info, &row);
+            assert_eq!(info["current_label"], "On");
+            assert_eq!(info["choices"], json!(["Off", "On", "More On"]));
+            let target = Target {
+                draft_control: None,
+                address: row.address,
+                side: ['A', 'B'][bank as usize],
+                algorithm: "Aggravate".into(),
+                control: row.name.clone(),
+                mode: "choice".into(),
+                current: row.value,
+                min: row.min,
+                max: row.max,
+                step: Some(1.),
+                position: None,
+                default: None,
+                unit: "index".into(),
+            };
+            assert_eq!(target.probe(), Some(0.));
+            assert_eq!(target.wire_value(2., false)?, ("choice", 2.));
+            assert_eq!(target.wire_value(1., true)?, ("choice", 1.));
+            for bad in [-1., 0.5, 1.00000001, 2.00000001, 3.] {
+                assert!(target.validate_requested(bad).is_err());
+            }
+            let mut mismatch = ok.clone();
+            mismatch[0]["status"] = "mismatch".into();
+            assert!(knob("Aggravate", &row, &mismatch).is_none());
+            observed.has_mapping = true;
+            assert!(!independent(&row, &observed));
+            let locked = unavailable("A", "Aggravate", &observed, Some(&row), Some(&ok[0]), 1);
+            assert_eq!(locked["editable"], false);
+            assert_eq!(locked["reason"], "assigned");
+            row.choices.swap(0, 2);
+            assert!(knob("Aggravate", &row, &ok).is_none());
+            row.choices.swap(0, 2);
+            row.max = 3.;
+            assert!(knob("Aggravate", &row, &ok).is_none());
+            row.max = 2.;
+            row.object = "Other-obj".into();
+            assert!(knob("Aggravate", &row, &ok).is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn display_units_and_delay_mode_are_independently_verified_on_each_side() {
+        for bank in 0..=1 {
+            let mut tempo = example(&gain());
+            tempo.address = [bank, 4, 4];
+            tempo.object = "alg-tempo-mode-obj".into();
+            tempo.value = json!(0);
+            let disabled = Some(PropertyValue::Integer(0));
+            assert!(unsynced(disabled, Some(false), Some(&tempo)));
+            assert!(!unsynced(disabled, None, Some(&tempo)));
+            assert!(!unsynced(None, Some(false), Some(&tempo)));
+            assert!(!unsynced(disabled, Some(true), Some(&tempo)));
+            tempo.has_mapping = true;
+            assert!(!unsynced(disabled, Some(false), Some(&tempo)));
+            tempo.has_mapping = false;
+            tempo.value = json!(1);
+            assert!(!unsynced(disabled, Some(false), Some(&tempo)));
+
+            for (name, index, label, min, max, text, unit, delay) in [
+                ("MicroPitch", 2, "Pitch A", 0., 50., "8 c", "cents", false),
+                ("EQ Compressor", 0, "Gain 1", -18., 12., "8 dB", "dB", false),
+                ("SpaceTime", 7, "Delay A", 0., 2500., "8 ms", "ms", true),
+            ] {
+                let mut row = gain();
+                row.address = [bank, 6, index];
+                row.widget = 31;
+                row.name = label.into();
+                row.position = Some(0.25);
+                row.display = Some(text.into());
+                row.min = min;
+                row.max = max;
+                row.value = 8.;
+                let controls =
+                    [json!({"status":"exact","address":row.address,"working":8.0,"saved":8.0})];
+                assert_eq!(delay_entry(&row), delay);
+                assert_eq!(knob(name, &row, &controls), Some((label, "display", unit)));
+                for wrong in ["8 Hz", "8", "11 c", "1/8"] {
+                    row.display = Some(wrong.into());
+                    assert!(knob(name, &row, &controls).is_none());
+                }
+            }
+        }
     }
 
     #[test]

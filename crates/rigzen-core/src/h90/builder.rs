@@ -69,7 +69,7 @@ pub(super) fn live_knob_edit(
         }
         Entry::Value(v) => w.property(0, 1, v.to_bits()),
         Entry::Position(v) => w.property(1, 1, v.to_bits()),
-        Entry::Bypass(active) => w.property(0, 3, u32::from(active)),
+        Entry::Integer(value) => w.property(0, 3, value),
     };
     let properties = w.pointers(&[property]);
     let link = if index == 0 { 8 } else { 12 };

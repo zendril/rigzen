@@ -46,7 +46,7 @@ pub(crate) struct Create {
     out: Option<PathBuf>,
 }
 
-fn check_files(folder: &Path, review: &LibraryCreation<'_>) -> Result<()> {
+pub(crate) fn check_files(folder: &Path, review: &LibraryCreation<'_>) -> Result<()> {
     ensure!(
         folder.symlink_metadata()?.is_dir()
             && archive::member(folder, "candidate.pgm90")? == review.candidate()
@@ -57,7 +57,7 @@ fn check_files(folder: &Path, review: &LibraryCreation<'_>) -> Result<()> {
     Ok(())
 }
 
-fn attempt(stage: &Path, id: &str) -> Result<PathBuf> {
+pub(crate) fn attempt(stage: &Path, id: &str) -> Result<PathBuf> {
     // The claim survives a new --out location and copies of the stage
     // under the same parent. Journal::journal uses create_new for races.
     ensure!(
@@ -84,7 +84,7 @@ pub(crate) fn result_recorded(run: &Path) -> Result<bool> {
     }
 }
 
-fn check_receipt(run: &Path, receipt: &mut Value) -> Result<()> {
+pub(crate) fn check_receipt(run: &Path, receipt: &mut Value) -> Result<()> {
     if result_recorded(run)? {
         ensure!(
             archive::member(run, "result.json")? == serde_json::to_vec_pretty(receipt)?,
@@ -96,12 +96,18 @@ fn check_receipt(run: &Path, receipt: &mut Value) -> Result<()> {
     Ok(())
 }
 
-/// Keep the verified successor in memory for a subsequent offline selection.
-pub(crate) fn replay(
+pub(crate) struct ImportLog {
+    pub before: Playlist,
+    pub intent: Vec<u8>,
+    pub after: Playlist,
+    pub response: Vec<u8>,
+}
+
+pub(crate) fn observed(
     review: &LibraryCreation<'_>,
     run: &Path,
     marker: Option<&Path>,
-) -> Result<(Value, Playlist)> {
+) -> Result<ImportLog> {
     check_files(run, review)?;
     let before = archive::checked(&run.join("before"))?.installation_playlist()?;
     let after = archive::checked(&run.join("after"))?.installation_playlist()?;
@@ -112,16 +118,42 @@ pub(crate) fn replay(
             "H90 library attempt and run differ"
         );
     }
-    let mut receipt = review.verify(
-        &before,
-        &intent,
-        &after,
-        &archive::member(run, "response.syx")?,
-    )?;
+    Ok(ImportLog {
+        before,
+        intent,
+        after,
+        response: archive::member(run, "response.syx")?,
+    })
+}
+
+/// Keep the verified successor in memory for a subsequent offline selection.
+pub(crate) fn replay(
+    review: &LibraryCreation<'_>,
+    run: &Path,
+    marker: Option<&Path>,
+) -> Result<(Value, Playlist)> {
+    let ImportLog {
+        before,
+        intent,
+        after,
+        response,
+    } = observed(review, run, marker)?;
+    let mut receipt = review.verify(&before, &intent, &after, &response)?;
     check_receipt(run, &mut receipt)?;
     receipt["offline_verification"] = true.into();
     receipt["device_access"] = false.into();
     Ok((receipt, after))
+}
+
+pub(crate) fn stage_review(dir: &Path, review: &LibraryCreation<'_>) -> Result<()> {
+    review.simulate()?;
+    stage::create(dir)?;
+    write_new(&dir.join("candidate.pgm90"), review.candidate())?;
+    write_new(
+        &dir.join("create.json"),
+        &serde_json::to_vec_pretty(review.preview())?,
+    )?;
+    Ok(())
 }
 
 impl Create {
@@ -135,14 +167,7 @@ impl Create {
         if !self.execute && !self.simulate && self.verify.is_none() {
             let dir = stage.context("supply an H90 review folder")?;
             if !dir.try_exists()? {
-                let review = prepare(None)?;
-                review.simulate()?;
-                stage::create(dir)?;
-                write_new(&dir.join("candidate.pgm90"), review.candidate())?;
-                write_new(
-                    &dir.join("create.json"),
-                    &serde_json::to_vec_pretty(review.preview())?,
-                )?;
+                stage_review(dir, &prepare(None)?)?;
             }
         }
         let candidate = stage

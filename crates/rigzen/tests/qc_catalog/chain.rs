@@ -172,8 +172,50 @@ pub(super) fn parallel(
     assert_eq!(repeat["change_count"], 0);
     assert_eq!(repeat["request_count"], 0);
     apply(tool, &repeat);
-    d["parallel"]["merge"] = 6.into();
-    tool("tone_preview", json!({"definition":d.to_string()}), false);
+    let moved = tool(
+        "tone_adjust",
+        json!({"at":"R3.parallel","control":"merge","value":8}),
+        true,
+    );
+    assert_eq!(moved["routing_change"]["previous_parallel"]["merge"], 5);
+    assert_eq!(
+        moved["changes"],
+        json!([{"at":"R3.parallel","control":"merge","before":5,"after":8}])
+    );
+    assert_eq!(moved["branch_a"], json!(["R3C2", "R3C8"]));
+    assert_eq!(moved["insertions"], 0);
+    assert_eq!(
+        moved["yaml"],
+        cli(&[
+            "adjust",
+            "tone.yaml",
+            "--at",
+            "R3.parallel",
+            "--control",
+            "merge",
+            "--value",
+            "8"
+        ])["yaml"]
+    );
+    apply(tool, &moved);
+    let mut both = tool("tone_status", json!({}), true)["definition"].clone();
+    both["parallel_r1"] = json!({"split":2,"merge":8});
+    both["blocks"]["R2C3"] = json!({"id":50123});
+    let dual = tool("tone_preview", json!({"definition":both.to_string()}), true);
+    assert_eq!(dual["routing"], "linked_dual_parallel");
+    assert_eq!(dual["stages"]["parallel_r1"]["branch_b"], json!(["R2C3"]));
+    assert_eq!(dual["stages"]["parallel"]["branch_b"], json!(["R4C2"]));
+    apply(tool, &dual);
+    let repeat = tool("tone_preview", json!({"definition":dual["yaml"]}), true);
+    assert!(repeat.get("routing_change").is_none());
+    assert_eq!(repeat["request_count"], 0);
+    apply(tool, &repeat);
+    both["parallel_r1"]["split"] = 4.into();
+    tool(
+        "tone_preview",
+        json!({"definition":both.to_string()}),
+        false,
+    );
 }
 
 #[test]

@@ -1,0 +1,377 @@
+//! Save, recall and return each have their own approval and durable claim.
+//! No path is taken from a live document or a receipt.
+use super::{Library, LiveSession, LiveTone, archive, open, read};
+use crate::h90_library_create as create;
+use anyhow::{Context, Result, ensure};
+use clap::Args;
+use rigzen_core::h90::install::{LibraryCreation, LiveSaved, RecallObservation, Selection};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+#[derive(Args)]
+pub(crate) struct Save {
+    /// Accepted live tone YAML or JSON, including every net working change.
+    source: PathBuf,
+    #[arg(long)]
+    library: PathBuf,
+    /// Original verified library recall.
+    #[arg(long)]
+    selection: PathBuf,
+    /// Verified live revisions, earliest first.
+    #[arg(long, required = true)]
+    history: Vec<PathBuf>,
+    /// New, unused program title.
+    #[arg(long)]
+    name: String,
+    /// Inactive INIT destination, unchanged throughout the reviews.
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=99))]
+    slot: u8,
+    /// Private review directory. Reuse it unchanged for execution and verification.
+    #[arg(long, required_unless_present = "simulate")]
+    stage: Option<PathBuf>,
+    /// Offline check without creating a review folder or approval.
+    #[arg(long, conflicts_with_all = ["stage", "execute", "verify", "recall"])]
+    simulate: bool,
+    /// Review recalling this verified save instead of importing again.
+    #[arg(long)]
+    recall: Option<PathBuf>,
+    /// Review returning home after this verified recall of the save.
+    #[arg(long, requires = "recall")]
+    return_from: Option<PathBuf>,
+    /// Verify one save, recall or return journal offline.
+    #[arg(long, conflicts_with = "execute")]
+    verify: Option<PathBuf>,
+    /// Windows only. Perform one separately reviewed import or selection.
+    #[arg(long, requires_all = ["approve", "muted", "out", "consent"])]
+    execute: bool,
+    /// Exact save_id or selection_id for this operation only.
+    #[arg(long, requires = "execute")]
+    approve: Option<String>,
+    /// Confirm isolated monitoring and no competing clients.
+    #[arg(long, requires = "execute")]
+    muted: bool,
+    /// Confirm the reviewed inactive INIT may be used for this new program.
+    #[arg(
+        long,
+        requires = "execute",
+        group = "consent",
+        conflicts_with = "recall"
+    )]
+    confirm_init: bool,
+    /// Consent to leave the exact marked edit after verifying the save.
+    #[arg(long, requires_all = ["execute", "recall", "confirm_pc_map"], group = "consent", conflicts_with = "return_from")]
+    leave_saved_edit: bool,
+    /// Confirm no unsaved edits before returning home.
+    #[arg(long, requires_all = ["execute", "return_from", "confirm_pc_map"], group = "consent")]
+    confirm_clean: bool,
+    /// Confirm isolated channel 1 with linear mapping, PC 0 selecting slot 1.
+    #[arg(long, requires_all = ["execute", "recall"])]
+    confirm_pc_map: bool,
+    /// New private journal folder for this single operation.
+    #[arg(long, requires = "execute")]
+    out: Option<PathBuf>,
+}
+
+// Used by both MCP and CLI. In-memory identifiers cannot approve delivery.
+pub(super) fn simulate(
+    session: &LiveSession,
+    library: &Library,
+    tone: &LiveTone,
+    name: &str,
+    slot: u8,
+) -> Result<Value> {
+    let plan = session.prepare_save(tone, library, name, slot, None)?;
+    let result = plan.simulate()?;
+    let review = plan.preview();
+    Ok(
+        json!({"format":"rigzen.h90.live-save-rehearsal","version":1,
+        "slot":slot,"name":name,"live":review["live"],"saved_tone":review["saved_tone"],
+        "aliases_before":review["aliases_before"],"init_sha256":review["init_sha256"],
+        "simulated":true,"simulated_submissions":result["simulated_submissions"],
+        "other_slots_unchanged":result["other_slots_unchanged"],
+        "device_access":false,"device_writes":0,"saved":false,"recall_verified":false}),
+    )
+}
+
+fn replay_save<'a>(
+    review: &LibraryCreation<'a>,
+    run: &Path,
+    marker: &Path,
+) -> Result<(LiveSaved<'a>, Value)> {
+    let log = create::observed(review, run, Some(marker))?;
+    let saved = review.saved_live(&log.before, &log.intent, log.after, &log.response)?;
+    let mut report = saved.receipt().clone();
+    create::check_receipt(run, &mut report)?;
+    report["saved_tone"] = review.preview()["saved_tone"].clone();
+    Ok((saved, report))
+}
+
+fn selection_marker(parent: &Path, plan: &Selection<'_>) -> Result<PathBuf> {
+    let id = plan.preview()["selection_id"]
+        .as_str()
+        .context("missing H90 selection review")?;
+    Ok(parent.join(format!("h90-select-{id}.attempt.json")))
+}
+
+fn selection_log(run: &Path, marker: &Path, slot: u8) -> Result<(RecallObservation, Value)> {
+    ensure!(
+        run.symlink_metadata()?.is_dir(),
+        "expected an H90 selection journal"
+    );
+    let log = RecallObservation {
+        before: archive::checked(&run.join("before"))?.installation_playlist()?,
+        intent: archive::member(run, "intent.json")?,
+        after: archive::checked(&run.join("after"))?.installation_playlist()?,
+    };
+    ensure!(
+        marker.symlink_metadata()?.is_file() && read(marker)? == log.intent,
+        "H90 selection attempt and journal differ"
+    );
+    let events = archive::member(run, "events.syx")?;
+    let snapshot = archive::member(&run.join("after"), "snapshot.syx")?;
+    let mut receipt = log.selection_receipt(slot, Some((&snapshot, &events)))?;
+    ensure!(
+        receipt["feedback"]["working_body_match"] == true
+            && receipt["feedback"]["property_value_match"] == true,
+        "missing matching H90 recall notifications"
+    );
+    create::check_receipt(run, &mut receipt)?;
+    Ok((log, receipt))
+}
+
+fn recalled<'a>(
+    saved: &LiveSaved<'_>,
+    log: &'a RecallObservation,
+    run: &Path,
+) -> Result<(Value, Selection<'a>)> {
+    let after = run.join("after");
+    saved.recalled(
+        log,
+        &archive::checked(&after)?.working_observation()?,
+        &archive::member(&after, "snapshot.syx")?,
+        &archive::member(run, "events.syx")?,
+    )
+}
+
+impl Save {
+    pub(crate) fn run(self) -> Result<Value> {
+        let source = read(&self.source)?;
+        let tone = LiveTone::parse(&source)?;
+        let (session, library) = open(&source, &self.library, &self.selection, &self.history)?;
+        if self.simulate {
+            return simulate(&session, &library, &tone, &self.name, self.slot);
+        }
+        let stage = self.stage.as_deref().context("missing H90 save review")?;
+        let prepare =
+            |candidate| session.prepare_save(&tone, &library, &self.name, self.slot, candidate);
+        if self.recall.is_none() && !self.execute && self.verify.is_none() && !stage.try_exists()? {
+            create::stage_review(stage, &prepare(None)?)?;
+        }
+        let reviewed = || -> Result<_> {
+            ensure!(
+                stage.symlink_metadata()?.is_dir(),
+                "expected an H90 save review folder"
+            );
+            let review = prepare(Some(archive::member(stage, "candidate.pgm90")?))?;
+            create::check_files(stage, &review)?;
+            Ok(review)
+        };
+        let review = reviewed()?;
+        let id = review.preview()["save_id"]
+            .as_str()
+            .context("missing H90 save approval")?;
+        let marker = create::attempt(stage, id)?;
+        if let Some(run) = &self.recall {
+            let (saved, _) = replay_save(&review, run, &marker)?;
+            return self.selection_step(
+                &saved,
+                marker.parent().context("missing H90 review parent")?,
+            );
+        }
+        if let Some(run) = &self.verify {
+            return Ok(self.report(replay_save(&review, run, &marker)?.1));
+        }
+        ensure!(
+            !marker.try_exists()?,
+            "H90 save already attempted. Use --verify without resending"
+        );
+        if !self.execute {
+            return Ok(review.preview().clone());
+        }
+        let approval = self
+            .approve
+            .as_deref()
+            .context("missing H90 save approval")?;
+        let permit = review.authorize_save(approval, self.muted, self.confirm_init)?;
+        let out = self.out.as_deref().context("missing H90 save journal")?;
+        #[cfg(windows)]
+        {
+            crate::live::h90_library_create(permit, out, &marker)?;
+            let (_, mut result) = replay_save(&reviewed()?, out, &marker)
+                .context("H90 save could not be reverified. Inspect without resending")?;
+            ensure!(
+                result["save_id"] == approval,
+                "H90 save review changed. Do not retry"
+            );
+            result["saved"] = true.into();
+            result["submission_count"] = 1.into();
+            Ok(self.report(result))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (permit, out);
+            anyhow::bail!("live H90 saves require Windows")
+        }
+    }
+
+    fn report(&self, mut value: Value) -> Value {
+        value["offline_verification"] = (!self.execute).into();
+        value["device_access"] = self.execute.into();
+        value
+    }
+
+    fn selection_step(&self, saved: &LiveSaved<'_>, parent: &Path) -> Result<Value> {
+        let returning = self
+            .return_from
+            .as_deref()
+            .map(|run| -> Result<_> {
+                let marker = selection_marker(parent, &saved.recall()?)?;
+                Ok((run, selection_log(run, &marker, self.slot)?.0))
+            })
+            .transpose()?;
+        let review = || match &returning {
+            None => saved.recall(),
+            Some((run, log)) => Ok(recalled(saved, log, run)?.1),
+        };
+        let plan = review()?;
+        let marker = selection_marker(parent, &plan)?;
+        let slot = serde_json::from_value(plan.preview()["slot"].clone())?;
+        let verify = |out: &Path| -> Result<Value> {
+            let (log, receipt) = selection_log(out, &marker, slot)?;
+            let mut report = if returning.is_some() {
+                let mut result = review()?.verify(&log)?;
+                result["feedback"] = receipt["feedback"].clone();
+                result["returned_home"] = true.into();
+                result["save_id"] = saved.receipt()["save_id"].clone();
+                result
+            } else {
+                recalled(saved, &log, out)?.0
+            };
+            if receipt["reconstructed_from_observations"] == true {
+                report["reconstructed_from_observations"] = true.into();
+            }
+            Ok(self.report(report))
+        };
+        if let Some(run) = &self.verify {
+            return verify(run);
+        }
+        ensure!(
+            !marker.try_exists()?,
+            "H90 selection already attempted. Use --verify without resending"
+        );
+        if !self.execute {
+            return Ok(plan.preview().clone());
+        }
+        #[cfg(windows)]
+        {
+            let id = self
+                .approve
+                .as_deref()
+                .context("missing H90 selection approval")?;
+            let out = self
+                .out
+                .as_deref()
+                .context("missing H90 selection journal")?;
+            let send = |permit: rigzen_core::h90::install::RecallPermit<'_>| {
+                crate::live::h90_role(permit, out, &marker)
+            };
+            if returning.is_some() {
+                plan.deliver(
+                    id,
+                    self.muted,
+                    self.confirm_clean,
+                    self.confirm_pc_map,
+                    send,
+                )?;
+            } else {
+                plan.leave_saved_edit(
+                    id,
+                    self.muted,
+                    self.leave_saved_edit,
+                    self.confirm_pc_map,
+                    send,
+                )?;
+            }
+            verify(out).context("H90 selection could not be reverified. Inspect without resending")
+        }
+        #[cfg(not(windows))]
+        anyhow::bail!("live H90 selection requires Windows")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Cli;
+    use clap::Parser;
+
+    #[test]
+    fn persistent_intent_and_each_selection_have_disjoint_consent() {
+        let parse = |extra: &[&str]| {
+            Cli::try_parse_from(
+                [
+                    "rigzen",
+                    "h90-live-save",
+                    "tone.yaml",
+                    "--library",
+                    "library",
+                    "--selection",
+                    "trial",
+                    "--history",
+                    "first",
+                    "--name",
+                    "Keep",
+                    "--slot",
+                    "41",
+                ]
+                .into_iter()
+                .chain(extra.iter().copied()),
+            )
+        };
+        assert!(parse(&["--simulate"]).is_ok());
+        assert!(parse(&[]).is_err());
+        let parse = |extra: &[&str]| parse(&[&["--stage", "review"][..], extra].concat());
+        let execute = [
+            "--execute",
+            "--approve",
+            "id",
+            "--muted",
+            "--out",
+            "attempt",
+        ];
+        let recall = ["--recall", "save"];
+        let home = ["--recall", "save", "--return-from", "recalled"];
+        let consent = [
+            &["--confirm-init"][..],
+            &["--leave-saved-edit", "--confirm-pc-map"],
+            &["--confirm-clean", "--confirm-pc-map"],
+        ];
+        for (i, base) in [&[][..], &recall, &home].into_iter().enumerate() {
+            assert!(parse(base).is_ok());
+            assert!(parse(&[base, &["--verify", "run"]].concat()).is_ok());
+            assert!(parse(&[base, &["--simulate"]].concat()).is_err());
+            for (k, flags) in consent.iter().enumerate() {
+                assert!(parse(&[base, *flags].concat()).is_err());
+                assert_eq!(parse(&[base, &execute, *flags].concat()).is_ok(), i == k);
+            }
+            let valid = [base, &execute, consent[i]].concat();
+            assert!(parse(&[&valid[..], &["--verify", "run"]].concat()).is_err());
+            for option in base.len()..valid.len() {
+                let mut bad = valid.clone();
+                bad.remove(option);
+                assert!(parse(&bad).is_err(), "{bad:?}");
+            }
+        }
+        assert!(parse(&["--return-from", "recalled"]).is_err());
+        assert!(parse(&["--execute", "--approve", "id", "--out", "run", "--muted"]).is_err());
+    }
+}

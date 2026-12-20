@@ -134,7 +134,7 @@ impl Session {
         if let Some(proposal) = &self.manual_revision {
             result["manual_revision"] = proposal.clone();
         }
-        if draft.doc.linked() {
+        if draft.doc.routed() {
             draft.describe_route(&mut result)?;
         }
         self.bound.pin_mic_scope(&mut result)?;

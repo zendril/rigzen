@@ -15,7 +15,9 @@ pub use guard::{Preflight, ReloadCheck};
 pub use select::{SelectionPermit, SelectionPlan};
 pub use select_vacant::{VacantSelectionPermit, VacantSelectionPlan};
 mod scene;
+mod scene_map;
 pub use scene::{PresetCheck, SceneCheck};
+pub use scene_map::{SceneMap, ScenePermit, ScenePlan};
 mod observations;
 mod preservation;
 

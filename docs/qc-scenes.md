@@ -10,7 +10,7 @@ Use your [private QC catalog](qc-catalog.md#create-a-catalog-draft). Ask the ass
 rigzen tone models 10 --catalog private/catalog.json
 ```
 
-Look under `catalog_session` in the model details. Include the same model evidence and private library that the connected editor uses when checking eligibility.
+Look under `catalog_session` in the model details. Include the same model evidence and private library that the connected editor uses when checking eligibility. For a generated block, [verify one numeric setting by scene](qc-catalog.md#verify-a-numeric-setting-by-scene) and supply both its shared and scene evidence.
 
 | Field | Meaning |
 | --- | --- |

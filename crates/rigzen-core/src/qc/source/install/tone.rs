@@ -45,6 +45,8 @@ struct Block {
     bypass: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     latch: Option<char>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sidechain: Option<String>,
 }
 
 /// Parsed only via `parse`. There are deliberately no commands, native
@@ -85,6 +87,8 @@ struct Document {
     scenes: BTreeMap<char, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parallel: Option<Parallel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parallel_r1: Option<Parallel>,
 }
 
 fn supports(c: &models::Control, scene: bool) -> bool {
@@ -124,17 +128,6 @@ fn short_number(r: crate::qc::catalog::Range, x: f64) -> Value {
         }
     }
     json!(x)
-}
-
-fn lane(key: &str, linked: bool, parallel: bool) -> Result<u32> {
-    let role = match key {
-        "R1.input" => Role::Input,
-        "R1.output" if !linked => Role::Output,
-        "R3.output" if linked => Role::Output,
-        "R3.mixer" if parallel => Role::Mixer,
-        _ => anyhow::bail!("use R1.input, the final output or R3.mixer on a parallel route"),
-    };
-    Ok(models::lane(role))
 }
 
 /// The very same keys, domains and permissions consumed by `Tone::parse`.
@@ -305,6 +298,36 @@ fn verify_controls(at: &str, id: u32, controls: &Controls, catalog_block: bool) 
 }
 
 impl Document {
+    fn lane(&self, key: &str) -> Result<u32> {
+        let role = match key {
+            "R1.input" => Role::Input,
+            "R1.output" if !self.linked() => Role::Output,
+            "R3.output" if self.linked() => Role::Output,
+            "R1.mixer" if self.parallel_r1.is_some() => Role::Mixer,
+            "R3.mixer" if self.parallel.is_some() => Role::Mixer,
+            _ => anyhow::bail!(
+                "use R1.input, the final output or the mixer on a declared parallel route"
+            ),
+        };
+        Ok(models::lane(role))
+    }
+
+    // Row addresses are zero-based internally. The original `parallel`
+    // always describes rows 3 and 4, even when both pairs are used.
+    fn splits(&self) -> impl Iterator<Item = (u8, Parallel)> {
+        [(0, self.parallel_r1), (2, self.parallel)]
+            .into_iter()
+            .filter_map(|(r, p)| p.map(|p| (r, p)))
+    }
+
+    fn split_at(&self, row: u8) -> Option<Parallel> {
+        self.splits().find(|(r, _)| *r == row).map(|(_, p)| p)
+    }
+
+    fn routed(&self) -> bool {
+        self.parallel_r1.is_some() || self.linked()
+    }
+
     fn linked(&self) -> bool {
         self.blocks.keys().any(|s| s.starts_with("R3"))
     }
@@ -333,7 +356,7 @@ impl Document {
                 && !crate::capture::unsafe_native_name(&doc.name),
             "use a QC name of 1 to 32 letters, digits, spaces, hyphens or underscores"
         );
-        if let Some(p) = doc.parallel {
+        for (_, p) in doc.splits() {
             ensure!(
                 p.split >= 2 && p.split < p.merge && p.merge <= 8,
                 "parallel uses one-based columns with 2 <= split < merge <= 8"
@@ -341,29 +364,30 @@ impl Document {
         }
         ensure!(!doc.blocks.is_empty(), "provide at least one QC model");
         let mut first = false;
-        let mut linked = false;
         for (at, b) in &mut doc.blocks {
             let (r, c) = grid_address(at)?;
+            let lower = match r {
+                1 => doc.parallel_r1,
+                3 => doc.parallel,
+                _ => None,
+            };
             ensure!(
                 r == 0
                     || r == 2
-                    || (r == 3
-                        && doc
-                            .parallel
-                            .is_some_and(|p| (usize::from(p.split)..=usize::from(p.merge))
-                                .contains(&(c + 1)))),
-                "{at} requires an unsupported route. Use row 1, row 3 or a declared parallel branch on row 4"
+                    || lower.is_some_and(
+                        |p| (usize::from(p.split)..=usize::from(p.merge)).contains(&(c + 1))
+                    ),
+                "{at} requires a declared parallel span on the preceding row"
             );
             first |= r == 0;
-            linked |= r == 2;
             bind(at, b)?;
         }
         ensure!(
             first || doc.parallel.is_some(),
             "start the serial signal path on row 1"
         );
-        if let Some(p) = doc.parallel {
-            for row in [3, 4] {
+        for (upper, p) in doc.splits() {
+            for row in [upper + 1, upper + 2] {
                 ensure!(
                     (p.split..=p.merge).any(|i| doc.blocks.contains_key(&format!("R{row}C{i}"))),
                     "parallel needs a block inside the declared span on row {row}"
@@ -371,7 +395,7 @@ impl Document {
             }
         }
         for (at, c) in &doc.lanes {
-            verify_controls(at, lane(at, linked, doc.parallel.is_some())?, c, false)?;
+            verify_controls(at, doc.lane(at)?, c, false)?;
         }
         Ok(doc)
     }
@@ -496,11 +520,7 @@ impl Document {
                 block.controls.entry(key.to_string()).or_default()
             }
         } else {
-            lane(
-                at,
-                self.blocks.keys().any(|s| s.starts_with("R3")),
-                self.parallel.is_some(),
-            )?;
+            self.lane(at)?;
             self.lanes
                 .entry(at.to_string())
                 .or_default()
@@ -565,8 +585,10 @@ impl Tone {
             verify_controls(at, b.id, &b.controls, false)
         })?;
         ensure!(
-            doc.catalog_sha256.is_none(),
-            "a catalog draft requires offline --catalog"
+            doc.catalog_sha256.is_none()
+                && doc.parallel_r1.is_none()
+                && doc.blocks.values().all(|b| b.sidechain.is_none()),
+            "a catalog draft, row 1 split or sidechain requires --catalog"
         );
         let tone = Self(doc, mics.clone());
         // This also checks bypass, scene scope, switches, conflicts and
@@ -842,10 +864,7 @@ impl Tone {
         }
         let mut lanes = BTreeMap::new();
         for (at, c) in &self.0.lanes {
-            lanes.insert(
-                at,
-                json!({"id":lane(at,self.layout()==StudyLayout::LinkedSerial,self.0.parallel.is_some())?,"controls":c}),
-            );
+            lanes.insert(at, json!({"id":self.0.lane(at)?,"controls":c}));
         }
         let variation: variation::Changes = serde_json::from_value(json!({
             "name":self.0.name,"blocks":blocks,"lanes":lanes,"scenes":self.0.scenes

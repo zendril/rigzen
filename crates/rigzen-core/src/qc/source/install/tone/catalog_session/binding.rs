@@ -10,23 +10,40 @@ use super::*;
 pub(super) struct Slot(u8);
 
 impl Slot {
+    pub const FIRST_MIXER: Self = Self(u8::MAX - 2);
     pub const MIXER: Self = Self(u8::MAX - 1);
     pub const GLOBAL: Self = Self(u8::MAX);
+
+    pub fn mixer(row: u8) -> Self {
+        match row {
+            0 => Self::FIRST_MIXER,
+            2 => Self::MIXER,
+            _ => unreachable!("a mixer belongs to the upper row of a QC pair"),
+        }
+    }
+
+    pub fn is_mixer(self) -> bool {
+        matches!(self, Self::FIRST_MIXER | Self::MIXER)
+    }
 
     pub fn cell(row: u8, column: u8) -> Self {
         Self(row * 8 + column)
     }
 
     pub fn row(self) -> u8 {
-        self.0 / 8
+        match self {
+            Self::FIRST_MIXER => 0,
+            Self::MIXER => 2,
+            _ => self.0 / 8,
+        }
     }
     pub fn column(self) -> u8 {
         self.0 % 8
     }
 
     pub fn address(self) -> Address {
-        if self == Self::MIXER {
-            Address::Mixer { row: 2 }
+        if self.is_mixer() {
+            Address::Mixer { row: self.row() }
         } else {
             Address::Cell {
                 row: self.row(),
@@ -54,6 +71,10 @@ pub(super) enum Purpose {
 
 impl Binding {
     pub fn new(draft: &Draft, catalog: &Catalog, purpose: Purpose) -> Result<Self> {
+        ensure!(
+            draft.doc.blocks.values().all(|b| b.sidechain.is_none()),
+            "QC sidechains are draft-only. Dynamic menus and source and sink flags need connected verification"
+        );
         let checked = Draft::parse(&serde_json::to_vec(&draft.doc)?, catalog)?;
         ensure!(
             checked.id()? == draft.id()? && checked.library == draft.library,
@@ -124,7 +145,7 @@ impl Binding {
         self.draft.check_retained(draft)?;
         let next = Self::new(draft, catalog, purpose)?;
         ensure!(
-            next.draft.doc.parallel == self.draft.doc.parallel
+            !self.draft.changes_routing(&next.draft)
                 && next.grid() == self.grid()
                 && next.draft.doc.name == self.draft.doc.name
                 && next.draft.doc.catalog_sha256 == self.draft.doc.catalog_sha256
@@ -198,6 +219,7 @@ impl Binding {
                 continue;
             }
             let (row, c) = (usize::from(column.row()), column.column());
+            block.check_looper(bytes, row, c.into(), insertion)?;
             self.microphones
                 .read(column, bytes, insertion, &mut values)?;
             for (channel, selector) in block.assets.iter().enumerate() {
@@ -253,8 +275,11 @@ impl Binding {
                 values.insert(key, Raw::Number(raw.to_bits()));
             }
         }
-        if includes(Slot::MIXER) {
-            self.read_mixer(bytes, insertion, &mut values)?;
+        for (r, _) in self.draft.doc.splits() {
+            let slot = Slot::mixer(r);
+            if includes(slot) {
+                self.read_mixer(slot, bytes, insertion, &mut values)?;
+            }
         }
         if !insertion {
             for table in self.assignments.iter().filter(|a| includes(a.column)) {
@@ -266,7 +291,7 @@ impl Binding {
 
     fn display(&self, (col, key): &Addressed, value: &Raw) -> Value {
         match (key, value) {
-            (Key::Numeric(name, _), Raw::Number(bits)) if *col == Slot::MIXER => {
+            (Key::Numeric(name, _), Raw::Number(bits)) if col.is_mixer() => {
                 lanes::display(name, *bits)
             }
             (Key::Numeric(name, _), Raw::Number(bits)) => {
@@ -286,8 +311,8 @@ impl Binding {
             result[at(c)] =
                 json!({"id":t.id,"controls":{},"assets":vec![Value::Null;t.assets.len()]});
         }
-        if self.draft.doc.parallel.is_some() {
-            result[lanes::MIXER] = json!({"id":lanes::id(),"controls":{}});
+        for (r, _) in self.draft.doc.splits() {
+            result[at(Slot::mixer(r))] = json!({"id":lanes::id(),"controls":{}});
         }
         for (address @ (column, key), value) in values {
             let display = self.display(address, value);
@@ -330,7 +355,7 @@ impl Binding {
         match key {
             Key::Numeric(name, _) => {
                 row["control"] = json!(name);
-                row["unit"] = if *column == Slot::MIXER {
+                row["unit"] = if column.is_mixer() {
                     json!(
                         lanes::index(name)
                             .ok()
@@ -370,7 +395,7 @@ impl Binding {
                 doc.scenes.insert(*scene, label.clone());
                 continue;
             }
-            if *column == Slot::MIXER
+            if column.is_mixer()
                 && let Key::Numeric(key, scene) = key
             {
                 let value = self.display(address, raw);
@@ -378,7 +403,7 @@ impl Binding {
                     !value.is_null(),
                     "manual mixer control has no exact display value"
                 );
-                let controls = doc.lanes.entry(lanes::MIXER.into()).or_default();
+                let controls = doc.lanes.entry(at(*column)).or_default();
                 if let Some(scene) = scene {
                     controls
                         .get_mut(key)
@@ -427,8 +452,8 @@ impl Binding {
 }
 
 pub(super) fn at(slot: Slot) -> String {
-    if slot == Slot::MIXER {
-        return lanes::MIXER.into();
+    if slot.is_mixer() {
+        return format!("R{}.mixer", slot.row() + 1);
     }
     format!("R{}C{}", slot.row() + 1, slot.column() + 1)
 }

@@ -17,7 +17,7 @@ mod delivery;
 pub use delivery::{CaptureStep, Creation, Delivery, Permit, Submission};
 mod device;
 #[cfg(test)]
-pub(crate) use device::tests::guarded_target;
+pub(crate) use device::tests::{guarded_target, scene_targets};
 pub use device::{DeviceProfile, TargetRead, read_target};
 mod independent;
 mod installed;
@@ -34,6 +34,7 @@ pub use pair::{Pair, PairInput, PairObservation, PairReceipt};
 mod readiness;
 mod recall;
 mod saved;
+mod scenes;
 pub use recall::{ProgramChange, RecallObservation, RecallPermit, RecallTransport, Selection};
 pub use saved::References;
 #[cfg(test)]
@@ -44,8 +45,8 @@ pub use trial::PairTrial;
 mod working;
 pub(crate) use readiness::creation_supported;
 pub use working::{
-    ActiveSave, ActiveSaveWrite, LiveChange, LiveRequest, LiveRevision, LiveSession, LiveTone,
-    ParameterTrial, ParameterWrite, ToneUpdate, WorkingObservation,
+    ActiveSave, ActiveSaveWrite, LiveChange, LiveRequest, LiveRevision, LiveSaved, LiveSession,
+    LiveTone, ParameterTrial, ParameterWrite, ToneUpdate, WorkingObservation,
 };
 
 /// A replayed edit and reversal bound to the original library selection.

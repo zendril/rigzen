@@ -1,4 +1,4 @@
-//! v6 only. Compile one complete reversible sequence before its first
+//! v6 and v7. Compile one complete reversible sequence before its first
 //! write. Recompute the same sequence for rehearsal and journal replay.
 use super::*;
 use crate::digest;
@@ -35,6 +35,20 @@ pub fn exercise(
         .get(ordinal)
         .context("unknown QC trial control")?;
     let model = trial.id;
+    // Check every pinned start on this fresh insertion before the first
+    // scalar write. Repeat the same checks on offline journal replay.
+    if ordinal == 0 {
+        for field in &trial.probes {
+            if let Some(expected) = field.measured_start {
+                let (raw, _) = compare::scalar(grid, model, field.index, field.target)?;
+                ensure!(
+                    raw.to_bits() == expected.to_bits(),
+                    "QC measured insertion changed for {model} {}",
+                    field.key
+                );
+            }
+        }
+    }
     let skip = |why| {
         Exercise::Skip(json!({
             "skipped":why, "model":model, "index":p.index, "key":p.key
@@ -67,7 +81,7 @@ pub fn exercise(
     let Ok((initial, _)) = compare::scalar(grid, model, p.index, p.target) else {
         return Ok(skip("unsupported_native_field"));
     };
-    if !p.matches_insertion(initial) || initial == p.target {
+    if (p.measured_start.is_none() && !p.matches_insertion(initial)) || initial == p.target {
         return Ok(Exercise::Skip(json!({
             "skipped":"default_mismatch","model":model,"index":p.index,
             "key":p.key,"expected":p.expected,"read":initial
@@ -146,7 +160,7 @@ pub fn review(trials: &[Trial], review: &mut Value) -> Result<()> {
             verified.insert(p.index);
         }
     }
-    // Every v6 write receives a separate exact readback. Keep the largest
+    // Every write receives a separate exact readback. Keep the largest
     // possible journal inside the same event bound enforced by replay.
     let controls = trials.iter().map(|t| t.probes.len()).sum::<usize>();
     ensure!(

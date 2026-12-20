@@ -3,6 +3,8 @@ use crate::qc::source::repository::Trial;
 use std::collections::BTreeMap;
 
 pub(super) mod gated;
+pub(super) mod looper;
+mod unverified;
 
 #[derive(Serialize)]
 pub(super) struct Revision {
@@ -23,6 +25,9 @@ pub struct VerificationPlan {
 }
 
 impl VerificationPlan {
+    pub(super) fn records_scalar_grids(&self) -> bool {
+        self.review["version"] == 6 || self.review["version"] == 7
+    }
     /// Separately approved reversible tests for switches, exact choices
     /// and controls with a single binary dependency. Never clear edits.
     pub fn extended(
@@ -240,8 +245,32 @@ impl VerificationPlan {
         plan.complete_trial(review)
     }
 
+    /// One declared continuous setting on one generated grid block. The trial
+    /// never changes the QC scene pointer or the blank's signal path.
+    pub fn scene_control(
+        source: VacantGrid,
+        spare: u8,
+        model: u32,
+        key: &str,
+        isolation: Isolation,
+    ) -> Result<Self> {
+        let mut plan = Self::new(source, spare, &[model], 0, false, isolation)?;
+        let catalog = crate::qc::Catalog::from_target(plan.source.target_data().1)?;
+        let spec = catalog.spec(model)?;
+        ensure!(
+            spec.generated() && !matches!(spec.category, 13 | 14 | 27 | 29),
+            "expected an ordinary generated QC model"
+        );
+        plan.trials[0].probes.retain(|p| p.key == key);
+        let review = scene_control::review(&plan)?;
+        plan.complete_trial(review)
+    }
+
     pub(super) fn needs_complete_journal(&self) -> bool {
-        self.structure.is_some() || !self.microphones.is_empty()
+        self.structure.is_some()
+            || !self.microphones.is_empty()
+            || self.review["format"] == looper::FORMAT
+            || self.review["format"] == scene_control::FORMAT
     }
 
     fn complete_trial(mut self, mut review: Value) -> Result<Self> {

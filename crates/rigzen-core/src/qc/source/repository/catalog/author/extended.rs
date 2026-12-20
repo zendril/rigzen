@@ -33,6 +33,52 @@ impl Extended {
 }
 
 impl Probe {
+    pub(super) fn choice(
+        index: usize,
+        key: String,
+        labels: Vec<Value>,
+        mode: Option<String>,
+        declared: f64,
+        base: i32,
+    ) -> Option<Self> {
+        let ordinal = declared - f64::from(base);
+        if labels.len() < 2
+            || !ordinal.is_finite()
+            || ordinal.fract() != 0.
+            || ordinal < 0.
+            || ordinal >= labels.len() as f64
+        {
+            return None;
+        }
+        let source = ordinal as usize;
+        let target = if source == 0 { 1 } else { source - 1 };
+        let last = (labels.len() - 1) as f32;
+        let from = labels[source].clone();
+        let to = labels[target].clone();
+        Some(Self {
+            gate: None,
+            index,
+            key,
+            unit: if from.is_boolean() {
+                "switch"
+            } else {
+                "choice"
+            }
+            .into(),
+            declared,
+            display: f64::from(base) + target as f64,
+            expected: source as f32 / last,
+            measured_start: None,
+            target: target as f32 / last,
+            extended: Some(Extended {
+                labels,
+                mode,
+                from,
+                to,
+            }),
+        })
+    }
+
     pub(crate) fn matches_insertion(&self, raw: f32) -> bool {
         if let Some(extra) = &self.extended
             && !extra.labels.is_empty()
@@ -104,7 +150,10 @@ impl Catalog {
                     continue;
                 };
                 let (key, mode) = if let Some(fields) = &spec.fields {
-                    let Some(f) = fields.iter().find(|f| f.index == index) else {
+                    let Some(f) = fields
+                        .iter()
+                        .find(|f| f.index == index && f.draft_only.is_none())
+                    else {
                         continue;
                     };
                     (
@@ -186,37 +235,9 @@ impl Catalog {
                     }
                     _ => continue,
                 };
-                let ordinal = declared - f64::from(base);
-                if ordinal.fract() != 0. || ordinal < 0. || ordinal >= labels.len() as f64 {
-                    continue;
+                if let Some(choice) = Probe::choice(index, key, labels, mode, declared, base) {
+                    probes.push(choice);
                 }
-                let source = ordinal as usize;
-                let target = if source == 0 { 1 } else { source - 1 };
-                let last = (labels.len() - 1) as f32;
-                let from = labels[source].clone();
-                let to = labels[target].clone();
-                probes.push(Probe {
-                    gate: None,
-                    index,
-                    key,
-                    unit: if from.is_boolean() {
-                        "switch"
-                    } else {
-                        "choice"
-                    }
-                    .into(),
-                    declared,
-                    display: f64::from(base) + target as f64,
-                    expected: source as f32 / last,
-                    measured_start: None,
-                    target: target as f32 / last,
-                    extended: Some(Extended {
-                        labels,
-                        mode,
-                        from,
-                        to,
-                    }),
-                });
             }
         }
         let modes: BTreeSet<_> = probes

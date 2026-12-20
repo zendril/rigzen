@@ -1,0 +1,404 @@
+//! One fully synthetic path from a checked recall to a new save and home.
+//! Reuse the ordinary import receiver and PC transport, including faults.
+use super::*;
+use crate::h90::install::{LiveChange, LiveRequest, LiveTone};
+
+const EDIT: u8 = 42;
+const DEST: u8 = 41;
+const MIX: [u32; 3] = [0, 6, 0];
+const SIZE: [u32; 3] = [0, 6, 2];
+
+fn marked(store: &Playlist, changes: &[([u32; 3], f32)]) -> Result<Vec<u8>> {
+    builder::working_recall(
+        &store.list,
+        store.entries.values().map(|e| (&e.ids, e.name.as_str())),
+        &store.entries[&EDIT].raw,
+        EDIT,
+        Some(1),
+        changes,
+        |_| {},
+    )
+}
+
+fn open() -> Result<(Library, LiveSession, Playlist)> {
+    let (base, library) = fixture()?;
+    let mut source: Value = crate::source::change_document(SOURCE)?;
+    source["routing"] = json!("series");
+    source["b"]["settings"] = json!({"input_gain_db":-2.3});
+    source["b"]["controls"] = json!({"Mod Level":6.8});
+    let bytes = serde_json::to_vec(&source)?;
+    let draft = NativeLibrary::new(&library)?.compile(&bytes, None)?;
+    let initial = LibraryCreation::prepare(&base, &library, &bytes, EDIT, None)?;
+    let id = initial.preview()["create_id"].as_str().unwrap().to_owned();
+    let mut pedal = Probe::new(base.clone(), EDIT, "ok");
+    initial.authorize(&id, true, true)?.deliver(&mut pedal)?;
+    let (store, _, _) = observation(&pedal.sim.state, 99, &[])?;
+    let (selected, raw, _) = observation(&store, EDIT, &[])?;
+    let selection = draft.library_selection(&store, EDIT)?;
+    let id = selection.preview()["selection_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut recall = Selector::new(&store, &selected);
+    recall.send(selection, &id)?;
+    let clean = WorkingObservation::test_capture(&store, raw)?.0;
+    Ok((library, draft.live_session(&recall.log, clean)?, selected))
+}
+
+fn edited() -> Result<(Library, LiveSession, LiveTone, Playlist)> {
+    let (library, mut session, selected) = open()?;
+    let request = LiveRequest::Change {
+        changes: vec![
+            LiveChange {
+                side: 'A',
+                control: "Mix".into(),
+                value: 31.,
+            },
+            LiveChange {
+                side: 'A',
+                control: "Size".into(),
+                value: 37.,
+            },
+        ],
+    };
+    let mut revision = session.plan(&request)?;
+    let mut changes = vec![];
+    for (at, key, value) in [(MIX, "mmix", 31), (SIZE, "size", 37)] {
+        changes.push((at, f32::from(value)));
+        let events =
+            builder::knob_events(&selected.entries[&EDIT].ids.program, EDIT, at, key, value);
+        revision.observe(&events, &marked(&selected, &changes)?, None)?;
+    }
+    let (obs, state) = WorkingObservation::test_capture(&selected, marked(&selected, &changes)?)?;
+    revision.finish(&mut session, obs)?;
+    let tone = LiveTone::parse(session.tone()?["yaml"].as_str().unwrap().as_bytes())?;
+    assert!(session.plan(&session.tone_request(&tone)?)?.is_empty());
+    Ok((library, session, tone, state))
+}
+
+#[test]
+fn unrelated_hand_edit_blocks_an_accepted_revision_until_exact_manual_return() -> Result<()> {
+    let (library, mut session, accepted, state) = edited()?;
+    let first = session.prepare_save(&accepted, &library, "Keep", DEST, None)?;
+    let previous = first.preview()["save_id"].clone();
+    let candidate = first.candidate().to_vec();
+    let observe = |changes: &[([u32; 3], f32)]| {
+        WorkingObservation::test_capture(&state, marked(&state, changes)?).map(|(read, _)| read)
+    };
+    let approved = [(MIX, 31.), (SIZE, 37.)];
+    // The synthetic Spring displays 7 for its original 6.8. A manual move
+    // to exactly 7 still changes the scalar and its position.
+    for level in [34., 7.] {
+        let changes = [approved[0], approved[1], ([1, 6, 5], level)];
+        let report = session.refresh(observe(&changes)?)?;
+        let control = &report["manual_controls"][0];
+        assert_eq!(control["side"], "B");
+        assert_eq!(control["control"], "Mod Level");
+        assert_eq!(control["approved"], json!(6.8_f32));
+        assert_eq!(control["current"], json!(level));
+        let exported = LiveTone::parse(session.tone()?["yaml"].as_str().unwrap().as_bytes())?;
+        for tone in [&accepted, &exported] {
+            assert!(session.plan(&session.tone_request(tone)?)?.is_empty());
+            assert!(
+                session
+                    .prepare_save(tone, &library, "Keep", DEST, None)
+                    .is_err()
+            );
+        }
+    }
+    let release = session.refresh(observe(&approved)?)?;
+    assert_eq!(release["manual_controls"], json!([]));
+    let next = session.prepare_save(&accepted, &library, "Keep", DEST, Some(candidate))?;
+    assert_ne!(next.preview()["save_id"], previous);
+    assert_eq!(
+        next.preview()["live"]["changes"].as_array().unwrap().len(),
+        2
+    );
+    assert!(
+        next.authorize_save(previous.as_str().unwrap(), true, true)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn spring_b_low_damping_uses_its_saved_field_and_preserves_fractional_gain() -> Result<()> {
+    use crate::h90::source::PropertyValue;
+    let (library, mut session, selected) = open()?;
+    let at = [1, 6, 6];
+    let request = LiveRequest::Change {
+        changes: vec![LiveChange {
+            side: 'B',
+            control: "Low Damp".into(),
+            value: 27.,
+        }],
+    };
+    let mut revision = session.plan(&request)?;
+    let events = builder::knob_events(&selected.entries[&EDIT].ids.program, EDIT, at, "ldmp", 27);
+    let snapshot = marked(&selected, &[(at, 27.)])?;
+    revision.observe(&events, &snapshot, None)?;
+    let (after, _) = WorkingObservation::test_capture(&selected, snapshot)?;
+    revision.finish(&mut session, after)?;
+    let tone = LiveTone::parse(session.tone()?["yaml"].as_str().unwrap().as_bytes())?;
+    let mut save = session.prepare_save(&tone, &library, "Keep", DEST, None)?;
+    let change = &save.preview()["live"]["changes"][0];
+    assert_eq!(change["side"], "B");
+    assert_eq!(change["saved_field"], "ldmp");
+    assert_eq!(
+        save.preview()["saved_tone"]["definition"]["b"]["controls"]["Low Damping"],
+        27.
+    );
+    let decoded = crate::h90::parse_native(save.candidate())?;
+    assert_eq!(decoded.algorithm_data[&'B']["ldmp"].as_f64(), Some(27.));
+    let spring = builder::Effect::read(&decoded, 1)?;
+    let PropertyValue::Float(gain) = spring.properties[&0].scalar else {
+        anyhow::bail!("expected a floating B input gain");
+    };
+    assert_eq!(gain.to_bits(), (-2.3_f32).to_bits());
+    assert_eq!(save.simulate()?["device_writes"], 0);
+    save.draft.program.effects[1]
+        .properties
+        .get_mut(&0)
+        .unwrap()
+        .scalar = PropertyValue::Float(gain.next_up());
+    assert!(session.save_evidence(save.target, &save.draft).is_err());
+    Ok(())
+}
+
+#[test]
+fn only_the_exact_complete_accepted_definition_can_stage_a_new_init() -> Result<()> {
+    let (library, mut session, clean) = open()?;
+    let tone = LiveTone::parse(session.tone()?["yaml"].as_str().unwrap().as_bytes())?;
+    assert!(
+        session
+            .prepare_save(&tone, &library, "New", DEST, None)
+            .is_err()
+    );
+    let observed = WorkingObservation::test_capture(&clean, marked(&clean, &[(MIX, 31.)])?)?.0;
+    session.refresh(observed)?;
+    let manual = LiveTone::parse(session.tone()?["yaml"].as_str().unwrap().as_bytes())?;
+    assert!(
+        session
+            .prepare_save(&manual, &library, "New", DEST, None)
+            .is_err()
+    );
+
+    let (library, session, accepted, state) = edited()?;
+    assert!(
+        session
+            .prepare_save(&tone, &library, "New", DEST, None)
+            .is_err()
+    );
+    assert!(LibraryCreation::prepare(&state, &library, SOURCE, DEST, None).is_err());
+    for (name, slot) in [
+        ("New", EDIT),
+        ("New", 99),
+        ("New", 0),
+        ("New", 100),
+        ("New pair", DEST),
+        ("INIT Program", DEST),
+        ("", DEST),
+    ] {
+        assert!(
+            session
+                .prepare_save(&accepted, &library, name, slot, None)
+                .is_err()
+        );
+    }
+    let review = session.prepare_save(&accepted, &library, "Keep", DEST, None)?;
+    let data = review.preview();
+    assert_eq!(data["live"]["changes"].as_array().unwrap().len(), 2);
+    assert_eq!(data["live"]["matching_revision_writes"], 0);
+    assert_eq!(data["live"]["unrelated_fields_preserved"], true);
+    assert_eq!(
+        data["saved_tone"]["definition"]["a"]["controls"]["Mix"],
+        31.
+    );
+    let mut doc = session.tone()?["definition"].clone();
+    let json = LiveTone::parse(&serde_json::to_vec(&doc)?)?;
+    let reopen = |tone: &LiveTone| {
+        session.prepare_save(
+            tone,
+            &library,
+            "Keep",
+            DEST,
+            Some(review.candidate().to_vec()),
+        )
+    };
+    assert_eq!(reopen(&json)?.preview(), data);
+    doc["settings"][0]["value"] = 42.into();
+    let wrong = LiveTone::parse(&serde_json::to_vec(&doc)?)?;
+    assert!(reopen(&wrong).is_err());
+    let id = data["save_id"].as_str().unwrap();
+    assert!(reopen(&json)?.authorize(id, true, true).is_err());
+    assert!(reopen(&json)?.authorize_save(id, false, true).is_err());
+    assert!(reopen(&json)?.authorize_save(id, true, false).is_err());
+    assert!(
+        reopen(&json)?
+            .authorize_save("edit-id", true, true)
+            .is_err()
+    );
+    let mut corrupt = review.candidate().to_vec();
+    corrupt[0] ^= 1;
+    assert!(
+        session
+            .prepare_save(&accepted, &library, "Keep", DEST, Some(corrupt))
+            .is_err()
+    );
+    let mut changed = reopen(&json)?;
+    changed.draft.program.routing = "parallel".into();
+    assert!(
+        session
+            .save_evidence(changed.target, &changed.draft)
+            .is_err()
+    );
+    let simulated = review.simulate()?;
+    assert_eq!(simulated["saved_readback_verified"], false);
+    assert_eq!(simulated["device_writes"], 0);
+    Ok(())
+}
+
+#[test]
+fn drift_and_journal_faults_stop_the_import_without_retry() -> Result<()> {
+    let (library, session, tone, state) = edited()?;
+    let review = session.prepare_save(&tone, &library, "Keep", DEST, None)?;
+    let id = review.preview()["save_id"].as_str().unwrap();
+    for (fault, sent) in [
+        ("stale", 0),
+        ("race", 0),
+        ("journal", 0),
+        ("lost", 1),
+        ("invalid", 1),
+        ("working", 1),
+        ("unrelated", 1),
+        ("unsaved", 1),
+        ("lost_read", 1),
+    ] {
+        let mut pedal = Probe::new(state.clone(), DEST, fault);
+        let plan = session.prepare_save(
+            &tone,
+            &library,
+            "Keep",
+            DEST,
+            Some(review.candidate().to_vec()),
+        )?;
+        assert!(
+            plan.authorize_save(id, true, true)?
+                .deliver(&mut pedal)
+                .is_err(),
+            "{fault}"
+        );
+        assert_eq!(pedal.submissions, sent, "{fault}");
+    }
+    Ok(())
+}
+
+#[test]
+fn saved_readback_marked_departure_verified_recall_and_separate_home() -> Result<()> {
+    let (library, session, tone, state) = edited()?;
+    let review = session.prepare_save(&tone, &library, "Keep", DEST, None)?;
+    let id = review.preview()["save_id"].as_str().unwrap();
+    let plan = session.prepare_save(
+        &tone,
+        &library,
+        "Keep",
+        DEST,
+        Some(review.candidate().to_vec()),
+    )?;
+    let mut pedal = Probe::new(state.clone(), DEST, "ok");
+    let receipt = plan.authorize_save(id, true, true)?.deliver(&mut pedal)?;
+    assert_eq!(pedal.submissions, 1);
+    assert_eq!(receipt["saved_readback_verified"], true);
+    assert_eq!(receipt["other_slots_unchanged"], 98);
+    assert_eq!(receipt["working_edit_preserved"], true);
+    assert_eq!(receipt["recall_verified"], false);
+    let after = &pedal.sim.state;
+    let verify =
+        |after: &Playlist| review.saved_live(&state, &pedal.intent, after.clone(), &pedal.response);
+    assert!(
+        review
+            .saved_live(&state, b"", after.clone(), &pedal.response)
+            .is_err()
+    );
+    assert!(
+        review
+            .saved_live(&state, &pedal.intent, after.clone(), b"")
+            .is_err()
+    );
+    let mut dirty_lost = after.clone();
+    dirty_lost.edit_marker = None;
+    assert!(verify(&dirty_lost).is_err());
+    let saved = verify(after)?;
+    assert_eq!(saved.receipt(), &receipt);
+    let first = saved.recall()?;
+    let key = first.preview()["selection_id"].as_str().unwrap();
+    assert_ne!(id, key);
+    assert!(first.preview()["requires_leave_saved_edit"] == true);
+    let (selected, snapshot, events) = observation(after, DEST, &[])?;
+    let read = WorkingObservation::test_capture(after, snapshot.clone())?.0;
+    let mut transport = Selector::new(after, &selected);
+    assert!(transport.send(saved.recall()?, key).is_err());
+    for (id, muted, leave, map) in [
+        (id, true, true, true),
+        (key, false, true, true),
+        (key, true, false, true),
+        (key, true, true, false),
+    ] {
+        assert!(
+            saved
+                .recall()?
+                .leave_saved_edit(id, muted, leave, map, |p| p.deliver(&mut transport))
+                .is_err()
+        );
+    }
+    assert!(transport.sent.is_empty());
+    transport.check.working_sha256 = digest(b"manual change after review");
+    assert!(
+        saved
+            .recall()?
+            .leave_saved_edit(key, true, true, true, |p| p.deliver(&mut transport))
+            .is_err()
+    );
+    assert!(transport.sent.is_empty());
+    let mut transport = Selector::new(after, &selected);
+    let mut delivered = saved
+        .recall()?
+        .leave_saved_edit(key, true, true, true, |p| p.deliver(&mut transport))?;
+    assert_eq!(transport.sent, [[0xc0, DEST - 1]]);
+    let log = &transport.log;
+    delivered["feedback"] = selected.check_library_events(DEST, &snapshot, &events)?;
+    assert_eq!(
+        log.selection_receipt(DEST, Some((&snapshot, &events)))?,
+        delivered
+    );
+    assert!(saved.recalled(log, &read, &snapshot, b"").is_err());
+    let (proof, back) = saved.recalled(log, &read, &snapshot, &events)?;
+    assert_eq!(proof["auditioned_controls_match"], true);
+    assert_eq!(proof["recall_verified"], true);
+    assert_eq!(proof["saved_positions_compared"], 99);
+    assert_eq!(back.preview()["slot"], 99);
+    assert_eq!(back.preview()["return_from_selection"], key);
+    for slip in [[(MIX, 32.)], [([1, 6, 0], 62.)]] {
+        let (changed, raw, event) = observation(after, DEST, &slip)?;
+        let wrong = WorkingObservation::test_capture(after, raw.clone())?.0;
+        let mut bad = log.clone();
+        bad.after = changed;
+        assert!(saved.recalled(&bad, &wrong, &raw, &event).is_err());
+    }
+    let (home, original, notifications) = observation(after, 99, &[])?;
+    let mut returning = Selector::new(&selected, &home);
+    let return_id = back.preview()["selection_id"].as_str().unwrap();
+    assert_ne!(return_id, key);
+    let (_, next) = saved.recalled(log, &read, &snapshot, &events)?;
+    let mut returned = returning.send(next, return_id)?;
+    assert_eq!(returning.sent, [[0xc0, 98]]);
+    returned["feedback"] = home.check_recall_events(99, &original, &notifications)?;
+    assert_eq!(
+        returning
+            .log
+            .selection_receipt(99, Some((&original, &notifications)))?,
+        returned
+    );
+    assert_eq!(back.verify(&returning.log)?["saved_positions_compared"], 99);
+    Ok(())
+}

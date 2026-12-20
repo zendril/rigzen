@@ -6,13 +6,16 @@
       "Fuzz":{"kind":"number","min":0,"max":100,"unit":"raw"},
       "Filter Env":{"kind":"number","min":-100,"max":100,"unit":"raw"},
       "Resonance":{"kind":"number","min":0,"max":100,"unit":"raw"},
-      "Release":{"kind":"number","min":0,"max":100,"unit":"raw"}
+      "Release":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Bias":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Pump Depth":{"kind":"number","min":0,"max":100,"unit":"raw"}
     }
   },
   "Bouquet Delay": {
     "chapter": "Delay",
     "controls": {
-      "Feedback":{"kind":"number","min":0,"max":10,"unit":"raw"}
+      "Feedback":{"kind":"number","min":0,"max":10,"unit":"raw"},
+      "Mod Depth":{"kind":"number","min":0,"max":100,"unit":"raw"}
     }
   },
   "Cosmic Web": {
@@ -20,7 +23,27 @@
     "controls": {
       "Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
       "Feedback A":{"kind":"number","min":0,"max":100,"unit":"raw"},
-      "Feedback B":{"kind":"number","min":0,"max":100,"unit":"raw"}
+      "Feedback B":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Detune A":{"kind":"number","min":-50,"max":50,"unit":"cents"},
+      "Detune B":{"kind":"number","min":-50,"max":50,"unit":"cents"}
+    }
+  },
+  "Glitch": {
+    "chapter": "Granular",
+    "controls": {
+      "Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Chance":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Env Sens":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Alias Amt":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Clock Slew":{"kind":"number","min":0,"max":200,"unit":"% Length"},
+      "Width":{"kind":"number","min":0,"max":100,"unit":"raw"}
+    }
+  },
+  "GrainMod": {
+    "chapter": "Granular",
+    "controls": {
+      "Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Width":{"kind":"number","min":0,"max":100,"unit":"raw"}
     }
   },
   "Head Space": {
@@ -33,13 +56,21 @@
       "Head 3 Lvl":{"kind":"number","min":0,"max":10,"unit":"raw"},
       "Pan 3":{"kind":"number","min":-10,"max":10,"unit":"raw"},
       "Head 4 Lvl":{"kind":"number","min":0,"max":10,"unit":"raw"},
-      "Pan 4":{"kind":"number","min":-10,"max":10,"unit":"raw"}
+      "Pan 4":{"kind":"number","min":-10,"max":10,"unit":"raw"},
+      "Rec Drive":{"kind":"number","min":0,"max":10,"unit":"raw"}
+    }
+  },
+  "Instant Flanger": {
+    "chapter": "Modulation",
+    "controls": {
+      "LFO Width":{"kind":"number","min":0,"max":100,"unit":"raw"}
     }
   },
   "Instant Phaser": {
     "chapter": "Modulation",
     "controls": {
-      "Depth":{"kind":"number","min":0,"max":100,"unit":"raw"}
+      "Depth":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "LFO Width":{"kind":"number","min":0,"max":100,"unit":"raw"}
     }
   },
   "PolyFlex": {
@@ -69,7 +100,8 @@
       "Fdbck Low":{"kind":"number","min":0,"max":100,"unit":"raw"},
       "Fdbck Mid":{"kind":"number","min":0,"max":100,"unit":"raw"},
       "Fdbck High":{"kind":"number","min":0,"max":100,"unit":"raw"},
-      "Slew Time":{"kind":"number","min":0,"max":1,"unit":"s"}
+      "Slew Time":{"kind":"number","min":0,"max":1,"unit":"s"},
+      "Mix":{"kind":"number","min":0,"max":100,"unit":"raw"}
     }
   },
   "Quadravox+": {
@@ -77,7 +109,10 @@
     "controls": {
       "Unison Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
       "Feedback":{"kind":"number","min":0,"max":99,"unit":"raw"},
-      "Auto EQ":{"kind":"number","min":0,"max":100,"unit":"raw"}
+      "Auto EQ":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Formant Link":{"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "Rise":{"kind":"number","min":0,"max":3000,"unit":"ms"},
+      "Fall":{"kind":"number","min":0,"max":3000,"unit":"ms"}
     }
   },
   "SP2016 Reverb": {
@@ -109,7 +144,13 @@
       "Length":{"kind":"number","min":60,"max":8000,"unit":"ms"},
       "Width":{"kind":"number","min":0,"max":100,"unit":"raw"},
       "Reverb Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
-      "Reverb Decay":{"kind":"number","min":0.01,"max":30,"unit":"s"}
+      "Reverb Decay":{"kind":"number","min":0.01,"max":30,"unit":"s"},
+      "Chance":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Env Sens":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Pitch Chance":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Detune":{"kind":"number","min":-50,"max":50,"unit":"cents"},
+      "Spread Amt":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "LFO Amount":{"kind":"number","min":-100,"max":100,"unit":"raw"}
     }
   },
   "VocalShift": {
@@ -124,7 +165,13 @@
       "Feedback C":{"kind":"number","min":0,"max":99,"unit":"raw"},
       "Gain A":{"kind":"number","min":-60,"max":6,"unit":"dB"},
       "Gain B":{"kind":"number","min":-60,"max":6,"unit":"dB"},
-      "Gain C":{"kind":"number","min":-60,"max":6,"unit":"dB"}
+      "Gain C":{"kind":"number","min":-60,"max":6,"unit":"dB"},
+      "Formant Link":{"kind":"number","min":-100,"max":100,"unit":"raw"},
+      "Formant A":{"kind":"number","min":-600,"max":600,"unit":"cents"},
+      "Formant B":{"kind":"number","min":-600,"max":600,"unit":"cents"},
+      "Formant C":{"kind":"number","min":-600,"max":600,"unit":"cents"},
+      "Rise":{"kind":"number","min":0,"max":3000,"unit":"ms"},
+      "Fall":{"kind":"number","min":0,"max":3000,"unit":"ms"}
     }
   },
   "VocalShiftMIDI": {
@@ -139,7 +186,8 @@
       "Gate Attack":{"kind":"number","min":1,"max":500,"unit":"ms"},
       "Gate Release":{"kind":"number","min":1,"max":500,"unit":"ms"},
       "Glide":{"kind":"number","min":0,"max":5000,"unit":"raw"},
-      "Auto EQ":{"kind":"number","min":0,"max":100,"unit":"raw"}
+      "Auto EQ":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Formant Link":{"kind":"number","min":-100,"max":100,"unit":"raw"}
     }
   },
   "VocalTune": {

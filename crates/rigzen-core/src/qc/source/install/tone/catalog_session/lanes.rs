@@ -7,8 +7,6 @@ use crate::qc::{
     models::{self, Role},
 };
 
-pub(super) const MIXER: &str = "R3.mixer";
-
 pub(super) fn id() -> u32 {
     models::lane(Role::Mixer)
 }
@@ -29,7 +27,8 @@ fn scene_allowed(index: usize) -> bool {
 }
 
 pub(in crate::qc) fn scope() -> Value {
-    json!({"at":MIXER,"requires":"linked_parallel",
+    json!({"at":"R3.mixer","requires":"linked_parallel",
+        "locations":[{"at":"R1.mixer","requires":"parallel_r1"},{"at":"R3.mixer","requires":"parallel"}],
         "numeric_keys":controls().map(|(_,k)|k).collect::<Vec<_>>(),
         "scene_numeric_keys":controls().filter(|(i,_)|scene_allowed(*i)).map(|(_,k)|k).collect::<Vec<_>>(),
         "defaults":"observed when the split is added","device_write_allowed":false})
@@ -57,17 +56,33 @@ pub(super) fn bind(
     assignments: &mut Vec<scenes::Assignment>,
 ) -> Result<Settings> {
     ensure!(
-        draft.doc.lanes.keys().all(|k| k == MIXER),
-        "connected catalog lanes support the row 3 parallel mixer only"
+        draft
+            .doc
+            .lanes
+            .keys()
+            .all(|k| matches!(k.as_str(), "R1.mixer" | "R3.mixer")),
+        "connected catalog lanes support only mixers on declared parallel paths"
     );
     let mut requested = Settings::new();
-    if !draft.doc.linked() {
+    if !draft.doc.routed() {
         return Ok(requested);
     }
-    catalog.check_linked_declarations(draft.doc.parallel.is_some())?;
-    let Some(overrides) = draft.doc.lanes.get(MIXER) else {
-        return Ok(requested);
-    };
+    catalog.check_linked_declarations(draft.doc.splits().next().is_some())?;
+    for (r, _) in draft.doc.splits() {
+        let slot = Slot::mixer(r);
+        if let Some(overrides) = draft.doc.lanes.get(&binding::at(slot)) {
+            bind_mixer(slot, overrides, &mut requested, assignments)?;
+        }
+    }
+    Ok(requested)
+}
+
+fn bind_mixer(
+    slot: Slot,
+    overrides: &BTreeMap<String, Value>,
+    requested: &mut Settings,
+    assignments: &mut Vec<scenes::Assignment>,
+) -> Result<()> {
     for (key, value) in overrides {
         let i = index(key)?;
         let scale = catalog::range(id(), i).context("unreviewed QC mixer scale")?;
@@ -86,23 +101,20 @@ pub(super) fn bind(
                 values.insert(scene.parse()?, encode(v)?);
             }
             assignments.push(scenes::Assignment {
-                column: Slot::MIXER,
+                column: slot,
                 control: Some(key.clone()),
                 values,
             });
         } else {
-            requested.insert(
-                (Slot::MIXER, Key::Numeric(key.clone(), None)),
-                encode(value)?,
-            );
+            requested.insert((slot, Key::Numeric(key.clone(), None)), encode(value)?);
         }
     }
-    Ok(requested)
+    Ok(())
 }
 
 impl Binding {
     pub(super) fn model(&self, slot: Slot) -> u32 {
-        if slot == Slot::MIXER {
+        if slot.is_mixer() {
             id()
         } else {
             self.blocks[&slot].id
@@ -110,7 +122,7 @@ impl Binding {
     }
 
     pub(super) fn parameter(&self, slot: Slot, key: &str) -> Result<usize> {
-        if slot == Slot::MIXER {
+        if slot.is_mixer() {
             index(key)
         } else {
             Ok(self.controls[&slot].numeric[key].index)
@@ -119,27 +131,31 @@ impl Binding {
 
     pub(super) fn read_mixer(
         &self,
+        slot: Slot,
         bytes: &[u8],
         insertion: bool,
         values: &mut Settings,
     ) -> Result<()> {
-        if self.draft.doc.parallel.is_none() {
-            return Ok(());
-        }
         for (i, key) in controls() {
-            let address = (Slot::MIXER, Key::Numeric(key, None));
+            let address = (slot, Key::Numeric(key, None));
             if !insertion && self.assigned(&address) {
                 continue;
             }
-            let table = compare::mixer_table(bytes, id(), i, false)?;
+            let table = compare::mixer_table(bytes, slot.row(), id(), i, false)?;
             values.insert(address, Raw::Number(table.values[0].to_bits()));
         }
         Ok(())
     }
 }
 
-pub(super) fn project(grid: &[u8], key: &str, scene: Option<char>, bits: u32) -> Result<Vec<u8>> {
-    let table = compare::mixer_table(grid, id(), index(key)?, scene.is_some())?;
+pub(super) fn project(
+    grid: &[u8],
+    slot: Slot,
+    key: &str,
+    scene: Option<char>,
+    bits: u32,
+) -> Result<Vec<u8>> {
+    let table = compare::mixer_table(grid, slot.row(), id(), index(key)?, scene.is_some())?;
     let selected = scene.map(scenes::index).transpose()?;
     let mut changed = grid.to_vec();
     for (i, leaf) in table.leaves.into_iter().enumerate() {

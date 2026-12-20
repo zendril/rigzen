@@ -46,6 +46,23 @@ pub(super) fn inserted_at(before: &[u8], after: &[u8], trial: &Trial, column: us
     insertion(before, after, trial, 2, column, (0, 0))
 }
 
+/// Preserve the exact native split representation in both directions.
+/// Unknown fields are never discarded when moving the endpoints.
+pub(in crate::qc) fn require_split(
+    data: &[u8],
+    lane: usize,
+    expected: &crate::qc::preset::Split,
+) -> Result<()> {
+    ensure!(matches!(lane, 0 | 2), "invalid QC split row");
+    let points = messages(&fields(data, row(data, 11, lane)?)?, 6)?;
+    ensure!(
+        points.len() == 1 && data[points[0].clone()] == expected.encode_to_vec(),
+        "QC split or merge differs from the approved route on row {}",
+        lane + 1
+    );
+    Ok(())
+}
+
 /// Port and split operations change only the named fields of this lane.
 /// Ignore device-managed DSP layout codes, including on generated models
 /// that have no standalone preset projection.
@@ -54,7 +71,7 @@ pub(in crate::qc) fn route(
     after: &[u8],
     lane: usize,
     ports: Option<(u32, u32)>,
-    points: Option<&crate::qc::preset::Split>,
+    points: Option<(&crate::qc::preset::Split, &crate::qc::preset::Split)>,
 ) -> Result<()> {
     let skip = |tag, i| matches!(tag, 20 | 21) || (tag == 11 && i == lane);
     ensure!(
@@ -86,18 +103,10 @@ pub(in crate::qc) fn route(
                 "QC ports differ from the approved route"
             );
         }
-        (None, Some(points)) => {
-            let prior = messages(&from, 6)?;
-            let observed = messages(&to, 6)?;
-            let neutral = crate::qc::preset::Split { split: -1, mix: -1 };
-            ensure!(
-                lane == 2
-                    && prior.len() == 1
-                    && observed.len() == 1
-                    && before[prior[0].clone()] == neutral.encode_to_vec()
-                    && after[observed[0].clone()] == points.encode_to_vec(),
-                "QC split or merge differs from the approved route"
-            );
+        (None, Some((previous, target))) => {
+            ensure!(previous != target, "redundant QC split change");
+            require_split(before, lane, previous)?;
+            require_split(after, lane, target)?;
         }
         _ => anyhow::bail!("ambiguous QC route change"),
     }
@@ -388,12 +397,14 @@ pub(in crate::qc) fn numeric_table(
 
 pub(in crate::qc) fn mixer_table(
     data: &[u8],
+    lane: u8,
     model: u32,
     index: usize,
     assigned: bool,
 ) -> Result<NumericTable> {
-    let mixers = messages(&fields(data, row(data, 11, 2)?)?, 8)?;
-    ensure!(mixers.len() == 1, "expected one row 3 QC mixer");
+    ensure!(matches!(lane, 0 | 2), "invalid QC mixer row");
+    let mixers = messages(&fields(data, row(data, 11, usize::from(lane))?)?, 8)?;
+    ensure!(mixers.len() == 1, "expected one row {} QC mixer", lane + 1);
     numeric_field(data, mixers[0].clone(), model, index, assigned)
 }
 

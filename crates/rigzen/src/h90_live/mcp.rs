@@ -1,7 +1,7 @@
 //! MCP over the same revision planner and Windows delivery as h90-live.
 //! Startup pins one selection. The transport is reachable only through an
 //! explicitly attached operator session and a single-use reviewed edit.
-use super::{LiveRequest, LiveSession, apply};
+use super::{Library, LiveRequest, LiveSession, LiveTone, apply};
 use anyhow::{Context, Result, ensure};
 use rigzen_core::h90::install::LiveChange;
 use rmcp::{
@@ -42,12 +42,15 @@ struct Preview {
     /// Set true to return all verified session edits to the original working values.
     #[serde(default)]
     restore: bool,
+    /// Review a change, repeat and exact reversal for every eligible effect knob.
+    #[serde(default)]
+    exercise_knobs: bool,
 }
 
 impl Preview {
     fn request(self) -> Result<LiveRequest> {
         ensure!(
-            self.tone_yaml.is_none(),
+            self.tone_yaml.is_none() && !self.exercise_knobs,
             "a complete live tone requires the active session"
         );
         match (self.changes, self.restore) {
@@ -72,6 +75,17 @@ impl Preview {
 struct Apply {
     /// Exact edit_id of the approved latest preview.
     edit_id: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SavePreview {
+    /// Accepted live tone YAML or JSON. All net settings must match the current history.
+    tone_yaml: String,
+    /// A new, unused H90 program title.
+    name: String,
+    /// Inactive INIT position in the verified playlist, 1 through 99.
+    slot: u8,
 }
 
 struct Journal {
@@ -134,18 +148,37 @@ impl Journal {
 
 struct State {
     session: LiveSession,
+    library: Library,
     initial_history: usize,
     journal: Option<Journal>,
 }
 
 impl State {
+    fn save_preview(&mut self, input: SavePreview) -> Result<Value> {
+        if let Some(log) = &mut self.journal {
+            log.pending = None;
+            ensure!(
+                !log.stopped,
+                "H90 session stopped. Inspect the journal before continuing"
+            );
+        }
+        let tone = LiveTone::parse(input.tone_yaml.as_bytes())?;
+        super::save::simulate(&self.session, &self.library, &tone, &input.name, input.slot)
+    }
+
     fn preview(&mut self, preview: Preview) -> Result<Value> {
         let mut history = self.initial_history;
         if let Some(log) = &mut self.journal {
             log.pending = None;
             history += log.completed;
         }
-        let request = if let Some(text) = preview.tone_yaml {
+        let request = if preview.exercise_knobs {
+            ensure!(
+                preview.changes.is_none() && preview.tone_yaml.is_none() && !preview.restore,
+                "choose a single H90 revision"
+            );
+            self.session.knob_exercise()?
+        } else if let Some(text) = preview.tone_yaml {
             ensure!(
                 preview.changes.is_none() && !preview.restore,
                 "choose a single H90 revision"
@@ -235,7 +268,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Preview 1 to 64 changes, the complete tone_yaml, or a restoration. Use h90_controls for labels, units and the last verified tone. Complete tones revert omitted session edits and protect manual changes. This replaces the previous preview. No device access.",
+        description = "Preview 1 to 64 changes, a complete tone_yaml, a restoration or exercise_knobs on the restored program. Use h90_controls for labels, units and the last verified tone. Complete tones revert omitted session edits and protect manual changes. This replaces the previous preview. No device access.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -244,6 +277,18 @@ impl Server {
     )]
     fn h90_preview(&self, Parameters(preview): Parameters<Preview>) -> Response {
         Ok(self.call(|s| s.preview(preview)))
+    }
+
+    #[tool(
+        description = "Rehearse a separate save of the exact accepted H90 tone to a verified inactive INIT. Cancels any pending edit. Returns a standalone library draft. No hardware access, file writes or save approval. Use h90-live-save in the CLI for a reviewed save and separate recall.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    fn h90_save_preview(&self, Parameters(input): Parameters<SavePreview>) -> Response {
+        Ok(self.call(|s| s.save_preview(input)))
     }
 
     #[tool(
@@ -300,6 +345,7 @@ impl ServerHandler for Server {
 #[tokio::main(flavor = "current_thread")]
 pub(super) async fn serve(
     session: LiveSession,
+    library: Library,
     initial_history: usize,
     output: Option<PathBuf>,
 ) -> Result<()> {
@@ -319,6 +365,7 @@ pub(super) async fn serve(
     let server = Server {
         state: Mutex::new(State {
             session,
+            library,
             initial_history,
             journal,
         }),
@@ -398,7 +445,9 @@ mod tests {
             assert!(router.has_route("h90_preview"));
             assert_eq!(router.has_route("h90_apply"), attached);
             assert_eq!(router.has_route("h90_refresh"), attached);
-            assert_eq!(router.list_all().len(), 2 + 2 * usize::from(attached));
+            assert!(router.has_route("h90_save_preview"));
+            assert!(!router.has_route("h90_save"));
+            assert_eq!(router.list_all().len(), 3 + 2 * usize::from(attached));
         }
         let changes = json!([{"side":"A","control":"Gain","value":-1},{"side":"B","control":"Mix","value":35}]);
         let parse = |data| serde_json::from_value::<Preview>(data);
@@ -428,6 +477,11 @@ mod tests {
         }
         assert!(serde_json::from_value::<Apply>(json!({"edit_id":"id","approve":true})).is_err());
         assert!(serde_json::from_value::<Empty>(json!({"slot":12})).is_err());
+        for key in ["out", "execute", "approve", "stage", "library", "selection"] {
+            let mut doc = json!({"tone_yaml":"draft","slot":2,"name":"Example"});
+            doc[key] = true.into();
+            assert!(serde_json::from_value::<SavePreview>(doc).is_err());
+        }
         Ok(())
     }
 

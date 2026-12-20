@@ -134,16 +134,18 @@ pub(super) fn topology(
 /// Use the same order with observed native targets and newly authored IDs.
 /// Finish both branches before placing the shared output.
 pub(super) fn insertions(target: &Definition, cells: Vec<(u8, u8, u32)>) -> Vec<Action> {
-    ordered_insertions(target.rows[2].split_points.first(), cells)
+    ordered_insertions([None, target.rows[2].split_points.first()], cells)
 }
 
 pub(super) fn ordered_insertions(
-    points: Option<&Split>,
+    points: [Option<&Split>; 2],
     mut cells: Vec<(u8, u8, u32)>,
 ) -> Vec<Action> {
     cells.sort_unstable_by_key(|&(row, column, _)| {
-        let after = row == 2 && points.is_some_and(|p| p.mix < i32::from(column));
-        (if after { 4 } else { row }, column)
+        let pair = row / 2;
+        let after = row.is_multiple_of(2)
+            && points[usize::from(pair)].is_some_and(|p| p.mix < i32::from(column));
+        (pair, if after { 2 } else { row % 2 }, column)
     });
     cells
         .into_iter()

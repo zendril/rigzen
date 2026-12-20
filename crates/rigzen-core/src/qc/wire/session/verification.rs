@@ -7,6 +7,7 @@ mod observations;
 mod plan;
 pub(in crate::qc) mod rehearse;
 mod run;
+mod scene_control;
 mod strict;
 pub(in crate::qc) mod structure;
 mod tone;

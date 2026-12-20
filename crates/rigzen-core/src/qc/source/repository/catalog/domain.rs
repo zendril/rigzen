@@ -46,11 +46,36 @@ fn axis(s: &str, lo: f64, hi: f64) -> Option<Vec<f64>> {
 
 impl<'a> Domain<'a> {
     pub(super) fn parse(p: &'a Parameter) -> Option<Self> {
+        if p.fields.contains_key("toggleStep") {
+            return None;
+        }
+        Self::draft_control(p)
+    }
+
+    // A named dependency must be resolved separately by the draft validator.
+    pub(super) fn draft_control(p: &'a Parameter) -> Option<Self> {
+        if p.fields.contains_key("linkedSceneMode") || p.kind == "toggleButton" {
+            return None;
+        }
+        Self::display(p)
+    }
+
+    // Only for an explicitly checked draft menu. Never a native encoder
+    // or permission to operate a button or change a linked scene mode.
+    pub(super) fn draft_menu(p: &'a Parameter) -> Option<Self> {
+        if p.fields.contains_key("toggleStep") {
+            return None;
+        }
+        match Self::display(p)? {
+            choice @ Self::Choice { .. } => Some(choice),
+            _ => None,
+        }
+    }
+
+    fn display(p: &'a Parameter) -> Option<Self> {
         let field = |name: &str| p.fields.get(name).map(String::as_str);
         if !matches!(field("hidden"), None | Some("false"))
             || !matches!(field("dynamic"), None | Some("false"))
-            || field("linkedSceneMode").is_some()
-            || field("toggleStep").is_some()
             || matches!(
                 p.name.trim().to_ascii_lowercase().as_str(),
                 "plugin mode" | "grid mode" | "bypass"
@@ -107,7 +132,7 @@ impl<'a> Domain<'a> {
                     curve,
                 })
             }
-            "switch" | "comboBox" | "rotarySwitch"
+            "switch" | "comboBox" | "rotarySwitch" | "toggleButton"
                 if skew == 1.
                     && table == (None, None)
                     && field("units").unwrap_or_default().is_empty() =>

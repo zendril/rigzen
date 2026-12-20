@@ -8,7 +8,9 @@ use crate::qc::{
 use serde_json::Value;
 mod connected_tone;
 mod gated;
+mod looper;
 mod microphones;
+mod scene_control;
 mod structure;
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
@@ -20,6 +22,9 @@ enum Failure {
     Unknown,
     WrongAddress,
     WrongDefault,
+    Measured,
+    BeforeBlank,
+    AfterBlank,
     ChangedMetadata,
     SharedBypass,
     BypassDrift,
@@ -206,7 +211,7 @@ impl Receiver {
         match self.edits {
             1 => {
                 assert_eq!(body, &[26, 10, 90, 8, 42, 4, 8, 37, 40, 0, 112, 2]);
-                let default = if self.fault == Failure::WrongDefault {
+                let default = if matches!(self.fault, Failure::WrongDefault | Failure::Measured) {
                     0.1
                 } else {
                     0.25
@@ -226,9 +231,12 @@ impl Receiver {
                 }
             }
             2 | 3 => {
-                let value: f32 = if self.edits == 2 {
+                let value: f32 = if self.edits == 2 && self.fault == Failure::Measured {
+                    // Inverse skew 2, step down by 1% of the display span.
+                    (f64::from(0.1_f32).sqrt() - 0.01).powi(2) as f32
+                } else if self.edits == 2 {
                     0.2401
-                } else if self.fault == Failure::WrongDefault {
+                } else if matches!(self.fault, Failure::WrongDefault | Failure::Measured) {
                     0.1
                 } else {
                     0.25
@@ -284,6 +292,11 @@ impl Transport for Receiver {
         let end = 3 + usize::from(report[1]) - 8;
         let cmd = u16::from_le_bytes([report[end], report[end + 1]]);
         let raw = &report[3..end];
+        if (self.fault == Failure::BeforeBlank && self.edits == 3 && cmd == FILE)
+            || (self.fault == Failure::AfterBlank && self.recalls == 1 && cmd == POSITION)
+        {
+            anyhow::bail!("simulated truncated reply")
+        }
         if matches!(cmd, KEEP_ALIVE | CONNECTION | VERSION | FILE | SCENE) {
             return self.bus.send(report);
         }
@@ -339,6 +352,72 @@ impl Transport for Receiver {
     }
 }
 
+#[test]
+fn paired_guard_starts_a_fresh_state_stream_before_reading_selection_and_outputs() -> Result<()> {
+    use crate::qc::{
+        sweep::{Outputs, Port},
+        wire::SceneOutputs,
+    };
+
+    struct Reopened {
+        device: Receiver,
+        streaming: bool,
+        output_reads: usize,
+    }
+    impl Transport for Reopened {
+        fn receive(&mut self, wait: Duration) -> Result<Option<[u8; 129]>> {
+            self.device.receive(wait)
+        }
+        fn send(&mut self, report: &[u8; 129]) -> Result<()> {
+            let end = 3 + usize::from(report[1]) - 8;
+            let cmd = u16::from_le_bytes([report[end], report[end + 1]]);
+            match cmd {
+                KEEP_ALIVE | CONNECTION | VERSION => (),
+                MODEL_REPO => self.streaming = true,
+                _ => assert!(self.streaming, "no state replies before ModelRepo"),
+            }
+            self.output_reads += usize::from(cmd == 3);
+            self.device.send(report)
+        }
+    }
+    let guard = SceneOutputs::new(
+        Outputs {
+            xlr_linked: Some(true),
+            trs_linked: Some(true),
+            headphones_plugged: Some(false),
+            ports: [1, 2, 4, 5, 6, 7, 8, 9]
+                .into_iter()
+                .map(|id| Port {
+                    id: Some(id),
+                    muted: Some(true),
+                    plugged: None,
+                })
+                .collect(),
+        },
+        Isolation::default(),
+    )?;
+    for fault in [Failure::None, Failure::LiveOutput] {
+        let mut device = Receiver::new(fault, false)?;
+        device.position = 0;
+        device.grid = prior()?;
+        let mut transport = Reopened {
+            device,
+            streaming: false,
+            output_reads: 0,
+        };
+        let result = guard.observe(&mut transport);
+        if fault == Failure::None {
+            assert_eq!(result?.position, 0);
+            assert_eq!(transport.output_reads, 2);
+        } else {
+            assert!(result.is_err());
+            assert_eq!(transport.output_reads, 1);
+        }
+        assert_eq!((transport.device.edits, transport.device.recalls), (0, 0));
+    }
+    Ok(())
+}
+
 fn run(device: &mut Receiver) -> Result<Vec<Value>> {
     let p = plan(device.dirty)?;
     assert_eq!(p.review()["max_control_tests"], 1);
@@ -374,6 +453,26 @@ fn clear_an_interrupted_test_requires_exact_backup_and_never_retries_edits() -> 
             assert!(result.is_err());
             assert_eq!(r.recalls, 0);
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn interrupted_blank_change_reports_the_stage_without_repeating_a_request() -> Result<()> {
+    for (fault, recalls, message) in [
+        (
+            Failure::BeforeBlank,
+            0,
+            "before sending the position request",
+        ),
+        (Failure::AfterBlank, 1, "selection unconfirmed"),
+    ] {
+        let mut qc = Receiver::new(fault, false)?;
+        let error = run(&mut qc).unwrap_err();
+        assert!(format!("{error:#}").contains(message), "{error:#}");
+        assert_eq!(qc.edits, 3);
+        assert_eq!(qc.recalls, recalls);
+        assert_eq!(qc.dirty, recalls == 0);
     }
     Ok(())
 }
@@ -617,6 +716,69 @@ fn attach_trial(
 }
 
 #[test]
+fn unverified_numeric_trials_pin_each_readback_and_do_not_repeat_finished_keys() -> Result<()> {
+    let base = || qc::Catalog::from_target(&verification_catalog());
+    let pending = |book: &qc::Catalog, ids: &[u32]| {
+        VerificationPlan::unverified(start(false)?, 8, ids, Isolation::default(), book)
+    };
+    let catalog = base()?;
+    for ids in [&[][..], &[37, 37], &[38]] {
+        assert!(pending(&catalog, ids).is_err());
+    }
+    assert!(
+        VerificationPlan::unverified(start(true)?, 8, &[37], Default::default(), &catalog).is_err()
+    );
+    let p = pending(&catalog, &[37, 38])?;
+    assert_eq!(p.review()["version"], 7);
+    assert_eq!(p.review()["model_ids"], serde_json::json!([37]));
+    assert_eq!(
+        p.review()["numeric_keys"]["37"],
+        serde_json::json!(["Level (dB)"])
+    );
+    assert_eq!(p.review()["max_parameter_writes"], 2);
+    assert_eq!(p.review()["max_bypass_writes"], 0);
+    let preview = p.review().clone();
+    let id = preview["plan_id"].as_str().unwrap();
+    let mut log = vec![];
+    let mut snapshots = std::collections::BTreeMap::new();
+    let mut values = vec![];
+    let mut seq = 0;
+    let mut device = Receiver::new(Failure::None, false)?;
+    verify_models(&mut device, p.approve(id)?, |mut e, bytes| {
+        seq += 1;
+        e["sequence"] = seq.into();
+        if let Some(grid) = bytes {
+            snapshots.insert(seq, grid.to_vec());
+        }
+        if e["observed"] == "scalar_readback" {
+            values.push(seq);
+        }
+        serde_json::to_writer(&mut log, &e)?;
+        log.push(b'\n');
+        Ok(())
+    })?;
+    assert_eq!(values.len(), 2);
+    let replay = |plan: &Value, tamper: Option<usize>| {
+        base()?.with_trials(start(false)?, &serde_json::to_vec(plan)?, &log, |n| {
+            if Some(n) == tamper {
+                Ok(vec![])
+            } else {
+                Ok(snapshots[&n].clone())
+            }
+        })
+    };
+    for n in values {
+        assert!(replay(&preview, Some(n)).is_err());
+    }
+    let book = replay(&preview, None)?;
+    assert!(pending(&book, &[37]).is_err());
+    let mut changed = preview;
+    changed["numeric_keys"]["37"][0] = "Other".into();
+    assert!(replay(&changed, None).is_err());
+    Ok(())
+}
+
+#[test]
 fn catalog_regression_requires_replayed_measurements_for_every_discovered_cell() -> Result<()> {
     let book = attach_trial(
         qc::Catalog::from_target(&verification_catalog())?,
@@ -642,6 +804,38 @@ fn catalog_regression_requires_replayed_measurements_for_every_discovered_cell()
         qc::Catalog::load(&book.encode()?)?
             .regression(2, true)
             .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn unverified_trial_uses_measured_default_only_on_an_exact_fresh_match() -> Result<()> {
+    let base = || qc::Catalog::from_target(&verification_catalog());
+    let book = attach_trial(
+        base()?,
+        plan(false)?,
+        &mut Receiver::new(Failure::WrongDefault, false)?,
+    )?;
+    let pending =
+        || VerificationPlan::unverified(start(false)?, 8, &[37], Default::default(), &book);
+    let review = pending()?.review().clone();
+    assert_eq!(
+        review["measured_start_bits"]["37"]["Level (dB)"],
+        0.1_f32.to_bits()
+    );
+    assert_eq!(review["max_parameter_writes"], 2);
+    let mut drift = Receiver::new(Failure::None, false)?;
+    assert!(attach_trial(base()?, pending()?, &mut drift).is_err());
+    assert_eq!((drift.edits, drift.recalls), (1, 0));
+    let mut exact = Receiver::new(Failure::Measured, false)?;
+    // A new catalog, with no measurements attached, can verify the journal
+    // against the new insertion and both independent scalar readbacks.
+    let checked = attach_trial(base()?, pending()?, &mut exact)?;
+    assert_eq!((exact.edits, exact.recalls), (3, 2));
+    assert!(checked.unverified_numeric_keys(37)?.is_empty());
+    assert_eq!(
+        checked.summary()["isolated_tests"]["default_disagreements"],
+        1
     );
     Ok(())
 }

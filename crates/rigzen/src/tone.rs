@@ -211,7 +211,7 @@ pub enum Action {
         /// Permit reviewed structural changes with matching isolated QC evidence.
         #[arg(long,requires_all=["catalog","device","session","muted","approve"])]
         allow_structure: bool,
-        /// Also permit a verified QC link or split while adding new blocks.
+        /// Permit reviewed links, parallel branches and revisions to split and merge columns.
         #[arg(long,requires_all=["allow_inserts","catalog","device","session","muted","approve"])]
         allow_routing: bool,
         /// Operator-approved start_id for the same active session.

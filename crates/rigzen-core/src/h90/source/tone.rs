@@ -134,6 +134,12 @@ impl Assignment {
             .iter()
             .find(|t| t.key == key && t.sides.contains(&side))
             .with_context(|| format!("no supported assignment for {side}.{key}"))?;
+        self.resolve_binding(target, side)
+    }
+
+    fn resolve_binding(&self, target: &crate::h90::models::Target, side: char) -> Result<Mapping> {
+        let key = target.key;
+        ensure!(target.sides.contains(&side), "unsupported assignment side");
         let mut m = Mapping {
             knob: target.knob,
             control: key.into(),
@@ -163,7 +169,9 @@ impl Assignment {
             _ => bail!("unsupported assignment for {side}.{key}"),
         };
         ensure!(
-            [start, end].iter().all(|v| (0.0..=1.).contains(v)),
+            [start, end]
+                .iter()
+                .all(|v| (0.0..=1.).contains(v) && (*v == 0. || *v as f32 != 0.)),
             "normalized assignment endpoints must be in 0..1"
         );
         m.start = quantize(start);
@@ -697,7 +705,8 @@ impl Tone {
             };
             let Some(model) = BOOK.named(&bank.algorithm) else {
                 ensure!(
-                    self.format == draft::FORMAT && matches!(at, "A" | "B"),
+                    self.format == draft::FORMAT
+                        && (matches!(at, "A" | "B") || bank.reference.is_some()),
                     "no reviewed H90 profile for {at}"
                 );
                 ensure!(
@@ -705,7 +714,15 @@ impl Tone {
                     "repeated H90 control {at}.{} in the same revision",
                     edit.control
                 );
-                if edit.value == json!({"remove":true}) {
+                if matches!(at, "a.assignments" | "b.assignments") {
+                    // Only a pinned native example can supply the matching
+                    // record, kind, object and independently stored endpoints.
+                    let value = serde_json::from_value(edit.value.clone())
+                        .context("expected an existing H90 assignment")?;
+                    bank.assignments
+                        .get_or_insert_default()
+                        .insert(edit.control.clone(), value);
+                } else if edit.value == json!({"remove":true}) {
                     ensure!(
                         bank.controls.remove(&edit.control).is_some(),
                         "no draft control to remove at {at}.{}",

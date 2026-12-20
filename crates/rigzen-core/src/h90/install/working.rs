@@ -38,7 +38,7 @@ pub use parameter::{ParameterTrial, ParameterWrite};
 mod live_session;
 #[path = "live_targets.rs"]
 mod live_targets;
-pub use live_session::{LiveChange, LiveRequest, LiveRevision, LiveSession, LiveTone};
+pub use live_session::{LiveChange, LiveRequest, LiveRevision, LiveSaved, LiveSession, LiveTone};
 
 fn working_bodies(bytes: &[u8]) -> Result<(String, Vec<u8>)> {
     let mut budget = crate::MAX_INPUT_BYTES;

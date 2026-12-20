@@ -11,6 +11,7 @@ struct Journal<'a> {
     attempt: &'a Path,
     prior: Option<(archive::Checked, Playlist)>,
     notifications: Option<Vec<u8>>,
+    scene_guard: Option<&'a mut dyn FnMut() -> Result<()>>,
 }
 
 fn persist(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -67,6 +68,11 @@ impl Delivery for Journal<'_> {
 
 impl rigzen_core::h90::install::RecallTransport for Journal<'_> {
     fn observe(&mut self, step: CaptureStep) -> Result<Playlist> {
+        if matches!(step, CaptureStep::Check)
+            && let Some(check) = self.scene_guard.take()
+        {
+            check()?;
+        }
         Delivery::observe(self, step)
     }
     fn journal(&mut self, intent: &Value) -> Result<()> {
@@ -88,6 +94,15 @@ pub(crate) fn h90_role(
     run: &Path,
     attempt: &Path,
 ) -> Result<Value> {
+    guarded_h90_role(permit, run, attempt, || Ok(()))
+}
+
+pub(crate) fn guarded_h90_role(
+    permit: rigzen_core::h90::install::RecallPermit<'_>,
+    run: &Path,
+    attempt: &Path,
+    mut check: impl FnMut() -> Result<()>,
+) -> Result<Value> {
     crate::stage::create(run)?;
     let mut session = Journal {
         midi: MidiSession::open()?,
@@ -95,6 +110,7 @@ pub(crate) fn h90_role(
         attempt,
         prior: None,
         notifications: None,
+        scene_guard: Some(&mut check),
     };
     let library_recall = permit.library_recall();
     let mut checked = permit
@@ -136,6 +152,7 @@ pub(crate) fn h90_library_create(
         attempt,
         prior: None,
         notifications: None,
+        scene_guard: None,
     };
     let result = permit
         .deliver(&mut session)
@@ -157,6 +174,7 @@ pub(crate) fn h90_create(permit: Permit, run: &Path, attempt: &Path) -> Result<V
         attempt,
         prior: None,
         notifications: None,
+        scene_guard: None,
     };
     let result=permit.deliver(&mut session).context(
         "H90 creation incomplete. Do not retry. If the journal has an intent, use --check-run with a separate target observation"

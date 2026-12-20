@@ -237,6 +237,72 @@ fn template_and_directory_unknowns_do_not_grant_editable_targets() -> Result<()>
 }
 
 #[test]
+fn object_menus_accept_the_exact_label_or_index_but_never_a_float_object() -> Result<()> {
+    let name = "PolySynth";
+    let Profile::Objects { objects: keys, .. } = &PROFILES[name] else {
+        unreachable!()
+    };
+    let key = "Wave1-obj";
+    let groups = [ControlGroup {
+        name: "Synth".into(),
+        objects: vec![key.into()],
+    }];
+    let inspect = |effect: &Effect| objects(name, effect, &groups, keys);
+    let mut original = effect(0)?;
+    original.objects = vec![Object {
+        name: key.into(),
+        properties: vec![(0, 3, 0)],
+    }];
+    let controls = inspect(&original);
+    let entry = &controls["Wave 1"];
+    assert_eq!(entry.describe()["encoding"], "object_integer");
+    assert_eq!(entry.describe()["domain"]["choices"][2], "Wide Pulse");
+    for value in [
+        ControlValue::Number(2.),
+        ControlValue::Label("Wide Pulse".into()),
+    ] {
+        let mut changed = original.clone();
+        let n = entry.value(&value)?;
+        entry.apply(&mut changed, n)?;
+        assert_eq!(changed.objects[0].properties, [(0, 3, 2)]);
+        let mut observed = readback(changed.clone())?;
+        let options = inspect(&observed);
+        let check = &options["Wave 1"];
+        check.apply(&mut observed, n)?;
+        assert!(observed == changed);
+        check.apply(&mut observed, 0.)?;
+        assert!(observed == original);
+    }
+    for invalid in [
+        ControlValue::Number(1.00000001),
+        ControlValue::Number(-1.),
+        ControlValue::Number(5.),
+        ControlValue::Label("Wide pulse".into()),
+        ControlValue::Label("2".into()),
+    ] {
+        assert!(entry.value(&invalid).is_err());
+    }
+    for fault in ["code", "kind", "position", "ordinal", "target", "duplicate"] {
+        let mut bad = original.clone();
+        match fault {
+            "code" => bad.code = 9999,
+            "kind" => bad.objects[0].properties[0].1 = 1,
+            "position" => bad.objects[0].properties.push((1, 1, 0)),
+            "ordinal" => bad.objects[0].properties[0].2 = 5,
+            "target" => bad.assignments.push(Record {
+                target: key.into(),
+                kind: 1,
+                data: [0; 32],
+            }),
+            _ => bad.objects.push(bad.objects[0].clone()),
+        }
+        assert!(inspect(&bad).is_empty(), "{fault}");
+    }
+    assert!(objects(name, &original, &[], keys).is_empty());
+    Ok(())
+}
+
+#[test]
 fn assigned_and_linked_objects_cannot_be_edited_by_position() -> Result<()> {
     let name = "PolySynth";
     let Profile::Objects { objects: keys, .. } = &PROFILES[name] else {

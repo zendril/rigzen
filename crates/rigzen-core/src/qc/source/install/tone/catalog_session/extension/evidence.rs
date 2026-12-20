@@ -23,7 +23,7 @@ fn checked_grid(bound: &Binding, sample: &VacantGrid, affected: &[usize]) -> Res
     ensure!(
         (row.in_portid, row.out_portid) == (1, 19)
             && row.split_control_points.is_empty()
-            && !bound.draft.doc.linked()
+            && !bound.draft.doc.routed()
             && bound
                 .blocks
                 .iter()

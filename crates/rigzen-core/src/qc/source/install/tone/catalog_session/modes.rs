@@ -17,7 +17,7 @@ impl Binding {
             let Step::Edit((col, Key::Numeric(name, None)), _) = step else {
                 continue;
             };
-            if *col == Slot::MIXER {
+            if col.is_mixer() {
                 continue;
             }
             let scale = &self.controls[col].numeric[name];

@@ -68,7 +68,8 @@ impl Assignment {
             }
             ensure!(
                 models::control(id, scale.index)
-                    .is_some_and(|c| c.build && c.condition.is_none() && c.range().is_some()),
+                    .is_some_and(|c| c.build && c.condition.is_none() && c.range().is_some())
+                    || (scale.verified_edit && catalog.scene_trial(id, scale.index)),
                 "unsupported scene control {id} {name}"
             );
             controls.insert(name, BTreeMap::new());
@@ -123,13 +124,13 @@ impl Assignment {
 
     pub fn read(&self, bound: &Binding, data: &[u8], settings: &mut Settings) -> Result<()> {
         let c = self.column;
-        if c == Slot::MIXER {
+        if c.is_mixer() {
             let index = lanes::index(
                 self.control
                     .as_deref()
                     .context("expected a QC mixer control")?,
             )?;
-            let table = compare::mixer_table(data, lanes::id(), index, true)?;
+            let table = compare::mixer_table(data, c.row(), lanes::id(), index, true)?;
             for (scene, value) in SCENES.into_iter().zip(table.values) {
                 settings.insert(self.key(Some(scene)), Raw::Number(value.to_bits()));
             }
@@ -192,13 +193,16 @@ impl Binding {
             .map(|c| &self.draft.doc.blocks[&binding::at(c)])
             .map(|b| b.controls.len() + usize::from(b.bypass.is_some()) + b.assets.len())
             .sum();
-        if includes(Slot::MIXER) {
-            settings += self
-                .draft
-                .doc
-                .lanes
-                .get(lanes::MIXER)
-                .map_or(0, BTreeMap::len);
+        for (r, _) in self.draft.doc.splits() {
+            let slot = Slot::mixer(r);
+            if includes(slot) {
+                settings += self
+                    .draft
+                    .doc
+                    .lanes
+                    .get(&binding::at(slot))
+                    .map_or(0, BTreeMap::len);
+            }
         }
         // Each table counted above is one assignment. Add only its explicit
         // overrides and one round through the applicable non-A scenes.
@@ -242,15 +246,27 @@ pub(super) fn assign(
     let model = bound.model(*column);
     // Check the same native address, trailer and expression requirements
     // as registered tones before projecting the exact changed bytes.
-    ensure!(
-        crate::qc::source::install::checkpoint::apply(&mut crate::qc::decode_binary(data)?, &op)?,
-        "unexpected QC scene assignment"
-    );
+    if models::model(model).is_some() {
+        ensure!(
+            crate::qc::source::install::checkpoint::apply(
+                &mut crate::qc::decode_binary(data)?,
+                &op
+            )?,
+            "unexpected QC scene assignment"
+        );
+    } else {
+        // Binding::new has required device-scoped scene evidence and an
+        // independently verified shared edit for this exact address.
+        ensure!(
+            matches!(key, Key::Numeric(_, None)),
+            "unsupported catalog assignment"
+        );
+    }
     match key {
         Key::Numeric(name, None) => {
             let index = bound.parameter(*column, name)?;
-            let table = if *column == Slot::MIXER {
-                compare::mixer_table(data, model, index, false)?
+            let table = if column.is_mixer() {
+                compare::mixer_table(data, column.row(), model, index, false)?
             } else {
                 compare::numeric_table(
                     data,

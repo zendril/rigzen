@@ -89,6 +89,52 @@ fn private_effects_pin_the_source_and_preserve_every_other_setting() -> Result<(
 }
 
 #[test]
+fn native_bypass_preserves_each_side_and_requires_unassigned_integer_property() -> Result<()> {
+    let (mut lib, _) = samples()?;
+    let base = lib.compile(PAIR, None)?;
+    let edits = Adjustment::parse_list(
+        br#"[
+        {"at":"a.settings","control":"bypass","value":true},
+        {"at":"b.settings","control":"bypass","value":true}
+    ]"#,
+    )?;
+    let next = lib.compile(PAIR, Some(&edits))?;
+    let mut expected = base.program.clone();
+    for effect in &mut expected.effects {
+        effect.properties.get_mut(&2).unwrap().scalar = PropertyValue::Integer(1);
+    }
+    assert!(next.program == expected);
+    let yaml = next.report["yaml"].as_str().unwrap().as_bytes();
+    let repeat = lib.compile(yaml, Some(&edits))?;
+    assert_eq!(repeat.report["native_changed"], false);
+    assert!(repeat.program == expected);
+    let mut doc = next.report["definition"].clone();
+    doc["a"]["settings"]["bypass"] = json!(1);
+    assert!(lib.compile(&serde_json::to_vec(&doc)?, None).is_err());
+    assert!(draft::draft(br#"{"format":"rigzen.h90.draft","version":1,"name":"Test","a":{"algorithm":"Room","settings":{"bypass":true}}}"#, None, None, false).is_err());
+    for issue in ["mapped", "wrong_type", "unknown", "missing"] {
+        let effect = &mut lib.examples.get_mut("Room").unwrap()[0].effect;
+        *effect = base.program.effects[0].clone();
+        match issue {
+            "mapped" => effect.assignments[0].target = "alg-bypass-obj".into(),
+            "wrong_type" => {
+                effect.properties.get_mut(&2).unwrap().scalar = PropertyValue::Float(0.)
+            }
+            "unknown" => effect.properties.get_mut(&2).unwrap().scalar = PropertyValue::Integer(2),
+            _ => {
+                effect.properties.remove(&2);
+            }
+        }
+        assert_eq!(
+            lib.summary(Some("Room"))["effects"]["Room"]["choices"][0]["bypass_editable"],
+            false
+        );
+        assert!(lib.compile(yaml, None).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn library_rejects_swapped_or_stale_examples_and_unverified_edits() -> Result<()> {
     let (lib, _) = samples()?;
     let pinned = lib.draft(PAIR, None)?["definition"].clone();

@@ -2,7 +2,7 @@
 #[cfg(windows)]
 mod create;
 #[cfg(windows)]
-pub(crate) use create::{h90_create, h90_library_create, h90_role};
+pub(crate) use create::{guarded_h90_role, h90_create, h90_library_create, h90_role};
 mod midi;
 #[cfg(windows)]
 mod revision;
@@ -33,7 +33,7 @@ use rigzen_core::{
     qc::wire::{CopyStep, LiveSnapshot},
 };
 
-fn save_qc(session: &LiveSnapshot, folder: &Path, target: bool) -> Result<()> {
+pub(crate) fn save_qc(session: &LiveSnapshot, folder: &Path, target: bool) -> Result<()> {
     let data = serde_json::to_vec_pretty(&session.report(true)?)?;
     let mut files = BTreeMap::from([
         ("report.json".into(), data.as_slice()),

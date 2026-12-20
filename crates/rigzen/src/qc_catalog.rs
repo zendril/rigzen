@@ -57,7 +57,7 @@ pub enum Action {
         expect_models: usize,
     },
     /// Preview a batch of reversible QC model trials. Only --execute opens hardware.
-    Verify(verify::Options),
+    Verify(Box<verify::Options>),
     /// Inspect the selected QC grid, vacancy and output isolation without changing anything.
     Preflight,
     /// Create a private snapshot from one verified target archive, ModelRepo file or HID recording.

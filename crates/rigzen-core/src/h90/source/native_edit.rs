@@ -49,12 +49,16 @@ static PROFILES: LazyLock<BTreeMap<String, Profile>> = LazyLock::new(|| {
 enum Range {
     Registered(&'static Field),
     Display(&'static Domain),
+    Menu(&'static str),
 }
 
 impl Range {
     fn accepts(self, n: f64) -> bool {
         match self {
             Self::Registered(f) => effects::valid(f, n),
+            Self::Menu(labels) => {
+                n.fract() == 0. && (0.0..labels.split(',').count() as f64).contains(&n)
+            }
             // A choice order is not an ordinal mapping. A dependent number
             // cannot be resolved without also verifying its mode selector.
             Self::Display(d) => {
@@ -83,12 +87,15 @@ impl Range {
             Self::Registered(f) => json!({"kind":"number","unit":f.unit,"min":f.min,"max":f.max,
                 "integer":f.integer,"choices":f.choices,"labels":f.labels}),
             Self::Display(d) => json!(d),
+            Self::Menu(labels) => json!({"kind":"choice","unit":"index","min":0,
+                "max":labels.split(',').count()-1,"integer":true,"choices":labels.split(',').collect::<Vec<_>>()}),
         }
     }
 
     fn endpoints(self) -> [f64; 2] {
         match self {
             Self::Registered(f) => [f.min, f.max],
+            Self::Menu(labels) => [0., (labels.split(',').count() - 1) as f64],
             Self::Display(Domain::Number { min, max, .. }) => [*min, *max],
             Self::Display(Domain::Values { values, .. }) => [values[0], values[values.len() - 1]],
             Self::Display(Domain::Choice { .. }) => unreachable!(),
@@ -106,6 +113,7 @@ struct Control {
 #[derive(Clone, Copy)]
 enum Encoding {
     Object,
+    ObjectInteger,
     Decimal,
     Integer,
 }
@@ -116,6 +124,7 @@ impl Control {
     fn describe(&self) -> Value {
         let encoding = match self.encoding {
             Encoding::Object => "object_float32",
+            Encoding::ObjectInteger => "object_integer",
             Encoding::Decimal => "json_float",
             Encoding::Integer => "json_integer",
         };
@@ -130,6 +139,11 @@ impl Control {
     fn value(&self, value: &ControlValue) -> Result<f32> {
         let n = match (self.range, value) {
             (Range::Registered(f), _) => value.number(f)?,
+            (Range::Menu(labels), ControlValue::Label(label)) => labels
+                .split(',')
+                .position(|option| option == label)
+                .context("unknown H90 menu label")?
+                as f64,
             (_, ControlValue::Number(n)) => *n,
             _ => bail!("expected a numeric H90 control"),
         };
@@ -149,7 +163,7 @@ impl Control {
             return Ok(());
         }
         match self.encoding {
-            Encoding::Object => {
+            Encoding::Object | Encoding::ObjectInteger => {
                 let object = effect
                     .objects
                     .iter_mut()
@@ -160,7 +174,11 @@ impl Control {
                     .iter_mut()
                     .find(|(id, _, _)| *id == 0)
                     .context("missing H90 control property")?;
-                value.2 = next.to_bits();
+                value.2 = match (self.encoding, value.1) {
+                    (Encoding::Object, 1) => next.to_bits(),
+                    (Encoding::ObjectInteger, 3) => next as u32,
+                    _ => bail!("H90 control property type changed"),
+                };
             }
             Encoding::Decimal | Encoding::Integer => {
                 let raw = effect
@@ -211,10 +229,10 @@ fn objects(name: &str, effect: &Effect, groups: &[ControlGroup], keys: &'static 
     };
     let directory = groups
         .iter()
-        .flat_map(|g| &g.objects)
+        .flat_map(|g| g.objects.iter().map(String::as_str))
         .collect::<BTreeSet<_>>();
     if effect.assignments.iter().any(|m| {
-        !directory.contains(&m.target)
+        !directory.contains(m.target.as_str())
             && !matches!(
                 m.target.as_str(),
                 "alg-in-gain-obj" | "alg-out-gain-obj" | "alg-hotknob-obj"
@@ -222,21 +240,39 @@ fn objects(name: &str, effect: &Effect, groups: &[ControlGroup], keys: &'static 
     }) {
         return Controls::new();
     }
-    keys.iter()
-        .filter_map(|(control, key)| {
-            if !directory.contains(key) || effect.assignments.iter().any(|m| m.target == *key) {
+    let numbers = keys.iter().filter_map(|(label, key)| {
+        Some((
+            label.as_str(),
+            key.as_str(),
+            Range::Display(model.controls.get(label)?),
+        ))
+    });
+    let choices = crate::h90::comparison::object_menus(name, effect.code)
+        .map(|(label, key, menu)| (label, key, Range::Menu(menu)));
+    numbers
+        .chain(choices)
+        .filter_map(|(control, key, range)| {
+            if !directory.contains(key) || effect.assignments.iter().any(|m| m.target == key) {
                 return None;
             }
-            let mut rows = effect.objects.iter().filter(|o| o.name == *key);
-            let original = object_value(rows.next()?)?;
-            let range = Range::Display(model.controls.get(control)?);
+            let mut rows = effect.objects.iter().filter(|o| o.name == key);
+            let object = rows.next()?;
+            let (original, encoding) = match range {
+                Range::Menu(_) => {
+                    let &[(0, 3, index)] = object.properties.as_slice() else {
+                        return None;
+                    };
+                    (index as f32, Encoding::ObjectInteger)
+                }
+                _ => (object_value(object)?, Encoding::Object),
+            };
             (rows.next().is_none() && range.accepts_encoded(original)).then_some((
-                control.as_str(),
+                control,
                 Control {
                     key,
                     range,
                     original,
-                    encoding: Encoding::Object,
+                    encoding,
                 },
             ))
         })
@@ -590,7 +626,7 @@ pub(super) fn regression(lib: &NativeLibrary) -> Result<Value> {
                 // Independently mask the one changed scalar and compare
                 // every remaining field including the other side.
                 match control.encoding {
-                    Encoding::Object => {
+                    Encoding::Object | Encoding::ObjectInteger => {
                         by_object += 1;
                         let row = expected.effects[index]
                             .objects
@@ -602,7 +638,11 @@ pub(super) fn regression(lib: &NativeLibrary) -> Result<Value> {
                             .iter_mut()
                             .find(|p| p.0 == 0)
                             .context("missing H90 value")?;
-                        v.2 = (value as f32).to_bits();
+                        v.2 = if matches!(control.encoding, Encoding::ObjectInteger) {
+                            value as u32
+                        } else {
+                            (value as f32).to_bits()
+                        };
                     }
                     _ => {
                         let before = example

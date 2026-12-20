@@ -1,5 +1,5 @@
-//! Placement uses only the reviewed full-size QC port pairs. Route edits
-//! can add a link or a neutral split. Never infer or move a pre-existing one.
+//! Placement uses only the reviewed full-size QC port pairs. Move a split
+//! only from its verified previous endpoints on that same pair of rows.
 use super::*;
 use crate::qc::{
     decode_binary,
@@ -10,27 +10,55 @@ use crate::qc::{
     },
 };
 
-pub(super) fn compare_action(action: &Action, old: &[u8], new: &[u8]) -> Result<()> {
+impl Step {
+    pub(super) fn route(action: Action, prior: Option<&Binding>) -> Self {
+        let previous = match &action {
+            Action::Split { row, .. } => Some(previous_points(prior, *row)),
+            _ => None,
+        };
+        Self::Route(action, previous)
+    }
+}
+
+fn previous_points(prior: Option<&Binding>, row: u8) -> Split {
+    prior
+        .and_then(|b| b.draft.doc.split_at(row))
+        .map_or(Split { split: -1, mix: -1 }, |p| p.points())
+}
+
+pub(super) fn compare_action(
+    action: &Action,
+    previous: Option<&Split>,
+    old: &[u8],
+    new: &[u8],
+) -> Result<()> {
     match action {
         Action::Ports { row, input, output } => {
             compare::route(old, new, usize::from(*row), Some((*input, *output)), None)
         }
-        Action::Split { row: 2, points } => compare::route(old, new, 2, None, Some(points)),
+        Action::Split { row, points } => compare::route(
+            old,
+            new,
+            usize::from(*row),
+            None,
+            Some((previous.context("missing QC split baseline")?, points)),
+        ),
         _ => anyhow::bail!("unexpected QC routing operation"),
     }
 }
 
 /// Check the registered lane models independently of the catalog cells.
 /// Dynamic controls in a grid block cannot be interpreted as lane data.
-fn centered(grid: &mut Preset) -> Result<()> {
-    let mut lane = std::mem::take(&mut grid.chains[2]);
+fn centered(grid: &mut Preset, row: usize) -> Result<()> {
+    let mut lane = std::mem::take(&mut grid.chains[row]);
     lane.models.iter_mut().for_each(|m| *m = Default::default());
-    let upper = Row::read(lane, std::mem::take(&mut grid.bypass[2]))?;
+    let upper = Row::read(lane, std::mem::take(&mut grid.bypass[row]))?;
     ensure!(
         upper.mix_bypass == [false; 8]
             && upper.split_bypass == [false; 8]
             && SCENES.into_iter().all(|s| paths::check_balance(&upper, s)),
-        "parallel routing requires a centered, normal QC splitter and an enabled row 3 mixer"
+        "parallel routing requires a centered, normal QC splitter and an enabled row {} mixer",
+        row + 1
     );
     Ok(())
 }
@@ -51,10 +79,6 @@ fn ports(grid: &Preset) -> [(u32, u32); 4] {
     std::array::from_fn(|i| (grid.chains[i].in_portid, grid.chains[i].out_portid))
 }
 
-fn neutral(points: &[Split]) -> bool {
-    matches!(points,[point] if point.split == -1 && point.mix == -1)
-}
-
 impl Binding {
     pub(super) fn routes(&self, bytes: &[u8], prior: Option<&Binding>) -> Result<Vec<Action>> {
         let mut source = grid(bytes)?;
@@ -70,11 +94,26 @@ impl Binding {
         }
         let doc = &self.draft.doc;
         let mut steps = compute::connect_ports(before, doc.layout().ports())?;
-        if doc.linked() {
+        if doc.routed() {
             let chains = &source.chains;
             ensure!(
-                neutral(&chains[0].split_control_points)
-                    && chains[1].split_control_points.is_empty()
+                source.side_chain_follow_exists != Some(true)
+                    && chains
+                        .iter()
+                        .flat_map(|lane| lane
+                            .models
+                            .iter()
+                            .chain(&lane.input_control)
+                            .chain(&lane.output_control)
+                            .chain(&lane.splitter)
+                            .chain(&lane.combined_splitter)
+                            .chain(&lane.mixer))
+                        .all(|block| block.sidechain_sink_flag != Some(true)
+                            && block.sidechain_source_flag != Some(true)),
+                "cannot change routing around active QC sidechains"
+            );
+            ensure!(
+                chains[1].split_control_points.is_empty()
                     && chains[3].split_control_points.is_empty()
                     && chains.iter().all(|r| r
                         .split_bypass
@@ -83,18 +122,22 @@ impl Binding {
                         .all(|f| !f.bypass)),
                 "unexpected QC split, merge or bypass"
             );
-            let current = &chains[2].split_control_points;
-            match (previous.and_then(|p| p.parallel), doc.parallel) {
-                (None, Some(p)) => {
-                    steps.push(compute::connect_split(current, &p.points())?);
-                    self.read_mixer(bytes, true, &mut Settings::new())?;
-                    centered(&mut source)?;
+            for row in [0, 2] {
+                let index = usize::from(row);
+                let old = previous.and_then(|p| p.split_at(row));
+                let requested = doc.split_at(row);
+                compare::require_split(bytes, index, &previous_points(prior, row))?;
+                if old == requested {
+                    continue;
                 }
-                (None, None) => ensure!(neutral(current), "expected a neutral row 3 split"),
-                (Some(old), Some(new)) if old == new => {
-                    ensure!(current.as_slice() == [old.points()], "QC split changed")
+                let points = requested
+                    .context("keep both branches of each QC split")?
+                    .points();
+                if old.is_none() {
+                    self.read_mixer(Slot::mixer(row), bytes, true, &mut Settings::new())?;
                 }
-                _ => anyhow::bail!("keep the existing QC split and merge"),
+                centered(&mut source, index)?;
+                steps.push(Action::Split { row, points });
             }
         }
         for action in &steps {
@@ -110,8 +153,8 @@ impl Binding {
             .filter(|(slot, _)| prior.is_none_or(|p| !p.blocks.contains_key(slot)))
             .map(|(slot, t)| (slot.row(), slot.column(), t.id))
             .collect();
-        let split = self.draft.doc.parallel.map(|p| p.points());
-        compute::ordered_insertions(split.as_ref(), cells)
+        let points = [0, 2].map(|row| self.draft.doc.split_at(row).map(|p| p.points()));
+        compute::ordered_insertions(points.each_ref().map(Option::as_ref), cells)
             .into_iter()
             .map(|action| match action {
                 Action::Insert { row, column, .. } => Slot::cell(row, column),
@@ -123,44 +166,51 @@ impl Binding {
     /// Check the resulting native bypass masks, including any manual
     /// changes and insertion defaults omitted from the musical definition.
     pub(super) fn check_branches(&self, bytes: &[u8], allow_new: bool) -> Result<()> {
-        let Some(p) = self.draft.doc.parallel else {
+        if self.draft.doc.splits().next().is_none() {
             return Ok(());
-        };
+        }
         let g = grid(bytes)?;
-        for (s, scene) in SCENES.into_iter().enumerate() {
-            for row in [2, 3] {
-                let mut active = false;
-                for column in p.split - 1..p.merge {
-                    let slot = Slot::cell(row, column);
-                    let Some(trial) = self.blocks.get(&slot) else {
-                        continue;
-                    };
-                    let model = &g.chains[usize::from(row)].models[usize::from(column)];
-                    if allow_new && model.hash == 0 {
-                        active |= self.draft.doc.blocks[&binding::at(slot)]
-                            .bypass
-                            .as_ref()
-                            .and_then(|v| v.as_bool().or_else(|| v[scene.to_string()].as_bool()))
-                            != Some(true);
-                        continue;
+        for (upper, p) in self.draft.doc.splits() {
+            if !allow_new {
+                compare::require_split(bytes, usize::from(upper), &p.points())?;
+            }
+            for (s, scene) in SCENES.into_iter().enumerate() {
+                for row in [upper, upper + 1] {
+                    let mut active = false;
+                    for column in p.split - 1..p.merge {
+                        let slot = Slot::cell(row, column);
+                        let Some(trial) = self.blocks.get(&slot) else {
+                            continue;
+                        };
+                        let model = &g.chains[usize::from(row)].models[usize::from(column)];
+                        if allow_new && model.hash == 0 {
+                            active |= self.draft.doc.blocks[&binding::at(slot)]
+                                .bypass
+                                .as_ref()
+                                .and_then(|v| {
+                                    v.as_bool().or_else(|| v[scene.to_string()].as_bool())
+                                })
+                                != Some(true);
+                            continue;
+                        }
+                        let mask = &g.bypass[usize::from(row)].columns[usize::from(column)];
+                        ensure!(
+                            model.hash == trial.id
+                                && !model.sidechain_source_flag.unwrap_or(false)
+                                && !model.sidechain_sink_flag.unwrap_or(false)
+                                && mask.scenes.len() == 8
+                                && mask.scene_mode.is_some(),
+                            "unverified QC parallel block or bypass at {}",
+                            binding::at(slot)
+                        );
+                        active |= !mask.scenes[s].bypass;
                     }
-                    let mask = &g.bypass[usize::from(row)].columns[usize::from(column)];
                     ensure!(
-                        model.hash == trial.id
-                            && !model.sidechain_source_flag.unwrap_or(false)
-                            && !model.sidechain_sink_flag.unwrap_or(false)
-                            && mask.scenes.len() == 8
-                            && mask.scene_mode.is_some(),
-                        "unverified QC parallel block or bypass at {}",
-                        binding::at(slot)
+                        active,
+                        "QC row {} has no active parallel block in scene {scene}",
+                        row + 1
                     );
-                    active |= !mask.scenes[s].bypass;
                 }
-                ensure!(
-                    active,
-                    "QC row {} has no active parallel block in scene {scene}",
-                    row + 1
-                );
             }
         }
         Ok(())

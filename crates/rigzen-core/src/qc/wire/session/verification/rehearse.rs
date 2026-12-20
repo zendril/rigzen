@@ -34,6 +34,7 @@ pub(in crate::qc) fn synthetic(t: &Trial) -> Block {
             .collect(),
         ..Default::default()
     };
+    t.synthetic_looper(&mut block);
     for field in t.assets.iter().flat_map(|a| a.fields()) {
         block.params[field.index]
             .param_values
@@ -121,7 +122,7 @@ pub(super) fn check(trials: &[Trial]) -> Result<Value> {
             let actual = Preset::decode(edited.as_slice())?;
             ensure!(
                 baseline != edited
-                    && from.to_bits() == p.expected.to_bits()
+                    && from.to_bits() == p.measured_start.unwrap_or(p.expected).to_bits()
                     && actual.chains[2].models[0].params[p.index]
                         .param_values
                         .iter()

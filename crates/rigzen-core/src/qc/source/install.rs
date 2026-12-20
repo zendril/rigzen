@@ -82,6 +82,7 @@ mod receiver;
 mod setlist;
 mod sparse;
 pub(in crate::qc) use sparse::isolated_asset;
+pub(in crate::qc) use sparse::{catalog_assign, catalog_scalar};
 mod start;
 mod stomp;
 pub mod tone;

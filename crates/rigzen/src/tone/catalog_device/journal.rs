@@ -389,7 +389,7 @@ impl<'a> Journal<'a> {
         if session.changes_routing(draft) {
             ensure!(
                 permissions.allow_routing && permissions.allow_inserts,
-                "adding a QC link or split requires --allow-routing and --allow-inserts"
+                "a QC link or split change requires --allow-routing and --allow-inserts"
             );
         }
         if session.changes_existing_block(draft) {

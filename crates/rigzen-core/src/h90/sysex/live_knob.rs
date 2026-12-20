@@ -26,6 +26,7 @@ pub(in crate::h90) struct Row {
     pub widget: u32,
     pub position: Option<f32>,
     pub display: Option<String>,
+    pub choices: Vec<String>,
     pub float: bool,
     pub default: Option<f32>,
     pub tempo: bool,
@@ -35,7 +36,7 @@ pub(in crate::h90) enum Entry {
     Value(f32),
     Display(String),
     Position(f32),
-    Bypass(bool),
+    Integer(u32),
 }
 
 // Coarse bounds cover the observed directory. The planner separately
@@ -49,7 +50,10 @@ fn entry(address: Address, value: f32, mode: &str) -> Result<Entry> {
         ("float", _) if knob => Ok(Entry::Value(value)),
         ("display", _) if knob && text.len() <= 16 => Ok(Entry::Display(text)),
         ("position", _) if knob && (0.0..=1.).contains(&value) => Ok(Entry::Position(value)),
-        ("bypass", [0..=1, 4, 2]) if value == 0. || value == 1. => Ok(Entry::Bypass(value == 1.)),
+        ("bypass", [0..=1, 4, 2]) if value == 0. || value == 1. => Ok(Entry::Integer(value as u32)),
+        ("choice", _) if knob && value.fract() == 0. && (0.0..=30.).contains(&value) => {
+            Ok(Entry::Integer(value as u32))
+        }
         _ => anyhow::bail!("unsupported H90 working address, mode or value"),
     }
 }
@@ -111,7 +115,7 @@ pub(in crate::h90) fn encode(at: Address, value: f32, mode: &str) -> Result<(Vec
             && match entry(at, value, mode)? {
                 Entry::Value(v) => key == (0, 1) && scalar == v.to_bits(),
                 Entry::Position(v) => key == (1, 1) && scalar == v.to_bits(),
-                Entry::Bypass(v) => key == (0, 3) && scalar == u32::from(v),
+                Entry::Integer(v) => key == (0, 3) && scalar == v,
                 Entry::Display(s) => key == (2, 2) && b.text(cell, 0)? == s,
             },
         "invalid H90 working command round trip"
@@ -178,6 +182,13 @@ fn fields(b: &Buffer<'_>, row: usize) -> Result<Fields> {
 }
 
 fn describe(at: Address, values: &Fields) -> Option<Row> {
+    describe_sample(at, values, false)
+}
+
+// Some legacy Mix knobs report the next f32 above the declared maximum
+// after reversing position 1.0. Read this only to diagnose a stopped
+// reversal and check a correction. Never offer it as an editable value.
+fn describe_sample(at: Address, values: &Fields, recovery: bool) -> Option<Row> {
     let string = |k| {
         values
             .get(&k)?
@@ -200,7 +211,17 @@ fn describe(at: Address, values: &Fields) -> Option<Row> {
     let widget = integer(-65520)?;
     let value = values.get(&0)?.number()?;
     let float = number(0).is_some();
-    if !(min < max && (min..=max).contains(&value)) {
+    let overshoot = recovery
+        && matches!(at, [0..=1, 6, 0])
+        && widget == 31
+        && float
+        && name == "Mix"
+        && object == "tjknobs-knob10"
+        && (min, max) == (0., 100.)
+        && value == max.next_up()
+        && number(1) == Some(1.)
+        && values.get(&2)?.text() == Some("100");
+    if !overshoot && !(min < max && (min..=max).contains(&value)) {
         return None;
     }
     let position = number(1).filter(|v| (0.0..=1.0).contains(v));
@@ -208,6 +229,7 @@ fn describe(at: Address, values: &Fields) -> Option<Row> {
     if linked && position.is_none() {
         return None;
     }
+    let mut choices = Vec::new();
     let (display, tempo) = match (at, widget, float) {
         ([0..=1, 4, 0 | 1], 1, true)
             if !linked
@@ -234,7 +256,27 @@ fn describe(at: Address, values: &Fields) -> Option<Row> {
             (Some(status.to_owned()), false)
         }
         ([0..=1, 6, 0..=35], 1, true) if !linked => (None, false),
-        ([0..=1, 6, 0..=35], 19, false) if !linked => (None, false),
+        ([0..=1, 6, 0..=35], 19, false)
+            if !linked && min == 0. && max.fract() == 0. && max <= 30. =>
+        {
+            let Property::Text(Some(menu)) = values.get(&-65529)? else {
+                return None;
+            };
+            for option in menu.split(',') {
+                if option.is_empty()
+                    || option.trim() != option
+                    || option.chars().any(char::is_control)
+                    || choices.iter().any(|v| v == option)
+                {
+                    return None;
+                }
+                choices.push(option.to_owned());
+            }
+            if choices.len() != max as usize + 1 {
+                return None;
+            }
+            (None, false)
+        }
         ([0..=1, 6, 0..=35], 31, true) if linked => (Some(string(2)?), false),
         ([0..=1, 6, 0..=35], 42, true) if linked => (
             Some(string(3)?),
@@ -252,6 +294,7 @@ fn describe(at: Address, values: &Fields) -> Option<Row> {
         widget,
         position,
         display,
+        choices,
         float,
         tempo,
         default: values
@@ -262,6 +305,10 @@ fn describe(at: Address, values: &Fields) -> Option<Row> {
 }
 
 pub(in crate::h90) fn rows(body: &[u8]) -> Result<Vec<Row>> {
+    readback_rows(body, false)
+}
+
+pub(in crate::h90) fn readback_rows(body: &[u8], recovery: bool) -> Result<Vec<Row>> {
     // Check that every other field can participate in comparison before
     // offering even one candidate. The hardware readback is too late.
     let snapshot = Snapshot::read(body)?;
@@ -274,7 +321,7 @@ pub(in crate::h90) fn rows(body: &[u8]) -> Result<Vec<Row>> {
         snapshot.mappings(row)?;
         let properties = fields(&snapshot.b, row)?;
         if matches!(at, [0..=1, 4 | 6, _])
-            && let Some(choice) = describe(at, &properties)
+            && let Some(choice) = describe_sample(at, &properties, recovery)
         {
             result.push(choice);
         }
@@ -388,13 +435,15 @@ pub(in crate::h90) fn same(a: &[u8], b: &[u8]) -> Result<()> {
     Ok(())
 }
 
-// A bipolar legacy display can report an integer exactly, yet converting
-// its stored f32 position back to the scalar introduces a rounding residue.
-// This only identifies a stopped reversal. It never establishes equality.
+// A bipolar display can store a whole number or the result of separate
+// f32 scale and offset operations. Re-entering the same position can
+// recompute it with a single rounding. Identify the two exact paths here.
+// A matching display or a small difference alone never proves restoration.
 pub(in crate::h90) fn position_residue(position: Option<f32>, exact: f32) -> Option<f32> {
     let pos = position?;
     let scalar = (f64::from(pos) * 200. - 100.) as f32;
-    (exact.fract() == 0.
+    let scaled = pos * 200.0;
+    ((exact.fract() == 0. || exact == scaled - 100.0)
         && (-100.0..=100.).contains(&exact)
         && pos == ((f64::from(exact) + 100.) / 200.) as f32
         && exact != scalar)
@@ -415,7 +464,14 @@ pub(in crate::h90) fn residue_pair(original: &Row, actual: &Row) -> bool {
         && ((original.min == -100.
             && original.max == 100.
             && position_residue(original.position, original.value) == Some(actual.value))
-            || original.value.to_bits().abs_diff(actual.value.to_bits()) == 1)
+            || original.value.to_bits().abs_diff(actual.value.to_bits()) == 1
+            || (original.name=="Mix" && original.name==actual.name
+                && original.object=="tjknobs-knob10" && original.object==actual.object
+                && original.address[1..]==[6,0]
+                && (original.min,original.max)==(0.,100.)
+                && original.position==actual.position
+                && original.value.fract()==0.
+                && original.value.to_bits().abs_diff(actual.value.to_bits()) == 2))
 }
 
 fn gate_format(row: &Row, fields: &Fields) -> bool {
@@ -434,8 +490,8 @@ fn gate_format(row: &Row, fields: &Fields) -> bool {
 }
 
 fn check_target(at: Address, before: &mut Fields, after: &mut Fields, expected: f32) -> Result<()> {
-    let old = describe(at, before).context("unsupported H90 working control")?;
-    let new = describe(at, after).context("missing H90 working control after edit")?;
+    let old = describe_sample(at, before, true).context("unsupported H90 working control")?;
+    let new = describe_sample(at, after, true).context("missing H90 working control after edit")?;
     ensure!(
         new.value.to_bits() == expected.to_bits()
             && (old.value != new.value || old.position != new.position)
@@ -449,6 +505,7 @@ fn check_target(at: Address, before: &mut Fields, after: &mut Fields, expected: 
         42 if old.float => &[0, 1, 3],
         1 if gate_format(&old, before) && gate_format(&new, after) => &[0, -65530],
         1 if old.float => &[0],
+        19 if !old.float && !old.choices.is_empty() && old.choices == new.choices => &[0],
         // Both descriptions already matched the exact integer/status pair.
         // The notification itself reports only the changed integer.
         45 if at[1..] == [4, 2] => &[0, 3],
@@ -559,7 +616,7 @@ pub(in crate::h90) fn manual_changes(before: &[u8], after: &[u8]) -> Result<Vec<
 fn differences(
     before: &[u8],
     after: &[u8],
-    mut expected: impl FnMut(Address, &Fields, &Fields) -> Result<f32>,
+    expected: impl FnMut(Address, &Fields, &Fields) -> Result<f32>,
 ) -> Result<()> {
     let a = Snapshot::read(before)?;
     let b = Snapshot::read(after)?;
@@ -567,6 +624,27 @@ fn differences(
         a.slot == b.slot && a.metadata()? == b.metadata()?,
         "H90 program, effect or routing changed during edit"
     );
+    compare_controls(&a, &b, expected)
+}
+
+/// Verify a newly recalled copy against the accepted working sound. The
+/// caller independently binds both selections and the new saved identities.
+/// Neither a different slot nor an edit marker may mask a changed property.
+pub(in crate::h90) fn same_controls(before: &[u8], after: &[u8]) -> Result<()> {
+    let a = Snapshot::read(before)?;
+    let b = Snapshot::read(after)?;
+    let route = |s: &Snapshot<'_>| s.b.routing_metadata(s.b.required(s.program, 0)?);
+    ensure!(route(&a)? == route(&b)?, "H90 routing changed on recall");
+    compare_controls(&a, &b, |key, _, _| {
+        anyhow::bail!("H90 working properties changed on recall at {key:?}")
+    })
+}
+
+fn compare_controls(
+    a: &Snapshot<'_>,
+    b: &Snapshot<'_>,
+    mut expected: impl FnMut(Address, &Fields, &Fields) -> Result<f32>,
+) -> Result<()> {
     for i in 1..=2 {
         ensure!(
             a.targets(i)? == b.targets(i)?,
@@ -658,7 +736,7 @@ pub(in crate::h90) fn feedback(
             "H90 feedback and working readback disagree"
         );
         if key == at {
-            let row = describe(key, &actual).context("unknown H90 target readback")?;
+            let row = describe_sample(key, &actual, true).context("unknown H90 target readback")?;
             ensure!(
                 notify.contains_key(&0) && row.value.to_bits() == expected.to_bits(),
                 "missing or incorrect H90 target notification"

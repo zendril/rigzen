@@ -1,7 +1,7 @@
 //! Read-only comparison of effect knobs in an independently identified
 //! native program and working reply. It cannot produce parameter writes.
 use super::{Program, Working, checked_control};
-use crate::h90::{builder::Effect, models::BOOK, sysex::Control};
+use crate::h90::{builder::Effect, models::BOOK, source::PropertyValue, sysex::Control};
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -10,8 +10,10 @@ use std::{
     sync::LazyLock,
 };
 
+mod choices;
 #[cfg(test)]
 mod tests;
+pub(in crate::h90) use choices::{menu, object_menus};
 
 const GROUP: u32 = 6;
 
@@ -73,6 +75,17 @@ pub(in crate::h90) fn legacy_knobs(
     let mut keys = BTreeMap::new();
     let mut objects = BTreeSet::new();
     for row in &layout.controls {
+        // Play Speed is a separate working object on this Looper. It
+        // neither addresses a numbered knob nor has a known saved key.
+        if (
+            name,
+            row.object.as_str(),
+            row.key.as_deref(),
+            row.saved.as_ref(),
+        ) == ("Looper", "playspeed-obj", Some("playspeed"), None)
+        {
+            continue;
+        }
         let saved = row.saved.as_deref()?;
         let key = row.key.as_deref()?;
         let value = fields.get(saved)?.as_f64()?;
@@ -153,21 +166,26 @@ impl Layout {
         for (i, knob) in self.controls.iter().enumerate() {
             let address = [bank, GROUP, i as u32];
             let row = controls.remove(&address[2]);
-            let Some(key) = knob.saved.as_deref() else {
-                rows.unmapped(Some(address), None, "no_saved_knob");
-                continue;
-            };
-            used.insert(key);
+            let key = knob.saved.as_deref();
+            used.extend(key);
             let Some(row) = row else {
-                rows.unmapped(Some(address), Some(key), "missing_working_knob");
+                rows.unmapped(Some(address), key, "missing_working_knob");
                 continue;
             };
             if knob.key != row.key || knob.object != row.object {
-                rows.unmapped(Some(address), Some(key), "wrong_key_or_object");
+                rows.unmapped(Some(address), key, "wrong_key_or_object");
                 continue;
             }
             let Some(actual) = knob.kind.working(&row.value) else {
-                rows.unmapped(Some(address), Some(key), "wrong_working_type");
+                rows.unmapped(Some(address), key, "wrong_working_type");
+                continue;
+            };
+            let Some(key) = key else {
+                rows.unmapped += 1;
+                rows.data
+                    .push(json!({"address":address,"key":null,"status":"unmapped",
+                    "reason":"no_saved_knob","working_key":row.key,"object":row.object,
+                    "label":row.label,"working":row.value}));
                 continue;
             };
             let mut linked = BTreeMap::new();
@@ -220,7 +238,12 @@ impl Layout {
                 rows.unmapped(Some(address), Some(key), "missing_or_invalid_saved_knob");
                 continue;
             };
-            rows.compare(row, key, value, actual, linked);
+            let synced = effect
+                .properties
+                .get(&4)
+                .is_some_and(|p| p.scalar == PropertyValue::Integer(1))
+                && modes.get(&address).and_then(|m| m.get(&4)) == Some(&1);
+            rows.compare(row, key, value, actual, linked, synced);
         }
         for object in &effect.objects {
             if !used.contains(object.name.as_str()) {
@@ -332,6 +355,7 @@ impl Rows {
         saved: f64,
         actual: f64,
         linked: BTreeMap<&str, Linked>,
+        synced: bool,
     ) {
         let scalar = if saved == actual {
             "exact"
@@ -359,9 +383,43 @@ impl Rows {
             self.exact += 1;
             "exact"
         };
-        self.data
-            .push(json!({"address":row.address,"key":key,"status":status,
-            "scalar_status":scalar,"saved":saved,"working":actual,"linked":linked}));
+        let mut result = json!({"address":row.address,"key":key,"status":status,
+            "scalar_status":scalar,"saved":saved,"working":actual,"linked":linked});
+        // Identify which representation changed without accepting a near
+        // value, deriving tempo from a knob or guessing a missing position.
+        if status == "mismatch" {
+            let exact = |name| linked.get(name).is_some_and(|v| v.status == "exact");
+            let mismatch = |name| linked.get(name).is_some_and(|v| v.status == "mismatch");
+            let reason = if scalar == "mismatch" && (different || missing) {
+                "scalar_and_linked_difference"
+            } else if scalar == "mismatch"
+                && synced
+                && exact("subdivision")
+                && linked["subdivision"].saved != 0.
+            {
+                "synced_scalar_with_matching_subdivision"
+            } else if scalar == "mismatch" && exact("position") {
+                "scalar_with_matching_position"
+            } else if scalar == "mismatch" {
+                "scalar_difference"
+            } else if mismatch("position") && mismatch("subdivision") {
+                "position_and_subdivision_difference"
+            } else if mismatch("position") {
+                "position_difference"
+            } else {
+                "subdivision_difference"
+            };
+            result["reason"] = reason.into();
+            if scalar == "mismatch" && row.value.is_f64() && saved == f64::from(saved as f32) {
+                result["adjacent_float"] = json!(
+                    (saved as f32).next_up() == actual as f32
+                        || (saved as f32).next_down() == actual as f32
+                );
+            }
+        } else if missing {
+            result["reason"] = "missing_linked_value".into();
+        }
+        self.data.push(result);
     }
 
     fn counts(&self) -> Value {
@@ -412,7 +470,7 @@ fn side_rows(saved: &Program, working: &Working, side: char, name: &str) -> Resu
                         rows.unmapped(Some(address), Some(field.key), "invalid_saved_value");
                         continue;
                     };
-                    rows.compare(row, field.key, number, value.into(), BTreeMap::new());
+                    rows.compare(row, field.key, number, value.into(), BTreeMap::new(), false);
                 }
                 Err(reason) => rows.unmapped(Some(address), Some(field.key), reason),
             }

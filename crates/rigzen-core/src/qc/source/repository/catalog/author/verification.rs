@@ -198,7 +198,10 @@ impl Catalog {
                 continue;
             };
             let key = if let Some(fields) = &spec.fields {
-                let Some(f) = fields.iter().find(|f| f.index == i && f.requires.is_none()) else {
+                let Some(f) = fields
+                    .iter()
+                    .find(|f| f.index == i && f.requires.is_none() && f.draft_only.is_none())
+                else {
                     continue;
                 };
                 f.key.clone()

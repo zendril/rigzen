@@ -67,6 +67,16 @@ fn verified_replacements_preserve_knobs_and_independently_decode_on_both_sides()
         json!([1., 0.])
     );
     assert_eq!(assignments["B.tspd.expression"]["source_code"], 1);
+    let room = changed.program.effects[0].verified_assignments("Room", 'A');
+    assert!(room.values().any(|v| v["control"] == "Mix"
+        && v["current"]["midi_cc"] == 21
+        && v["working_write"] == false));
+    let spring = changed.program.effects[1].verified_assignments("Spring", 'B');
+    assert!(
+        spring
+            .values()
+            .any(|v| v["kind"] == "expression" && v["current"]["expression"] == json!([1., 0.]))
+    );
     assert_eq!(p.algorithm_data[&'B']["tnsn"], 39.);
     assert_eq!(p.algorithm_data[&'A']["dcay"], 1.23456789123456);
     assert_eq!(p.algorithm_data[&'A']["diff_end_exp"], 0.25);
@@ -90,6 +100,100 @@ fn verified_replacements_preserve_knobs_and_independently_decode_on_both_sides()
 }
 
 #[test]
+fn supplemental_assignments_require_the_complete_legacy_profile_and_exact_mirrors() -> Result<()> {
+    let profiles: Value =
+        serde_json::from_str(include_str!("../comparison/native_controls/profiles.json"))?;
+    for (name, label, target) in SUPPLEMENTAL.iter() {
+        let profile = &profiles["effects"][name];
+        let mut payload = json!({"algorithm_name":name,"product_id":profile["product"],
+            "version":profile["version"],"tsyn":false});
+        for row in profile["controls"].as_array().unwrap() {
+            if let Some(key) = row["saved"].as_str() {
+                payload[key] = json!(0.5);
+            }
+        }
+        let initial = match target.kind {
+            Kind::HotSwitch => Assignment::Hot {
+                hot_switch: 2,
+                end: 0.125,
+            },
+            Kind::Expression => Assignment::Pedal {
+                expression: [0.25, 0.75],
+            },
+            Kind::Midi => unreachable!(),
+        };
+        let fields = endpoints(target.key, &initial);
+        for (key, value) in &fields {
+            payload[key] = json!(value);
+        }
+        let mut library = sample()?;
+        let mut example = library.examples.remove("Room").unwrap().remove(0);
+        example.effect.code = serde_json::from_value(profile["code"].clone())?;
+        example.effect.payload = Some(serde_json::to_vec(&payload)?);
+        example.effect.assignments = vec![Record::from_mapping(
+            &initial.resolve_binding(target, 'A')?,
+        )?];
+        let model = editable(name, 'A', &example.effect).unwrap();
+        assert_eq!(model.len(), 1);
+        let verified = example.effect.verified_assignments(name, 'A');
+        let item = verified.values().next().unwrap();
+        assert_eq!(item["control"], *label);
+        assert_eq!(item["current"], json!(initial));
+        assert!(example.effect.verified_assignments(name, 'B').is_empty());
+        assert!(
+            editable(name, 'B', &example.effect)
+                .unwrap_or_default()
+                .is_empty()
+        );
+        let change = [Adjustment {
+            at: "a.assignments".into(),
+            control: (*label).into(),
+            value: model[label].alternate(),
+            scene: None,
+        }];
+        let original = example.effect.clone();
+        library.examples.insert((*name).to_owned(), vec![example]);
+        let doc = serde_json::to_vec(&json!({"format":draft::FORMAT,"version":1,"name":"Test",
+            "a":{"algorithm":name}}))?;
+        let changed = library.compile(&doc, Some(&change))?;
+        assert_eq!(changed.report["changed_assignments"], json!([1, 0]));
+        let yaml = changed.report["yaml"].as_str().unwrap().as_bytes();
+        let repeated = library.compile(yaml, Some(&change))?;
+        assert!(repeated.program == changed.program);
+        assert_eq!(repeated.report["native_changed"], false);
+        let mut reverse = change;
+        reverse[0].value = serde_json::to_value(&initial)?;
+        assert!(library.compile(yaml, Some(&reverse))?.program.effects[0] == original);
+        assert!(draft::draft(yaml, None, None, false).is_err());
+        for issue in [
+            "header",
+            "duplicate",
+            "mirrors",
+            "product",
+            "tempo",
+            "version",
+        ] {
+            let mut wrong = original.clone();
+            let mut bad = payload.clone();
+            match issue {
+                "header" => wrong.assignments[0].data[4] ^= 1,
+                "duplicate" => wrong.assignments.push(wrong.assignments[0].clone()),
+                "mirrors" => bad[&fields[0].0] = json!(0.875),
+                "product" => bad["product_id"] = "other".into(),
+                "tempo" => bad["tsyn"] = true.into(),
+                _ => bad["version"] = "other".into(),
+            }
+            wrong.payload = Some(serde_json::to_vec(&bad)?);
+            assert!(
+                editable(name, 'A', &wrong).unwrap_or_default().is_empty(),
+                "{name} {issue}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn controller_mismatches_and_partial_groups_never_fall_back_to_another_source() -> Result<()> {
     let lib = sample()?;
     let pinned = lib.compile(PAIR, None)?;
@@ -99,6 +203,7 @@ fn controller_mismatches_and_partial_groups_never_fall_back_to_another_source() 
         json!({"at":"a.assignments","control":"Mix","value":{"midi_cc":22,"range":[0,1]}}),
         json!({"at":"a.assignments","control":"Mix","value":{"midi_cc":21,"range":[-1,0]}}),
         json!({"at":"a.assignments","control":"Decay","value":{"hot_switch":1,"end":0.1}}),
+        json!({"at":"a.assignments","control":"Decay","value":{"hot_switch":2,"end":1e-80}}),
         json!({"at":"a.assignments","control":"Decay","value":{"expression":[0,1]}}),
         json!({"at":"b.assignments","control":"Mix","value":{"midi_cc":21,"range":[0,1]}}),
         json!({"at":"A","control":"Diffusion","value":21}),

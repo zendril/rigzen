@@ -6,6 +6,46 @@ mod switches;
 
 const KNOB: &str = "DISTORTION";
 
+#[test]
+fn catalog_scene_needs_both_measurements_on_the_same_unit() -> Result<()> {
+    let mut c = measured("device", 0.25)?;
+    let start = sound(&c)?;
+    let revise = |book: &Catalog| start.revise(book, "R1C1", LEVEL, Some('B'), json!(3.0));
+    assert!(revise(&c).is_err());
+    let sha = c.target_sha()?;
+    assert!(
+        c.record_scene_trial(&sha, &digest(b"other"), 37, 0)
+            .is_err()
+    );
+    assert!(revise(&c).is_err());
+    c.record_scene_trial(&sha, &digest(b"device"), 37, 0)?;
+    let scoped = revise(&c)?;
+    let models = c.tone_models(Some(37))?;
+    assert_eq!(
+        models["models"][0]["catalog_session"]["scene_numeric_keys"],
+        json!([LEVEL])
+    );
+    let result = rehearse(&c, &start, &scoped)?;
+    assert_eq!(result["revision_requests"], 4);
+    assert_eq!(result["repeat_requests"], 0);
+    assert_eq!(
+        Draft::parse(scoped.yaml()?.as_bytes(), &c)?.id()?,
+        scoped.id()?
+    );
+    assert!(
+        scoped
+            .revise(&c, "R1C1", LEVEL, Some('C'), json!(15))
+            .is_err()
+    );
+    assert!(
+        scoped
+            .revise(&c, "R1C1", LEVEL, Some('Q'), json!(1))
+            .is_err()
+    );
+    assert!(Draft::parse(scoped.yaml()?.as_bytes(), &measured("device", 0.25)?).is_err());
+    Ok(())
+}
+
 fn drive(catalog: &Catalog) -> Result<Draft> {
     draft(catalog, json!({"R1C2":{"id":10}}))
 }

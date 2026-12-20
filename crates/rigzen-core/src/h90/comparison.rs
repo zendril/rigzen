@@ -4,7 +4,9 @@ use super::{Program, edit, effects, sysex::Working};
 use serde::Serialize;
 mod native_controls;
 pub(in crate::h90) mod performance;
-pub(in crate::h90) use native_controls::{legacy_knobs, live_variant, native_controls};
+pub(in crate::h90) use native_controls::{
+    legacy_knobs, live_variant, menu, native_controls, object_menus,
+};
 pub use performance::Performance;
 pub(super) use performance::Tables;
 #[cfg(test)]

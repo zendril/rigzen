@@ -34,7 +34,7 @@ pub(super) type Addressed = (Slot, Key);
 pub(super) type Settings = BTreeMap<Addressed, Raw>;
 
 pub(super) enum Step {
-    Route(Action),
+    Route(Action, Option<crate::qc::preset::Split>),
     Insert(Slot),
     Structure {
         operation: wire::catalog_structure::Change,
@@ -87,7 +87,7 @@ impl Step {
 
     pub fn request(&self, bound: &Binding, id: u64, ordinal: usize) -> Result<(u16, Vec<u8>)> {
         let action = match self {
-            Self::Route(action) => return action.request(id, self.active_scene()),
+            Self::Route(action, _) => return action.request(id, self.active_scene()),
             Self::Insert(column) => Action::Insert {
                 row: column.row(),
                 column: column.column(),
@@ -95,6 +95,15 @@ impl Step {
             },
             Self::Structure { operation, before } => {
                 return wire::catalog_structure::request(id, 0, *operation, before);
+            }
+            Self::Assign((c, Key::Numeric(key, None)))
+                if !c.is_mixer() && crate::qc::models::model(bound.blocks[c].id).is_none() =>
+            {
+                let index = bound.controls[c].numeric[key].index;
+                return Ok((
+                    wire::GRID,
+                    sparse::catalog_assign(id, c.row(), c.column(), index)?,
+                ));
             }
             Self::Assign(address) => Action::Setting {
                 change: scenes::operation(bound, address)?,
@@ -128,16 +137,26 @@ impl Step {
                     bypassed: *v,
                 },
             },
-            Self::Edit((Slot::MIXER, Key::Numeric(key, scene)), Raw::Number(bits)) => {
+            Self::Edit((c, Key::Numeric(key, scene)), Raw::Number(bits)) if c.is_mixer() => {
                 Action::Setting {
                     change: Operation::Value {
-                        at: Slot::MIXER.address(),
+                        at: c.address(),
                         model: lanes::id(),
                         index: lanes::index(key)?,
                         scene: *scene,
                         value: crate::qc::preset::ParamValue::from_float(f32::from_bits(*bits)),
                     },
                 }
+            }
+            Self::Edit((c, Key::Numeric(key, Some(scene))), Raw::Number(bits))
+                if crate::qc::models::model(bound.blocks[c].id).is_none() =>
+            {
+                ensure!(self.active_scene() == *scene, "wrong active QC scene");
+                let index = bound.controls[c].numeric[key].index;
+                return Ok((
+                    wire::GRID,
+                    sparse::catalog_scalar(id, c.row(), c.column(), index, f32::from_bits(*bits))?,
+                ));
             }
             Self::Edit((c, Key::Numeric(key, Some(scene))), Raw::Number(bits)) => Action::Setting {
                 change: Operation::Value {
@@ -195,8 +214,8 @@ impl Step {
                 );
                 return Ok(next);
             }
-            Self::Edit((Slot::MIXER, Key::Numeric(key, scene)), Raw::Number(bits)) => {
-                return lanes::project(grid, key, *scene, *bits);
+            Self::Edit((c, Key::Numeric(key, scene)), Raw::Number(bits)) if c.is_mixer() => {
+                return lanes::project(grid, *c, key, *scene, *bits);
             }
             Self::Edit((_, Key::Label(s)), Raw::Label(name)) => {
                 let next = scenes::rename(grid, *s, name)?;
@@ -260,7 +279,9 @@ impl Step {
 
     pub fn compare(&self, bound: &Binding, old: &[u8], new: &[u8]) -> Result<()> {
         match self {
-            Step::Route(action) => routing::compare_action(action, old, new),
+            Step::Route(action, previous) => {
+                routing::compare_action(action, previous.as_ref(), old, new)
+            }
             Step::Insert(c) => {
                 let row = usize::from(c.row());
                 compare::insertion(
@@ -444,7 +465,7 @@ impl Delta {
             "manual_changes":manual,"conflicts":conflicts,"pending_manual_changes":pending,
             "request_count":if can_apply {steps.len()} else {0},"working_sha256":digest(current),
             "before_sha256":digest(current),"saved":false,"includes_save":false,"working_only":true});
-        if next.draft.doc.linked() {
+        if next.draft.doc.routed() {
             next.draft.describe_route(&mut review)?;
         }
         next.pin_mic_scope(&mut review)?;

@@ -26,13 +26,14 @@ fn apply(binding: &Binding, delta: &Delta, grid: &[u8]) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 pub(super) fn inserted(binding: &Binding) -> Result<Vec<u8>> {
-    let grid = blank(binding.draft.doc.linked())?;
+    let grid = blank(binding.draft.doc.routed())?;
     insert(binding, grid, None).map(|(data, _)| data)
 }
 
 pub(super) fn blank(linked: bool) -> Result<Preset> {
     let mut grid = if linked {
-        let neutral = super::super::simulation::neutral_grid("QC test", true)?;
+        let mut neutral = super::super::simulation::neutral_grid("QC test", true)?;
+        neutral.rows[0] = neutral.rows[2].clone();
         crate::qc::decode_binary(&neutral.encode()?)?
     } else {
         catalog_rehearse::blank()
@@ -60,12 +61,12 @@ fn insert(
                 lane.in_portid = *input;
                 lane.out_portid = *output;
             }
-            Action::Split { row: 2, points } => {
-                grid.chains[2].split_control_points = vec![points.clone()]
+            Action::Split { row, points } => {
+                grid.chains[usize::from(*row)].split_control_points = vec![points.clone()]
             }
             _ => anyhow::bail!("unexpected rehearsal route"),
         }
-        routing::compare_action(&action, &before, &grid.encode_to_vec())?;
+        Step::route(action, prior).compare(binding, &before, &grid.encode_to_vec())?;
     }
     for (i, column) in binding.insertions(prior).into_iter().enumerate() {
         let block = &binding.blocks[&column];
@@ -106,19 +107,20 @@ pub fn rehearse(catalog: &Catalog, first: &Draft, revision: &Draft) -> Result<Va
         Purpose::Rehearsal
     };
     let source = Binding::new(first, catalog, purpose)?;
-    let next = if revision.doc.blocks.len() > source.blocks.len() {
+    let extend = revision.doc.blocks.len() > source.blocks.len() || first.changes_routing(revision);
+    let next = if extend {
         source.extension(revision, catalog, purpose)?.1
     } else {
         source.continuation(revision, catalog, purpose)?
     };
-    let (bytes, initial_routes) = insert(&source, blank(next.draft.doc.linked())?, None)?;
+    let (bytes, initial_routes) = insert(&source, blank(next.draft.doc.routed())?, None)?;
     let mut defaults = source.inspect(&bytes, true)?;
     let first = Delta::new(&defaults, &defaults, &defaults, &source, &bytes, None)?;
     let mut working = apply(&source, &first, &bytes)?;
     let mut now = source.inspect(&working, false)?;
     let insertions = next.blocks.len() - source.blocks.len();
     let mut routing = 0;
-    if insertions != 0 {
+    if extend {
         (working, routing) = insert(&next, crate::qc::decode_binary(&working)?, Some(&source))?;
         let added = next.added_defaults(&source, &working)?;
         now.extend(added.clone());

@@ -90,13 +90,25 @@ impl Tone {
     }
 
     fn validate_draft(&mut self, names: &BTreeSet<&str>) -> Result<()> {
-        ensure!(
-            self.a.reference.is_none() && self.b.as_ref().is_none_or(|s| s.reference.is_none()),
-            "native references require an H90 library draft"
-        );
+        for (side, bank) in ['A', 'B']
+            .into_iter()
+            .zip(std::iter::once(&self.a).chain(&self.b))
+        {
+            ensure!(
+                bank.reference.is_none(),
+                "native references require an H90 library draft"
+            );
+            properties(false, &bank.settings)?;
+            if BOOK.named(&bank.algorithm).is_none() {
+                display::validate(side, bank)?;
+            }
+        }
         self.validate_arrangement(names)
     }
 
+    // Ordinary drafts validate against the display guide above. Native
+    // drafts check every override against the selected library example,
+    // including exact menu labels and assignments absent from that guide.
     pub(super) fn validate_arrangement(&mut self, names: &BTreeSet<&str>) -> Result<()> {
         ensure!(
             self.format == FORMAT && self.version == 1 && self.mode == Mode::Program,
@@ -116,11 +128,8 @@ impl Tone {
                 bank.algorithm != BOOK.thru.name && names.contains(bank.algorithm.as_str()),
                 "unknown H90 algorithm on {side}. Supply the captured catalog for additional effects and omit B for Thru"
             );
-            properties(false, &bank.settings)?;
             if BOOK.named(&bank.algorithm).is_some() {
                 bank.normalize(side, Mode::Program, true, None)?;
-            } else {
-                display::validate(side, bank)?;
             }
         }
         Ok(())

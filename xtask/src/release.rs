@@ -20,6 +20,7 @@ pub const NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
 const DOCS: &[&str] = &[
     "README.md",
     "docs/qc-catalog.md",
+    "docs/qc-coupled.md",
     "docs/qc-scenes.md",
     "docs/qc-chain.md",
     "docs/qc-routing.md",
@@ -30,6 +31,8 @@ const DOCS: &[&str] = &[
     "docs/qc-usb.md",
     "docs/h90.md",
     "docs/h90-native.md",
+    "docs/h90-live-save.md",
+    "docs/scene-map.md",
     "docs/roadmap.md",
     "docs/profiles.md",
     "docs/source.md",

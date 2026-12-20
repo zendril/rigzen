@@ -6,7 +6,7 @@ use wire::catalog_structure::Change;
 
 pub(super) fn operation(old: &Binding, new: &Binding) -> Result<Change> {
     ensure!(
-        !old.draft.doc.linked() && !new.draft.doc.linked(),
+        !old.draft.doc.routed() && !new.draft.doc.routed(),
         "move, replace and remove need a verified single-row QC layout"
     );
     let changed = |left: &Binding, right: &Binding| {

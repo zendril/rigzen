@@ -437,6 +437,17 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    pub(crate) fn scene_targets() -> Result<Playlist> {
+        let mut prior = guarded_target()?;
+        let mut definition = programs().remove(&1).unwrap();
+        definition.name = "Echo".into();
+        let created = prior.bind(1, &definition, true, &mut prior.reserved())?;
+        let old = prior.entries[&1].clone();
+        prior.manifest = None;
+        super::super::receive(&mut prior, 1, &created.frame, &old)?;
+        prior.manifest = Some(digest(b"paired"));
+        Ok(prior)
+    }
     pub(crate) fn guarded_target() -> Result<Playlist> {
         guarded_mix(None)
     }

@@ -137,6 +137,20 @@ fn clean_recall_and_zero_write_requests() -> Result<()> {
     assert_eq!(report["selection_id"], report["revision_id"]);
     assert_eq!(report["device_writes"], 0);
     assert_eq!(report["hardware_verified"], false);
+    assert_eq!(
+        report["knobs"]["editable"].as_u64().unwrap()
+            + report["knobs"]["read_only"].as_u64().unwrap(),
+        10
+    );
+    assert!(
+        report["read_only_controls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["reason"] == "assigned"
+                && r["editable"] == false
+                && r["assignment_count"] == 1)
+    );
     assert!(session.restored().is_err());
     let mut plan = session.plan(&request(16.))?;
     assert!(plan.is_empty());
@@ -259,13 +273,29 @@ fn multi_control_change_and_restore_bind_each_write_to_verified_state() -> Resul
     assert!(session.restored().is_err());
     let mut restore = session.plan(&LiveRequest::Restore {})?;
     assert_eq!(restore.len(), 2);
-    assert!(
-        restore.review()["steps"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|s| s["mode"] == "position" && s["reverse"] == true)
-    );
+    let steps = restore.review()["steps"].as_array().unwrap();
+    assert!(steps.iter().all(|s| s["reverse"] == true));
+    assert_eq!(steps[0]["control"], "Mix");
+    assert_eq!(steps[0]["mode"], "display");
+    assert_eq!(steps[0]["to"], 16.);
+    assert_eq!(steps[1]["control"], "Size");
+    assert_eq!(steps[1]["mode"], "position");
+    // Older restores and explicit baseline revisions used position on Mix.
+    for request in [LiveRequest::Restore {}, request(16.)] {
+        let hint = json!({"steps":[{"mode":"position"}]});
+        let earlier = session.build(&request, Some(&hint))?;
+        assert_eq!(earlier.review()["steps"][0]["mode"], "position");
+        let mut bytes = serde_json::to_vec_pretty(earlier.review())?;
+        let mut replay = session.replay_plan(&request, &bytes)?;
+        assert!(
+            replay
+                .authorize(&session, &id(&earlier), &rig.read(&both)?)
+                .is_err()
+        );
+        assert!(replay.next_write().is_err());
+        bytes.push(b' ');
+        assert!(session.replay_plan(&request, &bytes).is_err());
+    }
     restore.authorize(&session, &id(&restore), &rig.read(&both)?)?;
     let marked = rig.marked(&[])?;
     for (address, value, raw) in [
@@ -287,6 +317,34 @@ fn multi_control_change_and_restore_bind_each_write_to_verified_state() -> Resul
 }
 
 #[test]
+fn automatic_exercise_includes_each_independent_effect_knob_once() -> Result<()> {
+    let mut session = Rig::new()?.session()?;
+    let mut gain = session.targets[0].clone();
+    gain.address = [0, 4, 0];
+    gain.control = "input_gain_db".into();
+    session.targets.push(gain);
+    let request = session.knob_exercise()?;
+    let plan = session.plan(&request)?;
+    let expected: Vec<_> = session
+        .targets
+        .iter()
+        .filter(|t| t.address[1] == 6)
+        .collect();
+    let steps = plan.review()["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), expected.len() * 2);
+    assert!(!steps.is_empty());
+    for (pair, target) in steps.as_chunks::<2>().0.iter().zip(expected) {
+        assert_eq!(pair[0]["control"], target.control);
+        assert_eq!(pair[0]["repeat_check"], true);
+        assert_eq!(pair[1]["reverse"], true);
+        assert_eq!(pair[1]["to"], pair[0]["from"]);
+    }
+    session.targets.retain(|t| t.address[1] != 6);
+    assert!(session.knob_exercise().is_err());
+    Ok(())
+}
+
+#[test]
 fn display_restores_an_exact_bipolar_scalar_without_position_rounding() -> Result<()> {
     let mut session = Rig::new()?.session()?;
     let target = session
@@ -294,6 +352,8 @@ fn display_restores_an_exact_bipolar_scalar_without_position_rounding() -> Resul
         .iter_mut()
         .find(|t| t.address == MIX)
         .unwrap();
+    target.algorithm = "Hall".into();
+    target.control = "Low Level".into();
     target.min = -100.;
     target.max = 100.;
     target.position = Some(0.59);
@@ -323,6 +383,69 @@ fn display_restores_an_exact_bipolar_scalar_without_position_rounding() -> Resul
     assert_eq!(wire_live::position_residue(Some(0.5), 0.), None);
     assert_eq!(wire_live::position_residue(Some(0.59), 18.2), None);
     assert_eq!(wire_live::position_residue(Some(0.6), 18.), None);
+    // Use an arbitrary bipolar knob near zero. One rounding in the scaling
+    // calculation loses many scalar ULPs without changing the position.
+    let position = 0.50125_f32;
+    let original = position * 200.0 - 100.0;
+    let result = (f64::from(position) * 200.0 - 100.0) as f32;
+    assert_ne!(original, result);
+    assert_eq!(
+        wire_live::position_residue(Some(position), original),
+        Some(result)
+    );
+    assert_eq!(
+        wire_live::position_residue(Some(position), original.next_up()),
+        None
+    );
+    assert_eq!(
+        wire_live::position_residue(Some(position.next_down()), original),
+        None
+    );
+    Ok(())
+}
+
+#[test]
+fn only_a_matching_integer_display_can_explain_a_failed_probe() {
+    assert!(rounded_probe(31, 41.05, Some(" 41"), 41.));
+    assert!(!rounded_probe(31, 41., Some(" 41"), 41.));
+    assert!(!rounded_probe(31, 41.05, Some(" 42"), 41.));
+    assert!(!rounded_probe(31, 41.51, Some(" 41"), 41.));
+    assert!(!rounded_probe(31, 41.05, None, 41.));
+    assert!(!rounded_probe(42, 41.05, Some(" 41"), 41.));
+}
+
+#[test]
+fn replay_preserves_mixed_position_and_value_reversals() -> Result<()> {
+    let mut session = Rig::new()?.session()?;
+    for (address, algorithm, control) in
+        [(MIX, "SpaceTime", "Delay B"), (SIZE, "HotSawz", "Attack")]
+    {
+        let target = session
+            .targets
+            .iter_mut()
+            .find(|t| t.address == address)
+            .unwrap();
+        target.algorithm = algorithm.into();
+        target.control = control.into();
+    }
+    let request = LiveRequest::Exercise {
+        changes: vec![change("Delay B", 21.), change("Attack", 33.)],
+    };
+    let plan = session.plan(&request)?;
+    assert_eq!(plan.review()["steps"][1]["mode"], "display");
+    assert_eq!(plan.review()["steps"][3]["mode"], "display");
+    // The earlier exercise used position only for the second restoration.
+    let hint = json!({"steps":[{}, {}, {}, {"mode":"position"}]});
+    let earlier = session.build(&request, Some(&hint))?;
+    let mut review = earlier.review().clone();
+    let replay = session.replay_plan(&request, &serde_json::to_vec_pretty(&review)?)?;
+    assert!(replay.steps.iter().all(|step| step.request.is_none()));
+    review["steps"][3]["to"] = json!(101);
+    assert!(
+        session
+            .replay_plan(&request, &serde_json::to_vec_pretty(&review)?)
+            .is_err()
+    );
     Ok(())
 }
 
@@ -368,7 +491,8 @@ fn exercise_and_replay_bind_repeat_and_exact_reverse_to_same_receipt() -> Result
         let key = id(&plan);
         assert_eq!(plan.len(), 2);
         assert!(plan.needs_repeat());
-        assert_eq!(plan.review()["steps"][1]["mode"], "position");
+        assert_eq!(plan.review()["steps"][1]["mode"], "display");
+        assert_eq!(plan.review()["steps"][1]["to"], 16.);
         assert_eq!(plan.review()["require_restoration"], true);
         if authorized {
             plan.authorize(&session, &key, &rig.clean()?)?;
@@ -396,6 +520,82 @@ fn exercise_and_replay_bind_repeat_and_exact_reverse_to_same_receipt() -> Result
         receipts.push(done);
     }
     assert_eq!(receipts[0], receipts[1]);
+    Ok(())
+}
+
+#[test]
+fn rechecked_probe_requires_two_complete_reads_and_only_permits_restoration() -> Result<()> {
+    let rig = Rig::new()?;
+    let mut session = rig.session()?;
+    let first = rig.marked(&[(MIX, 21.)])?;
+    let other = rig.marked(&[(MIX, 22.)])?;
+    let forward = rig.events(MIX, 21);
+    let mut sent = session.plan(&exercise())?;
+    sent.authorize(&session, &id(&sent), &rig.clean()?)?;
+    sent.next_write()?;
+    assert!(
+        sent.rechecked_probe(
+            &mut session,
+            &forward,
+            rig.read(&first)?,
+            &first,
+            rig.read(&first)?,
+            &first
+        )
+        .is_err()
+    );
+    for (events, observed, repeated) in [
+        (&rig.events(MIX, 22), &first, &first),
+        (&forward, &other, &first),
+        (&forward, &first, &other),
+    ] {
+        let replay = session.plan(&exercise())?;
+        assert!(
+            replay
+                .rechecked_probe(
+                    &mut session,
+                    events,
+                    rig.read(observed)?,
+                    observed,
+                    rig.read(repeated)?,
+                    repeated
+                )
+                .is_err()
+        );
+    }
+    let mut changed = rig.read(&first)?;
+    changed
+        .inventory
+        .entries
+        .insert(1, changed.inventory.entries[&99].clone());
+    let replay = session.plan(&exercise())?;
+    assert!(
+        replay
+            .rechecked_probe(
+                &mut session,
+                &forward,
+                rig.read(&first)?,
+                &first,
+                changed,
+                &first
+            )
+            .is_err()
+    );
+    let replay = session.plan(&exercise())?;
+    let prefix = replay.rechecked_probe(
+        &mut session,
+        &forward,
+        rig.read(&first)?,
+        &first,
+        rig.read(&first)?,
+        &first,
+    )?;
+    assert_eq!(prefix["rechecked_probe"]["step"], 1);
+    assert_eq!(prefix["verification"]["working_restored"], false);
+    assert!(session.plan(&exercise()).is_err());
+    assert!(session.plan(&request(21.)).is_err());
+    assert!(session.restored().is_err());
+    assert_eq!(session.plan(&LiveRequest::Restore {})?.len(), 1);
     Ok(())
 }
 

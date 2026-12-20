@@ -64,6 +64,10 @@ impl LiveTone {
     pub fn program_bytes(&self) -> Result<Vec<u8>> {
         Ok(serde_json::to_vec(&self.0.program)?)
     }
+
+    pub(super) fn settings(&self) -> &[LiveChange] {
+        &self.0.settings
+    }
 }
 
 // JSON clients commonly serialize 27.0 as 27. Allow only exact integer
@@ -131,7 +135,7 @@ fn setting(target: &Target, value: f64) -> LiveChange {
 
 // Prefer the short player-facing decimal (e.g. a tenth of a dB). Preserve
 // the exact f32 image when rounding would put it outside the target range.
-fn observed(target: &Target, value: f32) -> Result<LiveChange> {
+pub(super) fn observed(target: &Target, value: f32) -> Result<LiveChange> {
     let short = value.to_string().parse::<f64>()?;
     let number = if short as f32 == value && target.validate_requested(short).is_ok() {
         short
@@ -142,7 +146,7 @@ fn observed(target: &Target, value: f32) -> Result<LiveChange> {
 }
 
 impl LiveSession {
-    fn changed_settings(&self) -> Result<Vec<(&Target, f32)>> {
+    pub(super) fn changed_settings(&self) -> Result<Vec<(&Target, f32)>> {
         let rows = wire_live::rows(&self.current.working_data)?;
         let mut changed = Vec::new();
         for t in &self.targets {
@@ -317,7 +321,8 @@ mod tests {
         let mut plan = session.plan(&restore)?;
         assert_eq!(plan.len(), 1);
         assert_eq!(plan.review()["steps"][0]["control"], "Mix");
-        assert_eq!(plan.review()["steps"][0]["mode"], "position");
+        assert_eq!(plan.review()["steps"][0]["mode"], "display");
+        assert_eq!(plan.review()["steps"][0]["to"], 16.);
         let size = rig.marked(&[(SIZE, 32.)])?;
         plan.observe(&rig.events(MIX, 16), &size, None)?;
         plan.finish(&mut session, rig.read(&size)?)?;
@@ -338,6 +343,7 @@ mod tests {
     fn fractional_settings_preserve_wire_values_through_yaml_and_json() -> Result<()> {
         let program = Rig::new()?.session()?.source;
         let mut gain = Target {
+            draft_control: None,
             address: [0, 4, 0],
             algorithm: "Room".into(),
             control: "input_gain_db".into(),

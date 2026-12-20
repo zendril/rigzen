@@ -1,12 +1,15 @@
 # Parallel QC tones in a catalog session
 
-Use the same `rigzen.tone` file to start with one amp, add a second amp and adjust their balance. The full-size CorOS 4.1.0 profile supports three signal paths.
+Use the same `rigzen.tone` file to start with one amp, add a second amp and adjust their balance. A full-size CorOS 4.1.0 catalog session can describe six paths. The [connected results](#audition-and-revise) below cover splits on rows 1 and 3, separately and together.
 
 | Path | Signal flow |
 | --- | --- |
 | `single_row` | Input 1 through row 1 to Multi Out |
 | `linked_serial` | Row 1 feeds row 3, which feeds Multi Out |
 | `linked_parallel` | The same link with a centered split on row 3, a second branch on row 4 and a mixer returning both branches to row 3 |
+| `parallel` | Split rows 1 and 2 with `parallel_r1`, mix on row 1 and go directly to Multi Out |
+| `parallel_linked` | Mix rows 1 and 2, then process the result in series on row 3 |
+| `linked_dual_parallel` | Mix rows 1 and 2, feed that result to row 3, split again and mix rows 3 and 4 |
 
 ## Draft a dual amp tone
 
@@ -32,7 +35,7 @@ lanes:
     PAN B: 6
 ```
 
-Columns are one-based and inclusive. Choose `2 <= split < merge <= 8`. Row 3 inside this span is branch A. Row 4 can hold blocks only inside the same span and forms branch B. Each branch needs an active block in every scene. Row 1 and any earlier row 3 cells feed both branches. Later row 3 cells process the combined sound. Leave row 2 empty.
+Columns are one-based and inclusive. Choose `2 <= split < merge <= 8`. Row 3 inside this span is branch A. Row 4 can hold blocks only inside the same span and forms branch B. Each branch needs an active block in every scene. Row 1 and any earlier row 3 cells feed both branches. Later row 3 cells process the combined sound. Leave row 2 empty unless you declare `parallel_r1`.
 
 ```sh
 rigzen tone models 11000 --catalog private/catalog.json --evidence private/trials
@@ -44,21 +47,64 @@ Check `routing` in the model report for matching route declarations. Inspect eac
 
 The connected mixer supports shared `LEVEL A (dB)`, `LEVEL B (dB)` and `MIXER LEVEL (dB)` from -40 to +12 dB. Shared `PAN A` and `PAN B` use a 0–10 knob scale. Only the two branch levels support scene assignments, such as `"LEVEL B (dB)": {A: -8, B: -5}`. Keep assigned controls in scene scope. Omitted settings inherit the verified defaults observed at insertion or when adding the split.
 
+## Split before and after the row link
+
+For two stages, declare both spans in a catalog draft. In this example the two drives feed both amps. The block at R1C6 processes both drives together. Each mixer has its own address, settings and scene assignments.
+
+```yaml
+format: rigzen.tone
+version: 1
+name: Two Stages
+parallel_r1: {split: 2, merge: 5}
+parallel: {split: 3, merge: 6}
+blocks:
+  R1C2: {id: 10}
+  R2C3: {id: 10}
+  R1C6: {id: 16005}
+  R3C3: {id: 1139}
+  R4C3: {id: 1028}
+  R3C8: {id: 8012}
+lanes:
+  R1.mixer:
+    "LEVEL B (dB)": -8
+  R3.mixer:
+    "LEVEL B (dB)": {A: -6, B: -4}
+```
+
+Inspect `stages.parallel_r1` and `stages.parallel` in the check. Each lists the common input, two branches and common output for that pair. To hear the R1C6 level block on branch A alone, extend the first merge through column 6. Keep the block and its settings in place.
+
+```sh
+rigzen tone adjust private/tone.yaml --catalog private/catalog.json --at R1.parallel --control merge --value 6 --yaml
+```
+
+For MCP, use `tone_adjust` with `{"at":"R1.parallel","control":"merge","value":6}`. Choose `R3.parallel` to revise the downstream pair. To move both endpoints together, edit the complete YAML or use two adjustments in one request. Rigzen validates the resulting spans and sends one routing request per changed pair after approval. It checks the previous and new endpoints and rejects changes to other lanes, mixer settings, cells or metadata apart from device-managed DSP layout codes. An identical revision needs no routing requests.
+
+## Plan external loops and sidechains
+
+Use `tone_models` with the private catalog to inspect a send, return or FX Loop. The `external_io` section lists the physical sends and returns on the recognized full-size models. For example, model 13008 uses both sends and both returns. A catalog block such as `R4C4: {id: 13008, controls: {"MIX (%)": 70}}` places that stereo loop on branch B if column 4 is inside the row 3 split. Only use keys supported by your evidence. Check `shared_jacks` in the draft preview for multiple blocks that reference the same jack. The editor cannot check external cables, levels, feedback, device selection or sound.
+
+For a model with `sidechain.offline_authoring`, inspect `sidechain.declared_sources` in the detailed catalog report. Set `sidechain` on the block directly, outside `controls`. For example, use `R1C3: {id: 5018, sidechain: R1C1}` after an existing R1C1 block. To change the source use `tone_adjust` with `{"at":"R1C3","control":"sidechain","value":"Follow Input"}`. A grid source must be declared by the model and feed the destination along the signal path. An empty cell, the destination itself, a later block or the opposite parallel branch fails validation.
+
+**Explicit sidechain choices are offline only.** The working menu depends on the grid. Rigzen cannot infer its length or the corresponding source, sink and follow flags from catalog labels. Connected sessions and isolated tests reject such definitions before a write. A routing change also stops if the working grid already has active sidechain flags. Verifying this operation needs independent before and after observations of the menu, selected value, flags and unrelated fields.
+
 ## Audition and revise
 
 A connected CorOS 4.1.0 test started with a drive, linked the first amp, cabinet and effect, then added a second amp and cabinet in parallel. Changing gain on branch B, its level and its pan each took one request. Assigning the level of branch A across scenes returned to A. Repeating both the pan and the scene revision sent zero requests. Discarding this unsaved tone and returning to the original preset restored the initial grid and setlist byte for byte.
 
-Follow the [connected catalog workflow](qc-catalog.md#edit-a-connected-catalog-tone) for preflight, isolated monitoring, the two vacant positions and the exact start approval. A first definition may use any of the three paths. Later revisions use the same title, position and session. Keep all existing blocks in place.
+Follow the [connected catalog workflow](qc-catalog.md#edit-a-connected-catalog-tone) for preflight, isolated monitoring, the two vacant positions and the exact start approval. Check the routing declarations and all model evidence first. Later revisions use the same title, position and session. Keep all existing blocks in place.
 
 - Add a row 3 block to a single row to extend it in series.
 - Add `parallel` and blocks for both branches to a single row, or add the lower branch alongside existing row 3 blocks. Use a complete revised definition so both paths are valid together.
-- Once split, keep the same split and merge. Add blocks in empty cells, adjust a single branch or change the mix.
+- Add `parallel_r1` and both branches on rows 1 and 2, with or without the downstream pair.
+- Revise a split or merge while keeping every lower-row block within its span. Add blocks in empty cells, adjust a single branch or change the mix.
 
 Preview each revision with `tone preview` and the same `--device --session` options, omitting `--position`. Check the route changes, placements and request bounds. Approve the exact preview with `tone apply`. Rigzen checks the new route and placements individually before calculating the remaining settings from readback. A matching definition sends zero writes. A stale approval, changed topology or overlapping manual edit stops the update. Unrelated supported manual edits survive. Reconcile them before the separate save review.
 
-An attached assistant needs both `--allow-inserts` and `--allow-routing` at launch to add a link or split with `tone_preview` and `tone_apply`. Adding blocks on an existing path requires only the insertion grant. Adjusting the current balance requires neither grant. For example, ask `tone_adjust` for `{"at":"R3.mixer","control":"LEVEL B (dB)","value":-7}`. Review it before applying.
+An attached assistant needs both `--allow-inserts` and `--allow-routing` at launch to add a link or split or change either endpoint, even with no insertions. Adding blocks on an existing path requires only the insertion grant. Adjusting the current balance requires neither grant. For example, ask `tone_adjust` for `{"at":"R3.mixer","control":"LEVEL B (dB)","value":-7}`. Review it before applying.
 
-Moving, replacing or removing blocks remains limited to [single-row sessions](qc-chain.md). Connected catalog sessions exclude other port pairs, input and output control edits, extra splits, alternate splitter modes and moving or removing a split. Offline checks cannot establish DSP headroom, audible levels or compatibility with a particular live grid.
+Moving, replacing or removing blocks remains limited to [single-row sessions](qc-chain.md). Connected catalog sessions exclude other port pairs, input and output control edits, more than one split per pair, alternate splitter modes and removing a split or link. The standalone workflow without `--catalog` retains its original fixed row 3 split. Offline checks cannot establish DSP headroom, audible levels or compatibility with a particular live grid.
+
+A second Windows trial started with three drive blocks across rows 1 and 2, then added another three on a linked split across rows 3 and 4. Moving both merge points one column took two requests and preserved all six blocks. Rigzen changed the first mixer on A, the second on B and one drive gain on B. Repeating the revision took zero requests. The test used an unsaved grid. Discarding that grid and selecting the original preset restored the starting grid and all 256 directory records.
 
 ## Save and recall the parallel tone
 

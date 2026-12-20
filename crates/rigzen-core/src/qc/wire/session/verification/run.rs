@@ -54,24 +54,31 @@ impl<T: Transport> Run<'_, '_, T> {
             json!({"intent":"select_verified_blank","position":to,"dirty":dirty,"from_sha256":digest(grid)}),
             None,
         )?;
-        self.guard(grid, dirty, true)?;
+        self.guard(grid, dirty, true)
+            .context("QC blank preflight failed before sending the position request")?;
         self.session
-            .change_position(&self.pointer.folder, from, 0, dirty, u32::from(to))?;
+            .change_position(&self.pointer.folder, from, 0, dirty, u32::from(to))
+            .context(
+                "QC blank selection unconfirmed. Inspect the current position without resending",
+            )?;
         self.pointer.index = Some(to.into());
         self.session
-            .confirm_selection(&(self.pointer.clone(), 0, false))?;
+            .confirm_selection(&(self.pointer.clone(), 0, false))
+            .context("could not confirm the selected QC blank and clean state")?;
         let next = self
             .session
-            .vacant(self.serial, now_us()?, to, self.raw.clone())?;
+            .vacant(self.serial, now_us()?, to, self.raw.clone())
+            .context("could not read the newly selected QC blank")?;
         ensure!(
             next.target_data().0 == self.plan.source.target_data().0,
             "QC directory drift after recall"
         );
         plan::require_blank(&next)?;
-        self.guard(next.working_grid(), false, false)?;
+        self.guard(next.working_grid(), false, false)
+            .context("final check of the selected QC blank failed")?;
         (self.journal)(
             json!({"observed":"clean_blank","position":to,"sha256":digest(next.working_grid())}),
-            (self.plan.review()["version"] == 6 || self.plan.needs_complete_journal())
+            (self.plan.records_scalar_grids() || self.plan.needs_complete_journal())
                 .then_some(next.working_grid()),
         )?;
         Ok(next)
@@ -279,7 +286,7 @@ impl<T: Transport> Run<'_, '_, T> {
         let mut activations = 0u64;
         for (ordinal, probe) in t.probes.iter().enumerate() {
             let index = probe.index;
-            if self.plan.review()["version"] == 6 {
+            if self.plan.records_scalar_grids() {
                 use plan::gated::{Exercise, exercise};
                 match exercise(t, ordinal, &grid, &passed)? {
                     Exercise::Skip(reason) => {
@@ -426,7 +433,7 @@ pub fn verify_models<T: Transport>(
             "QC position changed"
         );
         let mut observed = json!({"observed":"before","output_state":outputs,"sha256":digest(before.working_grid())});
-        if plan.review()["version"] == 6 || plan.needs_complete_journal() {
+        if plan.records_scalar_grids() || plan.needs_complete_journal() {
             observed["plan_id"] = json!(plan.approval);
         }
         journal(observed, Some(before.working_grid()))?;
@@ -446,7 +453,16 @@ pub fn verify_models<T: Transport>(
         };
         plan::require_blank(&blank)?;
         if plan.needs_complete_journal() {
-            let result = if plan.structure.is_some() {
+            let result = if plan.review()["format"] == plan::looper::FORMAT {
+                plan::looper::exercise(&plan, |task, position, grid, dirty| {
+                    run.trial_step(task, position, grid, dirty)
+                })?
+                .0
+            } else if plan.review()["format"] == scene_control::FORMAT {
+                scene_control::exercise(&plan, |task, position, grid, dirty| {
+                    run.trial_step(task, position, grid, dirty)
+                })?
+            } else if plan.structure.is_some() {
                 structure::exercise(&plan, |task, position, grid, dirty| {
                     run.trial_step(task, position, grid, dirty)
                 })?

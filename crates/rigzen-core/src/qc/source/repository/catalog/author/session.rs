@@ -70,6 +70,30 @@ impl Scale {
         json!(self.display(value))
     }
 
+    /// Pick the same small display step as an isolated trial, relative to
+    /// the measured value. Reject an undecodable starting position.
+    pub(in crate::qc) fn measured_step(&self, raw: f32) -> Result<Value> {
+        ensure!(
+            self.extended.is_none(),
+            "expected ordinary numeric QC control"
+        );
+        let from = self
+            .display(raw)
+            .context("unrepresentable measured QC position")?;
+        let step = if self.integer {
+            1.
+        } else {
+            (self.max - self.min) / 100.
+        };
+        let to = if from - step > self.min {
+            from - step
+        } else {
+            from + step
+        };
+        ensure!(to > self.min && to < self.max, "no interior QC test value");
+        Ok(json!(to))
+    }
+
     /// A suggested manual adjustment must encode back to the same f32.
     /// Display rounding is never a change detector.
     pub(in crate::qc) fn display(&self, value: f32) -> Option<f64> {
@@ -98,6 +122,16 @@ pub(in crate::qc) struct SessionControls {
 }
 
 impl Catalog {
+    // Measuring defaults during a menu trial keeps the ordinary keys in
+    // numeric coverage. It does not authorize an ordinary working edit.
+    fn needs_looper_numeric_trial(&self, id: u32) -> bool {
+        id == looper::ID
+            && self.1.get(&id).is_some_and(|m| {
+                !m.settings.is_empty()
+                    && m.settings.keys().all(|key| self.looper_menu_verified(key))
+            })
+    }
+
     pub(in crate::qc) fn bind_session_values(
         &self,
         all: &mut Trial,
@@ -108,14 +142,19 @@ impl Catalog {
         for key in values.keys() {
             ensure!(
                 scope.numeric.contains_key(key),
-                "unsupported catalog session control {id} {key}. Use a shared numeric key or an edit verified with --extended from tone models"
+                "unsupported catalog session control {id} {key}. {}",
+                self.unsupported_control(id, key)
             );
         }
-        let ordinary = values
+        let ordinary: BTreeMap<_, _> = values
             .iter()
             .filter(|(k, _)| scope.numeric[*k].extended.is_none())
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        ensure!(
+            ordinary.is_empty() || !self.needs_looper_numeric_trial(id),
+            "Looper X numeric controls require separate numeric model trial evidence"
+        );
         let requested = self.requested_trial(id, &ordinary, None)?;
         // Keep every eligible observed field for three-way comparison,
         // including settings not yet overridden by the definition.
@@ -129,7 +168,7 @@ impl Catalog {
         }
         if scope.numeric.values().any(|s| s.extended.is_some()) {
             let params = self.0.definitions.layout(id, &mut vec![])?;
-            for mut p in self.extended_trial(id)?.probes {
+            for mut p in self.session_extras(id, false)?.probes {
                 let Some(scale) = scope.numeric.get(&p.key) else {
                     continue;
                 };
@@ -139,9 +178,12 @@ impl Catalog {
                     .context("duplicate extended QC control")?;
                 p.measured_start = scale.observed;
                 if let Some(value) = values.get(&p.key) {
-                    let position = Domain::parse(params[p.index])
-                        .context("missing extended domain")?
-                        .validate(value)?;
+                    let domain = if id == looper::ID {
+                        coupled::domain(27, p.index, params[p.index])
+                    } else {
+                        Domain::parse(params[p.index])
+                    };
+                    let position = domain.context("missing extended domain")?.validate(value)?;
                     if let Some(raw) = position {
                         p.target = raw as f32;
                         p.display = value.as_f64().context("expected QC number")?;
@@ -204,7 +246,7 @@ impl Catalog {
             );
         }
         if let Some(evidence) = evidence {
-            for p in self.gated_trial(id)?.probes {
+            for p in self.session_extras(id, true)?.probes {
                 let Some(receipt) = evidence.settings.get(&p.key) else {
                     continue;
                 };
@@ -221,6 +263,7 @@ impl Catalog {
                     .context("missing extended default")? as f32;
                 ensure!(
                     receipt["index"] == p.index
+                        && (id != looper::ID || receipt["verified_menu"] == json!(extra.labels))
                         && receipt["tested_display"] == extra.to
                         && receipt["tested_normalized"]
                             .as_f64()
@@ -285,7 +328,7 @@ impl Catalog {
             .iter()
             .filter_map(|(k, s)| s.extended.is_some().then_some(k))
             .collect();
-        let tests = self.extended_trial(id)?;
+        let tests = self.session_extras(id, false)?;
         let needs_library = self.spec(id)?.assets.is_some() && self.library().is_none();
         let scene_bypass = controls.bypass && models::bypass(id).is_some();
         let scene_switches: Vec<_> = controls
@@ -297,21 +340,25 @@ impl Catalog {
             .numeric
             .iter()
             .filter_map(|(key, scale)| {
-                models::control(id, scale.index)
+                (models::control(id, scale.index)
                     .is_some_and(|c| c.build && c.condition.is_none() && c.range().is_some())
-                    .then_some(key)
+                    || (scale.verified_edit && self.scene_trial(id, scale.index)))
+                .then_some(key)
             })
             .collect();
         let mut info = json!({
             "eligible":!controls.requires_trial && !needs_library && self.0.firmware_source != super::super::Origin::Declared,
             "requires_model_trial":controls.requires_trial, "requires_library":needs_library,
             "shared_numeric":keys.len(), "shared_bypass":controls.bypass,
-            "shared_extended":extra.len(), "extended_candidates":tests.probes.len(),
+            "shared_extended":extra.len(), "extended_candidates":if id == looper::ID { 0 } else { tests.probes.len() },
             "scenes":scene_bypass || !scene_keys.is_empty() || !scene_switches.is_empty(), "scene_bypass":scene_bypass,
             "scene_switches":scene_switches.len(),
             "scene_numeric":scene_keys.len(),
             "requires_fresh_insertion":true, "working_only":true
         });
+        if self.needs_looper_numeric_trial(id) {
+            info["requires_numeric_trial"] = true.into();
+        }
         if detail {
             info["numeric_keys"] = json!(keys);
             info["extended_keys"] = json!(extra);

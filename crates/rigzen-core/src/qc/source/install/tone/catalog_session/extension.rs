@@ -17,20 +17,23 @@ impl Binding {
         catalog: &Catalog,
         purpose: Purpose,
     ) -> Result<(Self, Self)> {
-        self.draft.check_retained(draft)?;
+        self.draft.check_route_revision(draft)?;
         let mut retained = draft.doc.clone();
         let original = &self.draft.doc.blocks;
         ensure!(
-            retained.blocks.len() > original.len(),
-            "add at least one model to an empty QC cell for this operation"
+            retained.blocks.len() > original.len() || self.draft.changes_routing(draft),
+            "add at least one model to an empty QC cell or revise a split for this operation"
         );
         let expanded = Self::new(draft, catalog, purpose)?;
         // Project the revision onto the old cells for the same catalog,
         // inventory, measured-control and three-way checks as a normal edit.
         retained.blocks.retain(|at, _| original.contains_key(at));
-        if self.draft.doc.parallel.is_none() {
-            retained.parallel = None;
-            retained.lanes.remove(lanes::MIXER);
+        retained.parallel = self.draft.doc.parallel;
+        retained.parallel_r1 = self.draft.doc.parallel_r1;
+        for row in [0, 2] {
+            if retained.split_at(row).is_none() {
+                retained.lanes.remove(&binding::at(Slot::mixer(row)));
+            }
         }
         let retained = Draft::parse(&serde_json::to_vec(&retained)?, catalog)?;
         let existing = self.continuation(&retained, catalog, purpose)?;
@@ -38,7 +41,7 @@ impl Binding {
     }
 
     fn contains(&self, c: Slot) -> bool {
-        self.blocks.contains_key(&c) || (c == Slot::MIXER && self.draft.doc.parallel.is_some())
+        self.blocks.contains_key(&c) || (c.is_mixer() && self.draft.doc.split_at(c.row()).is_some())
     }
 
     pub(super) fn added_defaults(&self, previous: &Self, bytes: &[u8]) -> Result<Settings> {
@@ -48,8 +51,7 @@ impl Binding {
 
 impl Session {
     pub fn changes_routing(&self, draft: &Draft) -> bool {
-        self.bound.draft.route() != draft.route()
-            || self.bound.draft.doc.parallel != draft.doc.parallel
+        self.bound.draft.changes_routing(draft)
     }
 
     pub fn changes_existing_block(&self, draft: &Draft) -> bool {
@@ -66,7 +68,9 @@ impl Session {
     /// including attempted deletions or overwrites.
     pub fn needs_extension(&self, draft: &Draft) -> bool {
         let prior = &self.bound.draft.doc.blocks;
-        prior.len() != draft.doc.blocks.len() || self.changes_existing_block(draft)
+        prior.len() != draft.doc.blocks.len()
+            || self.changes_existing_block(draft)
+            || self.changes_routing(draft)
     }
 
     pub(super) fn plan_extension(
@@ -90,7 +94,10 @@ impl Session {
             expanded.check_branches(&existing.projected, true)?;
         }
         let route_actions = json!(routes);
-        let mut steps = routes.into_iter().map(Step::Route).collect::<Vec<_>>();
+        let mut steps = routes
+            .into_iter()
+            .map(|a| Step::route(a, Some(&self.bound)))
+            .collect::<Vec<_>>();
         let mut placement = vec![];
         for column in expanded.insertions(Some(&self.bound)) {
             let step = Step::Insert(column);
@@ -129,12 +136,31 @@ impl Session {
             "saved":false,"includes_save":false,"working_only":true,"midi_writes":false,
             "reads_h90":false,"dsp_capacity_confirmed":false
         });
-        if draft.doc.linked() {
+        if draft.doc.routed() {
             draft.describe_route(&mut review)?;
             if self.changes_routing(draft) {
-                review["request_count_scope"] = "routing_and_insertions".into();
+                review["request_count_scope"] = if placement.is_empty() {
+                    "routing_only"
+                } else {
+                    "routing_and_insertions"
+                }
+                .into();
                 review["routing_changes"] = route_actions;
                 review["requires_routing_approval"] = true.into();
+                if self
+                    .bound
+                    .draft
+                    .doc
+                    .splits()
+                    .any(|(row, p)| draft.doc.split_at(row) != Some(p))
+                {
+                    review["previous_parallel"] = json!(self.bound.draft.doc.parallel);
+                    review["previous_parallel_r1"] = json!(self.bound.draft.doc.parallel_r1);
+                }
+                if placement.is_empty() {
+                    review["new_settings_require_readback"] = false.into();
+                    review["requires_insertion_approval"] = false.into();
+                }
             }
         }
         if expanded.has_scenes() {

@@ -233,6 +233,8 @@ fn the_same_scalar_never_masks_a_changed_position() -> Result<()> {
     );
     assert_eq!(result.data[0]["linked"]["position"]["status"], "exact");
     let both = compare(&knob, 0.25);
+    assert_eq!(result.data[0]["reason"], "scalar_with_matching_position");
+    assert_eq!(both.data[0]["reason"], "scalar_and_linked_difference");
     assert_eq!(both.data[0]["scalar_status"], "mismatch");
     assert_eq!(both.data[0]["linked"]["position"]["status"], "mismatch");
     assert_eq!(
@@ -243,6 +245,60 @@ fn the_same_scalar_never_masks_a_changed_position() -> Result<()> {
         ),
         (1, 1, 1)
     );
+    Ok(())
+}
+
+#[test]
+fn active_tempo_and_a_missing_saved_key_do_not_mask_a_difference() -> Result<()> {
+    let layout: Layout = serde_json::from_value(json!({"code":0,"controls":[
+        {"object":"delay-obj","key":"delay","saved":"delay-obj","kind":"float"},
+        {"object":"preview-obj","key":"preview","kind":"integer"}]}))?;
+    let mut effect = Effect::read(&parse_native(&program(false, None))?, 0)?;
+    effect.code = 0;
+    effect.payload = None;
+    effect.objects = vec![Object {
+        name: "delay-obj".into(),
+        properties: vec![(0, 1, 250f32.to_bits()), (2, 3, 7)],
+    }];
+    for bank in 0..=1 {
+        let make = |i, key: &str, value| Control {
+            address: [bank, GROUP, i],
+            key: Some(key.into()),
+            object: format!("{key}-obj"),
+            value,
+            display: None,
+            label: Some(key.into()),
+            has_mapping: false,
+            midi_cc: None,
+        };
+        let delay = make(0, "delay", json!(250f32.next_up()));
+        let preview = make(1, "preview", json!(0));
+        for (saved_mode, working_mode, subdivision, expected) in [
+            (1, 1, 7, "synced_scalar_with_matching_subdivision"),
+            (0, 1, 7, "scalar_difference"),
+            (1, 0, 7, "scalar_difference"),
+            (1, 1, 8, "scalar_and_linked_difference"),
+        ] {
+            effect.properties.get_mut(&4).unwrap().scalar = PropertyValue::Integer(saved_mode);
+            let mut rows = Rows::default();
+            layout.read(
+                bank,
+                &effect,
+                None,
+                &mut BTreeMap::from([(0, &delay), (1, &preview)]),
+                &BTreeMap::from([(
+                    delay.address,
+                    BTreeMap::from([(2, subdivision), (4, working_mode)]),
+                )]),
+                &mut rows,
+            );
+            assert_eq!(rows.data[0]["reason"], expected);
+            assert_eq!(rows.data[0]["adjacent_float"], true);
+            assert_eq!(rows.data[1]["reason"], "no_saved_knob");
+            assert_eq!(rows.data[1]["working"], 0);
+            assert_eq!((rows.exact, rows.mismatches, rows.unmapped), (0, 1, 1));
+        }
+    }
     Ok(())
 }
 

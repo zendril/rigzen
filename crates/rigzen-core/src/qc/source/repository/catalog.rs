@@ -80,6 +80,7 @@ pub struct Catalog(
     std::collections::BTreeSet<crate::qc::wire::StructuralTest>,
     // Kept outside the portable declarations and their fingerprint.
     BTreeMap<u32, BTreeMap<usize, Menu>>,
+    BTreeSet<(u32, usize)>,
 );
 
 #[derive(Default)]
@@ -222,6 +223,7 @@ impl Catalog {
             None,
             BTreeSet::new(),
             BTreeMap::new(),
+            BTreeSet::new(),
         )
     }
 
@@ -395,6 +397,22 @@ impl Catalog {
         self.5.get(&id).cloned().unwrap_or_default()
     }
 
+    pub(in crate::qc) fn record_scene_trial(
+        &mut self,
+        digest: &str,
+        device: &str,
+        model: u32,
+        index: usize,
+    ) -> Result<()> {
+        self.add_observations(digest, device, BTreeMap::new())?;
+        self.6.insert((model, index));
+        Ok(())
+    }
+
+    pub(in crate::qc) fn scene_trial(&self, model: u32, index: usize) -> bool {
+        self.6.contains(&(model, index))
+    }
+
     // Multivoicer VOICING and MIDI CH on 4.1.0 each change four other settings.
     // A scalar readback or an inverse selection cannot establish that the
     // player's original voicing survived. Keep the declaration for drafts.
@@ -419,7 +437,9 @@ impl Catalog {
                 }
             }
         }
+        self.describe_coupled(row, id, detail);
         self.describe_mics(row, id, detail);
+        self.describe_routing(row, id, detail);
         if self.1.is_empty() {
             return;
         }

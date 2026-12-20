@@ -3,6 +3,8 @@
 use super::*;
 use crate::qc::{preset::Split, source::repository::tests::routing_catalog};
 
+mod advanced;
+
 const PARALLEL: &str = r#"format: rigzen.tone
 version: 1
 name: Test
@@ -278,7 +280,7 @@ fn linked_settings_group_scene_visits_and_prevent_split_or_control_drift() -> Re
     assert_eq!(result["repeat_requests"], 0);
     let active = f.active()?;
     let moved = Draft::parse(PARALLEL.replace("merge: 6", "merge: 7").as_bytes(), c)?;
-    assert!(active.preview_cached(&moved, c).is_err());
+    assert_eq!(active.preview_cached(&moved, c)?["request_count"], 1);
     let pan = d.revise(c, MIX, "PAN A", Some('B'), json!(2))?;
     assert!(active.preview_cached(&pan, c).is_err());
     let original = active.current().working_grid();

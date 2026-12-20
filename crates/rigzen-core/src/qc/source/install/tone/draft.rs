@@ -4,6 +4,8 @@
 use super::*;
 use crate::qc::Catalog;
 
+mod routes;
+
 #[derive(Clone)]
 pub struct Draft {
     pub(super) doc: Document,
@@ -80,7 +82,8 @@ impl Draft {
 
     pub(super) fn serial_settings(&self, scenes: bool) -> Result<IsolatedBlocks> {
         ensure!(
-            self.doc.parallel.is_none()
+            self.doc.splits().next().is_none()
+                && self.doc.blocks.values().all(|b| b.sidechain.is_none())
                 && self.doc.lanes.is_empty()
                 && (scenes || self.doc.scenes.is_empty()),
             "use serial blocks without lanes or scenes for this operation"
@@ -165,7 +168,7 @@ impl Draft {
                 row["external_io_required"] = true.into();
             }
             if spec.generated() {
-                row["estimated_positions"] = spec.bind(at, &mut b.controls)?;
+                spec.bind(at, &mut b.controls, &mut row)?;
             } else {
                 let menus = catalog.verified_mics(b.id);
                 for (name, value) in &mut b.controls {
@@ -198,13 +201,12 @@ impl Draft {
                 "invalid QC scene or label"
             );
         }
-        let linked = doc.blocks.keys().any(|s| s.starts_with("R3"));
         for at in doc.lanes.keys() {
-            catalog.spec(lane(at, linked, doc.parallel.is_some())?)?;
+            catalog.spec(doc.lane(at)?)?;
         }
-        if let Some(p) = doc.parallel {
+        for (upper, p) in doc.splits() {
             for s in SCENES {
-                for row in [3, 4] {
+                for row in [upper + 1, upper + 2] {
                     ensure!(
                         (p.split..=p.merge).any(|i| doc
                             .blocks
@@ -215,6 +217,7 @@ impl Draft {
                 }
             }
         }
+        routes::check_sidechains(&doc, catalog)?;
         let library = catalog
             .library()
             .filter(|_| doc.blocks.values().any(|b| !b.assets.is_empty()))
@@ -224,16 +227,6 @@ impl Draft {
             signal,
             library,
         })
-    }
-
-    pub(super) fn route(&self) -> &'static str {
-        if self.doc.parallel.is_some() {
-            "linked_parallel"
-        } else if self.doc.linked() {
-            "linked_serial"
-        } else {
-            "single_row"
-        }
     }
 
     pub fn revise(
@@ -265,7 +258,18 @@ impl Draft {
         let mut labels = BTreeSet::new();
         let mut copied = false;
         let mut controls = Vec::new();
+        let mut routing = BTreeSet::new();
         for edit in edits {
+            if matches!(edit.at.as_str(), "R1.parallel" | "R3.parallel")
+                || edit.control == "sidechain"
+            {
+                ensure!(
+                    routing.insert((&edit.at, &edit.control)),
+                    "duplicate QC routing edit"
+                );
+                routes::edit(&mut next, edit)?;
+                continue;
+            }
             if edit.at != "scenes" {
                 controls.push(crate::source::Adjustment {
                     at: edit.at.clone(),
@@ -376,30 +380,6 @@ impl Draft {
         Ok(report)
     }
 
-    pub(super) fn describe_route(&self, report: &mut Value) -> Result<()> {
-        report["routing"] = self.route().into();
-        if let Some(p) = self.doc.parallel {
-            report["parallel"] = json!(p);
-            for key in ["common_input", "branch_a", "branch_b", "common_output"] {
-                report[key] = json!([]);
-            }
-            for at in self.doc.blocks.keys() {
-                let (r, c) = grid_address(at)?;
-                let key = match (r, c + 1) {
-                    (3, _) => "branch_b",
-                    (2, i) if i > usize::from(p.merge) => "common_output",
-                    (2, i) if i >= usize::from(p.split) => "branch_a",
-                    _ => "common_input",
-                };
-                report[key]
-                    .as_array_mut()
-                    .context("missing QC signal path")?
-                    .push(json!(at));
-            }
-        }
-        Ok(())
-    }
-
     pub fn check(&self) -> Result<Value> {
         let mut report = json!({"format":"rigzen.tone.check","valid":true,"definition_id":self.id()?,
             "name":self.doc.name,"firmware":crate::firmware::COROS,"catalog_sha256":self.doc.catalog_sha256,
@@ -408,6 +388,7 @@ impl Draft {
             "licenses_confirmed":false,"dsp_capacity_confirmed":false,"installed_assets_verified":false,
             "defaults":"inherited_unknown","native_encoding_verified":false});
         self.describe_route(&mut report)?;
+        self.describe_connections(&mut report);
         if !self.doc.scenes.is_empty() {
             report["scenes"] = json!(self.doc.scenes);
         }
@@ -425,6 +406,9 @@ impl Draft {
     fn settings(doc: &Document) -> BTreeMap<(&str, &str), Value> {
         let mut values = BTreeMap::new();
         for (at, b) in &doc.blocks {
+            if let Some(source) = &b.sidechain {
+                values.insert((at.as_str(), "sidechain"), json!(source));
+            }
             if !b.assets.is_empty() {
                 values.insert((at.as_str(), "assets"), json!(b.assets));
             }
@@ -439,6 +423,15 @@ impl Draft {
             for (k, v) in controls {
                 values.insert((at.as_str(), k.as_str()), v.clone());
             }
+        }
+        for (row, p) in doc.splits() {
+            let at = if row == 0 {
+                "R1.parallel"
+            } else {
+                "R3.parallel"
+            };
+            values.insert((at, "split"), json!(p.split));
+            values.insert((at, "merge"), json!(p.merge));
         }
         values
     }
@@ -475,15 +468,10 @@ impl DraftGrid {
                     || next.doc.blocks.values().all(|b| b.assets.is_empty()),
                 "different QC library for this simulation"
             );
-            if old.route() != next.route() || old.doc.parallel != next.doc.parallel {
-                ensure!(
-                    old.doc.parallel.is_none()
-                        && next.doc.linked()
-                        && next.doc.blocks.len() > old.doc.blocks.len(),
-                    "keep existing QC split points and linked rows"
-                );
-                old.check_retained(next)?;
-                report["routing_change"] = json!({"before":old.route(),"after":next.route()});
+            if old.changes_routing(next) {
+                old.check_route_revision(next)?;
+                report["routing_change"] = json!({"before":old.route(),"after":next.route(),
+                    "previous_parallel":old.doc.parallel, "previous_parallel_r1":old.doc.parallel_r1});
             }
             structure::check_files(old, next)?;
         }

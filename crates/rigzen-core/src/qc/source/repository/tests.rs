@@ -40,6 +40,10 @@ fn sample(body: &str, t: u32) -> Repository {
     Repository::read(&zip(&member(&xml(body)), t))
 }
 
+pub(super) fn synthetic_repo(xml: &str) -> Vec<u8> {
+    zip(&member(xml), 0)
+}
+
 pub(crate) fn loader_catalog() -> Vec<u8> {
     let mut params = String::new();
     for n in 0..5 {

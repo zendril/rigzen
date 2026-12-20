@@ -173,4 +173,5 @@ pub fn inspect_sweep(transport: &mut impl Transport) -> Result<(Inventory, Vec<u
 }
 
 mod control;
+pub(super) use control::scene_request;
 pub use control::{Checkpoint, SweepIo, SweepReport, Watchdog, run_sweep};
