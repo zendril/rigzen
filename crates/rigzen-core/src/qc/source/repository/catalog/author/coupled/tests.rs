@@ -250,6 +250,16 @@ fn voices() -> Vec<String> {
     params
 }
 
+impl Catalog {
+    pub(in crate::qc) fn synthetic_multivoicer_repo() -> Vec<u8> {
+        let xml = format!(
+            r#"<?xml version="1.0" ?><Models><Category id="18" name="Test"><Model id="18012" name="Synthetic">{}</Model></Category></Models>"#,
+            voices().concat()
+        );
+        crate::qc::source::repository::tests::synthetic_repo(&xml)
+    }
+}
+
 #[test]
 fn multivoicer_observations_are_explicit_all_or_none_groups() -> Result<()> {
     let c = synthetic(18, 18012, &voices())?;

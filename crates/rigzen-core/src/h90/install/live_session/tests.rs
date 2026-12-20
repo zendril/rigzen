@@ -14,9 +14,17 @@ const SLOT: u8 = 42;
 const MIX: [u32; 3] = [0, 6, 0];
 const SIZE: [u32; 3] = [0, 6, 2];
 
+fn reversal_digest(proof: RestoredLibrary) -> String {
+    let ReturnEvidence::Reversal(id) = proof.evidence else {
+        panic!("expected an exact reversal")
+    };
+    id
+}
+
 // Start with a real draft and a synthetic selection receipt. Rebuild the
 // wire frames and the full inventory independently for each observation.
 pub(super) struct Rig {
+    library: Library,
     draft: NativeDraft,
     selection: RecallObservation,
 }
@@ -72,6 +80,7 @@ impl Rig {
         )?);
         let intent = serde_json::to_vec_pretty(draft.library_selection(&before, SLOT)?.preview())?;
         Ok(Self {
+            library: lib,
             draft,
             selection: RecallObservation {
                 before,
@@ -126,6 +135,24 @@ fn exercise() -> LiveRequest {
 
 fn id(plan: &LiveRevision) -> String {
     plan.review()["edit_id"].as_str().unwrap().into()
+}
+
+#[test]
+fn excess_mix_endpoint_is_visible_only_for_restoration() -> Result<()> {
+    let rig = Rig::new()?;
+    let mut session = rig.session()?;
+    session.current = rig.read(&rig.marked(&[(MIX, 100_f32.next_up())])?)?;
+    assert!(session.controls().is_err());
+    session.restore_only = true;
+    session.chain = "interrupted".to_owned();
+    let report = session.controls_with_saving(&rig.library)?;
+    assert_eq!(report["restoration_required"], true);
+    assert_eq!(report["save_projection"]["status"], "restoration_required");
+    assert!(report["save_coverage"]["test_revision"].is_null());
+    assert!(session.plan(&request(21.)).is_err());
+    assert!(session.tone().is_err());
+    assert_eq!(session.plan(&LiveRequest::Restore {})?.len(), 1);
+    Ok(())
 }
 
 #[test]
@@ -308,7 +335,7 @@ fn multi_control_change_and_restore_bind_each_write_to_verified_state() -> Resul
     let done = restore.finish(&mut session, rig.read(&marked)?)?;
     let proof = session.restored()?;
     assert_eq!(done["verification"]["working_restored"], true);
-    assert_eq!(done["result_id"], proof.digest);
+    assert!(matches!(&proof.evidence, ReturnEvidence::Reversal(id) if done["result_id"] == *id));
     rig.draft
         .library_restored_return(&rig.selection.before, &rig.selection, 99, &proof)?;
     // Even after the return the original review chain has expired.
@@ -475,7 +502,7 @@ fn replay_cannot_release_writes_and_a_verified_pair_can_close_an_interruption() 
     assert_eq!(result["interrupted_after"], 2);
     assert_eq!(result["verification"]["working_restored"], true);
     assert_eq!(result["verification"]["steps"].as_array().unwrap().len(), 2);
-    assert_eq!(session.restored()?.digest, result["result_id"]);
+    assert_eq!(reversal_digest(session.restored()?), result["result_id"]);
     Ok(())
 }
 
@@ -516,7 +543,7 @@ fn exercise_and_replay_bind_repeat_and_exact_reverse_to_same_receipt() -> Result
             digest(&first)
         );
         assert_eq!(done["verification"]["working_restored"], true);
-        assert_eq!(done["result_id"], session.restored()?.digest);
+        assert_eq!(done["result_id"], reversal_digest(session.restored()?));
         receipts.push(done);
     }
     assert_eq!(receipts[0], receipts[1]);
@@ -600,6 +627,182 @@ fn rechecked_probe_requires_two_complete_reads_and_only_permits_restoration() ->
 }
 
 #[test]
+fn declared_decimal_endpoint_survives_live_preview_without_float_tolerance() -> Result<()> {
+    let rig = Rig::new()?;
+    let mut session = rig.session()?;
+    let knob = session
+        .targets
+        .iter_mut()
+        .find(|t| t.address == MIX)
+        .unwrap();
+    knob.min = 0.2;
+    knob.max = 100.;
+    knob.mode = "float".into();
+    knob.step = Some(0.1);
+    assert_eq!(session.plan(&request(0.2))?.len(), 1);
+    assert_eq!(session.plan(&request(f64::from(0.2_f32)))?.len(), 1);
+    for n in [f64::NAN, 0.1, 0.1999999999, 0.2000000001, 100.0000001] {
+        assert!(session.plan(&request(n)).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn working_only_knob_is_reported_before_an_edit_and_until_exact_reversal() -> Result<()> {
+    let rig = Rig::new()?;
+    let mut session = rig.session()?;
+    // The live address still exists but has no independent saved field.
+    session
+        .targets
+        .iter_mut()
+        .find(|t| t.address == MIX)
+        .unwrap()
+        .draft_control = None;
+    let report = session.controls_with_saving(&rig.library)?;
+    let mix = report["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["address"] == json!(MIX))
+        .unwrap();
+    assert_eq!(mix["save_probe"], "no_native_field");
+    assert!(
+        !report["save_coverage"]["test_revision"]["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["control"] == "Mix" && c["side"] == "A")
+    );
+    let mut plan = session.plan(&request(21.))?;
+    let before = plan.preview_with_saving(&session, &rig.library)?;
+    assert_eq!(before["edit_id"], id(&plan));
+    assert_eq!(
+        before["save_projection"],
+        json!({
+            "status":"working_only", "net_changes":1, "combination_only":false,
+            "blocked_changes":[{"side":"A","control":"Mix"}]
+        })
+    );
+    let first = rig.marked(&[(MIX, 21.)])?;
+    plan.observe(&rig.events(MIX, 21), &first, None)?;
+    plan.finish(&mut session, rig.read(&first)?)?;
+    assert_eq!(
+        session.controls_with_saving(&rig.library)?["save_projection"],
+        before["save_projection"]
+    );
+    let change_size = LiveRequest::Change {
+        changes: vec![change("Size", 33.)],
+    };
+    let combined = session
+        .plan(&change_size)?
+        .preview_with_saving(&session, &rig.library)?;
+    assert_eq!(combined["save_projection"]["status"], "working_only");
+    assert_eq!(combined["save_projection"]["net_changes"], 2);
+    assert_eq!(
+        combined["save_projection"]["blocked_changes"],
+        before["save_projection"]["blocked_changes"]
+    );
+    let revert = LiveRequest::Change {
+        changes: vec![change("Mix", 16.), change("Size", 33.)],
+    };
+    let revised = session
+        .plan(&revert)?
+        .preview_with_saving(&session, &rig.library)?;
+    assert_eq!(
+        revised["save_projection"],
+        json!({"status":"native_roundtrip","net_changes":1})
+    );
+    Ok(())
+}
+
+#[test]
+fn only_exact_replayed_first_batch_with_two_full_reads_can_be_unwound() -> Result<()> {
+    let rig = Rig::new()?;
+    let mut session = rig.session()?;
+    let req = LiveRequest::Change {
+        changes: vec![change("Mix", 21.), change("Size", 33.)],
+    };
+    let mut ordinary = session.plan(&req)?;
+    let review = serde_json::to_vec_pretty(ordinary.review())?;
+    let first = rig.marked(&[(MIX, 21.)])?;
+    let second = rig.marked(&[(MIX, 21.), (SIZE, 33.)])?;
+    let forward = rig.events(MIX, 21);
+    ordinary.observe(&forward, &first, None)?;
+    assert!(
+        ordinary
+            .rechecked_change(&mut session, rig.read(&first)?, rig.read(&first)?)
+            .is_err()
+    );
+    let empty = session.replay_plan(&req, &review)?;
+    assert!(
+        empty
+            .rechecked_change(&mut session, rig.read(&first)?, rig.read(&first)?)
+            .is_err()
+    );
+    let replay = |s: &LiveSession| -> Result<LiveRevision> {
+        let mut plan = s.replay_plan(&req, &review)?;
+        plan.observe(&forward, &first, None)?;
+        Ok(plan)
+    };
+    assert!(
+        replay(&session)?
+            .rechecked_change(&mut session, rig.read(&first)?, rig.read(&second)?)
+            .is_err()
+    );
+    assert!(
+        replay(&session)?
+            .rechecked_change(&mut session, rig.read(&second)?, rig.read(&second)?)
+            .is_err()
+    );
+    let mut drift = rig.read(&first)?;
+    drift
+        .inventory
+        .entries
+        .insert(1, drift.inventory.entries[&99].clone());
+    assert!(
+        replay(&session)?
+            .rechecked_change(&mut session, rig.read(&first)?, drift)
+            .is_err()
+    );
+    let prefix =
+        replay(&session)?.rechecked_change(&mut session, rig.read(&first)?, rig.read(&first)?)?;
+    assert_eq!(prefix["interrupted_after"], 1);
+    assert_eq!(prefix["restoration_required"], true);
+    assert_eq!(prefix["verification"]["working_restored"], false);
+    assert_eq!(session.controls()?["restoration_required"], true);
+    let controls = session.controls_with_saving(&rig.library)?;
+    assert!(controls["save_coverage"]["test_revision"].is_null());
+    assert_eq!(
+        controls["save_projection"]["status"],
+        "restoration_required"
+    );
+    assert!(session.tone().is_err());
+    assert!(session.plan(&req).is_err());
+    assert!(session.restored().is_err());
+    assert!(session.refresh(rig.read(&first)?).is_err());
+    let mut back = session.plan(&LiveRequest::Restore {})?;
+    assert_eq!(back.len(), 1);
+    assert_eq!(back.review()["revision_id"], prefix["result_id"]);
+    assert!(back.next_write().is_err());
+    back.authorize(&session, &id(&back), &rig.read(&first)?)?;
+    back.next_write()?;
+    let clean = rig.marked(&[])?;
+    back.observe(&rig.events(MIX, 16), &clean, None)?;
+    let done = back.finish(&mut session, rig.read(&clean)?)?;
+    assert_eq!(done["result_id"], reversal_digest(session.restored()?));
+    // All steps without a receipt are still restoration-only. No repeated
+    // delivery or conversion to a completed change after a failed writer.
+    let mut session = rig.session()?;
+    let mut full = replay(&session)?;
+    full.observe(&rig.events(SIZE, 33), &second, None)?;
+    let report = full.rechecked_change(&mut session, rig.read(&second)?, rig.read(&second)?)?;
+    assert_eq!(report["interrupted_after"], 2);
+    assert_eq!(session.plan(&LiveRequest::Restore {})?.len(), 2);
+    assert!(session.plan(&req).is_err());
+    Ok(())
+}
+
+#[test]
 fn only_replayed_exercise_prefix_permits_a_new_restore_review() -> Result<()> {
     let rig = Rig::new()?;
     let mut session = rig.session()?;
@@ -635,7 +838,7 @@ fn only_replayed_exercise_prefix_permits_a_new_restore_review() -> Result<()> {
     let back = rig.marked(&[])?;
     restore.observe(&rig.events(MIX, 16), &back, None)?;
     let done = restore.finish(&mut session, rig.read(&back)?)?;
-    assert_eq!(done["result_id"], session.restored()?.digest);
+    assert_eq!(done["result_id"], reversal_digest(session.restored()?));
     assert_eq!(session.plan(&request(21.))?.len(), 1);
     Ok(())
 }

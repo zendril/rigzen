@@ -88,7 +88,9 @@ impl Draft {
         let mut jacks: BTreeMap<String, Vec<&str>> = BTreeMap::new();
         for ((at, block), model) in self.doc.blocks.iter().zip(&self.signal) {
             if let Some(source) = &block.sidechain {
-                sidechains.push(json!({"at":at,"source":source,"connected_edit":false,"dynamic_menu_verified":false}));
+                sidechains.push(json!({"at":at,"source":source,
+                    "connected_revision_candidate":crate::tone::catalog_session::sidechain_candidate(self),
+                    "connected_edit":false,"dynamic_menu_verified":false}));
             }
             if model["external_io_required"] != true {
                 continue;

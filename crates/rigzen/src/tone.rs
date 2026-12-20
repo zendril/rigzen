@@ -142,6 +142,8 @@ pub enum Action {
     Chain(catalog_device::Chain),
     /// Model one player adjustment in a QC or H90 simulation. No device access or change to accepted YAML.
     SimulateTurn(revise::Turn),
+    /// Check a saved catalog tone or reopen it for in-place revisions on the selected QC.
+    Reopen(Reopen),
     /// Calculate changes without applying them. Defaults to a simulated empty QC.
     Preview(Iteration),
     /// Apply only the computed changes to a single working grid.
@@ -194,7 +196,7 @@ pub enum Action {
         /// Optional operator-supplied rigzen.mics YAML or JSON for shared factory microphone choices.
         #[arg(long)]
         mic_map: Option<PathBuf>,
-        /// Attach only to this already applied, unsaved session.
+        /// Attach to this applied or reopened editing session.
         #[arg(long, requires = "device")]
         session: Option<PathBuf>,
         /// Authorize live previews and settings for one hour on Windows.
@@ -286,9 +288,12 @@ pub struct Iteration {
     /// Explicit Windows hardware access. Never inferred from a session or definition.
     #[arg(long, requires = "session", conflicts_with = "simulate")]
     device: bool,
-    /// Starting QC preview only. Zero-based blank position in the current setlist.
-    #[arg(long, requires = "device")]
+    /// Zero-based vacant QC position for a new preview or a separately named variation save.
+    #[arg(long, requires = "session")]
     position: Option<u8>,
+    /// Only for saving a reopened QC tone to a distinct, verified vacant position.
+    #[arg(long, requires_all=["catalog","session","position"])]
+    name: Option<String>,
     /// Confirm muted monitoring for the authorized device operation.
     #[arg(long, requires = "device")]
     muted: bool,
@@ -404,8 +409,62 @@ fn record_simulation(
     Ok(())
 }
 
+#[derive(Args)]
+pub struct Reopen {
+    /// Final YAML or JSON from a verified QC catalog save or variation.
+    file: PathBuf,
+    /// Completed private save session. Keep its parent sessions in place.
+    #[arg(long)]
+    session: PathBuf,
+    /// Same QC catalog and optional asset library as the saved session.
+    #[arg(long)]
+    catalog: PathBuf,
+    #[arg(long)]
+    library: Option<PathBuf>,
+    /// Original model trial evidence. Repeat for multiple runs.
+    #[arg(long)]
+    evidence: Vec<PathBuf>,
+    /// Check the selected preset on Scene A and start a private editing session. No QC writes.
+    #[arg(long)]
+    device: bool,
+    /// Confirm both QC XLR outputs are physically disconnected.
+    #[arg(long, requires = "device")]
+    xlr_disconnected: bool,
+    /// Confirm connected QC headphones cannot play.
+    #[arg(long, requires = "device")]
+    headphones_off: bool,
+}
+
+impl Reopen {
+    fn run(self) -> Result<Value> {
+        let catalog =
+            verified_snapshot(Some(&self.catalog), self.library.as_deref(), self.evidence)?
+                .context("reopen requires the original QC catalog")?;
+        let draft = tone::Draft::parse(&read(&self.file)?, &catalog)?;
+        let isolation = Monitoring {
+            xlr_disconnected: self.xlr_disconnected,
+            headphones_off: self.headphones_off,
+        };
+        catalog_device::reopen(
+            &self.session,
+            &catalog,
+            &draft,
+            self.device,
+            isolation.declarations(),
+        )
+    }
+}
+
 impl Iteration {
     fn run(mut self, task: Task) -> Result<Value> {
+        ensure!(
+            self.name.is_none() || (task == Task::Save && !self.simulate),
+            "--name is for saving a reopened QC variation only"
+        );
+        ensure!(
+            self.position.is_none() || self.device || self.name.is_some(),
+            "a starting QC position requires --device"
+        );
         ensure!(
             task != Task::Confirm
                 || (self.catalog.is_some()
@@ -640,6 +699,7 @@ impl Action {
             Self::Adjust(args) => return args.run(),
             Self::Chain(args) => return args.run(),
             Self::SimulateTurn(args) => args.run()?,
+            Self::Reopen(args) => args.run()?,
             Self::Preview(args) => args.run(Task::Preview)?,
             Self::Apply(args) => args.run(Task::Apply)?,
             Self::Confirm(args) => args.run(Task::Confirm)?,

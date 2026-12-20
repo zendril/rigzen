@@ -2,6 +2,8 @@
 //! blank. A declaration or an isolated probe cannot mint a write permit.
 use super::super::domain::Curve;
 use super::*;
+mod dependent;
+mod measured;
 
 #[derive(Serialize, PartialEq)]
 pub(in crate::qc) struct Scale {
@@ -10,6 +12,8 @@ pub(in crate::qc) struct Scale {
     pub observed: Option<f32>,
     pub declared: f32,
     pub verified_edit: bool,
+    #[serde(skip)]
+    switch_trial: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     extended: Option<extended::Extended>,
     // Derived from this catalog's pinned single-switch requirement.
@@ -22,8 +26,8 @@ pub(in crate::qc) struct Scale {
 }
 
 impl Scale {
-    /// A current shared switch trial and independent registered scene
-    /// readbacks are both required. A two-position selector is insufficient.
+    /// A shared switch trial and a registered or measured scene address
+    /// are both required. A two-position selector is insufficient.
     pub(in crate::qc) fn scene_switch(&self, id: u32) -> bool {
         self.verified_edit
             && self.gate.is_none()
@@ -34,7 +38,7 @@ impl Scale {
             && self.extended.as_ref().is_some_and(|e| {
                 e.mode.is_none() && e.labels == [Value::Bool(false), Value::Bool(true)]
             })
-            && models::scene_switch(id, self.index)
+            && (models::scene_switch(id, self.index) || self.switch_trial)
     }
 
     pub(in crate::qc) fn scene_switch_value(&self, id: u32, value: &Value) -> Result<f32> {
@@ -230,6 +234,7 @@ impl Catalog {
             let scale = Scale {
                 extended: None,
                 gate: None,
+                switch_trial: false,
                 index: p.index,
                 unit: p.unit.clone(),
                 observed,
@@ -292,6 +297,10 @@ impl Catalog {
                     max,
                     integer,
                     skew,
+                    switch_trial: self.scene_trial(id, p.index)
+                        && p.gate
+                            .as_ref()
+                            .is_none_or(|gate| self.8.contains_key(&(id, gate.index, p.index))),
                     extended: Some(extra),
                     gate: p.gate,
                 };
@@ -336,13 +345,20 @@ impl Catalog {
             .iter()
             .filter_map(|(key, scale)| scale.scene_switch(id).then_some(key))
             .collect();
+        let dependent: Vec<_> = controls
+            .numeric
+            .iter()
+            .filter_map(|(key, scale)| scale.scene_dependent(&controls).then_some(key))
+            .collect();
         let scene_keys: Vec<_> = controls
             .numeric
             .iter()
             .filter_map(|(key, scale)| {
                 (models::control(id, scale.index)
                     .is_some_and(|c| c.build && c.condition.is_none() && c.range().is_some())
-                    || (scale.verified_edit && self.scene_trial(id, scale.index)))
+                    || (scale.extended.is_none()
+                        && scale.verified_edit
+                        && self.scene_trial(id, scale.index)))
                 .then_some(key)
             })
             .collect();
@@ -351,8 +367,9 @@ impl Catalog {
             "requires_model_trial":controls.requires_trial, "requires_library":needs_library,
             "shared_numeric":keys.len(), "shared_bypass":controls.bypass,
             "shared_extended":extra.len(), "extended_candidates":if id == looper::ID { 0 } else { tests.probes.len() },
-            "scenes":scene_bypass || !scene_keys.is_empty() || !scene_switches.is_empty(), "scene_bypass":scene_bypass,
+            "scenes":scene_bypass || !scene_keys.is_empty() || !scene_switches.is_empty() || !dependent.is_empty(), "scene_bypass":scene_bypass,
             "scene_switches":scene_switches.len(),
+            "scene_dependent":dependent.len(),
             "scene_numeric":scene_keys.len(),
             "requires_fresh_insertion":true, "working_only":true
         });
@@ -374,6 +391,7 @@ impl Catalog {
             );
             info["scene_numeric_keys"] = json!(scene_keys);
             info["scene_switch_keys"] = json!(scene_switches);
+            info["scene_dependent_keys"] = json!(dependent);
         }
         if info["eligible"] == true
             && let Ok(candidate) = self.candidate(&trial, &controls)

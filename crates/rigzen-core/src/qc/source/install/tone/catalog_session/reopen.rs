@@ -1,0 +1,467 @@
+//! The original selection is a named preset with a verified SAVE and
+//! recall. It never acquires the permissions of an unnamed working grid.
+//! Both new and reopened sessions use Binding, Delta and Step.
+use super::*;
+use crate::qc::{
+    sweep::Isolation,
+    wire::{CatalogSaveEvidence, CatalogSavePlan, CreatedGrid},
+};
+
+pub struct SavedTone {
+    bound: Binding,
+    defaults: Settings,
+    recalled: CreatedGrid,
+    receipt: Value,
+}
+
+pub struct Reopened {
+    bound: Binding,
+    defaults: Settings,
+    source: CreatedGrid,
+    current: CreatedGrid,
+    actual: Settings,
+    pending: Value,
+    proposal: Option<Value>,
+    revision: u32,
+    start_id: String,
+}
+
+pub struct ReopenedUpdate {
+    session: Reopened,
+    next: Binding,
+    delta: Delta,
+    observed: CreatedGrid,
+    completed: usize,
+    begun: bool,
+}
+
+fn pin(sample: &CreatedGrid) -> Result<String> {
+    Ok(digest(&serde_json::to_vec(&sample.report(true)?)?))
+}
+
+impl SavedTone {
+    /// Require the complete original working session and every CREATE,
+    /// departure and return observation. Never promote a snapshot.
+    pub fn from_save(
+        session: Session,
+        draft: &Draft,
+        isolation: Isolation,
+        evidence: CatalogSaveEvidence,
+        catalog: &Catalog,
+    ) -> Result<(Self, Value)> {
+        let defaults = session.history.defaults.clone();
+        let bound = session.next(draft, catalog)?;
+        let plan = CatalogSavePlan::new(session, draft, isolation)?;
+        let receipt = plan.verify(&evidence)?;
+        Ok((
+            Self::verified(bound, defaults, evidence.recalled, receipt)?,
+            plan.review().clone(),
+        ))
+    }
+
+    fn verified(
+        bound: Binding,
+        defaults: Settings,
+        recalled: CreatedGrid,
+        receipt: Value,
+    ) -> Result<Self> {
+        ensure!(
+            receipt["persisted_across_recall"] == true
+                && receipt["definition_id"] == bound.draft.id()?
+                && receipt["destination"] == recalled.position()
+                && receipt["name"] == bound.draft.doc.name
+                && bound.inspect(recalled.working_grid(), false)? == bound.requested(&defaults),
+            "the recalled QC settings do not match the saved definition"
+        );
+        recalled.reopen_binding(&bound.draft.doc.name)?;
+        Ok(Self {
+            bound,
+            defaults,
+            recalled,
+            receipt,
+        })
+    }
+
+    pub fn receipt(&self) -> &Value {
+        &self.receipt
+    }
+
+    pub fn position(&self) -> u8 {
+        self.recalled.position()
+    }
+
+    pub fn check_definition(&self, draft: &Draft) -> Result<()> {
+        ensure!(
+            self.bound.draft.id()? == draft.id()? && self.bound.draft.library == draft.library,
+            "reopen requires the original saved definition and library. Make revisions after reopening"
+        );
+        Ok(())
+    }
+
+    pub fn reopen(
+        self,
+        draft: &Draft,
+        catalog: &Catalog,
+        first: &CreatedGrid,
+        second: CreatedGrid,
+    ) -> Result<Reopened> {
+        self.check_definition(draft)?;
+        let name = &draft.doc.name;
+        let pos = self.position() as usize;
+        let prior = self.recalled.reopen_binding(name)?;
+        let new = first.reopen_binding(name)?;
+        let original_catalog = self.recalled.target_data().1;
+        let live_catalog = first.target_data().1;
+        ensure!(
+            first.position() == self.position()
+                && first.scene() == 'A'
+                && prior.observed_us < new.observed_us
+                && prior.device == new.device
+                && prior.setlist == new.setlist
+                && prior.preset == new.preset
+                && prior.records[pos] == new.records[pos]
+                && (original_catalog == live_catalog
+                    || Repository::read(original_catalog)
+                        .compare(&Repository::read(live_catalog))
+                        .compatible),
+            "select the saved QC preset on the original device, firmware, setlist, position and Scene A"
+        );
+        catalog.check_trial_device(first.device())?;
+        first.confirm_reopened(&second, name)?;
+        ensure!(
+            second.dirty() || self.recalled.working_grid() == second.working_grid(),
+            "clean QC preset differs from the verified recall"
+        );
+        let expected = self.bound.requested(&self.defaults);
+        let actual = Delta::observed(
+            &self.bound,
+            &expected,
+            self.recalled.working_grid(),
+            second.working_grid(),
+        )?;
+        ensure!(
+            !second.dirty() || actual != expected,
+            "unexplained QC edit marker. Keep the working preset intact"
+        );
+        let matches = Delta::new(
+            &expected,
+            &actual,
+            &self.defaults,
+            &self.bound,
+            second.working_grid(),
+            Some(catalog),
+        )?;
+        ensure!(
+            matches.steps.is_empty() && matches.review["can_apply"] == true,
+            "reopening must never require a QC edit"
+        );
+        let start_id = digest(&serde_json::to_vec(&(
+            "qc-reopen-v1",
+            &self.receipt,
+            draft.id()?,
+            pin(first)?,
+            pin(&second)?,
+        ))?);
+        Ok(Reopened {
+            bound: self.bound,
+            defaults: self.defaults,
+            source: self.recalled,
+            current: second,
+            actual,
+            pending: matches.review["pending_manual_changes"].clone(),
+            proposal: matches.review.get("manual_revision").cloned(),
+            revision: 0,
+            start_id,
+        })
+    }
+}
+
+impl Reopened {
+    pub fn draft(&self) -> &Draft {
+        &self.bound.draft
+    }
+    pub fn position(&self) -> u8 {
+        self.current.position()
+    }
+    pub(in crate::qc) fn name(&self) -> &str {
+        &self.draft().doc.name
+    }
+    pub fn current(&self) -> &CreatedGrid {
+        &self.current
+    }
+    pub fn start_id(&self) -> &str {
+        &self.start_id
+    }
+
+    pub fn status(&self) -> Result<Value> {
+        let draft = self.draft();
+        let mut value = json!({"format":"rigzen.tone.reopened","version":1,
+            "name":draft.doc.name,"position":self.position(),"start_id":self.start_id,
+            "revision":self.revision,"definition":draft.doc,"definition_id":draft.id()?,
+            "source_recall_verified":true,"dirty":self.current.dirty(),
+            "working_sha256":digest(self.current.working_grid()),"observation_sha256":pin(&self.current)?,
+            "active_scene":self.current.scene(),"saved":false,"h90_required":false,
+            "insertion_defaults":self.bound.describe(&self.defaults),
+            "working":self.bound.describe(&self.actual),"pending_manual_changes":self.pending,
+            "library_sha256":draft.library,"catalog_sha256":draft.doc.catalog_sha256,
+            "permits_structure":false,"permits_insertions":false,"permits_routing":false,
+            "permits_save":false,"permits_discard":false,"audio_verified":false});
+        if let Some(p) = &self.proposal {
+            value["manual_revision"] = p.clone();
+        }
+        if draft.doc.routed() {
+            draft.describe_route(&mut value)?;
+        }
+        self.bound.pin_mic_scope(&mut value)?;
+        Ok(value)
+    }
+
+    fn plan(
+        &self,
+        draft: &Draft,
+        catalog: &Catalog,
+        observed: &CreatedGrid,
+    ) -> Result<(Binding, Delta)> {
+        catalog.check_trial_device(observed.device())?;
+        ensure!(
+            !sidechain::explicit(draft),
+            "connected sidechain edits require a vacant working catalog session"
+        );
+        let next = self.bound.continuation(draft, catalog, Purpose::Working)?;
+        let actual = Delta::observed(
+            &self.bound,
+            &self.actual,
+            self.current.working_grid(),
+            observed.working_grid(),
+        )?;
+        let old = self.bound.requested(&self.defaults);
+        let mut delta = Delta::new(
+            &old,
+            &actual,
+            &self.defaults,
+            &next,
+            observed.working_grid(),
+            Some(catalog),
+        )?;
+        let review = &mut delta.review;
+        review["mode"] = "qc_reopened".into();
+        review["position"] = self.position().into();
+        review["revision"] = self
+            .revision
+            .checked_add(1)
+            .context("too many QC revisions")?
+            .into();
+        review["previous_definition_id"] = self.draft().id()?.into();
+        review["start_id"] = self.start_id.clone().into();
+        review["dirty"] = observed.dirty().into();
+        review["phase"] = if delta.steps.is_empty() {
+            "inspect"
+        } else {
+            "settings"
+        }
+        .into();
+        review["working_changed_since_last_revision"] =
+            (self.current.working_grid() != observed.working_grid()).into();
+        review["preview_id"] = digest(&serde_json::to_vec(review)?).into();
+        Ok((next, delta))
+    }
+
+    pub fn preview_cached(&self, draft: &Draft, catalog: &Catalog) -> Result<Value> {
+        let mut review = self.plan(draft, catalog, &self.current)?.1.review;
+        review["device_access"] = false.into();
+        review["last_verified_only"] = true.into();
+        Ok(review)
+    }
+
+    pub fn preview(
+        self,
+        draft: &Draft,
+        catalog: &Catalog,
+        observed: CreatedGrid,
+    ) -> Result<ReopenedUpdate> {
+        let cached = self.preview_cached(draft, catalog)?;
+        self.current
+            .reopened_successor(&observed, &self.draft().doc.name, 'A')?;
+        self.check_marker(&self.current, &observed)?;
+        let (next, delta) = self.plan(draft, catalog, &observed)?;
+        require_safe_adoption(&cached, &delta.review)?;
+        Ok(ReopenedUpdate {
+            session: self,
+            next,
+            delta,
+            observed,
+            completed: 0,
+            begun: false,
+        })
+    }
+
+    // A named QC preset can clear its marker when the final edit returns
+    // every byte to its verified recall. Never infer the grid from the flag.
+    fn check_marker(&self, previous: &CreatedGrid, after: &CreatedGrid) -> Result<()> {
+        ensure!(
+            if after.dirty() {
+                previous.dirty() || previous.working_grid() != after.working_grid()
+            } else {
+                after.working_grid() == self.source.working_grid()
+            },
+            "QC working edit marker changed unexpectedly. Keep the working preset intact"
+        );
+        Ok(())
+    }
+
+    pub(in crate::qc) fn original(&self) -> &CreatedGrid {
+        &self.source
+    }
+    pub(in crate::qc) fn library(&self) -> Option<&AssetLibrary> {
+        self.bound.library.as_ref()
+    }
+    pub(in crate::qc) fn variation(
+        &self,
+        draft: &Draft,
+        catalog: &Catalog,
+        name: &str,
+    ) -> Result<Draft> {
+        ensure!(
+            self.current.dirty()
+                && self.revision > 0
+                && self.source.working_grid() != self.current.working_grid()
+                && self.draft().id()? == draft.id()?
+                && draft.library == self.draft().library
+                && self.pending == json!([])
+                && self.actual == self.bound.requested(&self.defaults)
+                && self.actual == self.bound.inspect(self.current.working_grid(), false)?,
+            "apply a revised QC definition and reconcile manual changes before saving a variation"
+        );
+        let mut doc = draft.doc.clone();
+        doc.name = name.into();
+        let changed = Draft::parse(&serde_json::to_vec(&doc)?, catalog)?;
+        let bound = Binding::new(&changed, catalog, Purpose::Working)?;
+        ensure!(
+            bound.library == self.bound.library && bound.requested(&self.defaults) == self.actual,
+            "QC variation settings or assets changed"
+        );
+        Ok(changed)
+    }
+
+    pub(in crate::qc) fn saved_variation(
+        mut self,
+        draft: Draft,
+        recalled: CreatedGrid,
+        receipt: Value,
+    ) -> Result<SavedTone> {
+        self.bound.draft = draft;
+        SavedTone::verified(self.bound, self.defaults, recalled, receipt)
+    }
+}
+
+impl ReopenedUpdate {
+    pub fn review(&self) -> &Value {
+        &self.delta.review
+    }
+    pub fn observed(&self) -> &CreatedGrid {
+        &self.observed
+    }
+    pub fn require_preview(&self, id: &str) -> Result<()> {
+        ensure!(
+            self.review()["can_apply"] == true && self.review()["preview_id"] == id,
+            "stale or conflicted reopened QC preview. Check the current grid again"
+        );
+        Ok(())
+    }
+    pub(in crate::qc) fn library(&self) -> Option<&AssetLibrary> {
+        self.next.library.as_ref()
+    }
+    pub(in crate::qc) fn count(&self) -> usize {
+        self.delta.steps.len()
+    }
+    pub(in crate::qc) fn begin(&mut self, id: &str, sample: CreatedGrid) -> Result<()> {
+        self.require_preview(id)?;
+        ensure!(!self.begun, "QC update already attempted");
+        self.observed
+            .confirm_reopened(&sample, &self.next.draft.doc.name)?;
+        self.observed = sample;
+        self.begun = true;
+        Ok(())
+    }
+    fn step(&self) -> Result<&Step> {
+        ensure!(self.begun, "missing fresh QC named preflight");
+        let step = self
+            .delta
+            .steps
+            .get(self.completed)
+            .context("no further QC revisions")?;
+        ensure!(
+            step.active_scene() == self.observed.scene(),
+            "wrong QC scene"
+        );
+        Ok(step)
+    }
+    pub(in crate::qc) fn projects_original(&self) -> Result<bool> {
+        Ok(self
+            .step()?
+            .project(&self.next, self.observed.working_grid())?
+            == self.session.source.working_grid())
+    }
+    pub(in crate::qc) fn request(&self, id: u64) -> Result<(u16, Vec<u8>, char)> {
+        let step = self.step()?;
+        let (command, bytes) = step.request(&self.next, id, self.completed)?;
+        Ok((command, bytes, step.next_scene()))
+    }
+    pub(in crate::qc) fn accept(&mut self, after: CreatedGrid) -> Result<()> {
+        let step = self.step()?;
+        self.observed
+            .reopened_successor(&after, &self.next.draft.doc.name, step.next_scene())?;
+        step.compare(
+            &self.next,
+            self.observed.working_grid(),
+            after.working_grid(),
+        )?;
+        self.session.check_marker(&self.observed, &after)?;
+        self.observed = after;
+        self.completed += 1;
+        Ok(())
+    }
+    pub(in crate::qc) fn finish(self, independent: CreatedGrid) -> Result<(Reopened, Value)> {
+        ensure!(
+            self.begun && self.completed == self.count() && self.observed.scene() == 'A',
+            "incomplete reopened QC revision"
+        );
+        self.observed
+            .reopened_successor(&independent, &self.next.draft.doc.name, 'A')?;
+        self.session.check_marker(&self.observed, &independent)?;
+        ensure!(
+            self.observed.working_grid() == independent.working_grid()
+                && self.review()["expected_working_sha256"] == digest(independent.working_grid())
+                && self.next.inspect(independent.working_grid(), false)? == self.delta.result,
+            "QC working readback differs from the revised sound"
+        );
+        let mut report = self.delta.review;
+        report["verified_readback"] = true.into();
+        report["observation_sha256"] = pin(&independent)?.into();
+        report["working_sha256"] = digest(independent.working_grid()).into();
+        report["directory_unchanged"] = true.into();
+        report["preset_switched"] = false.into();
+        let result = Reopened {
+            bound: self.next,
+            current: independent,
+            revision: self.session.revision + 1,
+            actual: self.delta.result,
+            pending: report["pending_manual_changes"].clone(),
+            proposal: report.get("manual_revision").cloned(),
+            ..self.session
+        };
+        Ok((result, report))
+    }
+    pub fn verify(
+        mut self,
+        id: &str,
+        mut read: impl FnMut(usize) -> Result<CreatedGrid>,
+        independent: CreatedGrid,
+    ) -> Result<(Reopened, Value)> {
+        self.begin(id, read(0)?)?;
+        for n in 1..=self.count() {
+            self.accept(read(n)?)?;
+        }
+        self.finish(independent)
+    }
+}

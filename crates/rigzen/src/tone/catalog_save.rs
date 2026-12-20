@@ -74,6 +74,13 @@ fn check_layout(dir: &Path) -> Result<()> {
 fn verify(dir: &Path, plan: &CatalogSavePlan) -> Result<Value> {
     check_layout(dir)?;
     equal(dir, "save.json", &serde_json::to_vec_pretty(plan.review())?)?;
+    let reads = evidence(dir)?;
+    let result = plan.verify(&reads)?;
+    equal(dir, "result.json", &serde_json::to_vec_pretty(&result)?)?;
+    Ok(result)
+}
+
+fn evidence(dir: &Path) -> Result<CatalogSaveEvidence> {
     let reads = CatalogSaveEvidence {
         before: archive::checked(&dir.join("before"))?.vacant()?,
         created: archive::checked(&dir.join("create/after"))?.created()?,
@@ -86,9 +93,35 @@ fn verify(dir: &Path, plan: &CatalogSavePlan) -> Result<Value> {
         "checks.json",
         &serde_json::to_vec_pretty(&reads.checks)?,
     )?;
-    let result = plan.verify(&reads)?;
-    equal(dir, "result.json", &serde_json::to_vec_pretty(&result)?)?;
-    Ok(result)
+    Ok(reads)
+}
+
+pub(super) fn reopen(
+    dir: &Path,
+    session: Session,
+    draft: &Draft,
+    catalog: &rigzen_core::qc::Catalog,
+) -> Result<rigzen_core::tone::catalog_session::SavedTone> {
+    ensure!(
+        dir.symlink_metadata()?.is_dir(),
+        "invalid QC save directory"
+    );
+    check_layout(dir)?;
+    let review: Value = serde_json::from_slice(&archive::member(dir, "save.json")?)?;
+    let (saved, expected) = rigzen_core::tone::catalog_session::SavedTone::from_save(
+        session,
+        draft,
+        serde_json::from_value(review["isolation"].clone())?,
+        evidence(dir)?,
+        catalog,
+    )?;
+    equal(dir, "save.json", &serde_json::to_vec_pretty(&expected)?)?;
+    equal(
+        dir,
+        "result.json",
+        &serde_json::to_vec_pretty(saved.receipt())?,
+    )?;
+    Ok(saved)
 }
 
 /// Offline only. A missing receipt or an interrupted phase always fails

@@ -8,6 +8,144 @@ struct Verify {
 }
 
 #[test]
+fn measured_scene_batch_is_separate_and_requires_shared_proof() {
+    let args = [
+        "verify",
+        "--capture",
+        "blank",
+        "--spare",
+        "7",
+        "--scene-batch",
+        "measured",
+        "--id",
+        "1",
+    ];
+    assert!(Verify::try_parse_from(args).is_err());
+    let parse = |extra: &[&str]| {
+        Verify::try_parse_from(
+            args.into_iter()
+                .chain(["--evidence", "numeric"])
+                .chain(extra.iter().copied()),
+        )
+    };
+    assert_eq!(
+        parse(&[]).unwrap().options.scene_batch.as_deref(),
+        Some("measured")
+    );
+    assert!(parse(&["--unverified"]).is_err());
+    assert!(parse(&["--scene-key", "Tone"]).is_err());
+    assert!(parse(&["--discard-existing"]).is_err());
+}
+
+#[test]
+fn dependent_scene_batch_needs_evidence_and_separate_approval() {
+    let parse = |extras: &[&str]| {
+        Verify::try_parse_from(
+            [
+                "verify",
+                "--capture",
+                "blank",
+                "--spare",
+                "7",
+                "--scene-batch",
+                "dependent",
+                "--id",
+                "1",
+            ]
+            .into_iter()
+            .chain(extras.iter().copied()),
+        )
+    };
+    assert!(parse(&[]).is_err());
+    let valid = parse(&["--evidence", "shared"]).unwrap().options;
+    assert_eq!(valid.scene_batch.as_deref(), Some("dependent"));
+    assert!(!valid.execute);
+    for option in [
+        &["--extended"][..],
+        &["--unverified"],
+        &["--scene-key", "GAIN"],
+        &["--coupled-selector", "VOICING"],
+        &["--discard-existing"],
+        &["--clear-only"],
+        &["--execute"],
+    ] {
+        assert!(parse(&[&["--evidence", "shared"][..], option].concat()).is_err());
+    }
+}
+
+#[test]
+fn scene_batch_is_an_explicit_isolated_trial() {
+    let parse = |more: &[&str]| {
+        Verify::try_parse_from(
+            [
+                "verify",
+                "--capture",
+                "blank",
+                "--spare",
+                "7",
+                "--scene-batch",
+                "all",
+            ]
+            .into_iter()
+            .chain(more.iter().copied()),
+        )
+    };
+    let ok = parse(&["--id", "1,2"]).unwrap().options;
+    assert!(!ok.execute);
+    assert_eq!(ok.id, [1, 2]);
+    assert!(parse(&[]).is_err());
+    for extra in [
+        "--extended",
+        "--discard-existing",
+        "--unverified",
+        "--execute",
+    ] {
+        assert!(parse(&["--id", "1", extra]).is_err());
+    }
+    assert!(parse(&["--id", "1", "--scene-key", "GAIN"]).is_err());
+    assert!(parse(&["--id", "1", "--looper-menu", "PRE ROLL"]).is_err());
+}
+
+#[test]
+fn coupled_selector_has_a_separate_review_and_no_discard_or_batch_mode() {
+    let parse = |args: &[&str]| {
+        Verify::try_parse_from(
+            [
+                "verify",
+                "--capture",
+                "blank",
+                "--spare",
+                "8",
+                "--coupled-selector",
+            ]
+            .into_iter()
+            .chain(args.iter().copied()),
+        )
+    };
+    for selector in ["VOICING", "MIDI CH"] {
+        let valid = parse(&[selector, "--id", "18012"]).unwrap().options;
+        assert_eq!(valid.coupled_selector.as_deref(), Some(selector));
+        assert!(!valid.execute);
+    }
+    assert!(parse(&["VOICING"]).is_err());
+    assert!(parse(&["VOICING", "--id", "18012", "--restore-retained", "prior"]).is_ok());
+    assert!(parse(&["VOICING", "--id", "18012", "--restore-retained"]).is_err());
+    assert!(parse(&["V1 ACTIVE", "--id", "18012"]).is_err());
+    for option in [
+        &["--extended"][..],
+        &["--looper-menu", "PRE ROLL"],
+        &["--scene-batch", "all"],
+        &["--scene-key", "GAIN"],
+        &["--evidence", "old"],
+        &["--discard-existing"],
+        &["--execute"],
+        &["--coupled-selector", "MIDI CH"],
+    ] {
+        assert!(parse(&[&["VOICING", "--id", "18012"][..], option].concat()).is_err());
+    }
+}
+
+#[test]
 fn looper_menu_requires_an_explicit_id_and_a_separate_approval() {
     // Parse only. No archive is opened and no command is run.
     let args = [

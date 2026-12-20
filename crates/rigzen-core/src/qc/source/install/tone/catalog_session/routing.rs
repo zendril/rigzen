@@ -79,6 +79,35 @@ fn ports(grid: &Preset) -> [(u32, u32); 4] {
     std::array::from_fn(|i| (grid.chains[i].in_portid, grid.chains[i].out_portid))
 }
 
+// Full-size 4.1.0 blanks can set the preset follow bit with no active
+// sidechain. In that layout we require explicit negative flags at all
+// 32 cells and all four inputs. The route comparison retains the bit.
+fn no_active_sidechains(grid: &Preset) -> bool {
+    let explicit = grid.side_chain_follow_exists == Some(true);
+    grid.chains.iter().all(|lane| {
+        let complete = !explicit
+            || (matches!(lane.input_control.as_slice(), [input]
+                if input.sidechain_source_flag == Some(false))
+                && lane.models.iter().all(|cell| {
+                    cell.sidechain_source_flag == Some(false)
+                        && cell.sidechain_sink_flag == Some(false)
+                }));
+        complete
+            && lane
+                .models
+                .iter()
+                .chain(&lane.input_control)
+                .chain(&lane.output_control)
+                .chain(&lane.splitter)
+                .chain(&lane.combined_splitter)
+                .chain(&lane.mixer)
+                .all(|block| {
+                    block.sidechain_sink_flag != Some(true)
+                        && block.sidechain_source_flag != Some(true)
+                })
+    })
+}
+
 impl Binding {
     pub(super) fn routes(&self, bytes: &[u8], prior: Option<&Binding>) -> Result<Vec<Action>> {
         let mut source = grid(bytes)?;
@@ -97,19 +126,7 @@ impl Binding {
         if doc.routed() {
             let chains = &source.chains;
             ensure!(
-                source.side_chain_follow_exists != Some(true)
-                    && chains
-                        .iter()
-                        .flat_map(|lane| lane
-                            .models
-                            .iter()
-                            .chain(&lane.input_control)
-                            .chain(&lane.output_control)
-                            .chain(&lane.splitter)
-                            .chain(&lane.combined_splitter)
-                            .chain(&lane.mixer))
-                        .all(|block| block.sidechain_sink_flag != Some(true)
-                            && block.sidechain_source_flag != Some(true)),
+                no_active_sidechains(&source),
                 "cannot change routing around active QC sidechains"
             );
             ensure!(

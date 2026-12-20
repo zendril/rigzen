@@ -6,7 +6,7 @@ Describe a sound to an AI assistant. Rigzen gives it a catalog of Quad Cortex mo
 
 In the same QC session, you can [name and copy scenes](docs/qc-scenes.md), [add, move, replace or remove a block](docs/qc-chain.md), [change a switch or delay subdivision](docs/qc-catalog.md#test-switches-and-dependent-controls) and [choose cabinet microphones](docs/qc-catalog.md#verify-a-cabinet-menu). Check the model and operation against the trial evidence for your QC. A connected drive and delay test verified the scene settings and a separate save and recall.
 
-On the QC, a [parallel tone with two amps](docs/qc-routing.md#save-and-recall-the-parallel-tone) passed a separate save, switch away and recall. The linked paths, mixer, scene settings and title matched. You can also [use two splits](docs/qc-routing.md), change where the branches rejoin and adjust the two mixers independently by scene.
+On the QC, both a [parallel amp tone and a tone with two independent splits](docs/qc-routing.md#save-and-recall-the-parallel-tone) passed save and recall checks. You can [reopen a saved catalog tone](docs/qc-reopen.md), adjust the selected preset and save a variation in a vacant position. Rigzen checks the original and recalls the variation.
 
 For the H90, [build a program from a private library](docs/h90-native.md). Rigzen saved and recalled all 75 algorithms across 38 series and parallel programs. Saving to a confirmed INIT position and recalling that save each require a separate review.
 

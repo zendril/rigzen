@@ -281,7 +281,7 @@ fn reject_invalid_endpoints_missing_mixer_and_inactive_branches_before_placement
         "missing mixer",
         "bypass",
         "unrecognized split",
-        "follow input",
+        "unresolved follow input",
         "sidechain source",
         "wrong balance",
     ] {
@@ -291,13 +291,45 @@ fn reject_invalid_endpoints_missing_mixer_and_inactive_branches_before_placement
             "missing mixer" => lane.mixer.clear(),
             "bypass" => lane.mix_bypass[1].bypass = true,
             "unrecognized split" => lane.split_control_points[0].mix = 5,
-            "follow input" => p.side_chain_follow_exists = Some(true),
+            "unresolved follow input" => {
+                p.side_chain_follow_exists = Some(true);
+                lane.input_control[0].sidechain_source_flag = None;
+            }
             "sidechain source" => lane.input_control[0].sidechain_source_flag = Some(true),
             _ => lane.combined_splitter[0].params[2]
                 .param_values
                 .fill(ParamValue::from_float(0.9)),
         }
         assert!(bound.routes(&p.encode_to_vec(), None).is_err(), "{issue}");
+    }
+    Ok(())
+}
+
+#[test]
+fn follow_bit_requires_explicitly_inactive_cells_and_inputs() -> Result<()> {
+    let f = Fixture::new()?;
+    let draft = both(&f.cat)?;
+    let bound = Binding::new(&draft, &f.cat, Purpose::Working)?;
+    let mut p = Preset::decode(f.blank.as_slice())?;
+    p.side_chain_follow_exists = Some(true);
+    for lane in &mut p.chains {
+        lane.input_control[0].sidechain_source_flag = Some(false);
+        for cell in &mut lane.models {
+            cell.sidechain_source_flag = Some(false);
+            cell.sidechain_sink_flag = Some(false);
+        }
+    }
+    let clean = p.encode_to_vec();
+    assert!(!bound.routes(&clean, None)?.is_empty());
+    for flag in [None, Some(true)] {
+        for row in 0..4 {
+            let mut grid = Preset::decode(clean.as_slice())?;
+            grid.chains[row].models[7].sidechain_sink_flag = flag;
+            assert!(bound.routes(&grid.encode_to_vec(), None).is_err());
+            let mut grid = Preset::decode(clean.as_slice())?;
+            grid.chains[row].input_control[0].sidechain_source_flag = flag;
+            assert!(bound.routes(&grid.encode_to_vec(), None).is_err());
+        }
     }
     Ok(())
 }

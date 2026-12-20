@@ -24,6 +24,7 @@ const DOMAINS: &[Domain] = &[
     ("Blackhole", 6, "Mod Rate", 31, 0.0, 100.0, "raw"),
     ("Blackhole", 7, "Low Level", 31, -100.0, 100.0, "raw"),
     ("Blackhole", 8, "High Level", 31, -100.0, 100.0, "raw"),
+    ("Blackhole", 9, "Resonance", 31, 0.0, 100.0, "raw"),
     ("Bouquet Delay", 0, "Mix", 1, 0.0, 100.0, "raw"),
     ("Bouquet Delay", 3, "Mod Depth", 1, 0.0, 100.0, "raw"),
     ("Chorus", 2, "Depth", 31, 0.0, 99.0, "raw"),
@@ -44,6 +45,7 @@ const DOMAINS: &[Domain] = &[
     ("Crystals", 3, "Pitch B", 31, -2410.0, 2410.0, "cents"),
     ("Crystals", 4, "Rev Delay A", 31, 0.0, 2000.0, "ms"),
     ("Diatonic", 0, "Mix", 31, 0.0, 100.0, "raw"),
+    ("Digital Delay", 6, "X-Fade", 31, 3.0, 200.0, "ms"),
     ("Digital Delay", 7, "Mod Depth", 31, 0.0, 10.0, "raw"),
     ("Digital Delay", 9, "Filter", 31, -100.0, 100.0, "raw"),
     ("DualVerb", 7, "Tone A", 31, -100.0, 100.0, "raw"),
@@ -54,6 +56,7 @@ const DOMAINS: &[Domain] = &[
     ("DynaVerb", 9, "High Level", 31, -100.0, 100.0, "raw"),
     ("EQ Compressor", 0, "Gain 1", 31, -18.0, 12.0, "dB"),
     ("EQ Compressor", 3, "Gain 2", 31, -18.0, 12.0, "dB"),
+    ("EQ Compressor", 4, "Frequency 2", 31, 1000.0, 5000.0, "Hz"),
     ("EQ Compressor", 5, "Width 2", 31, 1.0, 10.0, "raw"),
     ("EQ Compressor", 6, "Bass", 31, -18.0, 12.0, "dB"),
     ("EQ Compressor", 9, "Trim", 31, -12.0, 12.0, "dB"),
@@ -73,6 +76,7 @@ const DOMAINS: &[Domain] = &[
     ("Glitch", 4, "Chance", 1, 0.0, 100.0, "raw"),
     ("Glitch", 5, "Env Sens", 1, 0.0, 100.0, "raw"),
     ("Glitch", 7, "Glitch Fade", 1, 0.0, 100.0, "% Length"),
+    ("Glitch", 9, "Flux", 1, 1.0, 16.0, "raw"),
     ("Glitch", 10, "Alias Amt", 1, 0.0, 100.0, "raw"),
     ("Glitch", 14, "Clock Slew", 1, 0.0, 200.0, "% Length"),
     ("Glitch", 15, "Reverb Mix", 31, 0.0, 100.0, "raw"),
@@ -113,6 +117,7 @@ const DOMAINS: &[Domain] = &[
     ("Instant Flanger", 0, "Depth", 1, -100.0, 100.0, "raw"),
     ("Instant Flanger", 4, "LFO Width", 1, 0.0, 100.0, "raw"),
     ("Instant Flanger", 5, "Env Thresh", 1, -60.0, 0.0, "dB"),
+    ("Instant Flanger", 8, "Low Cut", 31, 20.0, 3000.0, "Hz"),
     ("Instant Phaser", 0, "Depth", 1, 0.0, 100.0, "raw"),
     ("Instant Phaser", 4, "LFO Width", 1, 0.0, 100.0, "raw"),
     ("Instant Phaser", 5, "Env Thresh", 1, -60.0, 0.0, "dB"),
@@ -181,13 +186,16 @@ const DOMAINS: &[Domain] = &[
     ("Polyphony", 6, "Detune B", 1, -50.0, 50.0, "cents"),
     ("Polyphony", 11, "Pan A", 1, -100.0, 100.0, "raw"),
     ("Polyphony", 12, "Pan B", 1, -100.0, 100.0, "raw"),
+    ("Polyphony", 15, "Auto EQ", 31, 0.0, 10.0, "raw"),
     ("Prism Shift", 0, "Mix", 1, 0.0, 100.0, "raw"),
+    ("Prism Shift", 5, "Auto EQ", 31, 0.0, 10.0, "raw"),
     ("Prism Shift", 6, "Gain Low", 1, -90.0, 12.0, "dB"),
     ("Prism Shift", 7, "Gain Mid", 1, -90.0, 12.0, "dB"),
     ("Prism Shift", 8, "Gain High", 1, -90.0, 12.0, "dB"),
     ("Prism Shift", 13, "Spread", 1, -1.0, 1.0, "raw"),
     ("Q-Wah", 0, "Q-Intensity", 31, 0.0, 99.0, "raw"),
     ("Quadravox", 0, "Mix", 31, 0.0, 100.0, "raw"),
+    ("Quadravox", 6, "Delay D", 31, 0.0, 1480.0, "ms"),
     ("Quadravox+", 0, "Unison Mix", 1, 0.0, 100.0, "raw"),
     ("Quadravox+", 5, "Tuning Speed", 1, 0.0, 200.0, "ms"),
     ("Quadravox+", 6, "Unison Formant", 1, -600.0, 600.0, "cents"),
@@ -197,6 +205,8 @@ const DOMAINS: &[Domain] = &[
     ("Quadravox+", 23, "Fall", 1, 0.0, 3000.0, "ms"),
     ("Quadravox+", 24, "Auto EQ", 1, 0.0, 100.0, "raw"),
     ("Resonator", 5, "Reverb", 31, 0.0, 100.0, "raw"),
+    ("Reverse", 6, "X-Fade", 31, 3.0, 200.0, "ms"),
+    ("Reverse", 7, "Depth Mod", 31, 0.0, 10.0, "raw"),
     ("Reverse", 9, "Filter", 31, -100.0, 100.0, "raw"),
     ("Reverse Reverb", 0, "Mix", 31, 0.0, 100.0, "raw"),
     ("Reverse Reverb", 3, "Late Dry", 31, 0.0, 100.0, "raw"),
@@ -239,12 +249,15 @@ const DOMAINS: &[Domain] = &[
     ("SpaceTime", 5, "Color", 31, 0.0, 100.0, "raw"),
     ("SpaceTime", 7, "Delay A", 31, 0.0, 2500.0, "ms"),
     ("SpaceTime", 8, "Delay B", 31, 0.0, 2500.0, "ms"),
+    ("Spring", 3, "Num Springs", 31, 1.0, 3.0, "raw"),
     ("Spring", 5, "Mod Level", 31, 0.0, 100.0, "raw"),
     ("Spring", 6, "Low Damp", 31, 0.0, 100.0, "raw"),
     ("Spring", 7, "High Damp", 31, 0.0, 100.0, "raw"),
+    ("Spring", 8, "Resonance", 31, 0.0, 100.0, "raw"),
     ("Sticky Tape", 0, "Mix", 1, 0.0, 10.0, "raw"),
     ("Sticky Tape", 1, "Compression", 1, 0.0, 10.0, "raw"),
     ("Sticky Tape", 2, "Rec Drive", 1, 0.0, 10.0, "raw"),
+    ("Sticky Tape", 3, "Offset", 31, 0.0, 10.0, "raw"),
     ("Sticky Tape", 4, "W&F Amount", 31, 0.0, 10.0, "raw"),
     ("Sticky Tape", 5, "W&F Rate", 1, 0.0, 10.0, "raw"),
     ("Sticky Tape", 7, "Filter", 1, -10.0, 10.0, "raw"),
@@ -265,6 +278,7 @@ const DOMAINS: &[Domain] = &[
     ("Synthonizer", 4, "Sweep B", 31, 0.0, 100.0, "raw"),
     ("Synthonizer", 5, "Octave B", 31, 0.0, 100.0, "raw"),
     ("Synthonizer", 8, "Verb Level", 31, 0.0, 100.0, "raw"),
+    ("Synthonizer", 9, "Verb Decay", 31, 0.1, 10.0, "s"),
     ("Tape Echo", 7, "Wow", 31, 0.0, 10.0, "raw"),
     ("Tape Echo", 8, "Flutter", 31, 0.0, 10.0, "raw"),
     ("Tape Echo", 9, "Filter", 31, 0.0, 100.0, "raw"),
@@ -275,6 +289,7 @@ const DOMAINS: &[Domain] = &[
     ("TremoloVerb", 9, "High Level", 31, -100.0, 100.0, "raw"),
     ("TremoloVerb", 10, "High Freq", 31, 300.0, 8000.0, "raw"),
     ("TriceraChorus", 10, "Env Rate", 1, -100.0, 100.0, "raw"),
+    ("UltraTap", 2, "Taps", 31, 1.0, 64.0, "raw"),
     ("UltraTap", 3, "Pre Delay", 31, 0.0, 1000.0, "ms"),
     ("UltraTap", 4, "Spread", 31, -100.0, 100.0, "raw"),
     ("UltraTap", 5, "Taper", 31, -100.0, 100.0, "raw"),
@@ -288,6 +303,7 @@ const DOMAINS: &[Domain] = &[
     ("Vibrato", 7, "Speed Mod", 31, 0.0, 99.0, "raw"),
     ("Vibrato", 8, "Mod Sense", 31, 0.0, 99.0, "raw"),
     ("Vintage Delay", 0, "Wet Mix", 31, 0.0, 100.0, "raw"),
+    ("Vintage Delay", 6, "Bits", 31, 5.0, 20.0, "raw"),
     ("Vintage Delay", 7, "Mod Depth", 31, 0.0, 20.0, "raw"),
     ("Vintage Delay", 9, "Filter", 31, 0.0, 100.0, "raw"),
     ("VocalShift", 0, "Mix", 1, 0.0, 100.0, "raw"),
@@ -318,6 +334,7 @@ const DOMAINS: &[Domain] = &[
     ("VocalShiftMIDI", 5, "Tuning Speed", 1, 0.0, 500.0, "ms"),
     ("VocalShiftMIDI", 6, "Formant Link", 1, -100.0, 100.0, "raw"),
     ("VocalShiftMIDI", 10, "Velocity Sens", 1, 0.0, 100.0, "raw"),
+    ("VocalShiftMIDI", 11, "Bend Range", 1, 1.0, 12.0, "raw"),
     ("VocalShiftMIDI", 12, "Attack", 1, 2.0, 3000.0, "ms"),
     ("VocalShiftMIDI", 13, "Release", 1, 1.0, 3000.0, "ms"),
     ("VocalShiftMIDI", 15, "Gate Thresh", 1, -100.0, 0.0, "dB"),
@@ -333,6 +350,8 @@ const DOMAINS: &[Domain] = &[
     ("VocalTune", 4, "Quant Error", 1, 0.0, 50.0, "cents"),
     ("VocalTune", 5, "Formant", 1, -600.0, 600.0, "cents"),
     ("VocalTune", 6, "Comp Thresh", 1, -100.0, 0.0, "dB"),
+    ("VocalTune", 8, "Comp Attack", 31, 0.1, 100.0, "ms"),
+    ("VocalTune", 9, "Comp Release", 31, 1.0, 1000.0, "ms"),
     ("VocalTune", 10, "Comp Gain", 1, -16.0, 12.0, "dB"),
     ("VocalTune", 11, "Gate Thresh", 1, -90.0, 0.0, "dB"),
     ("VocalTune", 12, "Bass", 1, -18.0, 12.0, "dB"),
@@ -375,6 +394,15 @@ pub(super) fn unit(algorithm: &str, row: &Row) -> Option<&'static str> {
         .find_map(|&(name, index, label, widget, min, max, unit)| {
             (key == (name, index, label, widget, min, max)).then_some(unit)
         })
+}
+
+/// Only the declared whole-number range of these direct floats is usable.
+pub(super) fn step(algorithm: &str, row: &Row) -> Option<f64> {
+    matches!(
+        (algorithm, row.widget, row.address[2]),
+        ("Glitch", 1, 9) | ("VocalShiftMIDI", 1, 11)
+    )
+    .then_some(1.)
 }
 
 pub(super) fn choice(algorithm: &str, row: &Row) -> bool {

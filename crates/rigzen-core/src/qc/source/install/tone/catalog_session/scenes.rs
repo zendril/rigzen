@@ -66,12 +66,20 @@ impl Assignment {
                 controls.insert(name, values);
                 continue;
             }
-            ensure!(
-                models::control(id, scale.index)
-                    .is_some_and(|c| c.build && c.condition.is_none() && c.range().is_some())
-                    || (scale.verified_edit && catalog.scene_trial(id, scale.index)),
-                "unsupported scene control {id} {name}"
-            );
+            if let Some((mode, required)) = scale.mode() {
+                ensure!(
+                    scale.scene_dependent(scope)
+                        && block.controls.get(mode) == Some(&scope.numeric[mode].value(required)),
+                    "unverified QC scene dependent or changed shared parent {id} {name}"
+                );
+            } else {
+                ensure!(
+                    models::control(id, scale.index)
+                        .is_some_and(|c| c.build && c.condition.is_none() && c.range().is_some())
+                        || (scale.verified_edit && catalog.scene_trial(id, scale.index)),
+                    "unsupported scene control {id} {name}"
+                );
+            }
             controls.insert(name, BTreeMap::new());
             for (scene, v) in map {
                 scenes
@@ -83,7 +91,19 @@ impl Assignment {
         // Normalize all overrides on the model together. Each scene
         // requires at most one catalog layout and registry comparison.
         for (scene, values) in scenes {
-            for p in catalog.requested_trial(id, &values, None)?.probes {
+            let requested = if values.keys().any(|key| scope.numeric[key].mode().is_some()) {
+                let mut all = catalog.trial(id)?;
+                catalog.bind_session_values(&mut all, scope, &values)?;
+                all.probes.retain(|p| values.contains_key(&p.key));
+                ensure!(
+                    all.probes.len() == values.len(),
+                    "unbound dependent QC scene setting"
+                );
+                all
+            } else {
+                catalog.requested_trial(id, &values, None)?
+            };
+            for p in requested.probes {
                 ensure!(
                     scope.numeric[&p.key].index == p.index,
                     "QC scene control index changed"
@@ -122,7 +142,25 @@ impl Assignment {
         }
     }
 
+    /// A shared parent may never be reassigned or changed to make a scene
+    /// control available. Check manual drift even on zero-write revisions.
+    pub(super) fn fixed_parent(&self, bound: &Binding, state: &Settings) -> Result<()> {
+        if !self.column.is_mixer()
+            && let Some(name) = &self.control
+            && let Some((mode, active)) = bound.controls[&self.column].numeric[name].mode()
+        {
+            let key = (self.column, Key::Numeric(mode.to_owned(), None));
+            ensure!(
+                state.get(&key) == Some(&Raw::Number(active.to_bits())),
+                "QC scene control {name} needs unchanged shared parent {mode} at {}",
+                binding::at(self.column)
+            );
+        }
+        Ok(())
+    }
+
     pub fn read(&self, bound: &Binding, data: &[u8], settings: &mut Settings) -> Result<()> {
+        self.fixed_parent(bound, settings)?;
         let c = self.column;
         if c.is_mixer() {
             let index = lanes::index(
@@ -139,6 +177,7 @@ impl Assignment {
         let id = bound.blocks[&c].id;
         if let Some(name) = &self.control {
             let scale = &bound.controls[&c].numeric[name];
+            require_shared_parent(bound, c, name, data)?;
             let table = compare::numeric_table(
                 data,
                 usize::from(c.row()),
@@ -237,6 +276,26 @@ pub(super) fn operation(bound: &Binding, address @ (column, key): &Addressed) ->
     })
 }
 
+fn require_shared_parent(bound: &Binding, column: Slot, name: &str, data: &[u8]) -> Result<()> {
+    let scope = &bound.controls[&column];
+    if let Some((mode, expected)) = scope.numeric[name].mode() {
+        let parent = compare::numeric_table(
+            data,
+            usize::from(column.row()),
+            column.column().into(),
+            bound.model(column),
+            scope.numeric[mode].index,
+            false,
+        )?;
+        parent.require_shared(data)?;
+        ensure!(
+            parent.values[0].to_bits() == expected.to_bits(),
+            "QC scene parent {mode} changed"
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn assign(
     bound: &Binding,
     address @ (column, key): &Addressed,
@@ -268,6 +327,7 @@ pub(super) fn assign(
             let table = if column.is_mixer() {
                 compare::mixer_table(data, column.row(), model, index, false)?
             } else {
+                require_shared_parent(bound, *column, name, data)?;
                 compare::numeric_table(
                     data,
                     usize::from(column.row()),

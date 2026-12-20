@@ -17,15 +17,20 @@ use std::collections::BTreeMap;
 
 mod binding;
 mod changes;
+mod coupled;
 mod extension;
 mod lanes;
 mod microphones;
 mod modes;
 mod permit;
 mod rehearsal;
+mod reopen;
 mod routing;
 pub(in crate::qc) use lanes::scope as mixer_scope;
+pub(super) use sidechain::candidate as sidechain_candidate;
+pub(in crate::qc) use sidechain::{require_no_sidechain, scope as sidechain_scope};
 mod scenes;
+mod sidechain;
 mod start;
 #[cfg(test)]
 mod tests;
@@ -35,6 +40,7 @@ pub use extension::Extension;
 pub use permit::Permit;
 use permit::Phase;
 pub use rehearsal::rehearse;
+pub use reopen::{Reopened, ReopenedUpdate, SavedTone};
 use start::fingerprint;
 pub use start::{SelectionPermit, Start};
 pub(in crate::qc) use start::{blank, confirm, successor};
@@ -137,6 +143,7 @@ impl Session {
         if draft.doc.routed() {
             draft.describe_route(&mut result)?;
         }
+        sidechain::status(draft, self.current.working_grid(), &mut result)?;
         self.bound.pin_mic_scope(&mut result)?;
         Ok(result)
     }
@@ -290,27 +297,32 @@ impl Update {
     }
 
     pub fn require_safe_adoption(&self, cached: &Value) -> Result<()> {
-        ensure!(
-            cached["definition_id"] == self.review()["definition_id"],
-            "different QC revisions"
-        );
-        if cached["can_apply"] == true
-            && cached["request_count"] == 0
-            && cached["pending_manual_changes"] == json!([])
-            && cached["manual_changes"]
-                .as_array()
-                .is_some_and(|m| !m.is_empty())
-        {
-            ensure!(
-                self.review()["can_apply"] == true
-                    && self.review()["request_count"] == 0
-                    && self.review()["pending_manual_changes"] == json!([]),
-                "manual QC settings changed after the adoption preview. Review again"
-            );
-        }
-        Ok(())
+        require_safe_adoption(cached, self.review())
     }
+}
 
+fn require_safe_adoption(cached: &Value, review: &Value) -> Result<()> {
+    ensure!(
+        cached["definition_id"] == review["definition_id"],
+        "different QC revisions"
+    );
+    if cached["can_apply"] == true
+        && cached["request_count"] == 0
+        && cached["pending_manual_changes"] == json!([])
+        && cached["manual_changes"]
+            .as_array()
+            .is_some_and(|m| !m.is_empty())
+    {
+        ensure!(
+            review["can_apply"] == true
+                && review["request_count"] == 0
+                && review["pending_manual_changes"] == json!([]),
+            "manual QC settings changed after the adoption preview. Review again"
+        );
+    }
+    Ok(())
+}
+impl Update {
     pub fn authorize(self, id: &str) -> Result<Permit> {
         self.phase.authorize(id)
     }

@@ -262,11 +262,9 @@ impl ParameterTrial<'_> {
         let proof = self.verify(after, events)?;
         Ok(RestoredLibrary {
             playlist: after.inventory.clone(),
-            digest: digest(&serde_json::to_vec(&(
-                &proof,
-                digest(events),
-                after.inventory.fingerprint()?,
-            ))?),
+            evidence: crate::h90::install::ReturnEvidence::Reversal(digest(&serde_json::to_vec(
+                &(&proof, digest(events), after.inventory.fingerprint()?),
+            )?)),
             selection_id: trial.selection_id.clone(),
         })
     }

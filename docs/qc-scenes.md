@@ -10,12 +10,13 @@ Use your [private QC catalog](qc-catalog.md#create-a-catalog-draft). Ask the ass
 rigzen tone models 10 --catalog private/catalog.json
 ```
 
-Look under `catalog_session` in the model details. Include the same model evidence and private library that the connected editor uses when checking eligibility. For a generated block, [verify one numeric setting by scene](qc-catalog.md#verify-a-numeric-setting-by-scene) and supply both its shared and scene evidence.
+Look under `catalog_session` in the model details. Include the same model evidence and private library that the connected editor uses when checking eligibility. For a generated block, [verify a control](qc-catalog.md#verify-a-numeric-setting-by-scene) or [a batch of scene settings](qc-catalog.md#verify-several-scene-controls-together) and supply both its shared and scene evidence.
 
 | Field | Meaning |
 | --- | --- |
 | `scene_numeric_keys` | Exact numeric control names that support scene assignments on this model. Use the displayed units and range. |
 | `scene_switch_keys` | Switches with verified scene support and a matching shared switch trial on the target QC. Use `true` and `false`. |
+| `scene_dependent_keys` | [Verified dependent controls](qc-dependent-scenes.md) for which the shared parent must stay at its insertion value. |
 | `scene_bypass` | Whether this model supports a separate bypass value in each scene. |
 | `eligible` | Whether the catalog and supplied evidence meet the model requirements for a connected session. The actual insertion still needs a fresh readback. |
 

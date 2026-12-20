@@ -13,9 +13,9 @@ pub use session::catalog::{
 };
 pub use session::catalog_save::{
     CatalogSaveChecks, CatalogSaveEvidence, CatalogSavePermit, CatalogSavePlan, CatalogSaveStep,
-    save_catalog_tone,
+    ReopenStep, VariationEvidence, VariationPlan, VariationStep, read_reopened, save_catalog_tone,
+    save_variation, update_reopened,
 };
-pub(crate) use session::check_scene_midi;
 pub use session::read_asset_inventory;
 pub use session::read_created;
 pub(crate) use session::recorded_catalog;
@@ -23,6 +23,7 @@ pub(in crate::qc) use session::verification::structure as catalog_structure;
 pub use session::verification::structure::StructuralTest;
 pub use session::{SceneOutputs, select_mapped_scene};
 pub use session::{VerificationPermit, VerificationPlan, verification_status, verify_models};
+pub(crate) use session::{check_scene_midi, native_scene_pc};
 mod vacant;
 pub use super::source::install::{LeavePermit, SavePermit, SavePlan, WorkingPermit, WorkingPlan};
 pub use super::source::install::{PortPlan, PortResult, StudyLayout, StudyPlan, StudyResult};

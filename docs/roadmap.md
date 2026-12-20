@@ -77,7 +77,11 @@ For the first clean amp and plate request, search the models declared by the tar
 - [x] [Verify a generated control by scene](qc-catalog.md#verify-a-numeric-setting-by-scene). Test Myth Drive gain on A without changing B through H, restore it, then revise it on a connected two-split tone by scene.
 - [x] [Draft coupled controls](qc-coupled.md) offline, including two complete Multivoicer groups, eight Looper X choices, delay settings with two required switches and named modes. Reject incomplete or contradictory prerequisites.
 - [x] [Verify eight Looper X menus](qc-coupled.md#configure-looper-x-without-starting-it) on the disconnected row. Test 49 alternatives and their exact reversals with no recording or playback. Check CLI and MCP discovery with the resulting evidence.
-- [ ] Test further controls and scene scopes, including live coupled Multivoicer settings, external signal flow, Looper X filter curves and transport behavior.
+- [x] [Test several controls by scene](qc-catalog.md#verify-several-scene-controls-together) on a disconnected row. Verify both generated drive models, six numeric controls and two switches. Replay scene and shared evidence independently.
+- [x] [Revise two Multivoicer groups](qc-coupled.md) on one QC block. Verify Big Unison, Off with four interval restorations, MIDI channel 1 and Off. Each repeat required zero requests. The original working grid was restored byte for byte.
+- [x] [Assign scene settings under a fixed parent](qc-dependent-scenes.md). Change the synced delay note and two overdrive controls on A with their respective mode switches unchanged. Preserve the other seven scenes and restore the original blank.
+- [x] [Verify a cabinet with measured defaults](qc-dependent-scenes.md#verify-numeric-controls-with-measured-defaults). Check nine numeric settings using shared readbacks and both microphone polarity switches in a separate trial. Each test restored the original blank.
+- [ ] Test further controls and scene scopes, external signal flow, Looper X filter curves and transport behavior.
 - [ ] Compare a second CorOS release. Keep the transport gated until separately validated.
 - [ ] Resolve remaining overrides, symbolic scales, dynamic controls and scene behavior. Verify plugin availability independently of model declarations and insertion tests.
 
@@ -95,7 +99,10 @@ For the first clean amp and plate request, search the models declared by the tar
 - [x] [Verify a separate save and recall](qc-routing.md#save-and-recall-the-parallel-tone) of a linked catalog tone with parallel amps, mixer levels and pan, and scene changes. Verify a zero-write repeat, one creation, departure and return, the title and all working settings. Preserve the other 255 directory records.
 - [x] [Use both pairs of rows in parallel](qc-routing.md) on one connected QC. Add a second split, move both merge points, adjust each mixer by scene, repeat with zero requests and return to the original preset without saving.
 - [x] [Validate external I/O and sidechain choices](qc-routing.md#plan-external-loops-and-sidechains) offline. Separate physical port requirements and declared sources from the dynamic device menu.
-- [ ] Verify selected sidechain sources and external effects loops on a connected signal path. Check the two-split configuration through a separate save and recall.
+- [x] [Verify both splits through a save and recall](qc-routing.md#save-and-recall-the-parallel-tone) on CorOS 4.1.0. Move both merges, revise the two mixers and a drive on B, return to A, repeat with no requests, save once and check all 255 other entries.
+- [x] [Select and reverse a grid sidechain](qc-sidechain.md) on the two-block test layout. Read the dynamic source address, verify the eight values and source and sink flags, repeat with zero requests and restore the starting bytes.
+- [x] [Save and recall a stereo FX loop](qc-routing.md#plan-external-loops-and-sidechains) on a parallel branch. Revise the loop mix, tone and two drive switches by scene, repeat with no writes and verify the working settings and all unrelated directory records.
+- [ ] Verify the audio path for the selected sidechain and external loop with a connected source and return.
 - [ ] Demonstrate the complete [interactive session](source.md#work-on-one-authorized-qc-grid) on one authorized QC grid. Start from a new natural-language sound request, retain one version-controlled YAML file and make three successive adjustments based on playing feedback. Verify each readback, including preservation of unrelated settings, and reapply unchanged with zero writes.
 
 ### P0 Create and refine H90 programs
@@ -114,18 +121,21 @@ For the first clean amp and plate request, search the models declared by the tar
 - [x] [Test all 384 eligible knobs on the 38 recalled pairs](h90-native.md#complete-sweep-of-eligible-knobs). Verify exact adjustments, repeated reads without another write, restoration, 38 returns and all 99 saved files. These examples provided eligible knobs on 72 algorithms.
 - [x] [Save accepted working edits separately](h90-live-save.md). Rehearse and stage an accepted Hall and Thru definition. Verify a single creation, the working data, a separate recall with the changed gain and Hall setting, all other programs and the return to the starting selection.
 - [x] [Replace two existing assignments](h90-native.md#adjust-a-knob-or-an-existing-assignment) on a Hall program. Verify the High Level expression range and Size HotSwitch 2 endpoint after a single creation and a separate recall. Preserve all 98 other saved programs and return to the original selection.
-- [ ] Resolve the 11 inherited scalar differences, four linked position differences and five unmapped controls. Verify assignment behavior with a physical controller. Test sound and response separately. Extending active-program saves beyond the reviewed layouts requires independent persistence and recall checks.
+- [x] [Classify the 20 unresolved H90 readings](h90-native.md#observed-results-on-113391). Ten synced scalars share the saved subdivision, one differs by one step of precision, four positions differ and five settings lack a verified saved counterpart. None of these observations authorizes a write.
+- [ ] Establish exact mapping and reversal for the unresolved controls. Verify assignment behavior with a physical controller. Test sound and response separately.
 
 ### P1 Select both devices together
 
 - [x] [Map QC scenes to H90 programs](scene-map.md) in a private file. From a computer, select a QC scene and an H90 program, verify both, repeat with no selection requests and return to the original pair. Check the complete QC directory and H90 playlist. Repeat the complete run with the separately saved Hall sound.
 - [x] Verify a five-scene map on Windows. Refresh all four library references after a playlist change. Switch directly between two Hall programs, then between two different effect pairs. Confirm a zero-request repeat and exact return to the starting pair.
+- [x] [Observe the QC and H90 without sending an H90 Program Change](scene-map.md#windows-verification). On a preset with empty MIDI tables, switching to B left the H90 in place. The QC USB monitor reported no PC or CC in 30 seconds. A separate return restored A.
 - [ ] Establish whether a native QC scene switch can send a corresponding Program Change. Verify the outgoing MIDI separately from the working selections. The existing preset-load test and the computer-controlled scene map do not establish this behavior.
 
 ### P1 Keep the accepted sound
 
 - [x] Exercise a separate QC-only save review, fresh preflight, single creation, switch away and verified recall against synthetic device observations. Refuse a changed grid, pending manual differences or an alternate with MIDI.
 - [x] With separate approval, save the **same** working sound once on hardware. Verify [five in-place revisions and a real recall](qc-catalog.md#connected-coverage-on-coros-410) against the final private YAML. Confirm the title, settings and file selections after switching away and back. Preserve the other 255 directory records.
+- [x] [Reopen a saved QC catalog tone](qc-reopen.md) on the selected preset using the original journal, catalog and accepted definition. Check three edits, a zero-request repeat and a separate variation in a vacant position. Verify the original grid and the recalled variation on hardware. Check manual edit adoption and conflicts with synthetic observations.
 
 ## What works today
 

@@ -2,6 +2,10 @@
 //! is journaled and guarded on the same exclusive handle. No upload,
 //! overwrite, MIDI, automatic retry or attempted rollback.
 mod plan;
+mod reopened;
+mod variation;
+pub use reopened::{ReopenStep, read_reopened, update_reopened};
+pub use variation::{VariationEvidence, VariationPlan, VariationStep, save_variation};
 #[cfg(test)]
 mod tests;
 

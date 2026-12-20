@@ -188,7 +188,19 @@
   },
   "Quadravox": {
     "chapter":"Harmonizer",
-    "controls":{"Pitch Mix":{"kind":"number","min":0,"max":100,"unit":"raw"}}
+    "controls":{
+      "Delay D":{"kind":"number","min":0,"max":1480,"unit":"ms"},
+      "Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Pitch Mix":{"kind":"number","min":0,"max":100,"unit":"raw"}
+    }
+  },
+  "TriceraChorus": {
+    "chapter":"Modulation",
+    "controls":{"Env Rate":{"kind":"number","min":-100,"max":100,"unit":"raw"}}
+  },
+  "Looper": {
+    "chapter":"Looper",
+    "controls":{"Filter":{"kind":"number","min":-50,"max":50,"unit":"raw","integer":true}}
   },
   "HarModulator": {
     "chapter":"Harmonizer",

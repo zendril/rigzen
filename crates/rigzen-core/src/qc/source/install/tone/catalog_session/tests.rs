@@ -15,6 +15,7 @@ use crate::qc::{
 };
 use prost::Message;
 
+mod coupled;
 mod extension;
 mod microphones;
 mod modes;

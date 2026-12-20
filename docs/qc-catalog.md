@@ -282,9 +282,23 @@ For a live trial, use the same isolation declarations and approval process as ab
 
 A full-size QC on CorOS 4.1.0 passed this trial for Myth Drive gain. A separate connected test changed that gain independently on two scenes of a [dual parallel tone](qc-routing.md). Reapplying the accepted definition took zero requests.
 
+### Verify several scene controls together
+
+For ordinary generated blocks, review a batch on two clean vacant positions. Choose `numeric`, `switches` or `all` for independent settings. The example uses two drive models. Check each proposed setting and the total request count before approving the plan.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 35,38 --scene-batch all
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 35,38 --scene-batch all --execute --muted --approve PLAN_ID --out private/drive-scenes
+rigzen tone models 35 --catalog private/catalog.json --evidence private/shared --evidence private/switches --evidence private/drive-scenes
+```
+
+Use the same isolation declarations on both verification commands. Each batch accepts up to 16 distinct models and 192 controls. Rigzen inserts one block at a time on a disconnected row, assigns each setting to scenes, changes A, then reverses that value. Every step checks the whole working grid. Changing to the alternate blank clears the temporary assignments. Only a complete replay with clean return qualifies. A scene receipt alone cannot authorize a control without the corresponding shared trial.
+
+On CorOS 4.1.0, both drives passed three numeric controls each plus the BRIGHT and HI PEAK switches respectively. In a check without the shared switch journal, neither switch was available in the editor. Replaying the matching journal enabled both. A [parallel tone with a stereo loop](qc-routing.md#plan-external-loops-and-sidechains) subsequently passed a save and recall with both switches revised by scene. For choices under a shared parent and cabinets with measured defaults, use the [dependent and measured trials](qc-dependent-scenes.md).
+
 ### Test switches and dependent controls
 
-Some named choices change several settings at once. In separate CorOS 4.1.0 trials, changing `VOICING` or `MIDI CH` on Multivoicer (18012) also changed four other parameters. Both times, Rigzen stopped at the first unexpected readback. Independent observations confirmed the exact unsaved test state and separate discards left the directory unchanged. Both selectors remain available for offline drafting. Both discovery tools mark them with `working_edit_blocked`. The isolated scalar planner and connected editor exclude them.
+Some named choices change several settings at once. In separate CorOS 4.1.0 trials, changing `VOICING` or `MIDI CH` on Multivoicer (18012) also changed four other parameters. Both times, Rigzen stopped at the first unexpected readback. Independent observations confirmed the exact unsaved test state and separate discards left the directory unchanged. Both selectors stay blocked as individual scalar edits. Later [Multivoicer group trials](qc-coupled.md) verified the complete changes and reversals for Big Unison and MIDI channel 1. Replaying the required evidence enables these two groups on a connected block.
 
 With the same clean starting archive and vacant alternate, preview `--extended` separately. For a particular model inspect `catalog_session.extended_trials` in `tone models`. A candidate is eligible for a test. Only `extended_keys` lists additional shared controls available in a working session with the supplied evidence.
 
@@ -349,7 +363,7 @@ Two blank selections stopped without a confirmed reply. Two independent reads ea
 
 The amp, cab and plate chain accepted three single-setting revisions. In a second chain with a capture and dual IR, changing gain, replacing just the second IR and replacing the capture each required one update. Repeating the last definition in each trial required zero edits. The clean grid and directory matched the starting records. There were no preset saves or listening checks. These measurements do not establish license status, support for every setting or general working-grid editing permissions.
 
-The completed [extended trials](#test-switches-and-dependent-controls) verified **1,041 additional shared controls across 404 models**. Of those, 162 required a particular mode. The tests switched modes 86 times to reach the settings and restored the original values afterward. Two Multivoicer selectors with other side effects remain blocked. Only completed trials count. With the eight separately verified Looper X menus, the offline regression exercised 1,049 extended controls, 599 individual model plans and 75 mixed grids. The menu checks count separately from the ordinary `extended_candidates` list.
+The completed [extended trials](#test-switches-and-dependent-controls) verified **1,041 additional shared controls across 404 models**. Of those, 162 required a particular mode. The tests switched modes 86 times to reach the settings and restored the original values afterward. Two Multivoicer selectors require separate group evidence. Only completed trials count. With the eight separately verified Looper X menus, the offline regression exercised 1,049 extended controls, 599 individual model plans and 75 mixed grids. The menu checks count separately from the ordinary `extended_candidates` list.
 
 Separate [microphone trials](#verify-a-cabinet-menu) covered cabinets 12079 and 12081. Each channel accepted ten alternatives to its insertion choice. All 40 changes and 40 reversals passed full-grid readback. Both trials finished on the original clean blank with the directory unchanged.
 

@@ -53,6 +53,8 @@ For a library example with `bypass_editable: true`, add `bypass: true` or `bypas
 
 Use a control name and its exact domain from the chosen example's `editable_controls`. A control can depend on tempo mode, a linked value or an assignment. Rigzen leaves such controls out unless it can encode an independent change. Revisions stay on the pinned example even if a different example could accept the edit.
 
+Some libraries contain more than one native layout for the same algorithm. For example, a Rotary reference with the alternate modulation controls can offer Mix, Tone, Depth Mod and Speed Mod. It must match that layout's controller records and selectors. Its modulation rate and source stay locked. TriceraChorus can offer Env Rate independently of Env Mix. Looper can offer Filter and Loop Decay Rate without changing its transport, speed or expression mapping.
+
 For a library control with `encoding: object_integer` and `domain.kind: choice`, supply the exact label from `domain.choices` or its zero-based integer index. For example, a compatible PolySynth reference accepts `Wave 1: Triangle` or `Wave 1: 4`. Revisions preserve the native integer type. The working editor uses the index and checks the menu again after recall.
 
 The display profile marks numeric ranges obtained from H90 firmware 1.13.3.91 under `working_ranges`. For example, a compatible Hall reference can expose Mod Level, and a compatible Wormhole reference can expose Warp Bass. A unit of `raw` means to enter the number in the listed range without converting it to a percentage, time or gain. An observed range alone grants no permission to edit the working pedal.
@@ -160,7 +162,9 @@ For `mode: choice`, use the zero-based index in `choices`. The first choice has 
 
 The `knobs` counts cover the observed effect-specific knobs on both sides. Check `read_only_controls` for the remaining knobs and any unavailable gain or bypass. Each entry includes a reason and assignment count. A mismatch also shows the saved value and linked fields when available. When a unique assigned target passes the library's source and endpoint checks, `assignment.current` shows the verified binding. Other assignments retain their count without guessing a source.
 
-An unverified domain, linked time or rate, active tempo sync, controller mapping or missing saved field can block one knob while unrelated controls remain editable. Delay A, Delay B and Rev Delay A in milliseconds require the saved effect, algorithm payload and working mode to agree that tempo sync is off. Feedback and transport actions remain excluded. A read-only display or list of choices supplies no write permission.
+Times and rates linked to rhythmic subdivisions remain read-only, even when the effect currently displays a number and tempo mode is off. A supervised SP2016 Reverb exercise returned the requested pre-delay and also changed a dormant subdivision. The exact comparison stopped the exercise before another edit. A displayed number alone cannot establish a reversible adjustment.
+
+On older delay controls, Delay A, Delay B, Delay D and Rev Delay A in milliseconds require the saved effect, algorithm payload and working mode to agree that tempo sync is off. An unverified domain, controller mapping or missing saved field can block one knob while unrelated controls remain editable. Feedback and transport actions remain excluded. A read-only display or list of choices supplies no write permission.
 
 For example, if both input gains are available, write a private revision such as `quieter.yaml`.
 
@@ -241,6 +245,8 @@ rigzen h90-select pair.yaml --library LIBRARY --playlist CREATE/after --slot ORI
 
 The return requires its own approval as in [recall and return](#recall-and-return). A retained edit marker is allowed only when journal replay and a fresh check establish full restoration. An interrupted exercise may be verified only through its observed steps. If a verified movement still needs reversal, only a new restoration review is available. A missing or contradictory observation blocks advancement.
 
+For the stopped SP2016 Reverb pre-delay exercise only, an offline verifier can establish that the sole delivered probe changed the scalar, position, dormant subdivision and display. It requires the original intent and review, all four notification values, the exact snapshot and repeat, complete `after` and independent `recheck` reads, every saved file and the original clean selection. A conflicting observation or an additional delivery blocks this path. The result reports `exercise_verified: false` and `working_restored: false`. It cannot resume an edit or save the change. The only permitted operation is a separately reviewed return to the original slot with `--discard-interrupted-pre-delay` and a fresh matching inventory. Ordinary returns cannot use this flag.
+
 If the last playlist read failed after all control notifications, snapshots and required repeats were recorded, keep the journal intact. Only if both `EDIT/after` and `EDIT/result.json` are absent, the same pedal is still selected and no one else has edited it, collect the missing read with `rigzen read h90 --playlist --target --out EDIT/after`. Then run `rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --verify EDIT` offline. Check the observed step count, restoration result and saved files. Do not resend the edits or replace an existing observation.
 
 For a stopped exercise with a final forward notification, a complete `EDIT/after` and **neither** a snapshot nor a repeat file for that last step, a second full read can confirm the movement. With the same precautions, use `rigzen read h90 --playlist --target --out EDIT/recheck` and verify the journal offline. Look for `rechecked_probe`. Both full reads must agree with each other and the original notification. The session then allows only a separate restoration plan. Never remove or replace conflicting evidence.
@@ -307,7 +313,11 @@ Replaying the independent working observations offline separates the 20 unresolv
 | `position_difference` | Instant Phaser and Instant Flanger Env Release, plus Head Space Feedback and Tape Hiss, had equal numeric values and different positions. |
 | `no_saved_knob` | The three VocalShift Solo controls, TriceraChorus Env Mix and Looper Play Speed had working values without a verified saved counterpart. |
 
-All 20 remain outside live editing. A matching subdivision or an adjacent floating-point value cannot establish an exact reversal. Determining the pedal's conversion rules and persistence for these controls requires separate device observations.
+All 20 remain outside live editing. Comparing the saved keys in the larger example library helps explain why.
+
+- None of eight VocalShift examples stores a separate Solo object. All eight TriceraChorus examples contain an envelope value and a pre-taper field without a verified Env Mix key. The three Looper examples have Record Speed without a distinct Play Speed field.
+- Rounding the two working Env Release positions to six decimal places reproduces the saved single-precision positions. This does not work for Head Space. Its examples store three different Feedback positions for one value and two Tape Hiss positions for another. There is no confirmed rounding rule.
+- Glitch Reverb Decay and GrainMod Direction Mod Rate each have examples with two different scalars for the same subdivision. A matching division or an adjacent floating-point value cannot establish an exact reversal.
 
 The comparison also matched 1,475 properties and 456 controller targets. The general performance reader reported 327 unresolved entries, including assignment interpretations. The audit keeps them separate from the raw record checks. No listening test was performed.
 
@@ -338,6 +348,26 @@ On Windows with H90 firmware 1.13.3.91, a new sweep tested **all 384 eligible kn
 For each accepted change, an independent read confirmed the repeat without another write. Each reversal had to recover the original working settings exactly. Replaying all 38 returns confirmed that the original working program matched and all 99 saved files stayed unchanged. The sweep sent no looper transport actions.
 
 Seven journals stopped. Position-based reversals of Hall Low Level, SpaceTime Delay B, Sculpt Mix and Room Mix needed individually reviewed corrections. The Sculpt Filter Post request for 99 failed as described above. Its endpoint test passed separately. One missing final read and one interrupted Auto EQ read needed independent observations before verification. Auto EQ then required a separate restoration. None of the interrupted requests were resent. These results cover the observed examples and tested values. They do not establish full ranges, persistence, listening quality or physical controller response.
+
+### Expanded offline coverage
+
+Replaying the same 38 clean selections and their original edit journals preserved every selection ID and the 384 earlier controls. The CLI previewed another 28 controls across 18 pairs, including VocalTune compressor times, VocalShift latency, PolySynth LFO destination, Glitch Flux, Quadravox Delay D and VocalShiftMIDI Bend Range.
+
+| Current working controls on those examples | Count |
+| --- | ---: |
+| Direct numeric entry | 168 |
+| Whole-number display entry | 177 |
+| Integer menu selection | 67 |
+| Unverified numeric or display domain | 205 |
+| Assigned to a controller | 217 |
+| Unverified menu | 21 |
+| Linked time or rate, or active tempo sync | 28 |
+| Unsupported widget or metadata | 8 |
+| Difference or missing saved field | 20 |
+
+The 412 eligible controls each had a forward and reverse preview. Repeating the original settings on every pair produced zero edit steps and zero net changes in the save projection. The other 499 stayed read-only. An offline native round trip succeeded for 286 of the 412 proposed values on the pinned examples. The remaining 126 lacked an independently editable saved field on that example. These are offline checks only.
+
+During a separate hardware pilot, the first SP2016 Reverb Pre Delay change also moved an inactive subdivision. Rigzen stopped after that single edit. Independent reads and the original notification confirmed the four changed properties and no other working control differences. A separately approved return discarded the probe. All 99 saved files and the original working snapshot matched afterward. This pilot did not verify an adjustment and reversal. Linked times and rates stay locked.
 
 ### Working control results
 

@@ -1,5 +1,6 @@
 //! A single measured scene assignment. Rebuild every packet and require
 //! the exact full grid after each step, including all seven untouched scenes.
+mod batch;
 use super::{strict::Action, *};
 use crate::qc::{
     Catalog,
@@ -111,6 +112,9 @@ pub(super) fn exercise(
     plan: &VerificationPlan,
     mut execute: impl FnMut(Step, u8, &[u8], bool) -> Result<Vec<u8>>,
 ) -> Result<Value> {
+    if plan.review()["version"] == 2 {
+        return batch::exercise(plan, execute);
+    }
     let start = plan.source.position();
     let before = plan.source.working_grid();
     let trial = &plan.trials[0];
@@ -168,6 +172,9 @@ pub(super) fn replay(
     journal: &[u8],
     read: impl FnMut(usize) -> Result<Vec<u8>>,
 ) -> Result<()> {
+    if preview["version"] == 2 {
+        return batch::replay(catalog, source, preview, journal, read);
+    }
     let model = serde_json::from_value(preview["model"].clone())?;
     let plan = VerificationPlan::scene_control(
         source,

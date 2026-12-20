@@ -17,7 +17,7 @@ pub use select_vacant::{VacantSelectionPermit, VacantSelectionPlan};
 mod scene;
 mod scene_map;
 pub use scene::{PresetCheck, SceneCheck};
-pub use scene_map::{SceneMap, ScenePermit, ScenePlan};
+pub use scene_map::{NativeProbe, SceneMap, ScenePermit, ScenePlan};
 mod observations;
 mod preservation;
 

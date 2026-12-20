@@ -81,7 +81,17 @@ pub struct Catalog(
     // Kept outside the portable declarations and their fingerprint.
     BTreeMap<u32, BTreeMap<usize, Menu>>,
     BTreeSet<(u32, usize)>,
+    // Complete, selector-specific Multivoicer trials on this QC only.
+    BTreeMap<String, SelectorTrial>,
+    // Same completed v6 trial for a model, its shared mode and a dependent.
+    BTreeMap<(u32, usize, usize), String>,
 );
+
+struct SelectorTrial {
+    off_restored: bool,
+    journal: String,
+    direct_restored: bool,
+}
 
 #[derive(Default)]
 pub(crate) struct Measurement {
@@ -224,6 +234,8 @@ impl Catalog {
             BTreeSet::new(),
             BTreeMap::new(),
             BTreeSet::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
         )
     }
 

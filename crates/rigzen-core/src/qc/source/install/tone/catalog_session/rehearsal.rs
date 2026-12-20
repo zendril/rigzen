@@ -75,6 +75,9 @@ fn insert(
         step.request(binding, 1 + (count + i) as u64, i)?;
         let before = grid.encode_to_vec();
         grid.chains[row].models[index] = catalog_rehearse::synthetic(block);
+        binding
+            .coupled
+            .insert_defaults(column, &mut grid.chains[row].models[index]);
         if let Some(menus) = binding.microphones.menus.get(&column) {
             for (&i, menu) in menus {
                 grid.chains[row].models[index].params[i]

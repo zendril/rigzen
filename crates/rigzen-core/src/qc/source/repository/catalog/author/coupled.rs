@@ -5,6 +5,7 @@ use crate::qc::source::repository::Parameter;
 
 #[cfg(test)]
 mod tests;
+mod trial;
 
 #[derive(Serialize)]
 pub(super) struct Choice {
@@ -187,7 +188,9 @@ pub(super) fn member(id: u32, i: usize) -> bool {
 
 #[derive(Serialize)]
 pub(super) struct Group<'a> {
-    selector: &'a str,
+    pub(super) selector: &'a str,
+    #[serde(skip)]
+    pub(super) reversal: Option<usize>,
     insertion: BTreeMap<&'a str, &'a str>,
     observed: BTreeMap<&'a str, &'a str>,
 }
@@ -225,11 +228,13 @@ impl Group<'_> {
                 self.selector
             );
         }
-        if controls.contains_key(self.selector) {
+        if let Some(value) = controls.get(self.selector) {
+            let restore = value == "Off" && self.reversal.is_some();
             row["coupled_settings"][self.selector] = json!({
-                "scope": if explicit { "observed_group" } else { "selector_only" },
+                "scope": if explicit { "observed_group" } else if restore { "restore_group" } else { "selector_only" },
                 "affected_keys": self.observed.keys().filter(|k| self.member(k)).collect::<Vec<_>>(),
-                "working_edit_blocked":true, "reversal_verified":false
+                "working_edit_blocked":(!explicit && !restore) || self.reversal.is_none(),
+                "reversal_verified":self.reversal.is_some()
             });
         }
         Ok(())
@@ -323,6 +328,7 @@ pub(super) fn groups<'a>(
             }
             Some(Group {
                 selector: name,
+                reversal: None,
                 insertion,
                 observed,
             })
@@ -334,7 +340,7 @@ impl Catalog {
     pub(super) fn unsupported_control(&self, id: u32, key: &str) -> &'static str {
         if let Ok(spec) = self.classify(id) {
             if spec.coupled.iter().any(|g| g.observed.contains_key(key)) {
-                return "This Multivoicer choice affects four voices. Keep the group offline until a complete change and restoration are verified";
+                return "Use the exact five-setting Multivoicer group and provide matching isolated activation and reversal trials";
             }
             if let Some(field) = spec.fields.iter().flatten().find(|f| f.key == key)
                 && field.draft_only.is_some()
@@ -368,9 +374,18 @@ impl Catalog {
         if !spec.coupled.is_empty() {
             row["coupled_settings"] = json!({
                 "groups":spec.coupled, "source":"separate_unsaved_insertion_trials",
-                "authoring":"Use the selector alone for draft intent or include every observed field together. Other combinations and reversals are unverified.",
+                "authoring":"Use the complete observed group with matching activation and reversal trials. Return to Off before switching groups. A selector alone is draft intent.",
                 "device_write_allowed":false
             });
+            for (selector, trial) in &self.7 {
+                row["coupled_settings"]["isolated_trials"][selector] = json!({
+                    "change_verified":true, "off_restored_group":trial.off_restored,
+                    "direct_restoration_verified":trial.direct_restored,
+                    "working_group":self.multivoicer_restore_writes(selector).is_some(),
+                    "restoration_requests":self.multivoicer_restore_writes(selector),
+                    "clean_blank_return":true, "saved_preset_writes":0
+                });
+            }
         }
         if spec.category == 27 && id == 27000 {
             let verified: Vec<_> = spec

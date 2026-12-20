@@ -112,7 +112,19 @@
   "Quadravox": {
     "side":"A","code":6095363,
     "controllers":{"alg-hotknob-obj":[2],"pchb":[3],"pchd":[3],"dlyg":[0]},"preserved_expression":["pchb","pchc"],
-    "fields":{"Pitch Mix":"pmix"}
+    "fields":{"Mix":"mmix","Pitch Mix":"pmix","Delay D":"dlyl"}
+  },
+  "Rotary": {
+    "side":"A","code":6030850,
+    "controllers":{"alg-hotknob-obj":[2],"type":[5],"rspd":[0],"hspd":[0]},
+    "preserved_expression":["rspd","hspd"],"selectors":{"mrat":0,"msrc":7},
+    "fields":{"Mix":"mmis","Tone":"tone","Depth Mod":"dmod","Speed Mod":"smod"}
+  },
+  "TriceraChorus": {
+    "side":"A","code":6228491,
+    "controllers":{"alg-hotknob-obj":[2],"cmix":[3,5],"rate":[3,5],"dmin":[3],"ldep":[5],"cdep":[5,3],"rdep":[5,3],"dtmx":[0,3]},
+    "preserved_expression":["dtmx"],"preserved_switch":["cmix","rate","dmin"],
+    "fields":{"Env Rate":"envr"}
   },
   "HarModulator": {
     "side":"B","code":6095622,

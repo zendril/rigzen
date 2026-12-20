@@ -1,0 +1,227 @@
+use super::*;
+use crate::qc::{
+    preset::{Flag, ParamValue, Split},
+    source::{
+        repository::{Measurement, tests::sidechain_catalog},
+        tests::neutral_grid,
+    },
+    wire::catalog_rehearse::synthetic,
+};
+
+fn fixture() -> Result<(Catalog, Draft, Preset)> {
+    let mut catalog = Catalog::from_target(&sidechain_catalog())?;
+    catalog.add_observations(
+        &catalog.target_sha()?,
+        &digest(b"device"),
+        [(
+            MODEL,
+            Measurement {
+                bypass: true,
+                ..Default::default()
+            },
+        )]
+        .into(),
+    )?;
+    let draft = Draft::parse(
+        br#"format: rigzen.tone
+version: 1
+name: Key
+blocks:
+  R1C1: {id: 10}
+  R1C3: {id: 5018}
+"#,
+        &catalog,
+    )?;
+    let mut grid = Preset::decode(neutral_grid()?.as_slice())?;
+    grid.name.clear();
+    grid.side_chain_follow_exists = Some(true);
+    for (i, r) in grid.chains.iter_mut().enumerate() {
+        r.in_portid = u32::from(i == 0);
+        r.out_portid = if i == 0 { 19 } else { 0 };
+        r.split_control_points = if i % 2 == 0 {
+            vec![Split { split: -1, mix: -1 }]
+        } else {
+            vec![]
+        };
+        for b in &mut r.models {
+            b.hash = 0;
+            b.sidechain_source_flag = Some(false);
+            b.sidechain_sink_flag = Some(false);
+        }
+        r.input_control[0].sidechain_source_flag = Some(false);
+    }
+    for (col, id) in [(0, 10), (2, MODEL)] {
+        let b = &mut grid.chains[0].models[col];
+        *b = synthetic(&catalog.trial(id)?);
+        b.sidechain_source_flag = Some(false);
+        b.sidechain_sink_flag = Some(false);
+        grid.bypass[0].columns[col].scene_mode = Some(false);
+        grid.bypass[0].columns[col].scenes = vec![Flag { bypass: false }; 8];
+    }
+    let b = &mut grid.chains[0].models[2];
+    b.params.resize_with(9, Default::default);
+    b.params[6] = Param {
+        expression: Some(0),
+        expression_min: Some(0.0),
+        expression_max: Some(1.0),
+        dynamic_steps: FIXED
+            .into_iter()
+            .chain(["Chief DS1"])
+            .map(String::from)
+            .collect(),
+        dynamic_icons: vec!["icon".into(); 15],
+        dynamic_metadata: vec![String::new(); 14]
+            .into_iter()
+            .chain(["R1 C1".into()])
+            .collect(),
+        param_values: vec![ParamValue::from_float(0.0); 8],
+        ..Default::default()
+    };
+    Ok((catalog, draft, grid))
+}
+
+fn enable(p: &mut Preset) {
+    p.chains[0].models[0].sidechain_source_flag = Some(true);
+    let sink = &mut p.chains[0].models[2];
+    sink.sidechain_sink_flag = Some(true);
+    sink.params[6]
+        .param_values
+        .fill(ParamValue::from_float(1.0));
+}
+
+#[test]
+fn existing_verified_pair_can_choose_the_one_observed_source_and_turn_it_off() -> Result<()> {
+    let (c, prior, mut grid) = fixture()?;
+    let d = prior.revise(&c, "R1C3", "sidechain", None, json!("R1C1"))?;
+    let info = c.tone_models(Some(MODEL))?;
+    assert_eq!(
+        info["models"][0]["sidechain"]["connected_scope"]["source_model"],
+        10
+    );
+    assert_eq!(
+        d.check()?["sidechains"][0]["connected_revision_candidate"],
+        true
+    );
+    assert!(Start::validate_request(&d, &c).is_err());
+    assert!(rehearse(&c, &prior, &d).is_err());
+    let old = Binding::new(&prior, &c, Purpose::Working)?;
+    let bytes = grid.encode_to_vec();
+    let initial = old.inspect(&bytes, false)?;
+    let next = old.continuation(&d, &c, Purpose::Working)?;
+    let edit = Delta::new(&initial, &initial, &initial, &next, &bytes, Some(&c))?;
+    assert_eq!(edit.review["request_count"], 1);
+    assert_eq!(edit.review["sidechain"]["source"], "R1C1");
+    assert_eq!(edit.review["sidechain"]["dynamic_menu_verified"], true);
+    let (cmd, body) = edit.steps[0].request(&next, 4, 0)?;
+    assert_eq!(cmd, wire::GRID);
+    wire::match_scalar(&body, 4, 0, 2, 6, 1.0)?;
+    enable(&mut grid);
+    let applied = grid.encode_to_vec();
+    edit.steps[0].compare(&next, &bytes, &applied)?;
+    assert_eq!(edit.projected, applied);
+    assert!(require_no_sidechain(&d).is_err());
+    require_no_sidechain(&prior)?;
+    assert!(Delta::observed(&old, &initial, &bytes, &applied).is_err());
+    assert!(Delta::observed(&next, &initial, &applied, &bytes).is_err());
+    let mut different = d.clone();
+    let sink = different.doc.blocks.remove("R1C3").unwrap();
+    different.doc.blocks.insert("R1C4".into(), sink);
+    assert!(Link::resolve(&different).is_err());
+    let repeat = Delta::new(&initial, &initial, &initial, &next, &applied, Some(&c))?;
+    assert_eq!(repeat.review["request_count"], 0);
+    let off = d.revise(&c, "R1C3", "sidechain", None, json!("Off"))?;
+    let cleared = next.continuation(&off, &c, Purpose::Working)?;
+    let undo = Delta::new(&initial, &initial, &initial, &cleared, &applied, Some(&c))?;
+    assert_eq!(undo.projected, bytes);
+    let (_, body) = undo.steps[0].request(&cleared, 5, 0)?;
+    wire::match_scalar(&body, 5, 0, 2, 6, 0.0)?;
+    assert!(next.continuation(&prior, &c, Purpose::Working).is_err());
+    cleared.continuation(&prior, &c, Purpose::Working)?;
+    let mut current = json!({"working":{}});
+    status(&d, &applied, &mut current)?;
+    assert_eq!(current["working"]["R1C3"]["sidechain"], "R1C1");
+    let physical = d.revise(&c, "R1C3", "sidechain", None, json!("In 1"))?;
+    assert!(old.continuation(&physical, &c, Purpose::Working).is_err());
+    Ok(())
+}
+
+#[test]
+fn sidechain_requires_one_explicit_shared_mode() -> Result<()> {
+    let (_, _, grid) = fixture()?;
+    let selector = grid.chains[0].models[2].params[PARAM].encode_to_vec();
+    let mode = flag(&selector, &fields(&selector, 0..selector.len())?, 4, false)?;
+    assert_eq!(shared_selector(&selector, 0..selector.len())?.len(), 8);
+    for replacement in [&[][..], &[32, 128, 0], &[32, 0, 32, 0]] {
+        let mut changed = selector.clone();
+        changed.splice(mode - 1..=mode, replacement.iter().copied());
+        assert!(!Param::decode(changed.as_slice())?.scene_mode);
+        assert!(shared_selector(&changed, 0..changed.len()).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn rejects_stale_menus_assignments_grid_changes_and_partial_flags() -> Result<()> {
+    let (c, prior, grid) = fixture()?;
+    let draft = prior.revise(&c, "R1C3", "sidechain", None, json!("R1C1"))?;
+    let link = Link::resolve(&draft)?.unwrap();
+    let raw = grid.encode_to_vec();
+    let mut wrong_address = Preset::decode(raw.as_slice())?;
+    wrong_address.chains[0].models[2].params[6].dynamic_metadata[14] = "R1 C2".into();
+    assert!(link.project(&wrong_address.encode_to_vec()).is_err());
+    for stale in [
+        "follow",
+        "missing",
+        "sink",
+        "source",
+        "input",
+        "cell",
+        "port",
+        "split",
+        "other",
+        "label",
+        "duplicate",
+        "order",
+        "count",
+        "scene",
+        "expression",
+        "value",
+        "different",
+        "metadata",
+    ] {
+        let mut p = Preset::decode(raw.as_slice())?;
+        let selector = &mut p.chains[0].models[2].params[6];
+        match stale {
+            "follow" => p.side_chain_follow_exists = Some(false),
+            "missing" => p.chains[0].models[0].sidechain_source_flag = None,
+            "sink" => p.chains[0].models[2].sidechain_sink_flag = Some(true),
+            "source" => p.chains[0].models[0].sidechain_source_flag = Some(true),
+            "input" => p.chains[0].input_control[0].sidechain_source_flag = Some(true),
+            "cell" => p.chains[0].models[1].hash = 10,
+            "port" => p.chains[0].out_portid = 0,
+            "split" => p.chains[0].split_control_points[0].split = 1,
+            "other" => p.chains[3].models[2].sidechain_source_flag = Some(true),
+            "label" => selector.dynamic_steps[14] = "R1C2".into(),
+            "duplicate" => selector.dynamic_steps.push("R1C1".into()),
+            "order" => selector.dynamic_steps.swap(2, 3),
+            "count" => selector.dynamic_icons.clear(),
+            "scene" => selector.scene_mode = true,
+            "expression" => selector.expression = Some(1),
+            "value" => selector.param_values.fill(ParamValue::from_float(0.5)),
+            "different" => selector.param_values[7] = ParamValue::from_float(1.0),
+            _ => selector.dynamic_metadata[5] = "unknown".into(),
+        }
+        assert!(link.project(&p.encode_to_vec()).is_err(), "{stale}");
+    }
+    let old = Binding::new(&prior, &c, Purpose::Working)?;
+    let checked = old.continuation(&draft, &c, Purpose::Working)?;
+    let mut changed = grid;
+    enable(&mut changed);
+    changed.scene_labels[6] = "Unrelated".into();
+    assert!(
+        Step::Sidechain(link)
+            .compare(&checked, &raw, &changed.encode_to_vec())
+            .is_err()
+    );
+    Ok(())
+}

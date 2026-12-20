@@ -22,7 +22,7 @@ fn prepare(dir: &Path, catalog: &Catalog, draft: &Draft, position: u8) -> Result
     )
 }
 
-fn save_draft(dir: &Path, draft: &Draft, catalog: &Catalog) -> Result<()> {
+pub(super) fn save_draft(dir: &Path, draft: &Draft, catalog: &Catalog) -> Result<()> {
     let yaml = draft.yaml()?;
     write_checked(dir, "tone.yaml", yaml.as_bytes())?;
     ensure!(
@@ -32,11 +32,11 @@ fn save_draft(dir: &Path, draft: &Draft, catalog: &Catalog) -> Result<()> {
     Ok(())
 }
 
-fn stored(dir: &Path, catalog: &Catalog) -> Result<Draft> {
+pub(super) fn stored(dir: &Path, catalog: &Catalog) -> Result<Draft> {
     Draft::parse(&archive::member(dir, "tone.yaml")?, catalog)
 }
 
-fn lock(dir: &Path) -> Result<fs::File> {
+pub(super) fn lock(dir: &Path) -> Result<fs::File> {
     ensure!(
         dir.symlink_metadata()?.is_dir(),
         "expected a private QC catalog session directory"
@@ -128,6 +128,12 @@ impl<'a> Journal<'a> {
                 START | "tone.yaml" | "session.lock" if kind.is_file() => continue,
                 "before" | "check" | "switch" | "placement" | "defaults" | "finish" | "discard"
                     if kind.is_dir() =>
+                {
+                    continue;
+                }
+                s if super::reopen::is_child(s)
+                    && kind.is_dir()
+                    && self.dir.join("finish").is_dir() =>
                 {
                     continue;
                 }
@@ -386,10 +392,10 @@ impl<'a> Journal<'a> {
         // Validate the whole revision before even opening the explicit live preview.
         let cached = session.preview_cached(draft, self.catalog)?;
         let extends = session.needs_extension(draft);
-        if session.changes_routing(draft) {
+        if session.changes_routing(draft) || cached["sidechain"]["changes_source"] == true {
             ensure!(
                 permissions.allow_routing && permissions.allow_inserts,
-                "a QC link or split change requires --allow-routing and --allow-inserts"
+                "a QC routing change requires --allow-routing and --allow-inserts"
             );
         }
         if session.changes_existing_block(draft) {

@@ -31,6 +31,7 @@
   "Glitch": {
     "chapter": "Granular",
     "controls": {
+      "Flux":{"kind":"number","min":1,"max":16,"unit":"raw","integer":true},
       "Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
       "Chance":{"kind":"number","min":0,"max":100,"unit":"raw"},
       "Env Sens":{"kind":"number","min":0,"max":100,"unit":"raw"},
@@ -177,6 +178,7 @@
   "VocalShiftMIDI": {
     "chapter": "Harmonizer+",
     "controls": {
+      "Bend Range":{"kind":"number","min":1,"max":12,"unit":"raw","integer":true},
       "Unison Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
       "Delay":{"kind":"number","min":0,"max":1000,"unit":"ms"},
       "Feedback":{"kind":"number","min":0,"max":99,"unit":"raw"},

@@ -187,24 +187,23 @@ fn evidence(plan: &CatalogSavePlan) -> Result<CatalogSaveEvidence> {
     })
 }
 
-#[test]
-fn parallel_session_requires_both_branches_and_all_mixer_scenes_after_recall() -> Result<()> {
-    use crate::tone::catalog_session::Session;
+mod reopen;
 
-    let (session, draft) = Session::parallel_save_sample()?;
-    let plan = CatalogSavePlan::new(session, &draft, Isolation::default())?;
-    assert_eq!(plan.review()["destination"], POS);
-    assert_eq!(plan.review()["round_trip_via"]["position"], 4);
-    assert_eq!(plan.review()["revision"], 2);
-    let (prior, catalog) = plan.current.target_data();
+fn parallel_save() -> Result<(
+    crate::tone::catalog_session::Session,
+    crate::tone::Draft,
+    CatalogSaveEvidence,
+)> {
+    let (session, draft) = crate::tone::catalog_session::Session::parallel_save_sample()?;
+    let (prior, catalog) = session.current().target_data();
     let start = prior.len() - (256 - usize::from(POS)) * 2;
     let mut saved = prior.to_vec();
     let row = [field(10, b"Test.pb"), field(26, b"Test")].concat();
     saved.splice(start..start + 2, field(58, &row));
-    let working = plan.current.working_grid();
+    let working = session.current().working_grid();
     let created = |time: u64, preset: Vec<u8>| CreatedGrid {
         state: Observation {
-            device: plan.current.device().into(),
+            device: session.current().device().into(),
             ..obs(time, POS, false)
         },
         preset,
@@ -213,7 +212,7 @@ fn parallel_session_requires_both_branches_and_all_mixer_scenes_after_recall() -
     };
     let mut recalled = Preset::decode(working)?;
     recalled.name = "Test".into();
-    let mut evidence = CatalogSaveEvidence {
+    let evidence = CatalogSaveEvidence {
         before: VacantGrid::example(51, POS, true, prior.to_vec(), catalog, working.to_vec())?,
         created: created(52, working.to_vec()),
         away: VacantGrid::example(
@@ -222,7 +221,7 @@ fn parallel_session_requires_both_branches_and_all_mixer_scenes_after_recall() -
             false,
             saved.clone(),
             catalog,
-            plan.original.working_grid().to_vec(),
+            session.baseline().working_grid().to_vec(),
         )?,
         recalled: created(54, recalled.encode_to_vec()),
         checks: CatalogSaveChecks {
@@ -230,6 +229,18 @@ fn parallel_session_requires_both_branches_and_all_mixer_scenes_after_recall() -
             libraries: [None, None],
         },
     };
+    Ok((session, draft, evidence))
+}
+
+#[test]
+fn parallel_session_requires_both_branches_and_all_mixer_scenes_after_recall() -> Result<()> {
+    let (session, draft, mut evidence) = parallel_save()?;
+    let plan = CatalogSavePlan::new(session, &draft, Isolation::default())?;
+    assert_eq!(plan.review()["destination"], POS);
+    assert_eq!(plan.review()["round_trip_via"]["position"], 4);
+    assert_eq!(plan.review()["revision"], 2);
+    let working = plan.current.working_grid();
+    let recalled = Preset::decode(evidence.recalled.working_grid())?;
     let result = plan.verify(&evidence)?;
     assert_eq!(result["persisted_across_recall"], true);
     assert_eq!(result["all_records_unchanged_during_recall"], 256);
@@ -271,7 +282,7 @@ fn parallel_session_requires_both_branches_and_all_mixer_scenes_after_recall() -
                     mixer.params[0].param_values[0].clone()
             }
         }
-        evidence.recalled = created(54, p.encode_to_vec());
+        evidence.recalled.preset = p.encode_to_vec();
         assert!(plan.verify(&evidence).is_err(), "{issue}");
     }
     Ok(())

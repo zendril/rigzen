@@ -50,6 +50,10 @@ impl Catalog {
         crate::check_size(preview)?;
         ensure!(journal.len() <= 16 * 1024 * 1024, "oversized QC journal");
         let review: Value = serde_json::from_slice(preview)?;
+        if review["format"] == plan::coupled::FORMAT {
+            plan::coupled::replay(&mut self, source, &review, journal, read_grid)?;
+            return Ok(self);
+        }
         if review["format"] == plan::looper::FORMAT {
             plan::looper::replay(&mut self, source, &review, journal, read_grid)?;
             return Ok(self);
@@ -147,6 +151,7 @@ impl Catalog {
             1
         };
         let mut rows = BTreeMap::new();
+        let mut active_pairs = Vec::new();
         for t in &plan.trials {
             let Some(last) = events[current..]
                 .iter()
@@ -208,6 +213,13 @@ impl Catalog {
                             }
                             expect(step, &mut at, &receipt)?;
                             passed.insert(p.index);
+                            if review["version"] == 6
+                                && let Some(gate) = &p.gate
+                                && gate.initial.to_bits() == gate.required.to_bits()
+                                && passed.contains(&gate.index)
+                            {
+                                active_pairs.push((t.id, gate.index, p.index));
+                            }
                             settings.insert(p.key.clone(),json!({"index":p.index,"unit":p.unit,
                                 "insertion_normalized":initial,"tested_display":p.tested_value(),"tested_normalized":p.target}));
                         }
@@ -321,6 +333,7 @@ impl Catalog {
             current += step.len();
         }
         ensure!(!rows.is_empty(), "no completed QC model trials in journal");
+        let complete_batch = rows.len() == plan.trials.len();
         self.add_observations(
             plan.review()["catalog_sha256"]
                 .as_str()
@@ -328,6 +341,60 @@ impl Catalog {
             plan.source.device(),
             rows,
         )?;
+        // A completed prefix can still contribute ordinary shared settings.
+        // A new scene trial needs both addresses from the very same v6 run,
+        // with the clean starting blank restored and the final result present.
+        if !active_pairs.is_empty()
+            && complete_batch
+            && !plan.source.dirty()
+            && completed_shared_run(
+                &plan,
+                &events[current..],
+                current,
+                position,
+                &blank,
+                &mut read_grid,
+            )?
+        {
+            self.record_active_pairs(&plan.approval, active_pairs);
+        }
         Ok(self)
     }
+}
+
+fn completed_shared_run(
+    plan: &VerificationPlan,
+    tail: &[Value],
+    current: usize,
+    position: u8,
+    blank: &[u8],
+    read_grid: &mut impl FnMut(usize) -> Result<Vec<u8>>,
+) -> Result<bool> {
+    let start = plan.source.position();
+    let result = match tail {
+        [result] if position == start && blank == plan.source.working_grid() => result,
+        [select, returned, result]
+            if position != start
+                && select["intent"] == "select_verified_blank"
+                && select["position"] == start
+                && select["dirty"] == false
+                && select["from_sha256"] == crate::digest(blank)
+                && returned["observed"] == "clean_blank"
+                && returned["position"] == start
+                && returned["sha256"] == crate::digest(plan.source.working_grid())
+                && read_grid(current + 2)? == plan.source.working_grid() =>
+        {
+            result
+        }
+        _ => return Ok(false),
+    };
+    Ok(result["format"] == "rigzen.qc.verification.result"
+        && result["version"] == 6
+        && result["plan_id"] == plan.approval
+        && result["catalog_sha256"] == plan.review()["catalog_sha256"]
+        && result["models_inserted"] == plan.trials.len()
+        && result["returned_to_start"] == true
+        && result["clean_blank"] == true
+        && result["directory_unchanged"] == true
+        && result["saved_preset_writes"] == 0)
 }

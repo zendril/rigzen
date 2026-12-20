@@ -97,7 +97,7 @@ enum TrialStep {
     Library,
     SavedEdit,
     LibraryReturn,
-    RestoredReturn,
+    ReviewedReturn,
     Recall,
     Return,
     ReloadMatching,
@@ -170,11 +170,11 @@ impl<'a> Transition<'a> {
             self.prior.library_observation(now, from)?;
             return Ok(());
         }
-        // Only a verified reversal or separately proven new save may
-        // leave the exact marked state bound into its review.
+        // A verified reversal, interrupted pre-delay exercise or proven
+        // new save must still match the exact state bound into its review.
         if matches!(
             self.trial,
-            Some(TrialStep::RestoredReturn | TrialStep::SavedEdit)
+            Some(TrialStep::ReviewedReturn | TrialStep::SavedEdit)
         ) {
             ensure!(
                 now.working == Some(from)
@@ -360,7 +360,7 @@ impl<'a> Selection<'a> {
                 TrialStep::Library
                 | TrialStep::SavedEdit
                 | TrialStep::LibraryReturn
-                | TrialStep::RestoredReturn => {
+                | TrialStep::ReviewedReturn => {
                     anyhow::bail!("use a library draft")
                 }
                 TrialStep::Recall => preview["pair_trial"] = "recall_trial".into(),
@@ -399,7 +399,7 @@ impl<'a> Selection<'a> {
             !matches!(
                 self.transition.trial,
                 Some(TrialStep::ReloadMatching | TrialStep::SavedEdit)
-            ),
+            ) && self.preview["discard_interrupted_pre_delay"] != true,
             "leaving a marked H90 edit requires separate approval"
         );
         ensure!(
@@ -415,6 +415,26 @@ impl<'a> Selection<'a> {
             scene::require_pair(&result)?;
         }
         Ok(result)
+    }
+
+    /// No other marked working state may use this departure. The review
+    /// is bound to a clean outward selection and the exact failed exercise.
+    pub fn discard_interrupted_pre_delay(
+        self,
+        id: &str,
+        muted: bool,
+        isolated_map: bool,
+        send: impl FnOnce(RecallPermit<'_>) -> Result<Value>,
+    ) -> Result<Value> {
+        ensure!(
+            self.transition.trial == Some(TrialStep::ReviewedReturn)
+                && self.preview["discard_interrupted_pre_delay"] == true
+                && self.preview["selection_id"] == id
+                && muted
+                && isolated_map,
+            "expected the isolated, muted and independently verified H90 pre-delay return"
+        );
+        send(RecallPermit(&self.transition))
     }
 
     pub fn leave_saved_edit(
@@ -476,7 +496,7 @@ impl<'a> Selection<'a> {
                 .context("missing H90 library observation")?;
         } else if !matches!(
             self.transition.trial,
-            Some(TrialStep::LibraryReturn | TrialStep::RestoredReturn)
+            Some(TrialStep::LibraryReturn | TrialStep::ReviewedReturn)
         ) {
             ensure!(
                 result["working_controls_matched"] == self.preview["working_controls_expected"],

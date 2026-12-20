@@ -5,6 +5,8 @@ mod create;
 pub(crate) use create::{guarded_h90_role, h90_create, h90_library_create, h90_role};
 mod midi;
 #[cfg(windows)]
+pub(crate) use midi::monitor_during;
+#[cfg(windows)]
 mod revision;
 #[cfg(windows)]
 pub(crate) use revision::{h90_refresh, h90_revision};

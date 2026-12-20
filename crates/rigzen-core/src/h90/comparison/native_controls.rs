@@ -86,6 +86,22 @@ pub(in crate::h90) fn legacy_knobs(
         {
             continue;
         }
+        // TriceraChorus replaces one of the numbered knobs with two
+        // envelope objects. Env Mix still has no verified saved key.
+        // Require the legacy envelope pair to be present and preserve
+        // both fields without inferring a conversion or an assignment.
+        if name == "TriceraChorus"
+            && row.object == "envm-obj"
+            && row.key.as_deref() == Some("envmix")
+            && row.saved.is_none()
+        {
+            fields.get("enve")?.as_f64()?;
+            fields.get("enve_denormalized_pretaper")?.as_f64()?;
+            if fields.contains_key("envm") || fields.contains_key("envmix") {
+                return None;
+            }
+            continue;
+        }
         let saved = row.saved.as_deref()?;
         let key = row.key.as_deref()?;
         let value = fields.get(saved)?.as_f64()?;
@@ -106,6 +122,14 @@ pub(in crate::h90) fn legacy_knobs(
         }
         if row.kind != Kind::Float {
             return None;
+        }
+        if (name, row.object.as_str(), key, saved)
+            == ("TriceraChorus", "envr-obj", "envrate", "envr")
+        {
+            if fields.contains_key("envrate") || keys.insert(saved, row.object.as_str()).is_some() {
+                return None;
+            }
+            continue;
         }
         if (row.object.as_str(), key, saved) == ("pedal-obj", "Manual Shift", "pedal")
             && (-1.0..=1.0).contains(&value)

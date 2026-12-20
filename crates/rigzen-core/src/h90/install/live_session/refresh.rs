@@ -75,7 +75,7 @@ impl LiveSession {
     pub fn refresh(&mut self, after: WorkingObservation) -> Result<Value> {
         ensure!(
             !self.restore_only,
-            "restore the interrupted H90 exercise before refresh"
+            "restore the interrupted H90 revision before refresh"
         );
         self.current.same_target(&after)?;
         ensure!(

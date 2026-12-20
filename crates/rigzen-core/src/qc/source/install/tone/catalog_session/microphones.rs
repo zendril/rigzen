@@ -84,7 +84,9 @@ impl Microphones {
 impl Binding {
     pub(super) fn control_scope(&self) -> Result<String> {
         // Preserve replay of existing approvals without selector evidence.
-        let bytes = if self.microphones.menus.is_empty() {
+        let bytes = if !self.coupled.scope.is_empty() {
+            serde_json::to_vec(&(&self.controls, &self.microphones.menus, &self.coupled.scope))?
+        } else if self.microphones.menus.is_empty() {
             serde_json::to_vec(&self.controls)?
         } else {
             serde_json::to_vec(&(&self.controls, &self.microphones.menus))?
@@ -93,7 +95,7 @@ impl Binding {
     }
 
     pub(super) fn pin_mic_scope(&self, review: &mut Value) -> Result<()> {
-        if !self.microphones.menus.is_empty() {
+        if !self.microphones.menus.is_empty() || !self.coupled.scope.is_empty() {
             review["control_scope_sha256"] = self.control_scope()?.into();
         }
         Ok(())

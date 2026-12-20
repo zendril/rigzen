@@ -264,6 +264,24 @@ impl Playlist {
         Ok(())
     }
 
+    pub(crate) fn check_native_scene(
+        &self,
+        observed: &Self,
+        slot: u8,
+        references: &BTreeMap<u8, &Self>,
+    ) -> Result<()> {
+        if let Some(origin) = references.get(&slot) {
+            self.check_scene_reference(observed, slot)?;
+            ensure!(
+                origin.fingerprint()? == observed.fingerprint()?,
+                "unexpected H90 working program"
+            );
+        } else {
+            self.check_selection_for(&self.fingerprint()?, observed, Some(slot), None)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn scene_state(&self, references: &BTreeMap<u8, &Self>) -> Result<(u8, String)> {
         let slot = self.working.context("missing active H90 program")?;
         let identity = self.fingerprint()?;

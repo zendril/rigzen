@@ -45,6 +45,9 @@ pub(crate) struct Edit {
     /// Propose one reversible test per eligible effect knob on both sides, excluding gains and bypass.
     #[arg(long, conflicts_with_all=["changes","restore","revision","verify","mcp","exercise","audition","refresh"])]
     exercise_knobs: bool,
+    /// Propose a working edit using knobs with checked native save fields. No save or recall.
+    #[arg(long, conflicts_with_all=["history","changes","restore","revision","verify","mcp","exercise","exercise_knobs","audition","refresh"])]
+    save_trial: bool,
     /// Revert only this verified session's edits.
     #[arg(long, requires = "history", conflicts_with = "verify")]
     restore: bool,
@@ -142,6 +145,14 @@ fn replay(session: &mut LiveSession, dir: &Path) -> Result<Value> {
             .with_context(|| format!("H90 recorded step {i}"))?;
     }
     if !recorded {
+        let change = matches!(request, LiveRequest::Change { .. });
+        if change {
+            // Never accept an abbreviated ordinary change as an exercise
+            // or as a completed, saveable edit. Require both full reads and
+            // the original delivery marker even when every step survived.
+            delivery_marker(dir, &review)?;
+            expected.insert("recheck".to_owned());
+        }
         for f in std::fs::read_dir(dir)? {
             let name = f?
                 .file_name()
@@ -153,6 +164,13 @@ fn replay(session: &mut LiveSession, dir: &Path) -> Result<Value> {
             );
         }
         ensure!(expected.is_empty(), "incomplete H90 observation");
+        if change {
+            return plan.rechecked_change(
+                session,
+                after,
+                archive::checked(&dir.join("recheck"))?.working_observation()?,
+            );
+        }
         if let Some(i) = recheck {
             let second = dir.join("recheck");
             return plan.rechecked_probe(
@@ -196,7 +214,63 @@ pub(crate) fn restored(
     selection: &Path,
     history: &[PathBuf],
 ) -> Result<RestoredLibrary> {
+    if let [dir] = history
+        && let Some(review) = interrupted_delay_review(dir)?
+    {
+        let session = resume(draft, first, selection, &[])?;
+        return Ok(delay_return(session, dir, &review)?.1);
+    }
     resume(draft, first, selection, history)?.restored()
+}
+
+fn delivery_marker(dir: &Path, review: &Value) -> Result<()> {
+    let id = review["edit_id"].as_str().context("missing H90 edit ID")?;
+    let parent = dir.parent().context("missing H90 journal parent")?;
+    ensure!(
+        id.len() == 64
+            && id.bytes().all(|b| b.is_ascii_hexdigit())
+            && archive::member(parent, &format!("h90-live-{id}.attempt.json"))?
+                == crate::DELIVERY_INTENT,
+        "invalid H90 delivery marker"
+    );
+    Ok(())
+}
+
+// This exceptional journal cannot become a usable live history. It may
+// only be inspected offline or bound to the original guarded return.
+fn interrupted_delay_review(dir: &Path) -> Result<Option<Vec<u8>>> {
+    if !dir.join("recheck").try_exists()? || !dir.join(step_name(1, "repeat")).try_exists()? {
+        return Ok(None);
+    }
+    let raw = archive::member(dir, "review.json")?;
+    let review: Value = serde_json::from_slice(&raw)?;
+    if review["request"]["operation"] != "exercise"
+        || review["request"]["changes"][0]["control"] != "Pre Delay"
+        || review["edit_count"] != 2
+    {
+        return Ok(None);
+    }
+    ensure!(
+        dir.symlink_metadata()?.is_dir() && std::fs::read_dir(dir)?.count() == 6,
+        "expected exactly one interrupted H90 delay step and two full reads"
+    );
+    delivery_marker(dir, &review)?;
+    Ok(Some(raw))
+}
+
+fn delay_return(
+    session: LiveSession,
+    dir: &Path,
+    review: &[u8],
+) -> Result<(Value, RestoredLibrary)> {
+    session.interrupted_pre_delay_return(
+        review,
+        &archive::member(dir, &step_name(1, "events"))?,
+        &archive::member(dir, &step_name(1, "snapshot"))?,
+        &archive::member(dir, &step_name(1, "repeat"))?,
+        archive::checked(&dir.join("after"))?.working_observation()?,
+        archive::checked(&dir.join("recheck"))?.working_observation()?,
+    )
 }
 
 /// Selection always refers to the original saved program. Adjustments in
@@ -206,6 +280,14 @@ pub(crate) fn original(input: &[u8]) -> Result<Vec<u8>> {
         Ok(tone) => tone.program_bytes(),
         Err(_) => Ok(input.to_vec()),
     }
+}
+
+pub(crate) fn require_recall_feedback(feedback: &Value) -> Result<()> {
+    ensure!(
+        feedback["working_body_match"] == true && feedback["property_value_match"] == true,
+        "require matching H90 recall notifications"
+    );
+    Ok(())
 }
 
 fn open(
@@ -221,10 +303,7 @@ fn open(
         "expected a library recall"
     );
     let (first, feedback) = rig_install::recorded_library(selection, slot)?;
-    ensure!(
-        feedback["working_body_match"] == true && feedback["property_value_match"] == true,
-        "require matching H90 recall notifications"
-    );
+    require_recall_feedback(&feedback)?;
     let lib = h90_factory::load(library, first.before.device_profile()?)?;
     let draft = NativeLibrary::new(&lib)?.compile(&original(source)?, None)?;
     Ok((resume(&draft, &first, selection, history)?, lib))
@@ -314,16 +393,24 @@ impl Edit {
 
     pub(crate) fn run(self) -> Result<Value> {
         let source = read(&self.source)?;
-        let (mut session, _) = open(&source, &self.library, &self.selection, &self.history)?;
+        let (mut session, library) = open(&source, &self.library, &self.selection, &self.history)?;
         if let Some(dir) = self.refresh {
             return refresh(&mut session, self.history.len(), &dir);
         }
         if let Some(dir) = self.verify {
-            let mut report = replay(&mut session, &dir)?;
+            let mut report = if self.history.is_empty()
+                && let Some(review) = interrupted_delay_review(&dir)?
+            {
+                delay_return(session, &dir, &review)?.0
+            } else {
+                replay(&mut session, &dir)?
+            };
             report["offline_verification"] = true.into();
             return Ok(report);
         }
-        let request = if self.exercise_knobs {
+        let request = if self.save_trial {
+            session.save_trial(&library)?
+        } else if self.exercise_knobs {
             session.knob_exercise()?
         } else if self.audition {
             session.tone_request(&LiveTone::parse(&source)?)?
@@ -340,12 +427,11 @@ impl Edit {
             LiveRequest::Restore {}
         } else {
             ensure!(!self.execute, "provide a revision to execute");
-            return controls(&session);
+            return controls(&session, &library);
         };
         if !self.execute {
-            return Ok(plan(&session, &request, self.history.len())?
-                .review()
-                .clone());
+            return plan(&session, &request, self.history.len())?
+                .preview_with_saving(&session, &library);
         }
         ensure!(self.muted, "isolate monitoring before editing");
         let id = self.approve.context("missing H90 revision ID")?;
@@ -354,9 +440,13 @@ impl Edit {
     }
 }
 
-fn controls(session: &LiveSession) -> Result<Value> {
-    let mut report = session.controls()?;
-    report["tone"] = session.tone()?;
+fn controls(session: &LiveSession, library: &Library) -> Result<Value> {
+    let mut report = session.controls_with_saving(library)?;
+    report["tone"] = if report["restoration_required"] == true {
+        Value::Null
+    } else {
+        session.tone()?
+    };
     Ok(report)
 }
 
@@ -365,6 +455,50 @@ mod tests {
     use super::{LiveRequest, MAX_HISTORY, check_history};
     use crate::Cli;
     use clap::Parser;
+
+    #[test]
+    fn interrupted_delay_requires_only_the_original_members_and_delivery_marker()
+    -> anyhow::Result<()> {
+        use std::{
+            fs,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "rigzen-stopped-delay-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+        ));
+        fs::create_dir(&dir)?;
+        let edit = dir.join("edit");
+        fs::create_dir(&edit)?;
+        let check = || super::interrupted_delay_review(&edit);
+        let id = "a".repeat(64);
+        let marker = dir.join(format!("h90-live-{id}.attempt.json"));
+        let raw = serde_json::to_vec(&serde_json::json!({
+            "edit_id":id, "edit_count":2,
+            "request":{"operation":"exercise","changes":[{"control":"Pre Delay"}]}
+        }))?;
+        fs::write(edit.join("review.json"), &raw)?;
+        for part in ["events", "snapshot", "repeat"] {
+            fs::write(edit.join(super::step_name(1, part)), b"synthetic")?;
+        }
+        fs::create_dir(edit.join("after"))?;
+        assert!(check()?.is_none());
+        fs::create_dir(edit.join("recheck"))?;
+        assert!(check().is_err());
+        fs::write(&marker, b"unverified")?;
+        assert!(check().is_err());
+        fs::write(&marker, crate::DELIVERY_INTENT)?;
+        assert_eq!(check()?, Some(raw));
+        fs::write(edit.join(super::step_name(2, "events")), b"unexpected")?;
+        assert!(check().is_err());
+        fs::remove_file(edit.join(super::step_name(2, "events")))?;
+        fs::write(edit.join("result.json"), b"{}")?;
+        assert!(check().is_err());
+        fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
     #[test]
     fn reserve_room_for_a_verified_restoration() {
         for request in [
@@ -403,6 +537,11 @@ mod tests {
         assert!(parse(&[]).is_ok());
         assert!(parse(&["--changes", "[]", "--exercise"]).is_ok());
         assert!(parse(&["--audition"]).is_ok());
+        assert!(parse(&["--save-trial"]).is_ok());
+        assert!(parse(&["--save-trial", "--exercise-knobs"]).is_err());
+        assert!(parse(&["--save-trial", "--history", "step"]).is_err());
+        assert!(parse(&["--save-trial", "--changes", "[]"]).is_err());
+        assert!(parse(&["--save-trial", "--execute"]).is_err());
         assert!(parse(&["--audition", "--changes", "[]"]).is_err());
         assert!(parse(&["--audition", "--mcp"]).is_err());
         assert!(parse(&["--refresh", "outside"]).is_ok());

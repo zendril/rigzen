@@ -151,6 +151,13 @@ fn replay(plan: WorkingPlan, dir: &Path) -> Result<WorkingPlan> {
 }
 
 pub(crate) fn members(path: &Path) -> Result<std::collections::BTreeSet<String>> {
+    bounded_members(path, 1001)
+}
+
+pub(crate) fn bounded_members(
+    path: &Path,
+    limit: usize,
+) -> Result<std::collections::BTreeSet<String>> {
     use std::{collections::BTreeSet, fs};
     ensure!(
         fs::symlink_metadata(path)?.is_dir(),
@@ -170,7 +177,7 @@ pub(crate) fn members(path: &Path) -> Result<std::collections::BTreeSet<String>>
                 .into_string()
                 .map_err(|_| anyhow::anyhow!("invalid placement journal name"))?,
         );
-        ensure!(result.len() <= 1001, "excess journal entries");
+        ensure!(result.len() <= limit, "excess journal entries");
     }
     Ok(result)
 }

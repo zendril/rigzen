@@ -11,6 +11,11 @@ fn example(name: &str, profile: &Layout) -> Result<Effect> {
         "version":layout["version"],"slow_mode":false,"tsyn":false});
     let knobs = layout["controls"].as_array().unwrap();
     for row in knobs {
+        if name == "TriceraChorus" && row["object"] == "envm-obj" {
+            payload["enve"] = json!(53.0);
+            payload["enve_denormalized_pretaper"] = json!(2.75);
+            continue;
+        }
         let key = row["saved"].as_str().unwrap();
         payload[key] = if row["kind"] == "integer" {
             json!(1)
@@ -29,7 +34,7 @@ fn example(name: &str, profile: &Layout) -> Result<Effect> {
         payload[format!("{key}_hot_switch")] = json!(0.375);
     }
     for (label, key) in &profile.fields {
-        let domain = Range::Display(&DISPLAY[name].controls[label]);
+        let domain = range(name, label, key).unwrap();
         // Use the exact native precision written by a prior scalar edit.
         payload[key] = json!(f64::from(domain.endpoints()[0] as f32));
     }
@@ -82,7 +87,10 @@ fn example(name: &str, profile: &Layout) -> Result<Effect> {
 fn every_legacy_field_round_trips_without_changing_any_controller_record() -> Result<()> {
     let _: Value = crate::source::change_document(include_bytes!("native_legacy.json"))?;
     for (name, p) in LAYOUTS.iter() {
-        assert!(BOOK.named(name).is_none());
+        if let Some(model) = BOOK.named(name) {
+            assert_eq!(name, "Rotary");
+            assert_ne!(model.code, p.code);
+        }
         if let Some(Profile::Json { fields, codes, .. }) = PROFILES.get(name)
             && codes.contains(&p.code)
         {
@@ -117,6 +125,36 @@ fn every_legacy_field_round_trips_without_changing_any_controller_record() -> Re
         }
         assert!(original == start, "{name}");
     }
+    Ok(())
+}
+
+#[test]
+fn alternate_rotary_and_envelope_layouts_keep_unverified_fields_locked() -> Result<()> {
+    let name = "Rotary";
+    let mut rotary = example(name, &LAYOUTS[name])?;
+    let available = |e: &Effect| payload_controls(name, 'A', e, e.payload.as_deref().unwrap());
+    let items = available(&rotary).unwrap();
+    assert!(
+        items
+            .values()
+            .all(|c| matches!(c.key, "mmis" | "tone" | "dmod" | "smod"))
+    );
+    replace_number(rotary.payload.as_mut().unwrap(), "msrc", json!(0.0))?;
+    assert!(available(&rotary).is_none());
+    let name = "TriceraChorus";
+    let mut tri = example(name, &LAYOUTS[name])?;
+    let available = |e: &Effect| payload_controls(name, 'A', e, e.payload.as_deref().unwrap());
+    let fields = available(&tri).unwrap();
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields["Env Rate"].key, "envr");
+    let mut extra = Buffer::algorithm(tri.payload.as_deref().unwrap())?;
+    extra.insert("envmix".into(), json!(0.));
+    tri.payload = Some(serde_json::to_vec(&extra)?);
+    assert!(available(&tri).is_none());
+    extra.remove("envmix");
+    extra.remove("enve_denormalized_pretaper");
+    tri.payload = Some(serde_json::to_vec(&extra)?);
+    assert!(available(&tri).is_none());
     Ok(())
 }
 

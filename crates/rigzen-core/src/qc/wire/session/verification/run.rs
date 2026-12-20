@@ -453,7 +453,11 @@ pub fn verify_models<T: Transport>(
         };
         plan::require_blank(&blank)?;
         if plan.needs_complete_journal() {
-            let result = if plan.review()["format"] == plan::looper::FORMAT {
+            let result = if plan.review()["format"] == plan::coupled::FORMAT {
+                plan::coupled::exercise(&plan, |task, position, grid, dirty| {
+                    run.trial_step(task, position, grid, dirty)
+                })?
+            } else if plan.review()["format"] == plan::looper::FORMAT {
                 plan::looper::exercise(&plan, |task, position, grid, dirty| {
                     run.trial_step(task, position, grid, dirty)
                 })?

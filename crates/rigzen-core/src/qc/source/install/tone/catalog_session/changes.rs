@@ -10,13 +10,14 @@ pub(super) enum Key {
     Bypass(Option<char>),
     Numeric(String, Option<char>),
     Label(char),
+    Multivoicer,
 }
 
 impl Key {
     pub(super) fn active_scene(&self) -> Option<char> {
         match self {
             Self::Bypass(s) | Self::Numeric(_, s) => *s,
-            Self::File(_) | Self::Mic(_) | Self::Label(_) => None,
+            Self::File(_) | Self::Mic(_) | Self::Label(_) | Self::Multivoicer => None,
         }
     }
 }
@@ -28,12 +29,15 @@ pub(super) enum Raw {
     Bypass(bool),
     Number(u32),
     Label(String),
+    Multivoicer(Option<String>),
 }
 
 pub(super) type Addressed = (Slot, Key);
 pub(super) type Settings = BTreeMap<Addressed, Raw>;
 
 pub(super) enum Step {
+    Multivoicer(coupled::Write),
+    Sidechain(sidechain::Link),
     Route(Action, Option<crate::qc::preset::Split>),
     Insert(Slot),
     Structure {
@@ -55,6 +59,13 @@ pub(super) enum Step {
 }
 
 impl Step {
+    fn edits(bound: &Binding, address: &Addressed, before: &Raw, after: &Raw) -> Result<Vec<Self>> {
+        if let (column, Key::Multivoicer) = address {
+            return bound.coupled.changes(*column, before, after);
+        }
+        Ok(vec![Self::edit(address, before, after)?])
+    }
+
     fn edit(address: &Addressed, before: &Raw, after: &Raw) -> Result<Self> {
         if let (column, Key::Mic(index)) = address {
             let (Raw::Mic(from), Raw::Mic(to)) = (before, after) else {
@@ -87,6 +98,8 @@ impl Step {
 
     pub fn request(&self, bound: &Binding, id: u64, ordinal: usize) -> Result<(u16, Vec<u8>)> {
         let action = match self {
+            Self::Multivoicer(change) => return change.request(bound, id),
+            Self::Sidechain(link) => return link.request(id),
             Self::Route(action, _) => return action.request(id, self.active_scene()),
             Self::Insert(column) => Action::Insert {
                 row: column.row(),
@@ -198,6 +211,8 @@ impl Step {
 
     pub fn project(&self, bound: &Binding, grid: &[u8]) -> Result<Vec<u8>> {
         match self {
+            Self::Multivoicer(change) => return change.project(bound, grid),
+            Self::Sidechain(link) => return link.project(grid),
             Self::Select { .. } => return Ok(grid.to_vec()),
             Self::Assign(address) => return scenes::assign(bound, address, grid),
             Self::Microphone {
@@ -317,7 +332,12 @@ impl Step {
                 }
                 Ok(())
             }
-            Step::Edit(..) | Step::Assign(..) | Step::Select { .. } | Step::Microphone { .. } => {
+            Step::Sidechain(_)
+            | Step::Multivoicer(_)
+            | Step::Edit(..)
+            | Step::Assign(..)
+            | Step::Select { .. }
+            | Step::Microphone { .. } => {
                 ensure!(
                     self.project(bound, old)? == new,
                     "QC readback differs from the exact approved change"
@@ -353,7 +373,9 @@ impl Delta {
         let mut restored = before.to_vec();
         for (key, value) in &read {
             if *value != prior[key] {
-                restored = Step::edit(key, &prior[key], value)?.project(bound, &restored)?;
+                for step in Step::edits(bound, key, &prior[key], value)? {
+                    restored = step.project(bound, &restored)?;
+                }
             }
         }
         ensure!(
@@ -377,6 +399,9 @@ impl Delta {
         let mut steps = vec![];
         let mut assigned = vec![];
         for table in &next.assignments {
+            for state in [defaults, &old, &actual, &requested] {
+                table.fixed_parent(next, state)?;
+            }
             let address = table.key(None);
             if old.contains_key(&address) {
                 // Promote the prior and the observed values independently,
@@ -424,8 +449,9 @@ impl Delta {
                 }
                 continue;
             }
-            let step = Step::edit(key, now, value)?;
-            edits.entry(step.active_scene()).or_default().push(step);
+            for step in Step::edits(next, key, now, value)? {
+                edits.entry(step.active_scene()).or_default().push(step);
+            }
             *result.get_mut(key).context("missing QC control")? = value.clone();
             changes.push(change);
         }
@@ -450,6 +476,7 @@ impl Delta {
             });
             visits.push('A');
         }
+        let sidechain = sidechain::plan(&next.draft, current, &mut steps, &mut changes)?;
         ensure!(
             steps.len() <= 998,
             "catalog tone exceeds QC journal capacity"
@@ -465,6 +492,9 @@ impl Delta {
             "manual_changes":manual,"conflicts":conflicts,"pending_manual_changes":pending,
             "request_count":if can_apply {steps.len()} else {0},"working_sha256":digest(current),
             "before_sha256":digest(current),"saved":false,"includes_save":false,"working_only":true});
+        if let Some(sidechain) = sidechain {
+            review["sidechain"] = sidechain;
+        }
         if next.draft.doc.routed() {
             next.draft.describe_route(&mut review)?;
         }

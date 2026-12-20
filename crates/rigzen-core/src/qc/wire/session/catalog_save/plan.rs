@@ -36,7 +36,7 @@ fn untitled<'a>(raw: &'a [u8], title: &str) -> Result<&'a [u8]> {
 /// The QC can populate its existing private creation and author fields.
 /// Preserve even their tags and positions. No new fields, tags, cloud
 /// attributes, selectors, unknowns or changed float bits are accepted.
-fn settings<'a>(raw: &'a [u8], title: &str) -> Result<Vec<&'a [u8]>> {
+pub(super) fn settings<'a>(raw: &'a [u8], title: &str) -> Result<Vec<&'a [u8]>> {
     use prost::encoding::WireType;
     let data = untitled(raw, title)?;
     let mut start = 0;
@@ -78,6 +78,7 @@ impl CatalogSavePlan {
         draft: &Draft,
         isolation: Isolation,
     ) -> Result<Self> {
+        catalog_session::require_no_sidechain(draft)?;
         let (original, current, state, library) = session.into_save(draft)?;
         let checked = draft.check()?;
         ensure!(

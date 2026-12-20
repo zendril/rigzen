@@ -7,6 +7,47 @@ mod switches;
 const KNOB: &str = "DISTORTION";
 
 #[test]
+fn a_generated_switch_requires_a_replayed_scene_trial_and_shared_switch_evidence() -> Result<()> {
+    use crate::qc::source::repository::tests::{extended_catalog, independent_switch_catalog};
+    let gated = Catalog::from_target(&extended_catalog())?;
+    assert!(gated.standalone_switches(37)?.is_empty());
+    let mut cat = Catalog::from_target(&independent_switch_catalog())?;
+    let keys = cat.standalone_switches(37)?;
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].key, "Warm");
+    let settings = |c: &Catalog| {
+        draft(
+            c,
+            json!({"R1C1":{"id":37,"controls":{"Warm":{"A":false,"H":true}}}}),
+        )
+    };
+    let base = draft(&cat, json!({"R1C1":{"id":37}}))?;
+    assert!(settings(&cat).is_err());
+    let sha = cat.target_sha()?;
+    let unit = digest(b"device");
+    cat.record_scene_trial(&sha, &unit, 37, 0)?;
+    let scoped = settings(&cat)?;
+    assert!(Binding::new(&scoped, &cat, Purpose::Working).is_err());
+    let mut measurement = Measurement::default();
+    measurement.settings.insert(
+        "Warm".into(),
+        json!({"index":0,"insertion_normalized":0.0,"tested_display":true,"tested_normalized":1.0}),
+    );
+    cat.add_observations(&sha, &unit, [(37, measurement)].into())?;
+    let info = &cat.tone_models(Some(37))?["models"][0]["catalog_session"];
+    assert_eq!(info["scene_numeric_keys"], json!([]));
+    assert_eq!(info["scene_switch_keys"], json!(["Warm"]));
+    assert!(Binding::new(&scoped, &cat, Purpose::Working).is_ok());
+    assert_eq!(rehearse(&cat, &base, &scoped)?["repeat_requests"], 0);
+    assert!(
+        scoped
+            .revise(&cat, "R1C1", "Warm", Some('A'), json!(0.25))
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn catalog_scene_needs_both_measurements_on_the_same_unit() -> Result<()> {
     let mut c = measured("device", 0.25)?;
     let start = sound(&c)?;

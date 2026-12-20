@@ -419,9 +419,8 @@ fn payload_controls(name: &str, side: char, effect: &Effect, raw: &[u8]) -> Opti
             candidates.push((f.name, f.key, Range::Registered(f), f.integer));
         }
     } else if let Some(keys) = legacy::keys(name, side, effect, &fields) {
-        let model = DISPLAY.get(name)?;
         for (label, key) in keys {
-            let range = Range::Display(model.controls.get(label)?);
+            let range = legacy::range(name, label, key)?;
             candidates.push((label.as_str(), key.as_str(), range, false));
         }
     } else {
@@ -519,6 +518,24 @@ fn inspect(name: &str, side: char, effect: &Effect, profile: &DeviceProfile) -> 
         return objects(name, effect, groups, keys);
     }
     Controls::new()
+}
+
+impl Effect {
+    /// Resolve a working label only through the unique, independently
+    /// editable field on this exact effect. Display names can be abbreviated.
+    pub(in crate::h90) fn draft_control_for(
+        &self,
+        name: &str,
+        side: char,
+        key: &str,
+        profile: &DeviceProfile,
+    ) -> Option<&'static str> {
+        let mut aliases = inspect(name, side, self, profile)
+            .into_iter()
+            .filter_map(|(label, control)| (control.key == key).then_some(label));
+        let label = aliases.next()?;
+        aliases.next().is_none().then_some(label)
+    }
 }
 
 pub(super) fn available(name: &str, example: &Example, profile: &DeviceProfile) -> Value {

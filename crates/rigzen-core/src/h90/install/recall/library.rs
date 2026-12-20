@@ -1,7 +1,11 @@
 //! A library selection verifies the exact native save before authorizing one
 //! Program Change. Never promote a partial comparison to an edit baseline.
 use super::*;
+use crate::h90::install::ReturnEvidence;
 use crate::{digest, h90::tone::NativeDraft};
+
+const DISCARDED: &str = "discard_interrupted_pre_delay_sha256";
+const REVERSED: &str = "restored_edit_sha256";
 
 impl Playlist {
     pub(in crate::h90::install) fn library_observation(
@@ -39,8 +43,8 @@ impl Playlist {
 }
 
 impl NativeDraft {
-    /// Return only after replay of this specific working edit and its
-    /// reversal. The ordinary library return still requires a clean slot.
+    /// Require a verified reversal or the separate proof of a stopped
+    /// pre-delay exercise. The ordinary library return requires a clean slot.
     pub fn library_restored_return<'a>(
         &self,
         saved: &Playlist,
@@ -62,7 +66,11 @@ impl NativeDraft {
         );
         before.require_alternate(slot)?;
         let mut proof = normal.preview["library_save"].clone();
-        proof["restored_edit_sha256"] = restored.digest.clone().into();
+        let (field, digest) = match &restored.evidence {
+            ReturnEvidence::InterruptedPreDelay(id) => (DISCARDED, id),
+            ReturnEvidence::Reversal(id) => (REVERSED, id),
+        };
+        proof[field] = digest.clone().into();
         Selection::library(
             before,
             slot,
@@ -118,8 +126,21 @@ impl<'a> Selection<'a> {
             .entries
             .get(&slot)
             .context("invalid library selection")?;
-        let (operation, step) = if first.is_some() && proof["restored_edit_sha256"].is_string() {
-            ("return", TrialStep::RestoredReturn)
+        let discard = proof.get(DISCARDED).is_some();
+        if discard {
+            ensure!(
+                first.is_some()
+                    && prior.edit_marker == Some(1)
+                    && proof[DISCARDED].as_str().is_some_and(
+                        |id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
+                    )
+                    && proof.get(REVERSED).is_none()
+                    && proof.get("live_save").is_none(),
+                "invalid interrupted H90 return proof"
+            );
+        }
+        let (operation, step) = if first.is_some() && (proof[REVERSED].is_string() || discard) {
+            ("return", TrialStep::ReviewedReturn)
         } else if first.is_some() {
             ("return", TrialStep::LibraryReturn)
         } else if proof["live_save"].is_object() {
@@ -145,6 +166,10 @@ impl<'a> Selection<'a> {
             "persistent_write":false,"automatic_retry":false,"automatic_return":false});
         if step == TrialStep::SavedEdit {
             preview["requires_leave_saved_edit"] = true.into();
+        }
+        if discard {
+            preview["discard_interrupted_pre_delay"] = true.into();
+            preview["working_restored"] = false.into();
         }
         let id = digest(&serde_json::to_vec(&preview)?);
         let mut transition = Transition::checked(prior, slot, &id, 1, Some(step))?;

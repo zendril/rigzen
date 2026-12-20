@@ -57,6 +57,7 @@ pub(super) struct Binding {
     pub draft: Draft,
     pub blocks: BTreeMap<Slot, Trial>,
     pub controls: BTreeMap<Slot, SessionControls>,
+    pub coupled: coupled::Groups,
     pub microphones: microphones::Microphones,
     mixer: Settings,
     pub library: Option<AssetLibrary>,
@@ -73,8 +74,11 @@ impl Binding {
     pub fn new(draft: &Draft, catalog: &Catalog, purpose: Purpose) -> Result<Self> {
         ensure!(
             draft.doc.blocks.values().all(|b| b.sidechain.is_none()),
-            "QC sidechains are draft-only. Dynamic menus and source and sink flags need connected verification"
+            "place and verify the QC blocks first, without an explicit sidechain"
         );
+        Self::checked(draft, catalog, purpose)
+    }
+    fn checked(draft: &Draft, catalog: &Catalog, purpose: Purpose) -> Result<Self> {
         let checked = Draft::parse(&serde_json::to_vec(&draft.doc)?, catalog)?;
         ensure!(
             checked.id()? == draft.id()? && checked.library == draft.library,
@@ -82,6 +86,7 @@ impl Binding {
         );
         let mut blocks = BTreeMap::new();
         let mut controls = BTreeMap::new();
+        let mut coupled = coupled::Groups::default();
         let mut microphones = microphones::Microphones::default();
         let mut needs_library = false;
         let mut assignments = vec![];
@@ -90,7 +95,7 @@ impl Binding {
             let (r, c) = crate::qc::source::grid_address(name)?;
             let col = Slot::cell(r.try_into()?, c.try_into()?);
             let id = block.id;
-            let values = block
+            let mut values = block
                 .controls
                 .iter()
                 .filter(|(_, v)| !v.is_object())
@@ -107,6 +112,7 @@ impl Binding {
                 bypass.is_none() || scope.bypass,
                 "unsupported shared bypass for QC model {id}"
             );
+            coupled.bind(catalog, col, id, &mut values)?;
             catalog.bind_session_values(&mut all, &scope, &values)?;
             microphones.bind(draft, catalog, col, &all)?;
             assignments.extend(scenes::Assignment::bind(draft, catalog, col, &scope)?);
@@ -135,6 +141,7 @@ impl Binding {
             mixer,
             blocks,
             controls,
+            coupled,
             microphones,
             library,
             assignments,
@@ -143,13 +150,15 @@ impl Binding {
 
     pub fn continuation(&self, draft: &Draft, catalog: &Catalog, purpose: Purpose) -> Result<Self> {
         self.draft.check_retained(draft)?;
-        let next = Self::new(draft, catalog, purpose)?;
+        sidechain::continuation(&self.draft, draft, catalog, purpose)?;
+        let next = Self::checked(draft, catalog, purpose)?;
         ensure!(
             !self.draft.changes_routing(&next.draft)
                 && next.grid() == self.grid()
                 && next.draft.doc.name == self.draft.doc.name
                 && next.draft.doc.catalog_sha256 == self.draft.doc.catalog_sha256
                 && self.controls == next.controls
+                && self.coupled.scope == next.coupled.scope
                 && self.microphones.menus == next.microphones.menus
                 && self.library == next.library,
             "keep the same QC name, catalog, measured defaults, microphone menus, library and model positions"
@@ -168,6 +177,7 @@ impl Binding {
     pub fn requested(&self, defaults: &Settings) -> Settings {
         let mut values = defaults.clone();
         values.extend(self.microphones.requested.clone());
+        values.extend(self.coupled.requested.clone());
         values.extend(self.mixer.clone());
         for (&col, block) in &self.blocks {
             let doc = &self.draft.doc.blocks[&at(col)];
@@ -199,7 +209,8 @@ impl Binding {
     }
 
     pub fn inspect(&self, bytes: &[u8], insertion: bool) -> Result<Settings> {
-        let mut values = self.inspect_columns(bytes, insertion, |_| true)?;
+        let controls = sidechain::inspection(&self.draft, bytes)?;
+        let mut values = self.inspect_columns(&controls, insertion, |_| true)?;
         if !insertion {
             self.check_branches(bytes, false)?;
         }
@@ -220,6 +231,8 @@ impl Binding {
             }
             let (row, c) = (usize::from(column.row()), column.column());
             block.check_looper(bytes, row, c.into(), insertion)?;
+            self.coupled
+                .inspect(column, bytes, insertion, &mut values)?;
             self.microphones
                 .read(column, bytes, insertion, &mut values)?;
             for (channel, selector) in block.assets.iter().enumerate() {
@@ -301,6 +314,9 @@ impl Binding {
             (Key::Label(_), Raw::Label(name)) => json!(name),
             (Key::File(_), Raw::File(file)) => json!(file.as_ref().map(Selection::name)),
             (Key::Mic(_), Raw::Mic(key)) => json!({"key":key}),
+            (Key::Multivoicer, Raw::Multivoicer(active)) => {
+                self.coupled.display(*col, active.as_deref())
+            }
             _ => Value::Null,
         }
     }
@@ -330,6 +346,13 @@ impl Binding {
                 Key::Bypass(Some(s)) => block["bypass"][s.to_string()] = display,
                 Key::File(i) => block["assets"][*i] = display,
                 Key::Mic(i) => block["controls"][setting_key(self.blocks[column].id, *i)] = display,
+                Key::Multivoicer => {
+                    if let Some(fields) = display.as_object() {
+                        for (key, value) in fields {
+                            block["controls"][key] = value.clone();
+                        }
+                    }
+                }
                 Key::Label(_) => unreachable!(),
             }
         }
@@ -368,6 +391,16 @@ impl Binding {
             }
             Key::Bypass(_) => row["control"] = "bypass".into(),
             Key::Mic(i) => row["control"] = setting_key(self.blocks[column].id, *i).into(),
+            Key::Multivoicer => {
+                row["control"] = "Multivoicer group".into();
+                row["affected_settings"] = 5.into();
+                if let Raw::Multivoicer(Some(key)) = actual
+                    && let Raw::Multivoicer(None) = next
+                {
+                    row["restoration_requests"] =
+                        self.coupled.scope[column][key].restore_writes.into();
+                }
+            }
             Key::File(channel) => {
                 row["control"] = "assets".into();
                 row["channel"] = json!(channel + 1);
@@ -437,6 +470,13 @@ impl Binding {
                 Key::File(channel) => block.assets[*channel] = serde_json::from_value(value)?,
                 Key::Mic(i) => {
                     block.controls.insert(setting_key(block.id, *i), value);
+                }
+                Key::Multivoicer => {
+                    let Raw::Multivoicer(active) = raw else {
+                        anyhow::bail!("invalid Multivoicer setting")
+                    };
+                    self.coupled
+                        .adopt(*column, &mut block.controls, active.as_deref());
                 }
                 Key::Label(_) => anyhow::bail!("invalid manual QC label"),
             }

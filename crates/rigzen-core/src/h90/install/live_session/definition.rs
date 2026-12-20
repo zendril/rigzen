@@ -137,7 +137,13 @@ fn setting(target: &Target, value: f64) -> LiveChange {
 // the exact f32 image when rounding would put it outside the target range.
 pub(super) fn observed(target: &Target, value: f32) -> Result<LiveChange> {
     let short = value.to_string().parse::<f64>()?;
-    let number = if short as f32 == value && target.validate_requested(short).is_ok() {
+    // A requested decimal endpoint can legitimately round to this wire
+    // value. Preserve the existing file representation and journal digest
+    // when the shorter number lies outside the original observed interval.
+    let number = if short as f32 == value
+        && (f64::from(target.min)..=f64::from(target.max)).contains(&short)
+        && target.validate_requested(short).is_ok()
+    {
         short
     } else {
         f64::from(value)
@@ -171,7 +177,7 @@ impl LiveSession {
     pub fn tone(&self) -> Result<Value> {
         ensure!(
             !self.restore_only,
-            "restore the interrupted H90 exercise before exporting a tone"
+            "restore the interrupted H90 revision before exporting a tone"
         );
         let mut settings = Vec::new();
         for (t, value) in self.changed_settings()? {

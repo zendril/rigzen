@@ -4,6 +4,35 @@ Use `h90-live-save` after [refining a recalled program](h90-native.md#refine-a-r
 
 Keep the definition, library and journals private. Use the same pedal, library, verified outward selection and ordered live history throughout. Replace `N` with an independently confirmed free position from 1 through 99 and choose a new, unused name. An INIT title alone cannot establish availability. Check reservations and external MIDI dependencies before approving any position.
 
+## Check which adjustments can be kept
+
+Run `rigzen h90-live pair.yaml --library LIBRARY --selection SELECT` or call `h90_controls` before editing. Include any existing `--history` folders in order. Each editable row includes a `save_probe` for the listed probe value on that particular recalled example.
+
+| Result | Interpretation |
+| --- | --- |
+| `native_roundtrip` | The library writer encoded this probe and reversing the change reproduced the original saved program in full. |
+| `no_native_field` | The working knob lacks an independently writable saved field on this example. |
+| `native_check_failed` | The writer could not reproduce this exact proposal and its reversal. |
+| `no_probe` | There was no eligible test value. |
+
+Use the live control name in requests even when the corresponding `draft_control` label differs. The `save_coverage` totals distinguish effect knobs from gain and bypass settings. They describe independent probes against the starting program. A passing probe establishes one value, without testing the pedal or confirming other values.
+
+The controls report includes `save_projection.status` for the current sound. Preview adjustments with `--changes`, `--revision`, `--audition` or `h90_preview` to see the same check for the complete set of edits that would remain afterward, including earlier changes.
+
+| Status | Next step |
+| --- | --- |
+| `native_roundtrip` | The combined draft passed the offline checks. Audition and verify it before saving. |
+| `working_only` | Restore the listed `blocked_changes` or revise the combination if `combination_only` is true. |
+| `manual_change` | Restore the protected controls by hand and refresh. |
+| `restoration_required` | Review a separate restoration. Tone export is suspended until it succeeds. |
+| `unchanged` | There are no net edits to keep. |
+
+### Prepare a repeatable save trial
+
+Immediately after recall, `save_coverage.test_revision` can supply a combined trial for eligible knobs. Check `save_coverage.test_sides` for each effect's contribution. A side without a qualifying knob may receive a small input gain reduction. With `no_automatic_change`, that side is absent from the trial. Review its editable controls individually. Automatic proposals never change bypass. A null proposal means no combined trial was prepared. Inspect every suggested change and isolate monitoring before any physical test.
+
+Preview the proposal with `rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --save-trial` or call `h90_preview` with `{"save_trial":true}`. To test a subset instead, provide its changes directly. Use [the ordinary edit review](h90-native.md#refine-a-recalled-sound) to audition the trial. After independent verification, keep the accepted definition as below or review a [full restoration](h90-native.md#exercise-and-restore-controls). Repeat with a separate selection for each program. The proposal grants no edit, save or recall permission.
+
 ## Check the accepted sound offline
 
 Store the `tone.yaml` field from `h90-live` or `h90_controls` in your private definition. Use one `--history` per revision or refresh in order. For an attached MCP session these are the numbered revision folders. The examples use one revision named `EDIT`.
@@ -62,8 +91,23 @@ After the reviews, keep `saved_tone.yaml` from the save result as the library de
 
 ## Windows verification
 
-On H90 firmware 1.13.3.91, a recalled Hall and Thru program accepted changes to the input gain and Hall Mod Level. Auditioning the accepted YAML again required zero edits. A single save to a distinct inactive INIT slot preserved the working edits, the source program and all 97 other slots. A separate recall verified both adjustments, the new saved identity, working controls and controller records. A final selection restored the original working data. Only the new saved file changed. This trial did not assess the sound or other algorithm layouts.
+On H90 firmware 1.13.3.91, a recalled Hall and Thru program accepted changes to the input gain and Hall Mod Level. Four further trials changed knobs on both effects.
+
+| Effects | Routing | Adjustments |
+| --- | --- | ---: |
+| Wormhole and SP2016 Reverb | Series | 4 |
+| Quadravox+ and Aggravate | Parallel | 4 |
+| PolySynth and Undulator | Parallel | 4 |
+| Sticky Tape and MicroPitch | Series | 12 |
+
+For each of the five programs, auditioning the accepted YAML again required zero edits. A single save to a distinct inactive INIT slot preserved the working edits, the source program and all 97 other slots. A separate recall verified the adjustments, the new saved identity, working controls and controller records. A final selection restored the original working data. Only the new saved file changed. These trials establish the tested combinations only. They did not assess the sound.
 
 ## If an operation stops
 
 Keep all folders and adjacent attempt records together. Do not retry an uncertain operation, change programs or discard a marker. Inspect the pedal before taking any further action. Use the matching offline `--verify` command. A missing final receipt can be recomputed from the complete original intent, notifications and independent archives. A contradictory receipt or missing notification blocks verification. A snapshot alone cannot verify a save. Offline replay establishes agreement of the recorded observations only.
+
+### Restore an interrupted first edit
+
+For a first ordinary change after recall with no final receipt, preserve the original review, delivery marker and every notification and observation. Only if the same pedal and selection remain isolated and untouched, collect a missing full `EDIT/after` read as described in [exercise and restore controls](h90-native.md#exercise-and-restore-controls). Collect one further independent read in a new folder with `rigzen read h90 --playlist --target --out EDIT/recheck`. Never replace existing evidence.
+
+Run `rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --verify EDIT` offline. The contiguous confirmed steps, both full reads, edit marker and all 99 saved entries must agree. The first full read can fill a missing final step snapshot only when that step's notification survived. Missing or conflicting evidence blocks recovery. Look for `rechecked_change`, `interrupted_after` and `restoration_required`. Use `--history EDIT --restore` to preview a separate return to the original working state. An interrupted batch cannot be resumed or saved, even if the confirmed steps covered the entire request.

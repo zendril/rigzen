@@ -77,6 +77,99 @@ fn edited() -> Result<(Library, LiveSession, LiveTone, Playlist)> {
 }
 
 #[test]
+fn both_sides_get_a_checked_test_revision_without_any_save_permission() -> Result<()> {
+    let (mut library, session, _) = open()?;
+    let before = session.controls()?;
+    let report = session.controls_with_saving(&library)?;
+    let coverage = &report["save_coverage"];
+    assert_eq!(report["save_projection"]["status"], "unchanged");
+    assert_eq!(coverage["hardware_verified"], false);
+    assert_eq!(coverage["recall_verified"], false);
+    assert_eq!(coverage["saves"], 0);
+    assert_eq!(coverage["test_sides"]["A"]["basis"], "knobs");
+    assert_eq!(coverage["test_sides"]["B"]["basis"], "knobs");
+    assert_eq!(coverage["knobs"]["checked"], before["knobs"]["editable"]);
+    let request = LiveRequest::parse(&serde_json::to_vec(&coverage["test_revision"])?)?;
+    assert_eq!(
+        serde_json::to_value(session.save_trial(&library)?)?,
+        coverage["test_revision"]
+    );
+    let LiveRequest::Change { changes } = &request else {
+        anyhow::bail!("expected an ordinary working change");
+    };
+    let controls = report["controls"].as_array().unwrap();
+    for (side, control, draft) in [('A', "Mix", "Mix"), ('B', "Low Damp", "Low Damping")] {
+        let row = controls
+            .iter()
+            .find(|row| row["side"] == side.to_string() && row["control"] == control)
+            .unwrap();
+        assert_eq!(row["draft_control"], draft);
+        assert_eq!(row["save_probe"], "native_roundtrip");
+        assert!(changes.iter().any(|c| c.side == side
+            && c.control == control
+            && c.value as f32 == row["probe"].as_f64().unwrap() as f32));
+    }
+    let planned = session.plan(&request)?;
+    assert_eq!(planned.len(), changes.len());
+    let preview = planned.preview_with_saving(&session, &library)?;
+    assert_eq!(preview["save_projection"]["status"], "native_roundtrip");
+    assert_eq!(preview["save_projection"]["net_changes"], changes.len());
+    assert_eq!(preview["saves"], 0);
+    assert!(preview.get("save_id").is_none());
+    assert_eq!(preview["edit_id"], planned.review()["edit_id"]);
+    assert!(planned.review().get("save_projection").is_none());
+    assert_eq!(session.controls()?, before);
+    let original = LiveTone::parse(session.tone()?["yaml"].as_str().unwrap().as_bytes())?;
+    assert!(
+        session
+            .prepare_save(&original, &library, "New", DEST, None)
+            .is_err()
+    );
+    library.programs.remove(&2);
+    assert!(session.controls_with_saving(&library).is_err());
+    assert!(planned.preview_with_saving(&session, &library).is_err());
+    Ok(())
+}
+
+#[test]
+fn projections_include_earlier_edits_and_drop_exact_reversions() -> Result<()> {
+    let (library, session, accepted, _) = edited()?;
+    let report = session.controls_with_saving(&library)?;
+    assert!(report["save_coverage"]["test_revision"].is_null());
+    assert_eq!(
+        report["save_projection"],
+        json!({"status":"native_roundtrip","net_changes":2})
+    );
+    assert!(session.save_trial(&library).is_err());
+    let unchanged = session.plan(&session.tone_request(&accepted)?)?;
+    assert!(unchanged.is_empty());
+    assert_eq!(
+        unchanged.preview_with_saving(&session, &library)?["save_projection"],
+        json!({"status":"native_roundtrip","net_changes":2})
+    );
+    let (_, clean, _) = open()?;
+    assert!(unchanged.preview_with_saving(&clean, &library).is_err());
+    let mut earlier = session.tone()?["definition"].clone();
+    for n in [1, 0] {
+        earlier["settings"].as_array_mut().unwrap().pop();
+        let tone = LiveTone::parse(&serde_json::to_vec(&earlier)?)?;
+        let preview = session
+            .plan(&session.tone_request(&tone)?)?
+            .preview_with_saving(&session, &library)?;
+        assert_eq!(preview["save_projection"]["net_changes"], n);
+        assert_eq!(
+            preview["save_projection"]["status"],
+            if n == 0 {
+                "unchanged"
+            } else {
+                "native_roundtrip"
+            }
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn unrelated_hand_edit_blocks_an_accepted_revision_until_exact_manual_return() -> Result<()> {
     let (library, mut session, accepted, state) = edited()?;
     let first = session.prepare_save(&accepted, &library, "Keep", DEST, None)?;
@@ -98,7 +191,12 @@ fn unrelated_hand_edit_blocks_an_accepted_revision_until_exact_manual_return() -
         assert_eq!(control["current"], json!(level));
         let exported = LiveTone::parse(session.tone()?["yaml"].as_str().unwrap().as_bytes())?;
         for tone in [&accepted, &exported] {
-            assert!(session.plan(&session.tone_request(tone)?)?.is_empty());
+            let repeat = session.plan(&session.tone_request(tone)?)?;
+            assert!(repeat.is_empty());
+            assert_eq!(
+                repeat.preview_with_saving(&session, &library)?["save_projection"]["status"],
+                "manual_change"
+            );
             assert!(
                 session
                     .prepare_save(tone, &library, "Keep", DEST, None)

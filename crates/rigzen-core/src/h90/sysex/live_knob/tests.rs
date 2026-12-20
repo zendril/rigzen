@@ -174,6 +174,9 @@ fn gain_bypass_and_subdivision_are_distinct_controls() -> Result<()> {
     ]);
     let at = [0, 6, 2];
     assert!(!describe(at, &linked).unwrap().tempo);
+    let mut updated = linked.clone();
+    updated.extend([(0, scalar(3.)), (1, scalar(0.375)), (3, text("3 ms"))]);
+    assert!(check_target(at, &mut linked.clone(), &mut updated, 3.).is_err());
     linked.insert(4, Property::Integer(1));
     assert!(describe(at, &linked).unwrap().tempo);
     linked.remove(&4);
@@ -195,6 +198,55 @@ fn room(mix: f32, marker: Option<u8>, cc: Option<u8>) -> Result<Vec<u8>> {
     let (kind, bytes) = wire::decode(frame, &mut 100_000)?;
     assert_eq!(kind, WORKING);
     Ok(bytes)
+}
+
+#[test]
+fn stopped_pre_delay_is_an_exact_exception_and_never_a_normal_live_change() -> Result<()> {
+    let scalar = |value: f32| Property::Float(value.to_bits());
+    let text = |s: &str| Property::Text(Some(s.to_owned()));
+    let initial = Fields::from([
+        (-65536, text("Pre Delay")),
+        (-65535, scalar(1.)),
+        (-65534, scalar(999.)),
+        (-65533, scalar(1.)),
+        (-65526, text("pdly-obj")),
+        (-65520, Property::Integer(42)),
+        (0, scalar(999.)),
+        (1, scalar(1.)),
+        (2, Property::Integer(0)),
+        (3, text("999 ms")),
+        (4, Property::Integer(0)),
+    ]);
+    let mut observed = initial.clone();
+    observed.extend([
+        (0, scalar(998.)),
+        (1, scalar(0.99)),
+        (2, Property::Integer(22)),
+        (3, text("998 ms")),
+    ]);
+    assert!(check_target(PRE_DELAY, &mut initial.clone(), &mut observed.clone(), 998.).is_err());
+    let allowed = |at, mut prior: Fields, mut after: Fields| {
+        stopped_delay_fields(at, &mut prior, &mut after).is_ok() && prior == after
+    };
+    assert!(allowed(PRE_DELAY, initial.clone(), observed.clone()));
+    assert!(!allowed([0, 6, 5], initial.clone(), observed.clone()));
+    assert!(!allowed(PRE_DELAY, observed.clone(), initial.clone()));
+    for (key, value) in [
+        (-65526, text("different-obj")),
+        (-65533, scalar(0.1)),
+        (0, scalar(997.)),
+        (1, scalar(1.)),
+        (2, Property::Integer(0)),
+        (2, Property::Integer(21)),
+        (3, text("998 s")),
+        (4, Property::Integer(1)),
+        (5, Property::Integer(0)),
+    ] {
+        let mut bad = observed.clone();
+        bad.insert(key, value);
+        assert!(!allowed(PRE_DELAY, initial.clone(), bad));
+    }
+    Ok(())
 }
 
 #[test]

@@ -381,6 +381,20 @@ pub(in crate::qc) struct NumericTable {
     pub leaves: Vec<Range<usize>>,
 }
 
+impl NumericTable {
+    /// Missing tags decode as zero on the wire. A fixed-mode dependency
+    /// requires the canonical shared flag as well as eight uniform values.
+    pub(in crate::qc) fn require_shared(&self, data: &[u8]) -> Result<()> {
+        ensure!(
+            self.mode
+                .as_ref()
+                .is_some_and(|mode| data[mode.clone()] == [0]),
+            "missing or noncanonical QC shared mode"
+        );
+        Ok(())
+    }
+}
+
 /// Only a shared table may be promoted to scene mode. Revisions of an
 /// assigned table can touch one float at a time.
 pub(in crate::qc) fn numeric_table(

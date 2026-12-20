@@ -45,12 +45,15 @@ struct Preview {
     /// Review a change, repeat and exact reversal for every eligible effect knob.
     #[serde(default)]
     exercise_knobs: bool,
+    /// Propose the working-only save trial from h90_controls immediately after recall.
+    #[serde(default)]
+    save_trial: bool,
 }
 
 impl Preview {
     fn request(self) -> Result<LiveRequest> {
         ensure!(
-            self.tone_yaml.is_none() && !self.exercise_knobs,
+            self.tone_yaml.is_none() && !self.exercise_knobs && !self.save_trial,
             "a complete live tone requires the active session"
         );
         match (self.changes, self.restore) {
@@ -172,12 +175,19 @@ impl State {
             log.pending = None;
             history += log.completed;
         }
-        let request = if preview.exercise_knobs {
+        let request = if preview.exercise_knobs || preview.save_trial {
             ensure!(
-                preview.changes.is_none() && preview.tone_yaml.is_none() && !preview.restore,
+                preview.changes.is_none()
+                    && preview.tone_yaml.is_none()
+                    && !preview.restore
+                    && preview.exercise_knobs != preview.save_trial,
                 "choose a single H90 revision"
             );
-            self.session.knob_exercise()?
+            if preview.save_trial {
+                self.session.save_trial(&self.library)?
+            } else {
+                self.session.knob_exercise()?
+            }
         } else if let Some(text) = preview.tone_yaml {
             ensure!(
                 preview.changes.is_none() && !preview.restore,
@@ -189,8 +199,7 @@ impl State {
             preview.request()?
         };
         let report = super::plan(&self.session, &request, history)?
-            .review()
-            .clone();
+            .preview_with_saving(&self.session, &self.library)?;
         if let Some(log) = &mut self.journal {
             log.prepare(request, &report)?;
         }
@@ -256,7 +265,7 @@ impl Server {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "List controls on this recalled H90 program with their sides, units, ranges, original values and last verified working values. Uses the existing journal without reading the pedal.",
+        description = "List sides, units, ranges, original and working values plus save_probe for each eligible control. save_coverage.test_revision is an optional working test proposal. Only the specified probe value is checked against the pinned writer. No device access.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -264,11 +273,11 @@ impl Server {
         )
     )]
     fn h90_controls(&self, Parameters(_): Parameters<Empty>) -> Response {
-        Ok(self.call(|s| super::controls(&s.session)))
+        Ok(self.call(|s| super::controls(&s.session, &s.library)))
     }
 
     #[tool(
-        description = "Preview 1 to 64 changes, a complete tone_yaml, a restoration or exercise_knobs on the restored program. Use h90_controls for labels, units and the last verified tone. Complete tones revert omitted session edits and protect manual changes. This replaces the previous preview. No device access.",
+        description = "Preview 1 to 64 changes, a complete tone_yaml, restore, exercise_knobs, or save_trial for the checked working proposal immediately after recall. Use h90_controls for labels and units. Complete tones revert omitted edits and protect manual changes. Check save_projection before auditioning. Saving requires separate review. This replaces the previous preview. No device access.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -460,6 +469,11 @@ mod tests {
         assert_eq!(actual[1].value, 35.);
         let restore = || parse(json!({"restore":true})).unwrap();
         assert!(matches!(restore().request()?, LiveRequest::Restore {}));
+        assert!(
+            parse(json!({"save_trial":true,"changes":changes}))?
+                .request()
+                .is_err()
+        );
         assert!(
             parse(json!({"restore":true,"changes":changes}))?
                 .request()

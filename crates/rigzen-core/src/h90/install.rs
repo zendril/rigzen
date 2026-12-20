@@ -49,12 +49,17 @@ pub use working::{
     LiveTone, ParameterTrial, ParameterWrite, ToneUpdate, WorkingObservation,
 };
 
-/// A replayed edit and reversal bound to the original library selection.
-/// Only a checked pair of working readbacks can construct this proof.
+/// A verified return to the original library selection. A failed
+/// pre-delay exercise is always distinguished from a restored edit.
 pub struct RestoredLibrary {
     pub(in crate::h90) playlist: Playlist,
-    pub(in crate::h90) digest: String,
     pub(in crate::h90) selection_id: String,
+    pub(in crate::h90) evidence: ReturnEvidence,
+}
+
+pub(in crate::h90) enum ReturnEvidence {
+    Reversal(String),
+    InterruptedPreDelay(String),
 }
 
 // Create synthetic, independently verifiable saved and working H90

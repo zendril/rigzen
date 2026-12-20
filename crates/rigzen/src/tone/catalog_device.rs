@@ -20,6 +20,9 @@ use std::{
 
 mod chain;
 mod journal;
+mod reopen;
+mod variation;
+pub(super) use reopen::reopen;
 mod transport;
 pub use chain::Chain;
 use journal::Journal;
@@ -27,7 +30,7 @@ use journal::Journal;
 const START: &str = "catalog-start.json";
 
 pub(super) fn exists(dir: &Path) -> Result<bool> {
-    Ok(dir.join(START).try_exists()?)
+    Ok(dir.join(START).try_exists()? || reopen::exists(dir)?)
 }
 
 fn write_checked(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
@@ -36,6 +39,9 @@ fn write_checked(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
 }
 
 pub(super) fn status(dir: &Path, catalog: &Catalog) -> Result<Value> {
+    if reopen::exists(dir)? {
+        return reopen::status(dir, catalog);
+    }
     Journal::open(dir, catalog)?.status()
 }
 
@@ -71,6 +77,13 @@ pub(super) fn run(
             "a cached settings preview takes no monitoring declarations"
         );
     }
+    if reopen::exists(dir)? {
+        return reopen::run(options, task, dir, draft, catalog);
+    }
+    ensure!(
+        options.name.is_none(),
+        "use --name only with a reopened QC session"
+    );
     if let Some(position) = options.position {
         ensure!(
             task == Task::Preview && options.device && !dir.try_exists()?,
@@ -137,6 +150,7 @@ impl Permissions {
 }
 
 pub(super) struct Editor {
+    reopened: bool,
     dir: PathBuf,
     id: String,
     count: usize,
@@ -163,6 +177,9 @@ impl Editor {
         permissions: Permissions,
     ) -> Result<Self> {
         ensure!(cfg!(windows), "live QC catalog sessions require Windows");
+        if reopen::exists(&dir)? {
+            return reopen::attach(dir, id, catalog, isolation, permissions);
+        }
         let journal = Journal::open(&dir, &catalog)?;
         journal.editing()?;
         ensure!(
@@ -183,6 +200,7 @@ impl Editor {
         let checkpoint = checkpoint(&session)?;
         drop(journal);
         Ok(Self {
+            reopened: false,
             dir,
             id,
             count,
@@ -220,6 +238,9 @@ impl Editor {
     }
 
     pub(super) fn status(&self) -> Result<Value> {
+        if self.reopened {
+            return reopen::attached_status(self);
+        }
         let (_journal, session) = self.open()?;
         let mut data = session.status()?;
         data["last_verified_only"] = true.into();
@@ -238,6 +259,9 @@ impl Editor {
     }
 
     pub(super) fn preview(&self, draft: &Draft) -> Result<Value> {
+        if self.reopened {
+            return reopen::attached_preview(self, draft);
+        }
         let (journal, session) = self.open()?;
         Ok(journal
             .observe(session, draft, self.isolation, self.permissions)?
@@ -246,6 +270,9 @@ impl Editor {
     }
 
     pub(super) fn apply(&mut self, draft: &Draft, id: &str) -> Result<Value> {
+        if self.reopened {
+            return reopen::attached_apply(self, draft, id);
+        }
         let (journal, session) = self.open()?;
         let change = journal.observe(session, draft, self.isolation, self.permissions)?;
         ensure!(

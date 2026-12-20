@@ -4,6 +4,10 @@ use super::*;
 
 impl Catalog {
     pub(in crate::qc) fn sidechain_sources(&self, id: u32) -> Option<Vec<&str>> {
+        self.sidechain_control(id).map(|(_, labels)| labels)
+    }
+
+    pub(in crate::qc) fn sidechain_control(&self, id: u32) -> Option<(usize, Vec<&str>)> {
         let index = &self.0.definitions;
         let model = index.models.get(&id)?;
         let raw = model.metadata.get("sidechain")?;
@@ -30,7 +34,7 @@ impl Catalog {
             && labels.iter().collect::<BTreeSet<_>>().len() == labels.len()
             && get("steps")?.parse::<usize>().ok()? == labels.len()
             && get("max")?.parse::<usize>().ok()? == labels.len() - 1)
-            .then_some(labels)
+            .then_some((i, labels))
     }
 
     /// Full-size 4.1.0 (category 13). An unknown ID or renamed declaration
@@ -77,6 +81,12 @@ impl Catalog {
                 "connected_edit":false, "dynamic_menu_verified":false,
                 "requires":"actual grid menu and verified source and sink flags"
             });
+            if row["sidechain"]["offline_authoring"] == true
+                && let Some(scope) = crate::tone::catalog_session::sidechain_scope(self, id)
+            {
+                row["sidechain"]["connected_edit"] = true.into();
+                row["sidechain"]["connected_scope"] = scope;
+            }
             if detail {
                 row["sidechain"]["declared_sources"] = json!(choices);
             }

@@ -53,8 +53,29 @@ Rigzen rechecks the H90 playlist, confirms the QC grid, setlist and output state
 
 For offline MCP, start `rigzen rig-scene --qc QC --playlist PEDAL --mcp`. Call `rig_scene_preview` with no arguments to list eligible programs or pass the complete `map_yaml` and optional `scene` to review a plan. The tool cannot open a device or execute the plan.
 
+## Test a native scene trigger
+
+Use this separate trial when you need to find out whether a scene operation also selects an H90 program. Rigzen can issue a QC scene request or wait for a physical press. Neither path sends a Program Change from the computer. The ordinary host-directed map still requires empty MIDI tables.
+
+Use a clean named QC preset, the same private map and fresh target archives. Choose a different scene mapped to a different program. The trial accepts an empty MIDI configuration for a control test, or exactly one matching bank-free channel 1 Program Change in the current footswitch table. Preset-load messages, nonempty legacy entries, additional messages and ambiguous encodings block the test. Rigzen preserves the observed index without assuming which physical switch it represents.
+
+```sh
+rigzen rig-scene --qc QC --playlist PEDAL --map MAP --scene B --probe-input "INPUT"
+rigzen rig-scene --qc QC --playlist PEDAL --map MAP --scene B --probe-input "INPUT" --footswitch
+```
+
+Replace `INPUT` with one exact local MIDI input from `rigzen monitor`. Use the same references and isolation options as for a normal map preview. The equivalent offline `rig_scene_preview` arguments are `probe_input`, `scene` and optionally `footswitch: true`. The approval includes a digest of the chosen input and the trigger type. Keep the equipment isolated and other MIDI senders idle.
+
+After reviewing one trial, use its original flags with `--execute --approve PLAN_ID --out RUN --muted --confirm-clean --confirm-pc-map`. Rigzen reads the H90 first and opens the monitor before the QC preflight. A Program Change (PC) or Control Change (CC) on that input during the preflight stops the trial before the scene request or prompt. The recording window starts after the QC checks. It lasts 30 seconds for a computer-requested scene or 20 seconds for a physical switch. For the physical version, press the switch once **when prompted**, within 12 seconds. Leave the H90 untouched.
+
+Recheck the evidence offline with the original preview flags plus `--verify RUN`. Keep the run folder private and place any notes outside it. The verifier rejects extra files such as a computer-directed recall attempt. It checks four ordered QC observations, the initial and final H90 programs and all 99 saved files. The receipt binds these observations and the timed PC and CC events to the reviewed plan. Preserve the run on any interruption. There is no automatic return or retry.
+
+Read the MIDI observation and the H90 position separately. `single_matching_pc_and_transition` requires the requested scene change, exactly one expected PC without any other PC or CC in the window, and a change to the checked H90 destination. With a silent monitor, the H90 can still show a change. A USB monitor cannot establish silence on a DIN cable. Even matching observations cannot prove the physical path or what caused the change.
+
 ## Windows verification
 
 On a full-size QC with CorOS 4.1.0 and an H90 with firmware 1.13.3.91, the computer selected scene B and a different H90 program. The first selection sent one request to each device. Repeating it sent neither request. A separate return to A and its original program took one request per device. The QC grid and directory, all 99 H90 programs and the original working data matched on return. A second complete run used a separately saved Hall and Thru reference. Entering and leaving that sound passed the notification and working checks. The matching repeat again sent zero selection requests. Earlier trials stopped before sending MIDI when a new QC session lacked the catalog read that starts the state stream. Reading the catalog on every new handle resolved that interruption.
 
-After the [assignment test](h90-native.md#adjust-a-knob-or-an-existing-assignment) changed the playlist, new references for all four library programs passed. On the five-scene map the computer selected the saved live edit, the separate Hall with changed controller endpoints, Wormhole with SP2016 Reverb and VocalShiftMIDI with Mute in sequence. Each change took one request per device. Repeating the last pair took zero. A separate return restored the original working data on both devices. All 256 QC directory records and 99 H90 saved programs stayed unchanged during the sequence. Native scene-triggered MIDI and audible transitions remain unverified.
+After the [assignment test](h90-native.md#adjust-a-knob-or-an-existing-assignment) changed the playlist, new references for all four library programs passed. On the five-scene map the computer selected the saved live edit, the separate Hall with changed controller endpoints, Wormhole with SP2016 Reverb and VocalShiftMIDI with Mute in sequence. Each change took one request per device. Repeating the last pair took zero. A separate return restored the original working data on both devices. All 256 QC directory records and 99 H90 saved programs stayed unchanged during the sequence. Audible transitions remain unverified.
+
+A separate native observation used an unassigned preset with the QC MIDI Out connected to the H90. Rigzen requested B from A on the QC and sent no H90 Program Change. The QC USB MIDI input reported no PC or CC in 30 seconds. The H90 stayed on the same program. Four QC reads, the complete directory and all 99 saved H90 programs passed verification. A separately reviewed return to A used one QC request and no H90 selection. This control test leaves the behavior of an assigned switch and the MIDI traffic on the DIN cable unresolved.

@@ -5,7 +5,7 @@ use midir::{Ignore, MidiInput, MidiInputPort, MidiOutput, MidiOutputPort};
 use rigzen_core::h90::sysex::{self, Collection, ReplyBuffer};
 use std::{
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
     },
@@ -14,47 +14,119 @@ use std::{
 
 const PORT: &str = "H90 Pedal";
 
+#[derive(Default)]
+struct MonitorWindow {
+    // A preflight PC or CC claims the cell with None. The input callback
+    // and the request must agree on which arrived first.
+    start: OnceLock<Option<Instant>>,
+}
+
+impl MonitorWindow {
+    fn arm(&self) -> Result<()> {
+        ensure!(
+            self.start.set(Some(Instant::now())).is_ok(),
+            "unexpected MIDI activity before the scene trial or monitor already started"
+        );
+        Ok(())
+    }
+
+    fn receive(&self, recorder: &mut rigzen_core::monitor::Recorder, bytes: &[u8], guard: bool) {
+        if guard && matches!(bytes, [0xb0..=0xcf, ..] | []) {
+            self.start.get_or_init(|| None);
+        }
+        if let Some(Some(since)) = self.start.get() {
+            recorder.receive(since.elapsed().as_millis() as u64, bytes);
+        }
+    }
+
+    fn remaining(&self, seconds: u8) -> Result<Duration> {
+        let start = self
+            .start
+            .get()
+            .copied()
+            .flatten()
+            .context("MIDI monitor did not start")?;
+        let window = Duration::from_secs(u64::from(seconds));
+        let elapsed = start.elapsed();
+        ensure!(
+            elapsed < window,
+            "MIDI observation overran the requested window. Do not repeat a possible delivery"
+        );
+        Ok(window - elapsed)
+    }
+}
+
 // This operation uses an input only. In particular it never creates the
 // paired H90 query ports or forwards anything to an output.
 pub(super) fn monitor(name: Option<&str>, seconds: u8) -> Result<serde_json::Value> {
+    if let Some(name) = name {
+        return Ok(monitor_input(name, seconds, false, |arm| {
+            arm()?;
+            eprintln!("Listening for {seconds} seconds. Make one manual scene change now.");
+            Ok(())
+        })?
+        .1);
+    }
+    let input = MidiInput::new("Rigzen monitor")?;
+    let names = input
+        .ports()
+        .iter()
+        .map(|p| input.port_name(p))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(serde_json::json!({"inputs":names}))
+}
+
+/// Open only the selected input. Check its identity before and after the
+/// observation. The requested operation must fit entirely within the window.
+#[cfg(windows)]
+pub(crate) fn monitor_during<T>(
+    name: &str,
+    seconds: u8,
+    observe: impl FnOnce(&(dyn Fn() -> Result<()> + Sync)) -> Result<T>,
+) -> Result<(T, serde_json::Value)> {
+    monitor_input(name, seconds, true, observe)
+}
+
+fn monitor_input<T>(
+    name: &str,
+    seconds: u8,
+    guard: bool,
+    observe: impl FnOnce(&(dyn Fn() -> Result<()> + Sync)) -> Result<T>,
+) -> Result<(T, serde_json::Value)> {
     use rigzen_core::monitor::Recorder;
-    use std::sync::OnceLock;
     let mut input = MidiInput::new("Rigzen monitor")?;
     let ports = input.ports();
     let names = ports
         .iter()
         .map(|p| input.port_name(p))
         .collect::<Result<Vec<_>, _>>()?;
-    let Some(name) = name else {
-        return Ok(serde_json::json!({"inputs":names}));
-    };
     let index = unique_input(&names, name)?;
     let source = &ports[index];
     let recorder = Recorder::new(seconds)?;
-    let start = Arc::new(OnceLock::<Instant>::new());
+    let start = Arc::new(MonitorWindow::default());
     let window = Arc::clone(&start);
     input.ignore(Ignore::All);
     let connection = input
         .connect(
             source,
             "Rigzen PC and CC",
-            move |_, bytes, recorder| {
-                if let Some(since) = window.get() {
-                    recorder.receive(since.elapsed().as_millis() as u64, bytes);
-                }
-            },
+            move |_, bytes, recorder| window.receive(recorder, bytes, guard),
             recorder,
         )
         .map_err(|err| anyhow::anyhow!("cannot open MIDI input: {err}"))?;
-    start.get_or_init(Instant::now);
-    eprintln!("Listening for {seconds} seconds. Make one manual scene change now.");
-    std::thread::sleep(Duration::from_secs(u64::from(seconds)));
+    let observed = observe(&|| start.arm())?;
+    std::thread::sleep(start.remaining(seconds)?);
     let (input, recorder) = connection.close();
+    let current = input
+        .ports()
+        .iter()
+        .map(|p| input.port_name(p))
+        .collect::<Result<Vec<_>, _>>()?;
     ensure!(
-        input.port_name(source)? == name,
+        unique_input(&current, name)? == index && input.port_name(source)? == name,
         "MIDI input changed during recording"
     );
-    Ok(serde_json::to_value(recorder.finish()?)?)
+    Ok((observed, serde_json::to_value(recorder.finish()?)?))
 }
 
 fn unique_input(names: &[String], name: &str) -> Result<usize> {
@@ -386,6 +458,40 @@ impl MidiSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn trial_window_rejects_activity_before_arm_and_cannot_be_reused() -> Result<()> {
+        use rigzen_core::monitor::Recorder;
+        for event in [&[0xc0, 98][..], &[0xb7, 32, 0], &[0xc0], &[]] {
+            let window = MonitorWindow::default();
+            let mut log = Recorder::new(30)?;
+            window.receive(&mut log, event, true);
+            assert!(window.arm().is_err());
+            assert!(window.remaining(30).is_err());
+        }
+        let window = MonitorWindow::default();
+        let mut log = Recorder::new(20)?;
+        assert!(window.remaining(20).is_err());
+        window.receive(&mut log, &[0xf8], true);
+        window.receive(&mut log, &[0x90, 64, 12], true);
+        window.arm()?;
+        assert!(window.arm().is_err());
+        window.receive(&mut log, &[0xc0, 98], true);
+        assert_eq!(log.finish()?.len(), 1);
+        assert!(window.remaining(20).is_ok());
+        assert!(window.remaining(0).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn ordinary_monitor_still_ignores_unstarted_input() -> Result<()> {
+        let window = MonitorWindow::default();
+        let mut log = rigzen_core::monitor::Recorder::new(1)?;
+        window.receive(&mut log, &[0xc0, 9], false);
+        window.arm()?;
+        assert!(log.finish()?.is_empty());
+        Ok(())
+    }
+
     #[test]
     fn monitor_requires_one_exact_port_name() {
         let names = vec!["Tap".into(), "Tap 1".into(), "Tap".into()];

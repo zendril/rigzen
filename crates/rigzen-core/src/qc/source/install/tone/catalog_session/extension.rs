@@ -84,6 +84,8 @@ impl Session {
             "verify initial catalog tone settings first"
         );
         catalog.check_trial_device(self.current.device())?;
+        require_no_sidechain(&self.bound.draft)?;
+        require_no_sidechain(draft)?;
         if self.changes_existing_block(draft) {
             return self.plan_restructure(draft, catalog, observed);
         }

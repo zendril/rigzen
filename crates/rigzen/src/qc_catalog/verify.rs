@@ -36,6 +36,13 @@ pub struct Options {
     /// Separately test switches, named choices and dependent controls on an isolated row.
     #[arg(long, conflicts_with_all = ["tone","discard_existing","clear_only"])]
     extended: bool,
+    /// Test a single observed Multivoicer selector and its four side effects on an isolated blank.
+    #[arg(long, requires="id", value_parser=["VOICING","MIDI CH"],
+        conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only","mic_map","scene_key","scene_batch","unverified","evidence","looper_menu"])]
+    coupled_selector: Option<String>,
+    /// Separately restore four retained VOICING intervals. Requires its earlier isolated trial folder.
+    #[arg(long, requires = "coupled_selector", value_name = "PRIOR_TRIAL")]
+    restore_retained: Option<PathBuf>,
     /// Test and reverse each choice of one exact Looper X configuration menu on a clean isolated blank.
     #[arg(long,requires="id",conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only","mic_map","scene_key","unverified","evidence"])]
     looper_menu: Option<String>,
@@ -48,6 +55,11 @@ pub struct Options {
     /// Test assigning one ordinary catalog control to scenes, editing A and reversing it on an isolated row.
     #[arg(long,requires="id",conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only","mic_map"])]
     scene_key: Option<String>,
+    /// Isolated groups. Dependent and measured controls require shared trial evidence.
+    #[arg(long, requires="id", value_parser=["numeric","switches","all","dependent","measured"],
+        requires_if("dependent","evidence"), requires_if("measured","evidence"),
+        conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only","mic_map","scene_key","unverified","looper_menu"])]
+    scene_batch: Option<String>,
     /// Maximum number of eligible controls to exercise per model. Zero includes all.
     #[arg(long, default_value_t = 0)]
     per_model: usize,
@@ -86,10 +98,37 @@ impl Options {
             h90_slot: None,
         };
         ensure!(
-            self.evidence.is_empty() || self.tone.is_some() || self.unverified,
-            "use --evidence with --tone or --unverified"
+            self.evidence.is_empty()
+                || self.tone.is_some()
+                || self.unverified
+                || matches!(self.scene_batch.as_deref(), Some("dependent" | "measured")),
+            "use --evidence with --tone, --unverified or a dependent or measured scene batch"
         );
-        let plan = if let Some(key) = self.looper_menu {
+        let plan = if let Some(key) = self.coupled_selector {
+            let [id] = self.id.as_slice() else {
+                anyhow::bail!("choose only --id 18012 with --coupled-selector")
+            };
+            if let Some(prior) = self.restore_retained {
+                let catalog = Catalog::from_target(backup.qc_catalog()?)?;
+                let evidence = with_evidence(catalog, vec![prior])?;
+                VerificationPlan::restore_retained(
+                    backup.vacant()?,
+                    self.spare,
+                    *id,
+                    &key,
+                    isolation,
+                    &evidence,
+                )?
+            } else {
+                VerificationPlan::coupled_selector(
+                    backup.vacant()?,
+                    self.spare,
+                    *id,
+                    &key,
+                    isolation,
+                )?
+            }
+        } else if let Some(key) = self.looper_menu {
             let [id] = self.id.as_slice() else {
                 anyhow::bail!("choose only --id 27000 with --looper-menu")
             };
@@ -126,6 +165,36 @@ impl Options {
         } else if let Some(operation) = self.structure {
             let kind = serde_json::from_value(operation.into())?;
             VerificationPlan::structure(backup.vacant()?, self.spare, kind, isolation)?
+        } else if let Some(kind) = self.scene_batch {
+            if matches!(kind.as_str(), "dependent" | "measured") {
+                let book =
+                    with_evidence(Catalog::from_target(backup.qc_catalog()?)?, self.evidence)?;
+                if kind == "measured" {
+                    VerificationPlan::measured_scene_batch(
+                        backup.vacant()?,
+                        self.spare,
+                        &self.id,
+                        isolation,
+                        &book,
+                    )?
+                } else {
+                    VerificationPlan::dependent_scene_batch(
+                        backup.vacant()?,
+                        self.spare,
+                        &self.id,
+                        isolation,
+                        &book,
+                    )?
+                }
+            } else {
+                VerificationPlan::scene_batch(
+                    backup.vacant()?,
+                    self.spare,
+                    &self.id,
+                    &kind,
+                    isolation,
+                )?
+            }
         } else if let Some(key) = self.scene_key {
             let [id] = self.id.as_slice() else {
                 anyhow::bail!("select exactly one QC model for --scene-key")

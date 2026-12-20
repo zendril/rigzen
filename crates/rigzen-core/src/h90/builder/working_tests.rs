@@ -54,6 +54,8 @@ fn knob_display(key: &str, n: f32) -> Option<(&'static str, f32, f32, f32, Strin
     };
     // Arbitrary tapers. The writer must never send a computed position.
     let pos = match key {
+        // Endpoint readback for an interrupted legacy Mix adjustment.
+        "mmix" if n == 100_f32.next_up() => 1.,
         "ldmp" | "hdmp" => 1. - n / 128.,
         "lolv" => (n + 100.) / 256.,
         "mod_" => (n / 128.).powi(2),

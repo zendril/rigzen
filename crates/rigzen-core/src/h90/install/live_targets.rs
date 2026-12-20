@@ -59,7 +59,7 @@ impl Target {
     /// and must be expressible by the normal working tone planner.
     pub(super) fn validate_observation(&self, row: &Row, control: &Control) -> Result<()> {
         ensure!(
-            self.address == row.address && independent(row, control),
+            self.address == row.address && independent(row, control) && row.widget != 42,
             "unexpected or assigned manual H90 control"
         );
         let original = row.value == self.current;
@@ -104,9 +104,18 @@ impl Target {
     }
 
     pub(super) fn validate_domain(&self, value: f64) -> Result<()> {
+        // A declared decimal endpoint can lie just outside its f32 image.
+        // Accept only an exact step that encodes back to that same endpoint.
+        let decimal_bound = self.mode == "float"
+            && self.step.is_some_and(|step| {
+                let scale = 1. / step;
+                [self.min, self.max].into_iter().any(|bound| {
+                    value == (f64::from(bound) * scale).round() / scale && value as f32 == bound
+                })
+            });
         ensure!(
             value.is_finite()
-                && (f64::from(self.min)..=f64::from(self.max)).contains(&value)
+                && (decimal_bound || (f64::from(self.min)..=f64::from(self.max)).contains(&value))
                 && (value == 0. || value as f32 != 0.),
             "H90 setting outside the observed control range"
         );
@@ -131,6 +140,9 @@ impl Target {
                 (value * 10.).round() / 10. == value,
                 "H90 gain requires increments of 0.1 dB"
             ),
+            "float" if self.step == Some(1.) => {
+                ensure!(value.fract() == 0., "expected a whole-number H90 control")
+            }
             "float" => (),
             "choice" => ensure!(value.fract() == 0., "expected an integer H90 choice index"),
             "display" => ensure!(
@@ -177,6 +189,11 @@ impl Target {
             "float" if self.address[1] == 4 => {
                 let ticks = (n * 10.).round();
                 [(ticks - 5.) / 10., (ticks + 5.) / 10.]
+            }
+            "float" if self.step.is_some() => {
+                let scale = 1. / self.step?;
+                let ticks = (f64::from(n) * scale).round();
+                [ticks - 1., ticks + 1.].map(|t| (t / scale) as f32)
             }
             "float" if self.max - self.min <= 10. => {
                 [(n * 10.).round() / 10. - 0.1, (n * 10.).round() / 10. + 0.1]
@@ -241,15 +258,18 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
         }
         let effect = Effect::read(&saved, bank)?;
         let payload = saved.algorithm_data.get(&['A', 'B'][bank]);
+        let saved_mode = effect.properties.get(&4).map(|v| v.scalar);
+        let mode = before
+            .working
+            .controls
+            .iter()
+            .find(|c| c.address == [bank as u32, 4, 4]);
         let free_time = unsynced(
-            effect.properties.get(&4).map(|v| v.scalar),
+            saved_mode,
             payload.and_then(|p| p.get("tsyn")).and_then(Value::as_bool),
-            before
-                .working
-                .controls
-                .iter()
-                .find(|c| c.address == [bank as u32, 4, 4]),
+            mode,
         );
+        let free_object = payload.is_none() && mode_off(saved_mode, mode);
         let bindings = effect.verified_assignments(name, ['A', 'B'][bank]);
         let variant = comparison::live_variant(
             &effect,
@@ -276,6 +296,7 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
             if !independent(row, observed)
                 || effect.assignments.iter().any(|m| m.target == row.object)
                 || (delay_entry(row) && !free_time)
+                || row.widget == 42
             {
                 continue;
             }
@@ -295,13 +316,11 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
                 "ambiguous H90 live control name"
             );
             let draft_control = if row.address[1] == 6 {
-                crate::h90::models::BOOK.named(name).and_then(|model| {
-                    let key = controls
-                        .iter()
-                        .find(|c| c["address"] == json!(row.address))?["key"]
-                        .as_str()?;
-                    model.controls.iter().find(|f| f.key == key).map(|f| f.name)
-                })
+                controls
+                    .iter()
+                    .find(|c| c["address"] == json!(row.address))
+                    .and_then(|c| c["key"].as_str())
+                    .and_then(|key| effect.draft_control_for(name, ['A', 'B'][bank], key, profile))
             } else {
                 None
             };
@@ -317,6 +336,7 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
                 step: match mode {
                     "bypass" | "display" | "choice" => Some(1.),
                     "float" if row.address[1] == 4 => Some(0.1),
+                    "float" => domains::step(name, row),
                     _ => None,
                 },
                 mode: mode.into(),
@@ -349,6 +369,7 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
             } else if info["reason"] == "unverified_display"
                 && row.is_some_and(delay_entry)
                 && !free_time
+                || info["reason"] == "linked_time_or_rate" && !free_object
             {
                 info["reason"] = "requires_free_time".into();
             }
@@ -362,8 +383,11 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
 // A legacy delay can display a number even in a synced program. Require
 // the independent mode property, saved payload and working mode to agree.
 fn unsynced(saved: Option<PropertyValue>, synced: Option<bool>, current: Option<&Control>) -> bool {
+    synced == Some(false) && mode_off(saved, current)
+}
+
+fn mode_off(saved: Option<PropertyValue>, current: Option<&Control>) -> bool {
     saved == Some(PropertyValue::Integer(0))
-        && synced == Some(false)
         && current.is_some_and(|c| {
             c.object == "alg-tempo-mode-obj"
                 && c.value.as_i64() == Some(0)
@@ -373,7 +397,11 @@ fn unsynced(saved: Option<PropertyValue>, synced: Option<bool>, current: Option<
 }
 
 fn delay_entry(row: &Row) -> bool {
-    row.widget == 31 && matches!(row.name.as_str(), "Delay A" | "Delay B" | "Rev Delay A")
+    row.widget == 31
+        && matches!(
+            row.name.as_str(),
+            "Delay A" | "Delay B" | "Delay D" | "Rev Delay A"
+        )
 }
 
 fn unavailable(
@@ -507,6 +535,14 @@ fn knob<'a>(algorithm: &str, row: &'a Row, controls: &[Value]) -> Option<Spec<'a
             .then_some((label, "choice", "index"));
     }
     let unit = domains::unit(algorithm, row)?;
+    if let Some(step) = domains::step(algorithm, row) {
+        let scale = 1. / step;
+        if row.resolution != Some(step as f32)
+            || row.value != ((f64::from(row.value) * scale).round() / scale) as f32
+        {
+            return None;
+        }
+    }
     match (row.widget, row.position) {
         (1, None) if row.object.ends_with("-obj") => Some((label, "float", unit)),
         (31, Some(_)) => Some((label, "display", numeric_display(row, unit)?)),
@@ -546,6 +582,7 @@ mod tests {
             min: -60.,
             max: 12.,
             position: None,
+            resolution: None,
             widget: 1,
             float: true,
             tempo: false,
@@ -713,6 +750,42 @@ mod tests {
     }
 
     #[test]
+    fn direct_steps_and_linked_times_are_separate() {
+        let mut row = Row {
+            address: [0, 6, 11],
+            name: "Bend Range".into(),
+            object: "bend:1-obj".into(),
+            value: 3.,
+            min: 1.,
+            max: 12.,
+            resolution: Some(1.),
+            ..gain()
+        };
+        let actual = [json!({"status":"exact","address":row.address,"working":3.,"saved":3.})];
+        assert!(knob("VocalShiftMIDI", &row, &actual).is_some());
+        row.resolution = Some(0.1);
+        assert!(knob("VocalShiftMIDI", &row, &actual).is_none());
+        let row = Row {
+            address: [1, 6, 5],
+            name: "Pre Delay".into(),
+            object: "pdly-obj".into(),
+            value: 999.,
+            min: 1.,
+            max: 999.,
+            resolution: Some(1.),
+            display: Some("999 ms".into()),
+            position: Some(1.),
+            widget: 42,
+            ..gain()
+        };
+        let check = [
+            json!({"address":row.address,"key":row.object,"status":"exact","working":999.,"saved":999.,
+            "linked":{"subdivision":{"status":"exact","working":0.0,"saved":0.0}}}),
+        ];
+        assert!(knob("SP2016 Reverb", &row, &check).is_none());
+    }
+
+    #[test]
     fn menu_entries_require_an_exact_saved_value_and_all_choices_in_order() -> Result<()> {
         for bank in 0..=1 {
             let mut row = gain();
@@ -800,6 +873,7 @@ mod tests {
                 ("MicroPitch", 2, "Pitch A", 0., 50., "8 c", "cents", false),
                 ("EQ Compressor", 0, "Gain 1", -18., 12., "8 dB", "dB", false),
                 ("SpaceTime", 7, "Delay A", 0., 2500., "8 ms", "ms", true),
+                ("Quadravox", 6, "Delay D", 0., 1480., "8 ms", "ms", true),
             ] {
                 let mut row = gain();
                 row.address = [bank, 6, index];

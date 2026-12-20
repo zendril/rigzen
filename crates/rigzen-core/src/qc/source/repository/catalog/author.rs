@@ -278,10 +278,27 @@ impl Spec<'_> {
                 ensure!(!table.is_empty(), "empty scene table for {at}.{key}");
                 for (letter, setting) in table {
                     crate::qc::sweep::scene_index(letter.parse()?)?;
-                    let normalized = field
-                        .domain
-                        .validate(setting)?
-                        .context("scene assignment requires a continuous number")?;
+                    let normalized = match field.domain.validate(setting)? {
+                        Some(position) => position,
+                        None if matches!(field.domain, Domain::Switch) => {
+                            if setting.as_bool().context("expected a scene switch")? {
+                                1.
+                            } else {
+                                0.
+                            }
+                        }
+                        None if field.requires.is_some() => {
+                            let Domain::Choice { choices, .. } = &field.domain else {
+                                anyhow::bail!("unsupported dependent QC scene setting")
+                            };
+                            let ordinal = choices
+                                .iter()
+                                .position(|&label| Some(label) == setting.as_str())
+                                .context("expected exact QC scene choice")?;
+                            f64::from(ordinal as f32 / (choices.len() - 1) as f32)
+                        }
+                        None => anyhow::bail!("unsupported scene setting"),
+                    };
                     positions[key][letter] = json!(normalized);
                 }
                 continue;
@@ -388,6 +405,9 @@ impl Catalog {
             return Err("unsupported_firmware");
         }
         let mut spec = fields(&self.0.definitions, id)?;
+        for group in &mut spec.coupled {
+            group.reversal = self.multivoicer_restore_writes(group.selector);
+        }
         if let Some(fields) = &mut spec.fields {
             for field in fields {
                 field.scenes = field.draft_only.is_none()

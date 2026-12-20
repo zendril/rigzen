@@ -12,8 +12,8 @@ mod mapped;
 use crate::capture::{CopyCheck, CopyPermit, EditCheck, EditPermit, Qc};
 use anyhow::{Context, Result, bail, ensure};
 pub use library::read_asset_inventory;
-pub(crate) use mapped::check_scene_midi;
 pub use mapped::{SceneOutputs, select_mapped_scene};
+pub(crate) use mapped::{check_scene_midi, native_scene_pc};
 use prost::Message;
 use serde::Serialize;
 use std::{

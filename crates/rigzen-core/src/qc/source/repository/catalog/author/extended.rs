@@ -259,6 +259,35 @@ impl Catalog {
         Ok(trial)
     }
 
+    /// Scene assignments for new switches must not turn a shared mode
+    /// into an implicit per-scene dependency. Check hidden parameters too.
+    pub(in crate::qc) fn standalone_switches(&self, id: u32) -> Result<Vec<Probe>> {
+        let params = self.0.definitions.layout(id, &mut vec![])?;
+        let mut gates = BTreeSet::new();
+        for p in &params {
+            for key in ["toggleOn", "toggleOff"] {
+                if let Some(indices) = p.fields.get(key) {
+                    for raw in indices.split(',') {
+                        let Ok(index) = raw.parse::<usize>() else {
+                            return Ok(vec![]);
+                        };
+                        gates.insert(index);
+                    }
+                }
+            }
+        }
+        let mut trial = self.extended_trial(id)?;
+        trial.probes.retain(|p| {
+            !gates.contains(&p.index)
+                && p.gate.is_none()
+                && !params[p.index].fields.contains_key("linkedSceneMode")
+                && p.extended.as_ref().is_some_and(|e| {
+                    e.mode.is_none() && e.labels == [Value::Bool(false), Value::Bool(true)]
+                })
+        });
+        Ok(trial.probes)
+    }
+
     pub(in crate::qc) fn extended_candidates(&self) -> Vec<u32> {
         self.0
             .definitions

@@ -4,6 +4,8 @@ use super::*;
 use crate::qc::source::repository::tests::extended_catalog;
 use std::collections::BTreeMap;
 
+mod dependent;
+
 fn source() -> Result<VacantGrid> {
     VacantGrid::new(
         Observation {

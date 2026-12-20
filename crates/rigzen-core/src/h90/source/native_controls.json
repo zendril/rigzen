@@ -35,6 +35,7 @@
   "Glitch": {
     "codes": [0],
     "objects": {
+      "Flux":"FLUX-obj",
       "Glitch Time":"LENGTH_ms-obj",
       "Glitch Fade":"FADE-obj",
       "Filter":"FILTER-obj",
@@ -235,6 +236,7 @@
   "VocalShiftMIDI": {
     "codes": [0],
     "objects": {
+      "Bend Range":"bend:1-obj",
       "Unison Formant":"Formant-obj",
       "Tuning Speed":"tune_speed:1-obj",
       "Velocity Sens":"VelSens-obj",
@@ -323,6 +325,14 @@
       "Decay":"dcay","Low Decay":"ldcy","High Decay":"hdcy","Pre Delay":"pdly",
       "Low Level":"lolv","Mid Level":"mdlv","Mod Level":"mod_"
     }
+  },
+  "Looper": {
+    "codes": [5966337],
+    "product": "com.eventide.h9.looper",
+    "version": "3",
+    "integer_tokens": ["dcay","fltr"],
+    "expression": {"10":"mmix"},
+    "fields": {"Loop Decay Rate":"dcay","Filter":"fltr"}
   },
   "MangledVerb": {
     "codes": [6162689],

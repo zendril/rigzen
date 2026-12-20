@@ -9,6 +9,14 @@ use crate::h90::{
     source::PropertyValue,
 };
 
+#[path = "coverage.rs"]
+mod coverage;
+
+enum Check {
+    Proposed,
+    Observed,
+}
+
 impl LiveSession {
     /// The live definition has to explain the entire net change. Compile
     /// through the normal library writer, which may support fewer controls
@@ -39,28 +47,16 @@ impl LiveSession {
                 && self.plan(&self.tone_request(tone)?)?.is_empty(),
             "the accepted H90 definition must match all net working changes with zero edits"
         );
-        let mut source = self.source.clone();
-        source["name"] = name.into();
-        for (target, value) in changes {
-            let bank = if target.side == 'A' { "a" } else { "b" };
-            let section = if target.address[1] == 4 {
-                "settings"
-            } else {
-                "controls"
-            };
+        for &(target, value) in &changes {
             ensure!(
                 tone.settings().iter().any(|c| c.side == target.side
                     && c.control == target.control
                     && c.value as f32 == value),
                 "missing accepted H90 setting"
             );
-            let label = target.draft_control.unwrap_or(&target.control);
-            source[bank][section][label] = if target.mode == "bypass" {
-                json!(value == 1.)
-            } else {
-                json!(definition::observed(target, value)?.value)
-            };
         }
+        let mut source = self.draft_source(&changes)?;
+        source["name"] = name.into();
         LibraryCreation::prepare_bound(
             &self.current.inventory,
             library,
@@ -69,6 +65,32 @@ impl LiveSession {
             staged,
             Some(self),
         )
+    }
+
+    fn draft_source(&self, changes: &[(&Target, f32)]) -> Result<Value> {
+        let mut source = self.source.clone();
+        for &(target, value) in changes {
+            let bank = if target.side == 'A' { "a" } else { "b" };
+            let (section, label) = if target.address[1] == 4 {
+                ("settings", target.control.as_str())
+            } else {
+                (
+                    "controls",
+                    target.draft_control.with_context(|| {
+                        format!(
+                            "H90 {}.{} is working-only on this reference",
+                            target.side, target.control
+                        )
+                    })?,
+                )
+            };
+            source[bank][section][label] = if target.mode == "bypass" {
+                json!(value == 1.)
+            } else {
+                json!(definition::observed(target, value)?.value)
+            };
+        }
+        Ok(source)
     }
 
     /// Check the requested scalar at the actual saved address and undo
@@ -93,19 +115,13 @@ impl LiveSession {
         );
         target.require_alternate(self.home)?;
         let entry = &target.entries[&current.slot];
-        let original = parse_native(&entry.raw)?;
-        let names = draft.names.each_ref().map(String::as_str);
-        let controls = comparison::native_controls(&original, &current.working, names)?;
         let edits = wire_live::manual_changes(&self.baseline, &current.working_data)?;
         let settings = self.changed_settings()?;
         ensure!(
             edits.len() == settings.len(),
             "unexplained working H90 controls"
         );
-        let mut masked = draft.program.clone();
-        masked.name.clone_from(&entry.name);
-        let mut summary = Vec::new();
-        for (t, value) in settings {
+        for &(t, value) in &settings {
             let (_, observed) = edits
                 .iter()
                 .find(|(_, new)| new.row.address == t.address)
@@ -117,6 +133,38 @@ impl LiveSession {
                 .find(|c| c.address == t.address)
                 .context("missing current H90 control")?;
             t.validate_observation(&observed.row, control)?;
+            ensure!(
+                observed.row.value.to_bits() == value.to_bits(),
+                "H90 net edit differs from working value"
+            );
+        }
+        let summary = self.check_draft(draft, &settings, Check::Observed)?;
+        Ok(json!({
+            "selection_id":self.selection,"revision_id":self.chain,"home_slot":self.home,
+            "working_sha256":current.working_body,"working_slot":current.slot,"edit_marker":1,
+            "original_saved_sha256":digest(&entry.raw),
+            "accepted_definition_sha256":digest(&serde_json::to_vec(&self.tone()?["definition"])?),
+            "changes":summary,"matching_revision_writes":0,"unrelated_fields_preserved":true
+        }))
+    }
+
+    /// Both paths check the exact encoded fields and the complete restored
+    /// program. Only a new observation can tie a proposal to the working sound.
+    fn check_draft(
+        &self,
+        draft: &NativeDraft,
+        settings: &[(&Target, f32)],
+        check: Check,
+    ) -> Result<Vec<Value>> {
+        let current = &self.current;
+        let entry = &current.inventory.entries[&current.slot];
+        let original = parse_native(&entry.raw)?;
+        let names = draft.names.each_ref().map(String::as_str);
+        let controls = comparison::native_controls(&original, &current.working, names)?;
+        let mut masked = draft.program.clone();
+        masked.name.clone_from(&entry.name);
+        let mut summary = Vec::new();
+        for &(t, value) in settings {
             let [bank, group, index] = t.address;
             let effect = &mut masked.effects[bank as usize];
             let field = match (group, index) {
@@ -159,7 +207,8 @@ impl LiveSession {
                         .context("missing H90 saved knob")?;
                     ensure!(
                         row["saved"].as_f64().is_some_and(|n| n as f32 == t.current)
-                            && row["working"].as_f64() == Some(f64::from(value)),
+                            && (matches!(check, Check::Proposed)
+                                || row["working"].as_f64() == Some(f64::from(value))),
                         "unverified saved H90 knob address or value"
                     );
                     let key = row["key"].as_str().context("unmapped H90 saved knob")?;
@@ -176,13 +225,7 @@ impl LiveSession {
         masked
             .verify_readback(&entry.raw, &entry.ids)
             .context("the H90 save proposal changes unrelated settings")?;
-        Ok(json!({
-            "selection_id":self.selection,"revision_id":self.chain,"home_slot":self.home,
-            "working_sha256":current.working_body,"working_slot":current.slot,"edit_marker":1,
-            "original_saved_sha256":digest(&entry.raw),
-            "accepted_definition_sha256":digest(&serde_json::to_vec(&self.tone()?["definition"])?),
-            "changes":summary,"matching_revision_writes":0,"unrelated_fields_preserved":true
-        }))
+        Ok(summary)
     }
 }
 

@@ -31,6 +31,26 @@ static LAYOUTS: LazyLock<BTreeMap<String, Layout>> = LazyLock::new(|| {
 const HOT: &str = "alg-hotknob-obj";
 const OUTPUT: &str = "alg-out-gain-obj";
 
+/// This Rotary layout has a different algorithm code and modulation
+/// controls from the standalone model. Reuse only the shared ranges,
+/// and only after validating the entire separate controller layout.
+pub(super) fn range(name: &str, label: &str, key: &str) -> Option<Range> {
+    if name == "Rotary" {
+        let model = BOOK.named(name)?;
+        if model.code == LAYOUTS.get(name)?.code
+            || !matches!(key, "mmis" | "tone" | "dmod" | "smod")
+        {
+            return None;
+        }
+        let field = model
+            .controls
+            .iter()
+            .find(|f| f.name == label && f.key == key)?;
+        return Some(Range::Registered(field));
+    }
+    Some(Range::Display(DISPLAY.get(name)?.controls.get(label)?))
+}
+
 fn source(record: &Record) -> Option<u8> {
     let b = &record.data;
     let id = b[4];

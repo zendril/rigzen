@@ -1,0 +1,191 @@
+//! Offline save coverage on one recalled example. No destination selection,
+//! generated identities, edit permissions or synthetic working observations.
+use super::*;
+use crate::h90::tone::NativeLibrary;
+
+impl LiveSession {
+    fn writer(&self, library: &Library) -> Result<NativeLibrary> {
+        let writer = NativeLibrary::new(library)?;
+        // Reopen exactly the pinned, independently recalled source. Never
+        // substitute a different example to make a proposed field editable.
+        writer
+            .compile(&serde_json::to_vec(&self.source)?, None)?
+            .verify_saved_for(&self.current.inventory, self.current.slot)?;
+        Ok(writer)
+    }
+
+    fn project(&self, writer: &NativeLibrary, settings: &[(&Target, f32)]) -> Result<()> {
+        let source = self.draft_source(settings)?;
+        let draft = writer.compile(&serde_json::to_vec(&source)?, None)?;
+        let playlist = &self.current.inventory;
+        let profile = playlist.device_profile()?;
+        let ids = &playlist.entries[&self.current.slot].ids;
+        let bytes = draft.build_with(profile, ids)?;
+        draft.verify_saved(profile, &bytes, &bytes)?;
+        self.check_draft(&draft, settings, Check::Proposed)?;
+        Ok(())
+    }
+
+    /// Try each ordinary probe independently against the original saved file.
+    /// A successful probe establishes one value on this pinned example only.
+    pub fn controls_with_saving(&self, library: &Library) -> Result<Value> {
+        Ok(self.discovery(library)?.0)
+    }
+
+    /// Plan the same ordinary working changes offered by discovery. No
+    /// destination, native import, or automatic bypass change is included.
+    pub fn save_trial(&self, library: &Library) -> Result<LiveRequest> {
+        ensure!(
+            self.chain == self.selection,
+            "start an H90 save trial immediately after recall"
+        );
+        self.discovery(library)?
+            .1
+            .context("no combined H90 save trial on this program")
+    }
+
+    fn discovery(&self, library: &Library) -> Result<(Value, Option<LiveRequest>)> {
+        let writer = self.writer(library)?;
+        let mut report = self.controls()?;
+        let rows = report["controls"]
+            .as_array_mut()
+            .context("missing H90 controls")?;
+        let mut eligible = [0_usize; 2];
+        let mut total = [0_usize; 2];
+        let mut knobs = Vec::new();
+        let mut gains = Vec::new();
+        for (target, row) in self.targets.iter().zip(rows) {
+            let knob = target.address[1] == 6;
+            let group = usize::from(knob);
+            total[group] += 1;
+            let result = if knob && target.draft_control.is_none() {
+                "no_native_field"
+            } else if let Some(value) = target.probe() {
+                if self.project(&writer, &[(target, value)]).is_ok() {
+                    eligible[group] += 1;
+                    if knob {
+                        knobs.push((target, value));
+                    } else if target.control == "input_gain_db" && value < target.current {
+                        gains.push((target, value));
+                    }
+                    "native_roundtrip"
+                } else {
+                    "native_check_failed"
+                }
+            } else {
+                "no_probe"
+            };
+            row["save_probe"] = result.into();
+            if let Some(label) = target.draft_control {
+                row["draft_control"] = label.into();
+            }
+        }
+        let mut coverage = json!({
+            "scope":"independent_probes_on_recalled_source",
+            "knobs":{"checked":total[1],"native_roundtrip":eligible[1]},
+            "effect_settings":{"checked":total[0],"native_roundtrip":eligible[0]},
+            "hardware_verified":false,"saves":0,"recall_verified":false,
+            "test_revision":null
+        });
+        // Only offer a multi-control proposal at the start. A side with no
+        // qualifying knobs may use a small input gain reduction. No bypass,
+        // imports or selections. The operator reviews the exact revision.
+        let mut proposal = None;
+        if self.chain == self.selection {
+            for (t, value) in gains {
+                if !knobs.iter().any(|(knob, _)| knob.side == t.side) {
+                    knobs.push((t, value));
+                }
+            }
+            if (1..=64).contains(&knobs.len()) && self.project(&writer, &knobs).is_ok() {
+                let changes = knobs
+                    .iter()
+                    .map(|&(t, v)| definition::observed(t, v))
+                    .collect::<Result<_>>()?;
+                let test = LiveRequest::Change { changes };
+                let plan = self.plan(&test)?;
+                ensure!(plan.len() == knobs.len(), "unexpected unchanged H90 probe");
+                coverage["test_revision"] = serde_json::to_value(&test)?;
+                proposal = Some(test);
+                // A paired program can pass the combined check even when
+                // one effect has no independent knob or available gain.
+                // In particular, never enable or bypass it automatically.
+                for side in ['A', 'B'] {
+                    let Some(effect) = self.targets.iter().find(|t| t.side == side) else {
+                        continue;
+                    };
+                    let selected = knobs.iter().filter(|(t, _)| t.side == side).count();
+                    let basis = if selected == 0 {
+                        "no_automatic_change"
+                    } else if knobs
+                        .iter()
+                        .any(|(t, _)| t.side == side && t.address[1] == 6)
+                    {
+                        "knobs"
+                    } else {
+                        "reduced_input_gain"
+                    };
+                    coverage["test_sides"][side.to_string()] = json!({
+                        "algorithm":effect.algorithm,"changes":selected,"basis":basis
+                    });
+                }
+            }
+        }
+        report["save_coverage"] = coverage;
+        report["save_projection"] = self.project_revision(&writer, &[])?;
+        Ok((report, proposal))
+    }
+
+    /// Include every remaining net change. Applying a second compatible
+    /// revision cannot turn an earlier working-only edit into a saved field.
+    fn project_revision(&self, writer: &NativeLibrary, steps: &[Move]) -> Result<Value> {
+        if self.restore_only {
+            return Ok(json!({"status":"restoration_required"}));
+        }
+        if !self.manual.is_empty() {
+            return Ok(json!({"status":"manual_change"}));
+        }
+        let mut net = self.changed_settings()?;
+        for step in steps {
+            let target = self
+                .targets
+                .iter()
+                .find(|t| t.address == step.address)
+                .context("missing projected H90 control")?;
+            net.retain(|(t, _)| t.address != step.address);
+            if step.expected != target.current {
+                net.push((target, step.expected));
+            }
+        }
+        if net.is_empty() {
+            return Ok(json!({"status":"unchanged","net_changes":0}));
+        }
+        if self.project(writer, &net).is_ok() {
+            return Ok(json!({"status":"native_roundtrip","net_changes":net.len()}));
+        }
+        let blocked = net
+            .iter()
+            .filter(|item| self.project(writer, std::slice::from_ref(*item)).is_err())
+            .map(|(t, _)| json!({"side":t.side,"control":t.control}))
+            .collect::<Vec<_>>();
+        Ok(json!({"status":"working_only","net_changes":net.len(),
+            "blocked_changes":blocked,"combination_only":blocked.is_empty()}))
+    }
+}
+
+impl LiveRevision {
+    /// Supplement the working review with an offline advisory. No change to
+    /// the reviewed delivery, recorded journal, edit ID or save authorization.
+    pub fn preview_with_saving(&self, session: &LiveSession, library: &Library) -> Result<Value> {
+        ensure!(
+            self.chain == session.chain && self.before == session.current.working_data,
+            "H90 preview belongs to a different working state"
+        );
+        let mut review = self.review.clone();
+        if review["require_restoration"] == false {
+            review["save_projection"] =
+                session.project_revision(&session.writer(library)?, &self.steps)?;
+        }
+        Ok(review)
+    }
+}

@@ -1,7 +1,13 @@
 use super::*;
 
+mod dependent;
+
 fn gated() -> Result<Catalog> {
-    let mut cat = Catalog::from_target(&crate::qc::source::repository::tests::extended_catalog())?;
+    measure(&crate::qc::source::repository::tests::extended_catalog())
+}
+
+fn measure(repo: &[u8]) -> Result<Catalog> {
+    let mut cat = Catalog::from_target(repo)?;
     let trial = cat.trial_for_schema(37, 6)?;
     let settings = trial
         .probes

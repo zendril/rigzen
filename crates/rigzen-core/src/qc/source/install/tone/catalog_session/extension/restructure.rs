@@ -182,6 +182,7 @@ impl Session {
             };
             ensure!(
                 next.controls.get(&to) == Some(controls)
+                    && next.coupled.scope.get(&to) == self.bound.coupled.scope.get(&col)
                     && next.microphones.menus.get(&to) == self.bound.microphones.menus.get(&col),
                 "measured QC control scope changed"
             );

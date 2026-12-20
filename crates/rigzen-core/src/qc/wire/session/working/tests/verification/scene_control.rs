@@ -174,6 +174,76 @@ fn exact_assignment_and_scene_a_reversal_are_scoped_to_one_parameter_and_device(
 }
 
 #[test]
+fn a_scene_batch_requires_every_receipt_and_correct_scope() -> Result<()> {
+    let batch =
+        || VerificationPlan::scene_batch(start(false)?, 8, &[37], "all", Default::default());
+    let test = batch()?;
+    let review = test.review().clone();
+    assert_eq!(review["controls"], 1);
+    assert_eq!(review["selection_requests"], 2);
+    for (ids, kind) in [
+        (&[][..], "all"),
+        (&[37, 37], "numeric"),
+        (&[37], "other"),
+        (&[38], "numeric"),
+        (&[37], "switches"),
+    ] {
+        assert!(
+            VerificationPlan::scene_batch(start(false)?, 8, ids, kind, Default::default()).is_err()
+        );
+    }
+    assert!(
+        VerificationPlan::scene_batch(start(true)?, 8, &[37], "all", Default::default()).is_err()
+    );
+    assert!(
+        batch()?
+            .approve(preview()?.review()["plan_id"].as_str().unwrap())
+            .is_err()
+    );
+    let mut board = Board {
+        inner: Receiver::new(Failure::None, false)?,
+        fault: Fault::None,
+    };
+    let mut archive = Archive::default();
+    let answer = verify_models(
+        &mut board,
+        test.approve(review["plan_id"].as_str().unwrap())?,
+        |mut row, bytes| {
+            let n = archive.rows.len() + 1;
+            row["sequence"] = n.into();
+            if let Some(bytes) = bytes {
+                row["file"] = format!("grid-{n:06}.pb").into();
+                archive.grids.insert(n, bytes.to_vec());
+            }
+            archive.rows.push(row);
+            Ok(())
+        },
+    )?;
+    assert_eq!(answer["verified"][0]["keys"], json!(["Level (dB)"]));
+    let replay = |a: &Archive, r: &Value| -> Result<_> {
+        let journal = a
+            .rows
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        catalog()?.with_trials(
+            start(false)?,
+            &serde_json::to_vec(r)?,
+            journal.as_bytes(),
+            |n| a.grids.get(&n).cloned().context("missing grid"),
+        )
+    };
+    assert!(replay(&archive, &review)?.scene_trial(37, 0));
+    let mut altered = review.clone();
+    altered["kind"] = "numeric".into();
+    assert!(replay(&archive, &altered).is_err());
+    archive.rows.pop();
+    assert!(replay(&archive, &review).is_err());
+    Ok(())
+}
+
+#[test]
 fn wrong_address_an_extra_scene_or_a_bad_reversal_stops_before_recall() -> Result<()> {
     for (fault, writes) in [
         (Fault::OtherParameter, 2),

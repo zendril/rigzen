@@ -2,6 +2,7 @@ use super::*;
 use crate::qc::source::repository::Trial;
 use std::collections::BTreeMap;
 
+pub(super) mod coupled;
 pub(super) mod gated;
 pub(super) mod looper;
 mod unverified;
@@ -269,11 +270,12 @@ impl VerificationPlan {
     pub(super) fn needs_complete_journal(&self) -> bool {
         self.structure.is_some()
             || !self.microphones.is_empty()
+            || self.review["format"] == coupled::FORMAT
             || self.review["format"] == looper::FORMAT
             || self.review["format"] == scene_control::FORMAT
     }
 
-    fn complete_trial(mut self, mut review: Value) -> Result<Self> {
+    pub(super) fn complete_trial(mut self, mut review: Value) -> Result<Self> {
         self.approval = crate::digest(&serde_json::to_vec(&(
             &review,
             &self.trials,

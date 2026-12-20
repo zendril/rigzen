@@ -177,9 +177,16 @@ fn exact_hall_trial_repeat_and_verified_return_are_separate_operations() -> Resu
         marked.inventory.fingerprint()?
     );
     let back = draft.library_restored_return(&rig.before, &first, 99, &proof)?;
-    assert_eq!(
-        back.preview()["library_save"]["restored_edit_sha256"],
-        proof.digest
+    assert!(
+        matches!(&proof.evidence, crate::h90::install::ReturnEvidence::Reversal(id)
+        if back.preview()["library_save"]["restored_edit_sha256"] == *id)
+    );
+    let id = back.preview()["selection_id"].as_str().unwrap().to_owned();
+    assert!(
+        back.discard_interrupted_pre_delay(&id, true, true, |_| {
+            panic!("a normal restoration cannot authorize discarding an interrupted exercise")
+        })
+        .is_err()
     );
     assert!(
         draft

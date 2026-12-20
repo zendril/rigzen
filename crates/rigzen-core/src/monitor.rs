@@ -74,6 +74,10 @@ impl Log {
         Ok(log)
     }
 
+    pub(crate) fn duration_ms(&self) -> u32 {
+        self.duration_ms
+    }
+
     pub fn len(&self) -> usize {
         self.events.len()
     }

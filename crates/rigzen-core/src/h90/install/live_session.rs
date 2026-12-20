@@ -6,7 +6,7 @@ use super::{
     *,
 };
 use crate::h90::{
-    install::{RecallObservation, RestoredLibrary},
+    install::{RecallObservation, RestoredLibrary, ReturnEvidence},
     sysex::live_knob as wire_live,
     tone::NativeDraft,
 };
@@ -16,6 +16,8 @@ use std::collections::BTreeSet;
 #[path = "live_session/definition.rs"]
 mod definition;
 pub use definition::LiveTone;
+#[path = "live_session/interrupted_delay.rs"]
+mod interrupted_delay;
 #[path = "live_session/refresh.rs"]
 mod refresh;
 #[path = "live_session/save.rs"]
@@ -178,7 +180,7 @@ impl NativeDraft {
 
 impl LiveSession {
     pub fn controls(&self) -> Result<Value> {
-        let rows = wire_live::rows(&self.current.working_data)?;
+        let rows = wire_live::readback_rows(&self.current.working_data, self.restore_only)?;
         let mut controls = vec![];
         for t in &self.targets {
             let mut item = serde_json::to_value(t)?;
@@ -205,6 +207,9 @@ impl LiveSession {
             "selection_id":self.selection,"revision_id":self.chain,"device_writes":0,"hardware_verified":false});
         if !self.manual.is_empty() {
             report["manual_controls"] = self.manual.controls(&self.targets).into();
+        }
+        if self.restore_only {
+            report["restoration_required"] = true.into();
         }
         Ok(report)
     }
@@ -274,7 +279,7 @@ impl LiveSession {
         );
         ensure!(
             !self.restore_only || restore,
-            "a verified interrupted exercise only permits a separately reviewed restoration"
+            "an interrupted H90 revision only permits a separately reviewed restoration"
         );
         if exercise {
             wire_live::same(&self.baseline, &self.current.working_data)?;
@@ -287,16 +292,15 @@ impl LiveSession {
                 .context("missing H90 control")?;
             let from = row.value;
             let to = if let Some(n) = value {
-                ensure!(
-                    n.is_finite()
-                        && n >= f64::from(target.min)
-                        && n <= f64::from(target.max)
-                        && (n == 0. || n as f32 != 0.),
-                    "value outside the H90 control range"
-                );
                 // Exact original observations need not be whole display steps.
-                // Validate every other input before narrowing or testing equality.
-                if n != f64::from(target.current) {
+                // For other inputs use the declared domain, including decimal
+                // endpoints whose f32 representation lies just inside the range.
+                if n == f64::from(target.current) {
+                    ensure!(
+                        n.is_finite() && (target.min..=target.max).contains(&target.current),
+                        "value outside the H90 control range"
+                    );
+                } else {
                     // Past exercises can document a rejected probe. Limit
                     // that domain to offline replay with no deliverable packet.
                     if recorded.is_some() && exercise {
@@ -432,7 +436,7 @@ impl LiveSession {
         Ok(RestoredLibrary {
             playlist: self.current.inventory.clone(),
             selection_id: self.selection.clone(),
-            digest: self.chain.clone(),
+            evidence: ReturnEvidence::Reversal(self.chain.clone()),
         })
     }
 }
@@ -646,6 +650,53 @@ impl LiveRevision {
         self.review["reconstructed_from_observations"] = true.into();
         self.steps.truncate(self.verified);
         self.complete(session, after, pending)
+    }
+
+    /// A first batch with no final receipt may be unwound, never resumed or
+    /// saved. Require every surviving notification and exact per-step read,
+    /// then two complete observations agreeing with that prefix. A later
+    /// batch could roll back accepted work and is intentionally ineligible.
+    pub fn rechecked_change(
+        mut self,
+        session: &mut LiveSession,
+        first: WorkingObservation,
+        second: WorkingObservation,
+    ) -> Result<Value> {
+        ensure!(
+            !self.authorized
+                && !self.stopped
+                && self.verified > 0
+                && self.review["request"]["operation"] == "change"
+                && self
+                    .steps
+                    .iter()
+                    .all(|s| s.request.is_none() && !s.reverse && !s.repeat)
+                && self.chain == session.selection
+                && self.before == session.baseline
+                && session.manual.is_empty()
+                && !session.restore_only,
+            "expected a replayed H90 change from the clean selection"
+        );
+        first.same_target(&second)?;
+        for read in [&first, &second] {
+            ensure!(
+                read.working_data == self.last
+                    && read.inventory.entries.len() == 99
+                    && read.inventory.manifest.is_some()
+                    && read.inventory.edit_marker == Some(1)
+                    && read.working.edit_marker == Some(1),
+                "incomplete or conflicting H90 change observations"
+            );
+        }
+        self.review["interrupted_after"] = self.verified.into();
+        self.review["reconstructed_from_observations"] = true.into();
+        self.review["restoration_required"] = true.into();
+        self.review["rechecked_change"] = json!({
+            "first_sha256": first.inventory.fingerprint()?,
+            "second_sha256": second.inventory.fingerprint()?,
+        });
+        self.steps.truncate(self.verified);
+        self.complete(session, second, true)
     }
 
     pub fn finish(self, session: &mut LiveSession, after: WorkingObservation) -> Result<Value> {

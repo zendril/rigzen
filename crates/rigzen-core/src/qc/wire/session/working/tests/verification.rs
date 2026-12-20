@@ -7,6 +7,7 @@ use crate::qc::{
 };
 use serde_json::Value;
 mod connected_tone;
+mod coupled;
 mod gated;
 mod looper;
 mod microphones;

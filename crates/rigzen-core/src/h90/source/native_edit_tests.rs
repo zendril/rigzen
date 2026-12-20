@@ -194,6 +194,48 @@ fn one_expression_mapping_must_match_the_payload_and_the_correct_side() -> Resul
 }
 
 #[test]
+fn looper_decay_and_filter_keep_integer_tokens_and_never_address_transport() -> Result<()> {
+    let mut source = effect(5966337)?;
+    let raw = serde_json::to_vec(&json!({
+        "algorithm_name": "Looper", "product_id": "com.eventide.h9.looper",
+        "version": "3", "tsyn": false, "mmix": 25., "mmix_start_exp": 0.25,
+        "mmix_end_exp": 0.75, "sped": 50, "plmd": 0, "dcay": 12, "fltr": -10
+    }))?;
+    source.payload = Some(raw.clone());
+    source.assignments.push(Record::from_mapping(&Mapping {
+        knob: 10,
+        control: "mmix".into(),
+        kind: "expression".into(),
+        source_code: Some(0),
+        cc: None,
+        hot_switch: None,
+        start: Scalar::Float(0.25),
+        end: Scalar::Float(0.75),
+    })?);
+    let items = payload_controls("Looper", 'A', &source, &raw).unwrap();
+    assert_eq!(items.len(), 2);
+    let mut changed = source.clone();
+    for (label, value) in [("Loop Decay Rate", 44.), ("Filter", -2.)] {
+        let item = &items[label];
+        assert!(item.value(&ControlValue::Number(value + 0.1)).is_err());
+        item.apply(&mut changed, item.value(&ControlValue::Number(value))?)?;
+    }
+    let next = readback(changed)?;
+    assert!(next.assignments == source.assignments);
+    let mut expected = Buffer::algorithm(&raw)?;
+    expected.insert("dcay".into(), json!(44));
+    expected.insert("fltr".into(), json!(-2));
+    assert_eq!(
+        Buffer::algorithm(next.payload.as_deref().unwrap())?,
+        expected
+    );
+    assert!(payload_controls("Looper", 'B', &source, &raw).is_none());
+    source.assignments[0].target = "tjknobs-knob6".into();
+    assert!(payload_controls("Looper", 'A', &source, &raw).is_none());
+    Ok(())
+}
+
+#[test]
 fn only_listed_decimal_controls_can_retain_whole_number_tokens() -> Result<()> {
     let mut delay = effect(5964801)?;
     let input = br#"{"algorithm_name":"Mod Delay","product_id":"com.eventide.h9.moddelay","version":"3","dlya":10,"dlyb":750,"mdpt":5.1}"#;

@@ -4,7 +4,7 @@ Use a [private CorOS 4.1.0 catalog](qc-catalog.md#create-a-catalog-draft) with `
 
 ## Review a Multivoicer choice
 
-For Multivoicer (18012), inspect `coupled_settings.groups`. Each entry gives the settings at insertion and the four changes seen alongside one selector change. The observations came from **separate unsaved trials**. The QC changed more than the requested selector, so both trials stopped. Independent reads confirmed the resulting grids. The trials did not verify an inverse edit, a save or the sound.
+For Multivoicer (18012), inspect `coupled_settings.groups`. Each entry gives the settings at insertion and the four changes seen alongside one selector change. The first **separate unsaved trials** stopped on those side effects. Later isolated trials verified the two different reversal sequences below.
 
 To include all four voice settings in the draft, use one complete `observed` map as the block's `controls`. For example, this definition uses the observed Big Unison choice.
 
@@ -23,9 +23,60 @@ blocks:
       V4 INTERVAL: "+15th"
 ```
 
-The other observation used `MIDI CH: "1"` and set `V1 ACTIVE` through `V4 ACTIVE` to `"No"`. Keep those labels quoted. Omit the other selector or set it to `"Off"`. Rigzen rejects a partial group, an unmatched value or two active selectors with explicit voice fields. To switch groups, remove the first group's fields and add the second group's fields in one revision.
+The other observation used `MIDI CH: "1"` and set `V1 ACTIVE` through `V4 ACTIVE` to `"No"`. Keep those labels quoted. Omit the other selector or set it to `"Off"`. Rigzen rejects a partial group, an unmatched value or two active selectors with explicit voice fields. In a working session, restore one group before requesting the other.
 
-A selector alone remains valid draft intent. Check `signal_chain[].coupled_settings` for `selector_only` or `observed_group`. No implicit voice settings are added. Neither selector nor its four dependent fields can be sent as a working edit. In particular, a continuous GLISSANDO setting occupies the declared switch address for the voice fields. Rigzen does not treat it as a switch.
+Check the scope in `signal_chain[].coupled_settings` when reviewing a definition.
+
+| Scope | Meaning |
+| --- | --- |
+| `selector_only` | The draft names a choice without asserting the dependent settings. Rigzen adds no implicit voice settings. |
+| `observed_group` | The draft includes all five measured values. A verified reversal is required for working edits. |
+| `restore_group` | An explicit Off requests the verified restoration sequence. |
+
+Independent scalar edits to the selectors and the four dependent fields remain blocked. A continuous GLISSANDO setting occupies the declared switch address for the voice fields. Rigzen does not treat it as a switch.
+
+### Verify one Multivoicer group
+
+Use a [fresh target archive of a clean blank](qc-catalog.md#verify-individual-settings) and a different vacant position in the same setlist. Close other clients and isolate monitoring. Include the same applicable physical isolation declarations in both the review and execution commands. Replace `N` with the alternate blank's zero-based position.
+
+```sh
+rigzen qc-catalog verify --capture BLANK --spare N --id 18012 --coupled-selector VOICING
+rigzen qc-catalog verify --capture BLANK --spare N --id 18012 --coupled-selector VOICING --execute --muted --approve PLAN_ID --out TRIAL
+rigzen tone models 18012 --catalog CATALOG --evidence TRIAL
+```
+
+The first command checks the catalog and rehearses the change offline. Review all five fields. The execution inserts Multivoicer at R3C1 on a disconnected row, changes the selector once, checks all eight scenes and selects Off once. It sends no individual voice edits and writes no saved presets. The other selector and its voices must stay at the observed insertion values.
+
+Two exact results are recognized after Off. The original insertion can return in full, or the four changed voice settings can remain exactly as they were after the forward request. In either case Rigzen discards the isolated block through the alternate blank and verifies the original clean grid. Any other change stops the test. Preserve the private journal and inspect the pedal before another operation. Never retry an uncertain request.
+
+Check `coupled_settings.isolated_trials` in the model report. Only `off_restored_group: true` confirms that Off restored the entire group. For the other selector, repeat the review with `--coupled-selector "MIDI CH"`, a fresh archive, its own approval and a new trial folder.
+
+### Verify retained intervals
+
+On the tested QC, turning VOICING Off left all four intervals at the Big Unison settings. The separate restoration trial requires that exact result in the earlier, complete VOICING journal. Use a fresh clean blank and a new review. The following commands are offline until `--execute`.
+
+```sh
+rigzen qc-catalog verify --capture BLANK --spare N --id 18012 --coupled-selector VOICING --restore-retained TRIAL
+rigzen qc-catalog verify --capture BLANK --spare N --id 18012 --coupled-selector VOICING --restore-retained TRIAL --execute --muted --approve PLAN_ID --out INTERVALS
+rigzen tone models 18012 --catalog CATALOG --evidence TRIAL --evidence INTERVALS
+```
+
+This checks the original change and retained settings again. It sends only the four original interval values in voice order once Off and all four retained values match exactly. Every request needs a complete matching grid before the next one. The final insertion must match in full before the isolated block can be discarded. Check `direct_restoration_verified`. A missing or reordered earlier trial blocks verification.
+
+### Edit a verified working group
+
+For a [connected catalog tone](qc-catalog.md#edit-a-connected-catalog-tone), provide the ordinary model trial followed by the group trials with repeated `--evidence` arguments. For both selectors, use the original VOICING trial, its interval restoration, then the independent MIDI CH trial. Keep the same evidence for the entire session. Inspect `coupled_settings.isolated_trials` for `working_group` and `restoration_requests`.
+
+| Requested change | Working requests on the tested QC |
+| --- | --- |
+| Apply an exact five-field group | One selector request with verification of all five settings across eight scenes |
+| Reapply a matching group | Zero |
+| Remove VOICING | Off, then four checked interval restorations |
+| Remove MIDI CH | Off, which also restores all four active switches |
+
+To return to the original group settings, remove all five fields or retain only that selector set to `"Off"`. Review and apply the removal before switching to a different group. A partial hand edit or unexpected additional change stops the operation.
+
+On a full-size QC with CorOS 4.1.0, one connected Multivoicer block accepted Big Unison, VOICING Off, MIDI channel 1 and MIDI CH Off in sequence. The four revisions took 1, 5, 1 and 1 requests respectively. Each matching repeat required zero requests. The final working grid matched the original insertion byte for byte. These trials made no saves and did not assess sound quality. Other chords, channels and arbitrary voice edits remain outside the verified scope.
 
 ## Set the right side of a dual delay
 

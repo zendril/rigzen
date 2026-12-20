@@ -39,7 +39,7 @@ pub(crate) struct Select {
     /// Verify the matching reversal including the final working readback.
     #[arg(long,requires_all=["library","return_trial","forward_edit"])]
     reverse_edit: Option<PathBuf>,
-    /// Ordered journals proving exact restoration after live revisions.
+    /// Ordered journals proving exact restoration or the interrupted pre-delay exercise.
     #[arg(long,requires_all=["library","return_trial"],conflicts_with_all=["forward_edit","reverse_edit"])]
     live_history: Vec<PathBuf>,
     /// Replay a complete selection journal offline.
@@ -56,6 +56,9 @@ pub(crate) struct Select {
     /// Confirm no unsaved edits or competing device clients.
     #[arg(long, requires = "execute", group = "h90_selection_consent")]
     confirm_clean: bool,
+    /// Discard only the verified stopped SP2016 pre-delay exercise on return.
+    #[arg(long,requires_all=["execute","live_history","return_trial","library"], group="h90_selection_consent")]
+    discard_interrupted_pre_delay: bool,
     /// Accept loss of possible unreported changes on this exact same-slot reload.
     #[arg(long, requires_all = ["execute","reload_matching"], conflicts_with = "source", group = "h90_selection_consent")]
     discard_unreported_edits: bool,
@@ -89,6 +92,15 @@ fn verify(
 }
 
 impl Select {
+    fn check_return_feedback(&self, feedback: &Value) -> Result<()> {
+        // A live history must start from the same verified recall as h90-live,
+        // including a return that discards a stopped pre-delay exercise.
+        if !self.live_history.is_empty() {
+            crate::h90_live::require_recall_feedback(feedback)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn run(self) -> Result<Value> {
         let bytes = self.source.as_deref().map(read).transpose()?;
         let prior = archive::checked(&self.playlist)?.installation_playlist()?;
@@ -116,7 +128,9 @@ impl Select {
                         (1..=99).contains(&slot) && intent["library_trial"] == "recall",
                         "expected an outward H90 library selection journal"
                     );
-                    return Ok(rig_install::recorded_library(dir, slot)?.0);
+                    let (log, feedback) = rig_install::recorded_library(dir, slot)?;
+                    self.check_return_feedback(&feedback)?;
+                    return Ok(log);
                 }
                 ensure!(
                     (1..=99).contains(&slot) && intent["pair_trial"] == "recall_trial",
@@ -195,6 +209,11 @@ impl Select {
             selection.preview()["selection_id"] == id,
             "stale H90 selection review"
         );
+        ensure!(
+            self.discard_interrupted_pre_delay
+                == (selection.preview()["discard_interrupted_pre_delay"] == true),
+            "interrupted pre-delay consent must match the reviewed H90 return"
+        );
         #[cfg(windows)]
         {
             // Keep an exclusive claim even if a fresh folder name is used.
@@ -205,7 +224,14 @@ impl Select {
                 !marker.try_exists()?,
                 "previous H90 selection attempt recorded. Inspect state without resending"
             );
-            if self.reload_matching {
+            if self.discard_interrupted_pre_delay {
+                selection.discard_interrupted_pre_delay(
+                    &id,
+                    self.muted,
+                    self.confirm_pc_map,
+                    |permit| crate::live::h90_role(permit, &out, &marker),
+                )?;
+            } else if self.reload_matching {
                 selection.reload(
                     &id,
                     self.muted,
@@ -238,6 +264,62 @@ impl Select {
 #[cfg(test)]
 mod tests {
     use clap::Parser;
+    use serde_json::json;
+
+    #[test]
+    fn live_returns_require_both_outward_notifications_even_for_discard() {
+        let parse = |args: &[&str]| {
+            let cli = crate::Cli::try_parse_from(
+                [
+                    "rigzen",
+                    "h90-select",
+                    "pair.yaml",
+                    "--library",
+                    "examples",
+                    "--playlist",
+                    "target",
+                    "--slot",
+                    "8",
+                    "--return-trial",
+                    "selection",
+                ]
+                .into_iter()
+                .chain(args.iter().copied()),
+            )
+            .unwrap();
+            let crate::Command::H90Select(select) = cli.command else {
+                unreachable!()
+            };
+            select
+        };
+        assert!(parse(&[]).check_return_feedback(&json!(null)).is_ok());
+        let live = parse(&["--live-history", "edit"]);
+        let discard = parse(&[
+            "--live-history",
+            "edit",
+            "--execute",
+            "--selection-id",
+            "id",
+            "--muted",
+            "--confirm-pc-map",
+            "--discard-interrupted-pre-delay",
+            "--out",
+            "run",
+        ]);
+        for request in [live, discard] {
+            for missing in [
+                json!(null),
+                json!({"working_body_match":true}),
+                json!({"property_value_match":true}),
+                json!({"working_body_match":true,"property_value_match":false}),
+                json!({"working_body_match":false,"property_value_match":true}),
+            ] {
+                assert!(request.check_return_feedback(&missing).is_err());
+            }
+            let matched = json!({"working_body_match":true,"property_value_match":true});
+            assert!(request.check_return_feedback(&matched).is_ok());
+        }
+    }
 
     #[test]
     fn cannot_execute_a_replay_or_skip_a_single_confirmation() {
@@ -298,6 +380,14 @@ mod tests {
         assert!(library(&live).is_ok());
         assert!(library(&[&live[..], &["--return-trial", "first"]].concat()).is_ok());
         assert!(library(&[&live[..], &["--verify", "run"]].concat()).is_err());
+        let mut discard = live;
+        discard[4] = "--discard-interrupted-pre-delay";
+        let interrupted = ["--return-trial", "first", "--live-history", "failed"];
+        assert!(library(&[&discard[..], &interrupted[..]].concat()).is_ok());
+        assert!(library(&discard).is_err());
+        assert!(parse(&[&discard[..], &interrupted[..]].concat()).is_err());
+        assert!(library(&[&discard[..], &interrupted[..], &["--confirm-clean"]].concat()).is_err());
+        assert!(library(&[&discard[..], &interrupted[..2]].concat()).is_err());
         let reload = |more: &[&str]| {
             crate::Cli::try_parse_from(
                 [

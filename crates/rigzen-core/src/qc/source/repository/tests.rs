@@ -103,6 +103,15 @@ fn a_coupled_selector_is_discoverable_but_never_an_independent_write() -> Result
     Ok(())
 }
 
+pub(crate) fn independent_switch_catalog() -> Vec<u8> {
+    zip(
+        &member(&xml(
+            r#"<Model id="37" name="Test"><Parameter defaultValue="0" max="1" min="0" name="Warm" stepNames="Off,On" steps="2" type="switch"/></Model>"#,
+        )),
+        0,
+    )
+}
+
 pub(crate) fn extended_catalog() -> Vec<u8> {
     zip(
         &member(&xml(concat!(
@@ -110,6 +119,29 @@ pub(crate) fn extended_catalog() -> Vec<u8> {
             r#"<Parameter defaultValue="8" max="9" min="7" name="Note" stepNames="1/8,1/4,1/2" steps="3" toggleOn="0" type="rotarySwitch" units=""/>"#,
             r#"<Parameter defaultValue="500" max="1000" min="0" name="Time" toggleOff="0" type="float" units="ms"/>"#,
             r#"<Parameter defaultValue="0" hidden="true" max="1" min="0" name="Secret" steps="2" type="switch"/></Model>"#
+        ))),
+        0,
+    )
+}
+
+pub(crate) fn paired_scene_catalog() -> Vec<u8> {
+    zip(
+        &member(&xml(concat!(
+            r#"<Model id="37" name="Test"><Parameter defaultValue="0" max="1" min="0" name="Sync" stepNames="Off,On" steps="2" type="switch"/>"#,
+            r#"<Parameter defaultValue="50" max="100" min="0" name="Speed" toggleOff="0" type="float" units=""/>"#,
+            r#"<Parameter defaultValue="50" max="100" min="0" name="Depth" toggleOff="0" type="float" units=""/>"#,
+            r#"<Parameter defaultValue="50" max="100" min="0" name="Level" type="float" units=""/>"#,
+            r#"<Parameter defaultValue="50" max="100" min="0" name="Mix" type="float" units=""/></Model>"#
+        ))),
+        0,
+    )
+}
+
+pub(crate) fn synced_catalog() -> Vec<u8> {
+    zip(
+        &member(&xml(concat!(
+            r#"<Model id="37" name="Test"><Parameter defaultValue="1" max="1" min="0" name="Sync" stepNames="Off,On" steps="2" type="switch"/>"#,
+            r#"<Parameter defaultValue="8" max="9" min="7" name="Note" stepNames="1/8,1/4,1/2" steps="3" toggleOn="0" type="rotarySwitch" units=""/></Model>"#
         ))),
         0,
     )
@@ -152,6 +184,19 @@ const DRIVE: &str = concat!(
     r#"<Parameter defaultValue="5" max="10" min="0" name="TONE" type="float" units=""/>"#,
     r#"<Parameter defaultValue="5" max="10" min="0" name="LEVEL" type="float" units=""/></Model>"#
 );
+pub(crate) fn sidechain_catalog() -> Vec<u8> {
+    let mut body = format!(r#"{DRIVE}<Model id="5018" name="Key Test" sidechain="6">"#);
+    for index in 0..9 {
+        if index == 6 {
+            body.push_str(r#"<Parameter defaultValue="0" dynamic="true" max="5" min="0" name="Source" stepNames="Off,Follow Input,In 1,R1C1,R1C2,R1C3" steps="6" type="comboBox"/>"#);
+        } else {
+            body.push_str(&format!(r#"<Parameter defaultValue="0" hidden="true" max="1" min="0" name="Unused {index}" type="float"/>"#));
+        }
+    }
+    body.push_str("</Model>");
+    zip(&member(&xml(&body)), 0)
+}
+
 pub(crate) fn scene_catalog() -> Vec<u8> {
     zip(&member(&xml(DRIVE)), 0)
 }

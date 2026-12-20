@@ -1,0 +1,281 @@
+//! Verify every selected address independently on a disconnected row.
+//! Reuse a single insertion for the controls on that block. Each reversal
+//! retains only the assignments already checked on the same block.
+use super::*;
+use crate::qc::source::repository::Trial;
+
+impl VerificationPlan {
+    /// A bounded group of generated controls on alternating, verified blanks.
+    pub fn scene_batch(
+        source: VacantGrid,
+        spare: u8,
+        ids: &[u32],
+        kind: &str,
+        isolation: Isolation,
+    ) -> Result<Self> {
+        ensure!(
+            matches!(kind, "numeric" | "switches" | "all"),
+            "unknown scene batch"
+        );
+        Self::build_scene_batch(source, spare, ids, kind, isolation, None)
+    }
+
+    /// Verify only active numeric dependents and safe static choices with
+    /// exact shared-mode evidence. Ordinary scene batch probes stay unchanged.
+    pub fn dependent_scene_batch(
+        source: VacantGrid,
+        spare: u8,
+        ids: &[u32],
+        isolation: Isolation,
+        measurements: &Catalog,
+    ) -> Result<Self> {
+        Self::build_scene_batch(
+            source,
+            spare,
+            ids,
+            "dependent",
+            isolation,
+            Some(measurements),
+        )
+    }
+
+    /// Exercise every eligible numeric address using the measured insertion
+    /// and exact tested step from this unit, including nonstandard defaults.
+    pub fn measured_scene_batch(
+        source: VacantGrid,
+        spare: u8,
+        ids: &[u32],
+        isolation: Isolation,
+        measurements: &Catalog,
+    ) -> Result<Self> {
+        Self::build_scene_batch(
+            source,
+            spare,
+            ids,
+            "measured",
+            isolation,
+            Some(measurements),
+        )
+    }
+
+    fn build_scene_batch(
+        source: VacantGrid,
+        spare: u8,
+        ids: &[u32],
+        kind: &str,
+        isolation: Isolation,
+        measured: Option<&Catalog>,
+    ) -> Result<Self> {
+        ensure!(
+            (1..=16).contains(&ids.len()),
+            "choose 1 to 16 distinct QC models"
+        );
+        let mut plan = Self::new(source, spare, ids, 0, false, isolation)?;
+        let catalog = Catalog::from_target(plan.source.target_data().1)?;
+        if let Some(book) = measured {
+            book.check_trial_device(plan.source.device())?;
+            ensure!(
+                book.target_sha()? == catalog.target_sha()?,
+                "QC scene trial declarations differ"
+            );
+        }
+        let mut controls = 0;
+        let mut details = Vec::new();
+        for trial in &mut plan.trials {
+            let spec = catalog.spec(trial.id)?;
+            ensure!(
+                spec.generated() && !matches!(spec.category, 13 | 14 | 27 | 29),
+                "use ordinary generated QC models for a scene batch"
+            );
+            let mut details_for_trial = json!({"model":trial.id, "plugin":trial.plugin});
+            if let Some(book) = measured {
+                if kind == "measured" {
+                    book.measured_scene_probes(trial)?;
+                } else {
+                    let (children, approval) = book.dependent_scene_probes(trial.id)?;
+                    trial.probes = children;
+                    details_for_trial["shared_v6_plan"] = approval.into();
+                }
+            } else {
+                if kind == "switches" {
+                    trial.probes.clear();
+                }
+                if kind != "numeric" {
+                    trial.probes.extend(catalog.standalone_switches(trial.id)?);
+                }
+            }
+            trial.bypass_test = false;
+            ensure!(
+                !trial.probes.is_empty(),
+                "no eligible {kind} scene controls on {}",
+                trial.id
+            );
+            controls += trial.probes.len();
+            ensure!(controls <= 192, "use fewer models per scene batch");
+            let mut grid = rehearse::blank();
+            let blank = grid.encode_to_vec();
+            Step::Insert { model: trial.id }.packet(u64::MAX, &blank)?;
+            let mut block = rehearse::synthetic(trial);
+            for gate in trial.probes.iter().filter_map(|p| p.gate.as_ref()) {
+                block.params[gate.index]
+                    .param_values
+                    .fill(crate::qc::preset::ParamValue::from_float(gate.initial));
+            }
+            grid.chains[2].models[0] = block;
+            let insertion = grid.encode_to_vec();
+            compare::inserted(&blank, &insertion, trial)?;
+            changes(trial, insertion, |task, old, _| {
+                task.packet(u64::MAX, old)?;
+                Ok(())
+            })?;
+            details_for_trial["controls"] = json!(trial.probes);
+            details.push(details_for_trial);
+        }
+        let mut review = json!({
+            "format":FORMAT,"version":2,"firmware":crate::firmware::COROS,
+            "model_ids":ids,"kind":kind,"trials":details,"controls":controls,
+            "start":plan.source.report(false)?,"alternate":spare,"isolation":isolation,
+            "catalog_sha256":catalog.draft_sha(),"cell":"R3C1","disconnected_row":true,
+            "grid_requests":ids.len()+3*controls,"scene":"A",
+            "selection_requests":ids.len().next_multiple_of(2),
+            "saved_preset_writes":0,"port_writes":0,"audio_playback":false,"looper_transport":false,
+            "method":"Assign each listed setting, change A and reverse it. Check all scenes after each request. Clear the isolated block via the other blank and return to the clean start."
+        });
+        if kind == "measured" {
+            review["measured_numeric"] = true.into();
+            review["method"] = json!(
+                "Require all measured insertion values. Assign each numeric setting, repeat its verified shared step on A and reverse it. Check every scene and return through the other blank."
+            );
+        } else if kind == "dependent" {
+            review["fixed_shared_parent"] = true.into();
+            review["method"] = json!(
+                "Confirm the v6 parent and child insertion values. Keep the parent shared and fixed. Assign the child, change A and reverse it. Check every byte at each step and return through the other blank."
+            );
+        }
+        plan.complete_trial(review)
+    }
+}
+
+fn changes(
+    trial: &Trial,
+    mut grid: Vec<u8>,
+    mut check: impl FnMut(Step, &[u8], &[u8]) -> Result<()>,
+) -> Result<Vec<u8>> {
+    // Validate the whole group before sending the first assignment.
+    for p in &trial.probes {
+        let table = compare::numeric_table(&grid, 2, 0, trial.id, p.index, false)?;
+        if p.measured_start.is_some() {
+            table.require_shared(&grid)?;
+        }
+        if let Some(gate) = &p.gate {
+            let parent = compare::numeric_table(&grid, 2, 0, trial.id, gate.index, false)?;
+            parent.require_shared(&grid)?;
+            ensure!(
+                gate.index != p.index
+                    && gate.initial.to_bits() == gate.required.to_bits()
+                    && parent.values[0].to_bits() == gate.required.to_bits()
+                    && p.measured_start.map(f32::to_bits) == Some(table.values[0].to_bits()),
+                "QC dependent scene trial requires unchanged shared parent and child values"
+            );
+        }
+        ensure!(
+            p.measured_start.map_or_else(
+                || p.matches_insertion(table.values[0]),
+                |raw| raw.to_bits() == table.values[0].to_bits()
+            ) && table.values[0] != p.target,
+            "scene batch starting value differs for {} {}",
+            trial.id,
+            p.key
+        );
+    }
+    for p in &trial.probes {
+        grid = cycle(trial.id, p.index, p.target, &grid, &mut check)
+            .with_context(|| format!("scene trial {} {}", trial.id, p.key))?;
+    }
+    Ok(grid)
+}
+
+pub(super) fn exercise(
+    plan: &VerificationPlan,
+    mut execute: impl FnMut(Step, u8, &[u8], bool) -> Result<Vec<u8>>,
+) -> Result<Value> {
+    let start = plan.source.position();
+    let mut at = start;
+    let mut grid = plan.source.working_grid().to_vec();
+    let mut verified = Vec::new();
+    for trial in &plan.trials {
+        let inserted = execute(Step::Insert { model: trial.id }, at, &grid, false)?;
+        compare::inserted(&grid, &inserted, trial)?;
+        let assigned = changes(trial, inserted, |task, old, expected| {
+            ensure!(
+                execute(task, at, old, true)? == expected,
+                "QC scene trial changed an unexpected value or scope"
+            );
+            Ok(())
+        })?;
+        let position = if at == start { plan.spare } else { start };
+        grid = execute(Step::Select { position }, at, &assigned, true)?;
+        strict::blank(plan, position, &grid)?;
+        at = position;
+        if at == start {
+            ensure!(
+                grid == plan.source.working_grid(),
+                "scene batch clean start changed"
+            );
+        }
+        verified.push(
+            json!({"model":trial.id,"keys":trial.probes.iter().map(|p|&p.key).collect::<Vec<_>>()}),
+        );
+    }
+    if at != start {
+        grid = execute(Step::Select { position: start }, at, &grid, false)?;
+    }
+    ensure!(
+        grid == plan.source.working_grid(),
+        "scene batch did not restore the clean start"
+    );
+    Ok(
+        json!({"format":"rigzen.qc.scene-control.result","version":2,"plan_id":plan.approval,
+        "verified":verified,"controls":plan.review()["controls"],"changed_scene":"A",
+        "other_scenes_preserved":7,"value_restored":true,"clean_blank":true,"returned_to_start":true,
+        "directory_unchanged":true,"saved_preset_writes":0,"audio_playback":false}),
+    )
+}
+
+pub(super) fn replay(
+    catalog: &mut Catalog,
+    source: VacantGrid,
+    preview: &Value,
+    journal: &[u8],
+    read: impl FnMut(usize) -> Result<Vec<u8>>,
+) -> Result<()> {
+    let ids = serde_json::from_value::<Vec<u32>>(preview["model_ids"].clone())?;
+    let spare = serde_json::from_value(preview["alternate"].clone())?;
+    let isolation = serde_json::from_value(preview["isolation"].clone())?;
+    let kind = preview["kind"]
+        .as_str()
+        .context("missing scene batch scope")?;
+    let plan = if kind == "measured" {
+        VerificationPlan::measured_scene_batch(source, spare, &ids, isolation, catalog)?
+    } else if kind == "dependent" {
+        VerificationPlan::dependent_scene_batch(source, spare, &ids, isolation, catalog)?
+    } else {
+        VerificationPlan::scene_batch(source, spare, &ids, kind, isolation)?
+    };
+    let digest = catalog.target_sha()?;
+    ensure!(
+        plan.review()["catalog_sha256"] == digest,
+        "QC scene trial declarations differ"
+    );
+    let mut log = strict::Replay::new(&plan, preview, journal, read)?;
+    let result = exercise(&plan, |task, pos, old, dirty| {
+        log.step(task, pos, old, dirty)
+    })?;
+    log.finish(result)?;
+    for trial in &plan.trials {
+        for p in &trial.probes {
+            catalog.record_scene_trial(&digest, plan.source.device(), trial.id, p.index)?;
+        }
+    }
+    Ok(())
+}

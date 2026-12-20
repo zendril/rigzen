@@ -23,6 +23,7 @@ pub(in crate::h90) struct Row {
     pub value: f32,
     pub min: f32,
     pub max: f32,
+    pub resolution: Option<f32>,
     pub widget: u32,
     pub position: Option<f32>,
     pub display: Option<String>,
@@ -291,6 +292,7 @@ fn describe_sample(at: Address, values: &Fields, recovery: bool) -> Option<Row> 
         value,
         min,
         max,
+        resolution: number(-65533),
         widget,
         position,
         display,
@@ -502,7 +504,6 @@ fn check_target(at: Address, before: &mut Fields, after: &mut Fields, expected: 
     );
     let dynamic: &[i32] = match old.widget {
         31 if old.float => &[0, 1, 2],
-        42 if old.float => &[0, 1, 3],
         1 if gate_format(&old, before) && gate_format(&new, after) => &[0, -65530],
         1 if old.float => &[0],
         19 if !old.float && !old.choices.is_empty() && old.choices == new.choices => &[0],
@@ -541,7 +542,7 @@ pub(in crate::h90) fn changed(
             "unrelated H90 working property changed at {key:?}"
         );
         found = true;
-        Ok(expected)
+        Ok(Delta::Normal(expected))
     })?;
     ensure!(found, "missing H90 working edit");
     Ok(())
@@ -604,7 +605,7 @@ pub(in crate::h90) fn manual_changes(before: &[u8], after: &[u8]) -> Result<Vec<
             );
         }
         changes.push((prior, next));
-        Ok(value)
+        Ok(Delta::Normal(value))
     })?;
     ensure!(
         !changes.is_empty() || before == after,
@@ -613,10 +614,65 @@ pub(in crate::h90) fn manual_changes(before: &[u8], after: &[u8]) -> Result<Vec<
     Ok(changes)
 }
 
+enum Delta {
+    Normal(f32),
+    InterruptedDelay,
+}
+
+const PRE_DELAY: Address = [1, 6, 5];
+
+// A direct change to an unsynced control also changed the dormant
+// subdivision. This one failed exercise may only be discarded by a
+// return to its starting program. No ordinary write accepts this delta.
+fn stopped_delay_fields(at: Address, old: &mut Fields, new: &mut Fields) -> Result<()> {
+    let start = describe(at, old).context("missing original H90 pre-delay")?;
+    let observed = describe(at, new).context("missing stopped H90 pre-delay")?;
+    ensure!(
+        at == PRE_DELAY
+            && start.object == "pdly-obj"
+            && start.name == "Pre Delay"
+            && start.widget == 42
+            && start.resolution == Some(1.)
+            && (start.min, start.max) == (1., 999.)
+            && start.value == start.max
+            && start.position == Some(1.)
+            && !start.tempo
+            && !observed.tempo
+            && observed.value == start.max - 1.
+            && observed.position.is_some_and(|p| p > 0. && p < 1.)
+            && old.get(&2) == Some(&Property::Integer(0))
+            && new.get(&2) == Some(&Property::Integer(22))
+            && old.get(&3) == Some(&Property::Text(Some("999 ms".into())))
+            && new.get(&3) == Some(&Property::Text(Some("998 ms".into()))),
+        "not the interrupted H90 pre-delay transition"
+    );
+    for k in 0..=3 {
+        old.remove(&k)
+            .context("missing original H90 delay property")?;
+        new.remove(&k)
+            .context("missing changed H90 delay property")?;
+    }
+    Ok(())
+}
+
+pub(in crate::h90) fn interrupted_delay(before: &[u8], after: &[u8], events: &[u8]) -> Result<()> {
+    let mut found = false;
+    differences(before, after, |at, _, _| {
+        ensure!(
+            at == PRE_DELAY,
+            "unrelated change in interrupted H90 exercise"
+        );
+        found = true;
+        Ok(Delta::InterruptedDelay)
+    })?;
+    ensure!(found, "missing H90 pre-delay delta");
+    feedback_checked(events, after, PRE_DELAY, 998., true)
+}
+
 fn differences(
     before: &[u8],
     after: &[u8],
-    expected: impl FnMut(Address, &Fields, &Fields) -> Result<f32>,
+    expected: impl FnMut(Address, &Fields, &Fields) -> Result<Delta>,
 ) -> Result<()> {
     let a = Snapshot::read(before)?;
     let b = Snapshot::read(after)?;
@@ -643,7 +699,7 @@ pub(in crate::h90) fn same_controls(before: &[u8], after: &[u8]) -> Result<()> {
 fn compare_controls(
     a: &Snapshot<'_>,
     b: &Snapshot<'_>,
-    mut expected: impl FnMut(Address, &Fields, &Fields) -> Result<f32>,
+    mut expected: impl FnMut(Address, &Fields, &Fields) -> Result<Delta>,
 ) -> Result<()> {
     for i in 1..=2 {
         ensure!(
@@ -668,8 +724,10 @@ fn compare_controls(
         let mut new = fields(&b.b, other)?;
         if old != new {
             ensure!(prior.is_empty(), "H90 target has a controller mapping");
-            let value = expected(key, &old, &new)?;
-            check_target(key, &mut old, &mut new, value)?;
+            match expected(key, &old, &new)? {
+                Delta::Normal(value) => check_target(key, &mut old, &mut new, value)?,
+                Delta::InterruptedDelay => stopped_delay_fields(key, &mut old, &mut new)?,
+            }
         }
         ensure!(
             old == new,
@@ -686,6 +744,16 @@ pub(in crate::h90) fn feedback(
     after: &[u8],
     at: Address,
     expected: f32,
+) -> Result<()> {
+    feedback_checked(events, after, at, expected, false)
+}
+
+fn feedback_checked(
+    events: &[u8],
+    after: &[u8],
+    at: Address,
+    expected: f32,
+    interrupted_delay: bool,
 ) -> Result<()> {
     check_size(events)?;
     let observed = Snapshot::read(after)?;
@@ -731,6 +799,12 @@ pub(in crate::h90) fn feedback(
             .context("unknown H90 notification address")?;
         let notify = fields(&b, t)?;
         let actual = fields(&observed.b, target)?;
+        if interrupted_delay {
+            ensure!(
+                key == PRE_DELAY && notify.keys().copied().eq(0..=3),
+                "incomplete or extra H90 pre-delay notification"
+            );
+        }
         ensure!(
             notify.iter().all(|(k, v)| actual.get(k) == Some(v)),
             "H90 feedback and working readback disagree"
