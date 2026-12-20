@@ -106,6 +106,28 @@ For each of the five programs, auditioning the accepted YAML again required zero
 
 Keep all folders and adjacent attempt records together. Do not retry an uncertain operation, change programs or discard a marker. Inspect the pedal before taking any further action. Use the matching offline `--verify` command. A missing final receipt can be recomputed from the complete original intent, notifications and independent archives. A contradictory receipt or missing notification blocks verification. A snapshot alone cannot verify a save. Offline replay establishes agreement of the recorded observations only.
 
+### Inspect differences after a recall
+
+If the new program was selected but its settings differed from the audition, keep the original journals. Do not repeat the save or recall. Inspect the failed comparison offline.
+
+```sh
+rigzen h90-live-save sound.yaml --library LIBRARY --selection SELECT --history EDIT --name "Evening" --slot N --stage REVIEW --recall SAVE --verify RECALLED --inspect-differences
+```
+
+Inspection still requires the verified save, matching notifications, a clean independent read of the selected program and all 99 saved files unchanged during recall. Review every entry in `recall_differences`. Even when `edited_targets_match` is true, a difference elsewhere leaves both `recall_verified` and `auditioned_controls_match` false. Keep this result separate from a successful tone recall.
+
+If the pedal remains on that exact clean selection and the differences are understood, review the return to the starting position. Check the destination and `library_save.recall_differences` in the preview. Use its new `selection_id` only for this return, with monitoring and MIDI still isolated.
+
+```sh
+rigzen h90-live-save sound.yaml --library LIBRARY --selection SELECT --history EDIT --name "Evening" --slot N --stage REVIEW --recall SAVE --return-from RECALLED --inspect-differences
+rigzen h90-live-save sound.yaml --library LIBRARY --selection SELECT --history EDIT --name "Evening" --slot N --stage REVIEW --recall SAVE --return-from RECALLED --inspect-differences --execute --approve RETURN_ID --muted --confirm-clean --confirm-pc-map --out HOME
+rigzen h90-live-save sound.yaml --library LIBRARY --selection SELECT --history EDIT --name "Evening" --slot N --stage REVIEW --recall SAVE --return-from RECALLED --inspect-differences --verify HOME
+```
+
+A verified return reports `returned_home: true` and `returned_after_differences: true`. The recall comparison remains failed. The inspection flag cannot authorize a save or an outward recall.
+
+In a Windows trial with VocalShift and Bouquet Delay, four edited controls agreed with the recalled program. An untouched Delay C had a different inactive subdivision. Both saved files held the same 28 ms value and neither stored a subdivision for this knob. The active value, control position and display matched. The inspection reported the difference, and a separately approved return restored the original working program. Only the new program changed on disk. The exact recall remained unverified.
+
 ### Restore an interrupted first edit
 
 For a first ordinary change after recall with no final receipt, preserve the original review, delivery marker and every notification and observation. Only if the same pedal and selection remain isolated and untouched, collect a missing full `EDIT/after` read as described in [exercise and restore controls](h90-native.md#exercise-and-restore-controls). Collect one further independent read in a new folder with `rigzen read h90 --playlist --target --out EDIT/recheck`. Never replace existing evidence.

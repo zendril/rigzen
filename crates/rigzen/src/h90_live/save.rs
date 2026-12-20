@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 #[derive(Args)]
+#[command(group(clap::ArgGroup::new("recall_journal").args(["verify", "return_from"]).multiple(true)))]
 pub(crate) struct Save {
     /// Accepted live tone YAML or JSON, including every net working change.
     source: PathBuf,
@@ -35,9 +36,12 @@ pub(crate) struct Save {
     /// Review recalling this verified save instead of importing again.
     #[arg(long)]
     recall: Option<PathBuf>,
-    /// Review returning home after this verified recall of the save.
+    /// Review returning home after this recorded recall of the save.
     #[arg(long, requires = "recall")]
     return_from: Option<PathBuf>,
+    /// Inspect a failed tone comparison offline or review a separate return home.
+    #[arg(long, requires_all = ["recall", "recall_journal"], conflicts_with = "leave_saved_edit")]
+    inspect_differences: bool,
     /// Verify one save, recall or return journal offline.
     #[arg(long, conflicts_with = "execute")]
     verify: Option<PathBuf>,
@@ -143,18 +147,39 @@ fn recalled<'a>(
     saved: &LiveSaved<'_>,
     log: &'a RecallObservation,
     run: &Path,
+    inspect_differences: bool,
 ) -> Result<(Value, Selection<'a>)> {
     let after = run.join("after");
-    saved.recalled(
-        log,
-        &archive::checked(&after)?.working_observation()?,
-        &archive::member(&after, "snapshot.syx")?,
-        &archive::member(run, "events.syx")?,
-    )
+    let read = archive::checked(&after)?.working_observation()?;
+    let snapshot = archive::member(&after, "snapshot.syx")?;
+    let events = archive::member(run, "events.syx")?;
+    if inspect_differences {
+        saved.inspect_recall(log, &read, &snapshot, &events)
+    } else {
+        saved.recalled(log, &read, &snapshot, &events)
+    }
+}
+
+fn note_return(result: &mut Value, preview: &Value) {
+    result["returned_home"] = true.into();
+    let proof = &preview["library_save"];
+    if let Some(differences) = proof.get("recall_differences") {
+        result["returned_after_differences"] = true.into();
+        result["recall_verified"] = false.into();
+        result["auditioned_controls_match"] = false.into();
+        result["edited_targets_match"] = proof["edited_targets_match"].clone();
+        result["recall_differences"] = differences.clone();
+    }
 }
 
 impl Save {
     pub(crate) fn run(self) -> Result<Value> {
+        ensure!(
+            !self.inspect_differences
+                || self.recall.is_some()
+                    && (self.return_from.is_some() || self.verify.is_some() && !self.execute),
+            "inspection requires a recorded recall and only permits a separate return"
+        );
         let source = read(&self.source)?;
         let tone = LiveTone::parse(&source)?;
         let (session, library) = open(&source, &self.library, &self.selection, &self.history)?;
@@ -241,7 +266,7 @@ impl Save {
             .transpose()?;
         let review = || match &returning {
             None => saved.recall(),
-            Some((run, log)) => Ok(recalled(saved, log, run)?.1),
+            Some((run, log)) => Ok(recalled(saved, log, run, self.inspect_differences)?.1),
         };
         let plan = review()?;
         let marker = selection_marker(parent, &plan)?;
@@ -249,13 +274,14 @@ impl Save {
         let verify = |out: &Path| -> Result<Value> {
             let (log, receipt) = selection_log(out, &marker, slot)?;
             let mut report = if returning.is_some() {
-                let mut result = review()?.verify(&log)?;
+                let home = review()?;
+                let mut result = home.verify(&log)?;
                 result["feedback"] = receipt["feedback"].clone();
-                result["returned_home"] = true.into();
+                note_return(&mut result, home.preview());
                 result["save_id"] = saved.receipt()["save_id"].clone();
                 result
             } else {
-                recalled(saved, &log, out)?.0
+                recalled(saved, &log, out, self.inspect_differences)?.0
             };
             if receipt["reconstructed_from_observations"] == true {
                 report["reconstructed_from_observations"] = true.into();
@@ -313,6 +339,32 @@ impl Save {
 mod tests {
     use crate::Cli;
     use clap::Parser;
+    use serde_json::json;
+
+    #[test]
+    fn returning_home_does_not_certify_a_different_tone() {
+        let mut exact = json!({});
+        super::note_return(
+            &mut exact,
+            &json!({"library_save": {"recall_verified":false}}),
+        );
+        assert_eq!(exact, json!({"returned_home":true}));
+        for matches in [true, false] {
+            let differences = json!([{"side":"A","property":"subdivision"}]);
+            let preview = json!({"library_save":{
+                "recall_verified":false, "edited_targets_match":matches,
+                "recall_differences":differences
+            }});
+            let mut result = json!({});
+            super::note_return(&mut result, &preview);
+            assert_eq!(result["returned_home"], true);
+            assert_eq!(result["returned_after_differences"], true);
+            assert_eq!(result["recall_verified"], false);
+            assert_eq!(result["auditioned_controls_match"], false);
+            assert_eq!(result["edited_targets_match"], matches);
+            assert_eq!(result["recall_differences"], differences);
+        }
+    }
 
     #[test]
     fn persistent_intent_and_each_selection_have_disjoint_consent() {
@@ -355,6 +407,13 @@ mod tests {
             &["--leave-saved-edit", "--confirm-pc-map"],
             &["--confirm-clean", "--confirm-pc-map"],
         ];
+        let inspect = |args: &[&str]| parse(&[&["--inspect-differences"][..], args].concat());
+        assert!(inspect(&[]).is_err());
+        assert!(inspect(&["--verify", "saved"]).is_err());
+        assert!(inspect(&recall).is_err());
+        assert!(inspect(&[&recall[..], &["--verify", "recalled"]].concat()).is_ok());
+        assert!(inspect(&home).is_ok());
+        assert!(inspect(&[&home[..], &["--verify", "returned"]].concat()).is_ok());
         for (i, base) in [&[][..], &recall, &home].into_iter().enumerate() {
             assert!(parse(base).is_ok());
             assert!(parse(&[base, &["--verify", "run"]].concat()).is_ok());
@@ -364,6 +423,7 @@ mod tests {
                 assert_eq!(parse(&[base, &execute, *flags].concat()).is_ok(), i == k);
             }
             let valid = [base, &execute, consent[i]].concat();
+            assert_eq!(inspect(&valid).is_ok(), i == 2);
             assert!(parse(&[&valid[..], &["--verify", "run"]].concat()).is_err());
             for option in base.len()..valid.len() {
                 let mut bad = valid.clone();

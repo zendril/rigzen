@@ -470,6 +470,11 @@ fn saved_readback_marked_departure_verified_recall_and_separate_home() -> Result
         delivered
     );
     assert!(saved.recalled(log, &read, &snapshot, b"").is_err());
+    assert!(
+        saved
+            .inspect_recall(log, &read, &snapshot, &events)
+            .is_err()
+    );
     let (proof, back) = saved.recalled(log, &read, &snapshot, &events)?;
     assert_eq!(proof["auditioned_controls_match"], true);
     assert_eq!(proof["recall_verified"], true);
@@ -482,6 +487,34 @@ fn saved_readback_marked_departure_verified_recall_and_separate_home() -> Result
         let mut bad = log.clone();
         bad.after = changed;
         assert!(saved.recalled(&bad, &wrong, &raw, &event).is_err());
+        assert!(saved.inspect_recall(&bad, &wrong, &raw, b"").is_err());
+        assert!(saved.inspect_recall(&bad, &read, &raw, &event).is_err());
+        let (inspection, home) = saved.inspect_recall(&bad, &wrong, &raw, &event)?;
+        assert_eq!(inspection["recall_verified"], false);
+        assert_eq!(inspection["auditioned_controls_match"], false);
+        assert_eq!(inspection["edited_targets_match"], slip[0].0 != MIX);
+        assert_eq!(
+            inspection["recall_differences"][0]["address"],
+            json!(slip[0].0)
+        );
+        assert!(inspection.get("verified_changes").is_none());
+        assert_eq!(home.preview()["slot"], 99);
+        assert_eq!(home.preview()["library_save"]["recall_verified"], false);
+        assert_eq!(
+            home.preview()["library_save"]["recall_differences"],
+            inspection["recall_differences"]
+        );
+        assert_ne!(
+            home.preview()["selection_id"],
+            back.preview()["selection_id"]
+        );
+        let mut protected = Selector::new(&bad.after, &selected);
+        assert!(
+            protected
+                .send(home, back.preview()["selection_id"].as_str().unwrap())
+                .is_err()
+        );
+        assert!(protected.sent.is_empty());
     }
     let (home, original, notifications) = observation(after, 99, &[])?;
     let mut returning = Selector::new(&selected, &home);

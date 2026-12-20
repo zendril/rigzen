@@ -397,6 +397,138 @@ fn copied_sound_checks_every_property_despite_different_slot_identity_and_marker
 }
 
 #[test]
+fn failed_recall_reports_only_typed_unmapped_knobs_and_never_becomes_a_match() -> Result<()> {
+    use serde_json::json;
+    let accepted = room(14., Some(1), None)?;
+    let copy = room(16., None, None)?;
+    assert!(same_controls(&accepted, &copy).is_err());
+    let changes = recall_differences(&accepted, &copy)?;
+    assert_eq!(
+        changes,
+        [
+            json!({"address":[0,6,0],"control":"Mix","object":"tjknobs-knob10","changes":[
+                {"property":0,"before":14.0,"after":16.0},
+                {"property":1,"before":14./128.,"after":16./128.},
+                {"property":2,"before":" 14","after":" 16"}
+            ]})
+        ]
+    );
+    let signed = recall_differences(&room(-0., Some(1), None)?, &room(0., None, None)?)?;
+    let scalar = &signed[0]["changes"][0];
+    assert!(scalar["before"].as_f64().unwrap().is_sign_negative());
+    assert!(scalar["after"].as_f64().unwrap().is_sign_positive());
+    for (a, b) in [
+        (accepted.clone(), room(14., None, None)?),
+        (accepted.clone(), room(16., None, Some(11))?),
+        (room(14., Some(1), Some(11))?, room(16., None, Some(11))?),
+    ] {
+        assert!(recall_differences(&a, &b).is_err());
+    }
+    let s = Snapshot::read(&copy)?;
+    let controls = s.controls()?;
+    let mix = controls[&[0, 6, 0]];
+    let word = |t, index| s.b.field_pos(t, index, 4).map(|p| p.unwrap());
+    let prop = |row, key: i32| -> Result<usize> {
+        let p =
+            s.b.tables(row, 3, 128)?
+                .into_iter()
+                .find(|&p| s.b.uint(p, 0).ok() == Some(key as u32))
+                .unwrap();
+        word(s.b.required(p, 2)?, 0)
+    };
+    // A second unassigned knob is reported separately in address order.
+    // Replacing a controller target invalidates the entire inspection.
+    let size = prop(controls[&[0, 6, 2]], 0)?;
+    let mut other = copy.clone();
+    other[size..size + 4].copy_from_slice(&23.5f32.to_le_bytes());
+    let both = recall_differences(&accepted, &other)?;
+    assert_eq!(both.len(), 2);
+    assert_eq!(both[0], changes[0]);
+    assert_eq!(both[1]["address"], json!([0, 6, 2]));
+    let side =
+        s.b.tables(s.program, 2, 6)?
+            .into_iter()
+            .find_map(|target| s.b.field_pos(target, 2, 1).unwrap())
+            .unwrap();
+    other[side] ^= 1;
+    assert!(recall_differences(&accepted, &other).is_err());
+    for (offset, value) in [
+        (prop(mix, 0)?, f32::NAN.to_bits()),
+        (prop(mix, 1)?, f32::INFINITY.to_bits()),
+        (prop(mix, -65532)?, 23f32.to_bits()),
+        (prop(controls[&[0, 4, 0]], 0)?, 11f32.to_bits()),
+        (word(mix, 2)?, 27),
+    ] {
+        let mut bad = copy.clone();
+        bad[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        assert!(recall_differences(&accepted, &bad).is_err());
+        assert!(recall_differences(&bad, &accepted).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_recall_can_isolate_one_dormant_subdivision_without_a_scalar_change() -> Result<()> {
+    use serde_json::json;
+
+    // Give the synthetic display knob a linked layout, reusing two optional
+    // declarations for the mode and subdivision. Keep the display unchanged.
+    let mut original = room(14., Some(1), None)?;
+    let s = Snapshot::read(&original)?;
+    let at = [0, 6, 0];
+    let row = s.controls()?[&at];
+    let mut linked = original.clone();
+    let mut subdivision = 0;
+    let mut sync = 0;
+    for p in s.b.tables(row, 3, 128)? {
+        let key = s.b.field_pos(p, 0, 4)?.unwrap();
+        let ty = s.b.field_pos(p, 1, 1)?.unwrap();
+        let cell = s.b.required(p, 2)?;
+        let pos = s.b.field_pos(cell, 0, 4)?.unwrap();
+        match s.b.uint(p, 0)? as i32 {
+            -65526 => {
+                let obj = s.b.required(cell, 0)? + 4;
+                linked[obj..obj + 14].copy_from_slice(b"room-delay-obj");
+            }
+            -65520 => linked[pos..pos + 4].copy_from_slice(&42_u32.to_le_bytes()),
+            -65531 => {
+                subdivision = pos;
+                linked[key..key + 4].copy_from_slice(&2_u32.to_le_bytes());
+                linked[ty] = 3;
+                linked[pos..pos + 4].copy_from_slice(&9_u32.to_le_bytes());
+            }
+            -65532 => {
+                sync = pos;
+                linked[key..key + 4].copy_from_slice(&4_u32.to_le_bytes());
+                linked[ty] = 3;
+                linked[pos..pos + 4].fill(0);
+            }
+            2 => linked[key..key + 4].copy_from_slice(&3_u32.to_le_bytes()),
+            _ => {}
+        }
+    }
+    assert!(subdivision > 0 && sync > 0);
+    original = linked.clone();
+    linked[subdivision..subdivision + 4].copy_from_slice(&7_u32.to_le_bytes());
+    assert!(same_controls(&original, &linked).is_err());
+    assert!(manual_changes(&original, &linked).is_err());
+    assert!(changed(&original, &linked, at, 14.).is_err());
+    assert_eq!(
+        recall_differences(&original, &linked)?,
+        [
+            json!({"address":at,"control":"Mix","object":"room-delay-obj",
+            "tempo_sync":false, "changes":[{"property":2,"before":9,"after":7}]})
+        ]
+    );
+    linked[sync] = 1;
+    assert!(recall_differences(&original, &linked).is_err());
+    linked[sync] = 0;
+    linked[subdivision] = 32;
+    assert!(recall_differences(&original, &linked).is_err());
+    Ok(())
+}
+
+#[test]
 fn live_feedback_requires_independent_working_read_and_corresponding_marker() -> Result<()> {
     let after = room(16., Some(1), None)?;
     let snapshot = Snapshot::read(&after)?;

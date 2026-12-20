@@ -367,6 +367,10 @@ Replaying the same 38 clean selections and their original edit journals preserve
 
 The 412 eligible controls each had a forward and reverse preview. Repeating the original settings on every pair produced zero edit steps and zero net changes in the save projection. The other 499 stayed read-only. An offline native round trip succeeded for 286 of the 412 proposed values on the pinned examples. The remaining 126 lacked an independently editable saved field on that example. These are offline checks only.
 
+### Additional connected controls
+
+All 28 additional knobs passed a change and reversal on the 18 affected pairs. Twenty-seven had zero-write repeat checks. The first Glitch Type read was interrupted. Two independent reads and the notification matched the requested value. A separate reversal restored the original working data. The other two Glitch settings ran in a new exercise. Each return verified all 99 saved files and the original working program. These tests cover the measured changes on this firmware.
+
 During a separate hardware pilot, the first SP2016 Reverb Pre Delay change also moved an inactive subdivision. Rigzen stopped after that single edit. Independent reads and the original notification confirmed the four changed properties and no other working control differences. A separately approved return discarded the probe. All 99 saved files and the original working snapshot matched afterward. This pilot did not verify an adjustment and reversal. Linked times and rates stay locked.
 
 ### Working control results

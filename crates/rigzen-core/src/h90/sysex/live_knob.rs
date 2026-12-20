@@ -696,10 +696,108 @@ pub(in crate::h90) fn same_controls(before: &[u8], after: &[u8]) -> Result<()> {
     })
 }
 
+/// Inspect a failed copy, never validate it. The caller binds each program
+/// identity independently, as for same_controls. Only typed knob values can
+/// differ. In particular, a linked subdivision is distinct from its display.
+pub(in crate::h90) fn recall_differences(
+    before: &[u8],
+    after: &[u8],
+) -> Result<Vec<serde_json::Value>> {
+    let a = Snapshot::read(before)?;
+    let b = Snapshot::read(after)?;
+    let route = |s: &Snapshot<'_>| s.b.routing_metadata(s.b.required(s.program, 0)?);
+    ensure!(route(&a)? == route(&b)?, "H90 routing changed on recall");
+    let mut report = Vec::new();
+    visit_differences(&a, &b, |at, old, new| {
+        report.push(recall_knob(at, &old, &new)?);
+        Ok(())
+    })?;
+    ensure!(!report.is_empty(), "no H90 knob differences on recall");
+    Ok(report)
+}
+
+fn recall_knob(at: Address, old: &Fields, new: &Fields) -> Result<serde_json::Value> {
+    use serde_json::json;
+
+    ensure!(
+        matches!(at, [0..=1, 6, 0..=35]) && old.keys().eq(new.keys()),
+        "unexpected H90 recall property set at {at:?}"
+    );
+    let original = describe(at, old).context("unknown original H90 knob")?;
+    let recalled = describe(at, new).context("unknown recalled H90 knob")?;
+    ensure!(
+        original.widget == recalled.widget
+            && old.iter().all(|(&key, value)| {
+                if key < 0 || (key == 4 && original.widget == 42) {
+                    new[&key] == *value
+                } else {
+                    matches!(
+                        (original.widget, key),
+                        (1 | 19, 0) | (31, 0..=2) | (42, 0..=3)
+                    )
+                }
+            }),
+        "unexpected H90 recall metadata at {at:?}"
+    );
+    let mut row = json!({"address":at,"control":original.name,"object":original.object});
+    if original.widget == 42 {
+        for fields in [old, new] {
+            ensure!(
+                matches!(fields.get(&2), Some(Property::Integer(0..=31)))
+                    && matches!(fields.get(&4), Some(Property::Integer(0 | 1))),
+                "unknown H90 linked knob mode"
+            );
+        }
+        row["tempo_sync"] = original.tempo.into();
+    }
+    let mut changes = Vec::new();
+    for (&property, prior) in old.range(0..=3) {
+        let observed = &new[&property];
+        if prior == observed {
+            continue;
+        }
+        let (before, after) = match (prior, observed) {
+            (Property::Integer(a), Property::Integer(b)) => (json!(*a as i32), json!(*b as i32)),
+            (Property::Float(a), Property::Float(b)) => {
+                // fields() already rejects nonfinite values on both reads.
+                (json!(f32::from_bits(*a)), json!(f32::from_bits(*b)))
+            }
+            (Property::Text(Some(a)), Property::Text(Some(b)))
+                if !a.chars().chain(b.chars()).any(char::is_control) =>
+            {
+                (json!(a), json!(b))
+            }
+            _ => anyhow::bail!("unexpected H90 recall property type at {at:?}"),
+        };
+        changes.push(json!({"property":property,"before":before,"after":after}));
+    }
+    ensure!(!changes.is_empty(), "missing H90 knob property delta");
+    row["changes"] = changes.into();
+    Ok(row)
+}
+
 fn compare_controls(
     a: &Snapshot<'_>,
     b: &Snapshot<'_>,
     mut expected: impl FnMut(Address, &Fields, &Fields) -> Result<Delta>,
+) -> Result<()> {
+    visit_differences(a, b, |key, mut old, mut new| {
+        match expected(key, &old, &new)? {
+            Delta::Normal(value) => check_target(key, &mut old, &mut new, value)?,
+            Delta::InterruptedDelay => stopped_delay_fields(key, &mut old, &mut new)?,
+        }
+        ensure!(
+            old == new,
+            "unrelated H90 working property changed at {key:?}"
+        );
+        Ok(())
+    })
+}
+
+fn visit_differences(
+    a: &Snapshot<'_>,
+    b: &Snapshot<'_>,
+    mut visit: impl FnMut(Address, Fields, Fields) -> Result<()>,
 ) -> Result<()> {
     for i in 1..=2 {
         ensure!(
@@ -720,19 +818,12 @@ fn compare_controls(
             prior == b.mappings(other)?,
             "H90 controller assignment changed during edit"
         );
-        let mut old = fields(&a.b, row)?;
-        let mut new = fields(&b.b, other)?;
+        let old = fields(&a.b, row)?;
+        let new = fields(&b.b, other)?;
         if old != new {
             ensure!(prior.is_empty(), "H90 target has a controller mapping");
-            match expected(key, &old, &new)? {
-                Delta::Normal(value) => check_target(key, &mut old, &mut new, value)?,
-                Delta::InterruptedDelay => stopped_delay_fields(key, &mut old, &mut new)?,
-            }
+            visit(key, old, new)?;
         }
-        ensure!(
-            old == new,
-            "unrelated H90 working property changed at {key:?}"
-        );
     }
     Ok(())
 }

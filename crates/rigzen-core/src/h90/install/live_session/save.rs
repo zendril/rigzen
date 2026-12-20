@@ -348,6 +348,79 @@ impl<'a> LiveSaved<'a> {
         Selection::library(&self.after, self.slot, &self.proof, None)
     }
 
+    /// Check a clean selection without treating it as a match to the audition.
+    /// Both return paths require the same device, notifications and complete
+    /// playlist. Only the strict path can establish recall of the edited tone.
+    fn checked_selection(
+        &self,
+        log: &RecallObservation,
+        read: &WorkingObservation,
+        snapshot: &[u8],
+        events: &[u8],
+    ) -> Result<Value> {
+        let mut report = self.recall()?.verify(log)?;
+        let feedback = log
+            .after
+            .check_library_events(self.slot, snapshot, events)?;
+        ensure!(
+            feedback["working_body_match"] == true
+                && feedback["property_value_match"] == true
+                && read.inventory.fingerprint()? == log.after.fingerprint()?
+                && read.slot == self.slot
+                && read.working.edit_marker.is_none()
+                && read.inventory.edit_marker.is_none(),
+            "missing independent clean H90 recall or matching notifications"
+        );
+        log.after.require_alternate(self.session.home)?;
+        report["feedback"] = feedback;
+        report["save_id"] = self.receipt["save_id"].clone();
+        Ok(report)
+    }
+
+    /// Diagnose an actual property mismatch and offer a separately bound
+    /// return to the original program. Never produces a verified tone.
+    pub fn inspect_recall<'s>(
+        &self,
+        log: &'s RecallObservation,
+        read: &WorkingObservation,
+        snapshot: &[u8],
+        events: &[u8],
+    ) -> Result<(Value, Selection<'s>)> {
+        let mut report = self.checked_selection(log, read, snapshot, events)?;
+        let differences =
+            wire_live::recall_differences(&self.session.current.working_data, &read.working_data)?;
+        ensure!(
+            !differences.is_empty(),
+            "no H90 working differences to inspect"
+        );
+        let targets = discover(read, self.names.each_ref().map(String::as_str))?;
+        let matched = self.session.changed_settings()?.iter().all(|(t, value)| {
+            !differences.iter().any(|d| d["address"] == json!(t.address))
+                && targets.iter().any(|now| {
+                    now.address == t.address
+                        && now.side == t.side
+                        && now.algorithm == t.algorithm
+                        && now.control == t.control
+                        && now.current.to_bits() == value.to_bits()
+                })
+        });
+        let mut proof = self.proof.clone();
+        for item in [&mut report, &mut proof] {
+            item["recall_verified"] = false.into();
+            item["auditioned_controls_match"] = false.into();
+            item["edited_targets_match"] = matched.into();
+            item["recall_differences"] = json!(differences);
+        }
+        proof["recall_observation_sha256"] = crate::digest(&serde_json::to_vec(&report)?).into();
+        let home = Selection::library(
+            &log.after,
+            self.session.home,
+            &proof,
+            Some(&report["selection_id"]),
+        )?;
+        Ok((report, home))
+    }
+
     /// Require both selection notifications, a separately read saved playlist
     /// and the exact auditioned controls, including positions and assignments.
     /// Only then offer the original, pre-session working position as a return.
@@ -358,18 +431,7 @@ impl<'a> LiveSaved<'a> {
         snapshot: &[u8],
         events: &[u8],
     ) -> Result<(Value, Selection<'s>)> {
-        let mut report = self.recall()?.verify(log)?;
-        let feedback = log
-            .after
-            .check_library_events(self.slot, snapshot, events)?;
-        ensure!(
-            feedback["working_body_match"] == true
-                && feedback["property_value_match"] == true
-                && read.inventory.fingerprint()? == log.after.fingerprint()?
-                && read.slot == self.slot
-                && read.working.edit_marker.is_none(),
-            "missing independent clean H90 recall or matching notifications"
-        );
+        let mut report = self.checked_selection(log, read, snapshot, events)?;
         wire_live::same_controls(&self.session.current.working_data, &read.working_data)?;
         let targets = discover(read, self.names.each_ref().map(String::as_str))?;
         for (t, value) in self.session.changed_settings()? {
@@ -384,15 +446,12 @@ impl<'a> LiveSaved<'a> {
                 t.control
             );
         }
-        log.after.require_alternate(self.session.home)?;
         let home = Selection::library(
             &log.after,
             self.session.home,
             &self.proof,
             Some(&report["selection_id"]),
         )?;
-        report["feedback"] = feedback;
-        report["save_id"] = self.receipt["save_id"].clone();
         report["verified_changes"] = self.receipt["live"]["changes"].clone();
         report["auditioned_controls_match"] = true.into();
         report["recall_verified"] = true.into();
