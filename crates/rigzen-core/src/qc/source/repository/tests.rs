@@ -40,8 +40,29 @@ fn sample(body: &str, t: u32) -> Repository {
     Repository::read(&zip(&member(&xml(body)), t))
 }
 
-pub(super) fn synthetic_repo(xml: &str) -> Vec<u8> {
+pub(crate) fn synthetic_repo(xml: &str) -> Vec<u8> {
     zip(&member(xml), 0)
+}
+
+pub(crate) fn parametric_xml(id: u32, bands: usize) -> String {
+    // Keep only the gain and output declarations active in this synthetic layout.
+    let mut xml = format!(
+        r#"<?xml version="1.0" ?><Models><Category id="4" name="Test"><Model id="{id}" name="Parametric-{bands}">"#
+    );
+    for n in 1..=bands {
+        xml.push_str(&format!(
+            r#"<Parameter defaultValue="0.0" max="MAX_EQ_DB" min="MIN_EQ_DB" name="{n} GAIN" steps="241" type="float" units="dB"/>"#
+        ));
+        for i in 1..5 {
+            xml.push_str(&format!(
+                r#"<Parameter hidden="true" name="Unused{n}_{i}" type="string"/>"#
+            ));
+        }
+    }
+    xml.push_str(
+        r#"<Parameter defaultValue="0" max="6" min="-6" name="OUTPUT" type="float" units="dB"/></Model></Category></Models>"#
+    );
+    xml
 }
 
 pub(crate) fn loader_catalog() -> Vec<u8> {
@@ -458,6 +479,23 @@ pub(crate) fn routing_catalog(grid: &[u8]) -> Vec<u8> {
 }
 
 fn example_with_models(grid: &[u8], blob: &str, omit_tempo: bool, extra: &str) -> Vec<u8> {
+    zip(
+        &member(&example_xml(grid, blob, omit_tempo, extra, false)),
+        1,
+    )
+}
+
+pub(crate) fn cabinet_switches(grid: &[u8]) -> Vec<u8> {
+    synthetic_repo(&example_xml(grid, "token", false, "", true))
+}
+
+fn example_xml(
+    grid: &[u8],
+    blob: &str,
+    omit_tempo: bool,
+    extra: &str,
+    mic_switches: bool,
+) -> String {
     let d = Definition::read(grid).unwrap();
     let mut body = extra.to_owned();
     let mut seen = BTreeSet::new();
@@ -480,6 +518,11 @@ fn example_with_models(grid: &[u8], blob: &str, omit_tempo: bool, extra: &str) -
             };
             let mut attrs = BTreeMap::from([("name", label.to_owned()), ("type", kind.to_owned())]);
             let i = c.index;
+            if mic_switches && label == "MIC BYPASS" {
+                attrs.insert("name", "bypass".into());
+                attrs.insert("defaultValue", "0".into());
+                attrs.insert("units", String::new());
+            }
             if c.unit == "mic_selector" {
                 attrs.insert("defaultValue", "Series_Example_A".into());
             }
@@ -544,7 +587,7 @@ fn example_with_models(grid: &[u8], blob: &str, omit_tempo: bool, extra: &str) -
         }
         body.push_str("</Model>");
     });
-    zip(&member(&xml(&body)), 1)
+    xml(&body)
 }
 
 #[test]

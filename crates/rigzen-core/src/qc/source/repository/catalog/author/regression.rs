@@ -428,7 +428,7 @@ impl Catalog {
             mixed += 1;
         }
         ensure!(
-            !working || coverage.numeric_controls() == numeric,
+            !working || coverage.rehearsable_controls() == numeric,
             "numeric coverage and working rehearsal disagree"
         );
         Ok(json!({

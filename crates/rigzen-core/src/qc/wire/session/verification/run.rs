@@ -202,6 +202,14 @@ impl<T: Transport> Run<'_, '_, T> {
             )?;
             anyhow::bail!("unexpected shared QC bypass readback");
         }
+        if self.plan.review()["version"] == 9
+            && self.plan.review()["format"] == "rigzen.qc.verification"
+        {
+            (self.journal)(
+                json!({"observed":"shared_bypass","model":model,"sha256":digest(&after)}),
+                Some(&after),
+            )?;
+        }
         Ok(())
     }
 

@@ -22,10 +22,16 @@ pub(in crate::qc) struct Scale {
     min: f64,
     max: f64,
     integer: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    increment: Option<f64>,
     skew: f64,
 }
 
 impl Scale {
+    pub(super) fn pending_band_gain(&self, id: u32) -> bool {
+        eq::band_gain(id, self.index) && self.observed.is_some() && !self.verified_edit
+    }
+
     /// A shared switch trial and a registered or measured scene address
     /// are both required. A two-position selector is insufficient.
     pub(in crate::qc) fn scene_switch(&self, id: u32) -> bool {
@@ -84,7 +90,9 @@ impl Scale {
         let from = self
             .display(raw)
             .context("unrepresentable measured QC position")?;
-        let step = if self.integer {
+        let step = if let Some(increment) = self.increment {
+            increment
+        } else if self.integer {
             1.
         } else {
             (self.max - self.min) / 100.
@@ -105,6 +113,9 @@ impl Scale {
         let accepts = |n: f64| {
             (self.min..=self.max).contains(&n)
                 && (!self.integer || n.fract() == 0.)
+                && self
+                    .increment
+                    .is_none_or(|step| super::super::domain::on_step(n, step))
                 && ((((n - self.min) / (self.max - self.min)).powf(self.skew)) as f32).to_bits()
                     == value.to_bits()
         };
@@ -182,7 +193,12 @@ impl Catalog {
                     .context("duplicate extended QC control")?;
                 p.measured_start = scale.observed;
                 if let Some(value) = values.get(&p.key) {
-                    let domain = if id == looper::ID {
+                    let domain = if mic_bypass::KEYS.contains(&p.key.as_str())
+                        && models::model(id).is_some_and(|m| m.tone_mic_menu)
+                    {
+                        // session_extras already checked both physical switches.
+                        Some(Domain::Switch)
+                    } else if id == looper::ID {
                         coupled::domain(27, p.index, params[p.index])
                     } else {
                         Domain::parse(params[p.index])
@@ -206,6 +222,16 @@ impl Catalog {
     }
 
     pub(in crate::qc) fn session_controls(&self, trial: &Trial) -> Result<SessionControls> {
+        let mut controls = self.numeric_candidates(trial)?;
+        // Pre-calibration journals can reveal neutral band defaults, but
+        // only an exact shared edit and reversal grants working access.
+        controls
+            .numeric
+            .retain(|_, s| !s.pending_band_gain(trial.id));
+        Ok(controls)
+    }
+
+    pub(in crate::qc) fn numeric_candidates(&self, trial: &Trial) -> Result<SessionControls> {
         let id = trial.id;
         let generated = self.spec(id)?.generated();
         let evidence = self.1.get(&id);
@@ -218,9 +244,10 @@ impl Catalog {
                 min,
                 max,
                 integer,
+                increment,
                 curve: Curve::Power { skew },
                 ..
-            }) = Domain::parse(params[p.index])
+            }) = eq::numeric_domain(id, p.index, params[p.index])
             else {
                 anyhow::bail!("unexpected QC numeric control domain")
             };
@@ -243,6 +270,7 @@ impl Catalog {
                 min,
                 max,
                 integer,
+                increment,
                 skew,
             };
             ensure!(
@@ -296,6 +324,7 @@ impl Catalog {
                     min,
                     max,
                     integer,
+                    increment: None,
                     skew,
                     switch_trial: self.scene_trial(id, p.index)
                         && p.gate
@@ -311,8 +340,7 @@ impl Catalog {
             }
         }
         let bypass = id != 27000
-            && (models::bypass(id).is_some()
-                || (trial.bypass_test && evidence.is_none_or(|m| m.bypass)));
+            && (models::bypass(id).is_some() || evidence.map_or(trial.bypass_test, |m| m.bypass));
         Ok(SessionControls {
             numeric,
             bypass,
@@ -378,6 +406,15 @@ impl Catalog {
         }
         if detail {
             info["numeric_keys"] = json!(keys);
+            let pending: Vec<_> = trial
+                .probes
+                .iter()
+                .filter(|p| eq::band_gain(id, p.index) && !controls.numeric.contains_key(&p.key))
+                .map(|p| &p.key)
+                .collect();
+            if !pending.is_empty() {
+                info["pending_band_gain_keys"] = json!(pending);
+            }
             info["extended_keys"] = json!(extra);
             info["extended_trials"] = json!(
                 tests

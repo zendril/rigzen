@@ -8,6 +8,8 @@ In the same QC session, you can [name and copy scenes](docs/qc-scenes.md), [add,
 
 On the QC, both a [parallel amp tone and a tone with two independent splits](docs/qc-routing.md#save-and-recall-the-parallel-tone) passed save and recall checks. You can [reopen a saved catalog tone](docs/qc-reopen.md), adjust the selected preset and save a variation in a vacant position. Rigzen checks the original and recalls the variation.
 
+[Compare live QC meter readings](docs/qc-meters.md) while playing the same riff through two sounds. Rigzen checks the input peaks and compares the grid, output and headphone levels without recording audio or changing the rig.
+
 For the H90, [build a program from a private library](docs/h90-native.md). Rigzen saved and recalled all 75 algorithms across 38 series and parallel programs. Saving to a confirmed INIT position and recalling that save each require a separate review.
 
 After recall, [refine the working sound](docs/h90-native.md#refine-a-recalled-sound) through the CLI or an attached MCP session. [Live checks](docs/h90-native.md#working-control-results) covered all 75 algorithms, including an effect-specific knob on 74 and gain and bypass on Mute. Check which controls are available on each side, adjust several together, preserve manual edits and keep the accepted settings in one private YAML file. Live changes leave the saved program untouched.

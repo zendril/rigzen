@@ -13,11 +13,7 @@ impl VerificationPlan {
         kind: &str,
         isolation: Isolation,
     ) -> Result<Self> {
-        ensure!(
-            matches!(kind, "numeric" | "switches" | "all"),
-            "unknown scene batch"
-        );
-        Self::build_scene_batch(source, spare, ids, kind, isolation, None)
+        Self::build_scene_batch(source, spare, ids, kind, isolation, None, 8)
     }
 
     /// Verify only active numeric dependents and safe static choices with
@@ -36,6 +32,7 @@ impl VerificationPlan {
             "dependent",
             isolation,
             Some(measurements),
+            8,
         )
     }
 
@@ -55,6 +52,7 @@ impl VerificationPlan {
             "measured",
             isolation,
             Some(measurements),
+            8,
         )
     }
 
@@ -65,12 +63,20 @@ impl VerificationPlan {
         kind: &str,
         isolation: Isolation,
         measured: Option<&Catalog>,
+        numeric_profile: u8,
     ) -> Result<Self> {
         ensure!(
             (1..=16).contains(&ids.len()),
             "choose 1 to 16 distinct QC models"
         );
-        let mut plan = Self::new(source, spare, ids, 0, false, isolation)?;
+        ensure!(
+            matches!(
+                (kind, measured.is_some()),
+                ("numeric" | "switches" | "all", false) | ("dependent" | "measured", true)
+            ),
+            "unknown scene batch"
+        );
+        let mut plan = Self::for_schema(source, spare, ids, 0, false, isolation, numeric_profile)?;
         let catalog = Catalog::from_target(plan.source.target_data().1)?;
         if let Some(book) = measured {
             book.check_trial_device(plan.source.device())?;
@@ -131,8 +137,13 @@ impl VerificationPlan {
             details_for_trial["controls"] = json!(trial.probes);
             details.push(details_for_trial);
         }
+        let version = if plan.trials.iter().any(Trial::has_band_gains) {
+            3
+        } else {
+            2
+        };
         let mut review = json!({
-            "format":FORMAT,"version":2,"firmware":crate::firmware::COROS,
+            "format":FORMAT,"version":version,"firmware":crate::firmware::COROS,
             "model_ids":ids,"kind":kind,"trials":details,"controls":controls,
             "start":plan.source.report(false)?,"alternate":spare,"isolation":isolation,
             "catalog_sha256":catalog.draft_sha(),"cell":"R3C1","disconnected_row":true,
@@ -235,7 +246,7 @@ pub(super) fn exercise(
         "scene batch did not restore the clean start"
     );
     Ok(
-        json!({"format":"rigzen.qc.scene-control.result","version":2,"plan_id":plan.approval,
+        json!({"format":"rigzen.qc.scene-control.result","version":plan.review()["version"],"plan_id":plan.approval,
         "verified":verified,"controls":plan.review()["controls"],"changed_scene":"A",
         "other_scenes_preserved":7,"value_restored":true,"clean_blank":true,"returned_to_start":true,
         "directory_unchanged":true,"saved_preset_writes":0,"audio_playback":false}),
@@ -255,13 +266,13 @@ pub(super) fn replay(
     let kind = preview["kind"]
         .as_str()
         .context("missing scene batch scope")?;
-    let plan = if kind == "measured" {
-        VerificationPlan::measured_scene_batch(source, spare, &ids, isolation, catalog)?
-    } else if kind == "dependent" {
-        VerificationPlan::dependent_scene_batch(source, spare, &ids, isolation, catalog)?
-    } else {
-        VerificationPlan::scene_batch(source, spare, &ids, kind, isolation)?
-    };
+    // V2 never assigned the symbolic gain addresses. Reconstruct its
+    // original scope before checking the approval and every receipt.
+    let profile = if preview["version"] == 2 { 4 } else { 8 };
+    let measured = matches!(kind, "dependent" | "measured").then_some(&*catalog);
+    let plan = VerificationPlan::build_scene_batch(
+        source, spare, &ids, kind, isolation, measured, profile,
+    )?;
     let digest = catalog.target_sha()?;
     ensure!(
         plan.review()["catalog_sha256"] == digest,

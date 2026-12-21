@@ -9,11 +9,13 @@ use super::{
     SCENE, VERSION, directory, directory::Directory,
 };
 mod mapped;
+mod meter;
 use crate::capture::{CopyCheck, CopyPermit, EditCheck, EditPermit, Qc};
 use anyhow::{Context, Result, bail, ensure};
 pub use library::read_asset_inventory;
 pub use mapped::{SceneOutputs, select_mapped_scene};
 pub(crate) use mapped::{check_scene_midi, native_scene_pc};
+pub(in crate::qc) use meter::read_meter;
 use prost::Message;
 use serde::Serialize;
 use std::{

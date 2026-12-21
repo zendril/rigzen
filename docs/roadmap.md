@@ -58,7 +58,7 @@ Measure progress by the sounds an assistant can create and the adjustments it ca
 For the first clean amp and plate request, search the models declared by the target and check the reviewed settings before choosing a block. Use the [catalog skill](https://github.com/zendril/rigzen/blob/main/.agents/skills/qc-catalog/SKILL.md) to research a missing control.
 
 - [x] [Create and compare versioned QC catalogs](qc-catalog.md) from existing observations. Verify inheritance, parameter changes, unknown versions, read-only discovery and shared CLI and MCP queries offline. Two 4.1.0 archives agreed on all projected declarations.
-- [x] [Create offline tones from the catalog](qc-catalog.md#create-a-catalog-draft). Check 599 grid models and 4,956 generated control keys on the 4.1.0 observation. Verify mixed grids, revisions, no-ops and draft round trips via CLI and MCP.
+- [x] [Create offline tones from the catalog](qc-catalog.md#create-a-catalog-draft). Check 599 grid models and 4,967 generated control keys on the 4.1.0 observation. Verify mixed grids, revisions, no-ops and draft round trips via CLI and MCP.
 - [x] Verify the standalone catalog read on an authorized full-size 4.1.0 QC and compare it with both archives. Check vacancy, unsaved work and output state with a read-only preflight.
 - [x] [Rehearse numeric edits](qc-catalog.md#verify-individual-settings) on 108 distinct private grid snapshots. Confirm 735 model and control pairs across 113 models reverse exactly on copies. Rehearse 579 insertions, 3,971 numeric adjustments and four shared bypass changes on synthetic grids from the 4.1.0 catalog.
 - [x] Verify isolated insertions, changes and exact reversals for 24 numeric settings on Brit 900 Clean, 212 US A-type 00s (M) and Plate on a full-size 4.1.0 QC. Return to a clean vacant working position without saving.
@@ -73,7 +73,8 @@ For the first clean amp and plate request, search the models declared by the tar
 - [x] [Verify 1,041 additional shared controls](qc-catalog.md#test-switches-and-dependent-controls) on 404 models, including 162 that require a particular mode. Block two Multivoicer choices that also changed unrelated controls. Rehearse the full catalog with the completed trial evidence.
 - [x] [Verify both microphone menus](qc-catalog.md#verify-a-cabinet-menu) on two cabinets. Change each channel independently on a connected tone and restore the first channel's original choice. Check positions, distances and polarity on another cabinet.
 - [x] [Identify untested numeric controls](qc-catalog.md#target-missing-numeric-tests) per model, distinguish insertion and adjustment evidence, and rehearse only pending adjustments. Require independent readback for both directions on new targeted trials.
-- [x] Verify an adjustment and exact reversal for all **4,068 eligible shared numeric controls** across 592 models on a full-size 4.1.0 QC. Replay the model journals and confirm zero missing keys. The other seven models passed shared bypass trials.
+- [x] Verify an adjustment and exact reversal for all **4,079 eligible shared numeric controls** across 592 models on a full-size 4.1.0 QC. Replay the model journals and confirm zero missing keys. The other seven models passed shared bypass trials.
+- [x] [Edit all eleven parametric band gains](qc-catalog.md#adjust-a-parametric-eq-band) by value and by scene. Verify a two-gain revision, a repeat with no writes and an exact return. Verify shared block bypass on an optical compressor and both individual mic switches on a factory cabinet.
 - [x] [Verify a generated control by scene](qc-catalog.md#verify-a-numeric-setting-by-scene). Test Myth Drive gain on A without changing B through H, restore it, then revise it on a connected two-split tone by scene.
 - [x] [Draft coupled controls](qc-coupled.md) offline, including two complete Multivoicer groups, eight Looper X choices, delay settings with two required switches and named modes. Reject incomplete or contradictory prerequisites.
 - [x] [Verify eight Looper X menus](qc-coupled.md#configure-looper-x-without-starting-it) on the disconnected row. Test 49 alternatives and their exact reversals with no recording or playback. Check CLI and MCP discovery with the resulting evidence.
@@ -81,7 +82,7 @@ For the first clean amp and plate request, search the models declared by the tar
 - [x] [Revise two Multivoicer groups](qc-coupled.md) on one QC block. Verify Big Unison, Off with four interval restorations, MIDI channel 1 and Off. Each repeat required zero requests. The original working grid was restored byte for byte.
 - [x] [Assign 66 scene settings under a fixed parent](qc-dependent-scenes.md) across 60 QC models. Change and reverse 33 named choices and 33 numeric controls on A, preserve the parent and other seven scenes and restore the original blank. Replay all 11 trials.
 - [x] [Verify a cabinet with measured defaults](qc-dependent-scenes.md#verify-numeric-controls-with-measured-defaults). Check nine numeric settings using shared readbacks and both microphone polarity switches in a separate trial. Each test restored the original blank.
-- [x] [Verify 4,501 scene controls across 553 models](qc-catalog.md#connected-scene-coverage-on-coros-410), including the fixed-parent and cabinet trials above. Preserve the other seven scenes, reverse each adjustment and verify a clean return. Compare the CLI and MCP reports for all 599 grid models.
+- [x] [Verify 4,512 scene controls across 553 models](qc-catalog.md#connected-scene-coverage-on-coros-410), including the fixed-parent and cabinet trials above. Preserve the other seven scenes, reverse each adjustment and verify a clean return. Compare the CLI and MCP reports for all 599 grid models.
 - [ ] Test further controls and scene scopes, external signal flow, Looper X filter curves and transport behavior.
 - [ ] Compare a second CorOS release. Keep the transport gated until separately validated.
 - [ ] Resolve remaining overrides, symbolic scales, dynamic controls and scene behavior. Verify plugin availability independently of model declarations and insertion tests.
@@ -246,6 +247,11 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 - [x] Compare Spring Type and Tremolo Position using the observed integer encodings, checked on A and B against archived working and saved data.
 - [x] Pin historical QC binary exports for protected dependency checks without assigning them a current slot or active scene.
 - [ ] Establish stable physical device identities and check complete dependency coverage before live edits.
+
+## Live QC meters
+
+- [x] [Read and compare six QC meter taps](qc-meters.md) in the CLI and MCP. Test peak and median differences, mismatched input peaks, missing readings, full scale and changes of selection with synthetic data. On a silent full-size QC, complete a live subscription and report no frames without changing the working preset.
+- [ ] Confirm levels with a player performing the same riff twice and compare the reported differences against the QC display.
 
 ## Reamp level comparison
 

@@ -27,7 +27,7 @@ pub struct VerificationPlan {
 
 impl VerificationPlan {
     pub(super) fn records_scalar_grids(&self) -> bool {
-        self.review["version"] == 6 || self.review["version"] == 7
+        matches!(self.review["version"].as_u64(), Some(6 | 7 | 9 | 10))
     }
     /// Separately approved reversible tests for switches, exact choices
     /// and controls with a single binary dependency. Never clear edits.
@@ -39,6 +39,27 @@ impl VerificationPlan {
         isolation: Isolation,
     ) -> Result<Self> {
         Self::for_schema(source, spare, ids, per_model, false, isolation, 6)
+    }
+
+    /// Verify both mic switches separately, with a reversal after each.
+    pub fn mic_bypass(
+        source: VacantGrid,
+        spare: u8,
+        id: u32,
+        isolation: Isolation,
+    ) -> Result<Self> {
+        Self::for_schema(source, spare, &[id], 0, false, isolation, 10)
+    }
+
+    /// Exercise shared bypass on otherwise numeric, generated blocks. Both
+    /// transitions require full readbacks and the batch must finish cleanly.
+    pub fn bypass_only(
+        source: VacantGrid,
+        spare: u8,
+        ids: &[u32],
+        isolation: Isolation,
+    ) -> Result<Self> {
+        Self::for_schema(source, spare, ids, 0, false, isolation, 9)
     }
 
     pub fn new(
@@ -56,7 +77,7 @@ impl VerificationPlan {
             per_model,
             discard_existing,
             isolation,
-            4,
+            8,
         )
     }
 
@@ -94,10 +115,13 @@ impl VerificationPlan {
         }
         let catalog = crate::qc::Catalog::from_target(raw)?;
         ensure!(
-            matches!(version, 1..=6) && (version < 5 || !discard_existing),
+            matches!(version, 1..=6 | 8..=10)
+                && (!matches!(version, 5 | 6 | 9 | 10) || !discard_existing)
+                && (version != 10 || (per_model == 0 && ids.len() == 1))
+                && (version != 9 || (per_model == 0 && (1..=16).contains(&ids.len()))),
             "unsupported QC trial"
         );
-        let selected = if ids.is_empty() && version >= 5 {
+        let selected = if ids.is_empty() && matches!(version, 5 | 6) {
             catalog.extended_candidates()
         } else if ids.is_empty() {
             catalog.grid_candidates()
@@ -116,9 +140,25 @@ impl VerificationPlan {
         );
         let mut trials = vec![];
         for &id in &selected {
-            let mut trial = catalog.trial_for_schema(id, version)?;
+            let mut trial = if version == 10 {
+                catalog.mic_bypass_trial(id)?
+            } else if version == 9 {
+                let spec = catalog.spec(id)?;
+                let mut t = catalog.trial_for_schema(id, 4)?;
+                ensure!(
+                    spec.generated()
+                        && !matches!(spec.category, 13 | 14 | 27 | 29)
+                        && !t.probes.is_empty(),
+                    "choose an ordinary generated QC model with numeric settings for a bypass trial"
+                );
+                t.probes.clear();
+                t.bypass_test = true;
+                t
+            } else {
+                catalog.trial_for_schema(id, version)?
+            };
             ensure!(
-                version < 5 || !trial.probes.is_empty(),
+                !matches!(version, 5 | 6) || !trial.probes.is_empty(),
                 "no additional QC trial controls on model {id}"
             );
             if per_model != 0 {
@@ -126,6 +166,13 @@ impl VerificationPlan {
             }
             trials.push(trial);
         }
+        // V8 adds calibrated parametric band gains. Preserve the exact v4
+        // approval for unaffected models and reconstruct v4 without them.
+        let version = if version == 8 && !trials.iter().any(Trial::has_band_gains) {
+            4
+        } else {
+            version
+        };
         let controls = trials.iter().map(|t| t.probes.len()).sum::<usize>();
         let mut review = json!({"format":"rigzen.qc.verification","version":version,"firmware":crate::firmware::COROS,
             "rehearsal":rehearse::check(&trials)?,
@@ -143,6 +190,16 @@ impl VerificationPlan {
         }
         if version == 6 {
             gated::review(&trials, &mut review)?;
+        }
+        if version == 10 {
+            review["method"] = json!(
+                "Verify both microphone switches on a disconnected cabinet. Bypass one microphone at a time, check the grid and restore it before the next change."
+            );
+        }
+        if version == 9 {
+            review["method"] = json!(
+                "Insert each isolated block, invert shared bypass across all eight scenes and reverse it. Check both readbacks and return to the original blank."
+            );
         }
         if version >= 2 {
             let ids = trials

@@ -30,6 +30,12 @@ pub struct Options {
     /// Only numeric controls without verified adjustment and reversal in the provided evidence.
     #[arg(long, requires="id", conflicts_with_all=["tone","per_model","discard_existing","clear_only","extended","structure","mic_map","scene_key"])]
     unverified: bool,
+    /// Test both mic bypass switches on one reviewed cabinet, restoring each separately.
+    #[arg(long, requires="id", conflicts_with_all=["bypass_only","per_model","tone","unverified","extended","discard_existing","clear_only","structure","mic_map","scene_key","scene_batch","coupled_selector","looper_menu","evidence"])]
+    mic_bypass: bool,
+    /// Test and reverse only shared bypass on ordinary numeric models.
+    #[arg(long, requires="id", conflicts_with_all=["per_model","tone","unverified","extended","discard_existing","clear_only","structure","mic_map","scene_key","scene_batch","coupled_selector","looper_menu","evidence"])]
+    bypass_only: bool,
     /// Full revised tone with the same blocks and numeric keys. Repeat in order.
     #[arg(long, requires = "tone")]
     revision: Vec<PathBuf>,
@@ -133,6 +139,13 @@ impl Options {
                 anyhow::bail!("choose only --id 27000 with --looper-menu")
             };
             VerificationPlan::looper_menu(backup.vacant()?, self.spare, *id, &key, isolation)?
+        } else if self.mic_bypass {
+            let [id] = self.id.as_slice() else {
+                anyhow::bail!("choose a single QC cabinet for --mic-bypass");
+            };
+            VerificationPlan::mic_bypass(backup.vacant()?, self.spare, *id, isolation)?
+        } else if self.bypass_only {
+            VerificationPlan::bypass_only(backup.vacant()?, self.spare, &self.id, isolation)?
         } else if self.unverified {
             let measurements =
                 with_evidence(Catalog::from_target(backup.qc_catalog()?)?, self.evidence)?;

@@ -65,10 +65,21 @@ impl Catalog {
             let mut t = self.looper_trial()?;
             t.probes.retain(|p| self.looper_menu_verified(&p.key));
             Ok(t)
-        } else if gated {
-            self.gated_trial(id)
         } else {
-            self.extended_trial(id)
+            let mut t = if gated {
+                self.gated_trial(id)?
+            } else {
+                self.extended_trial(id)?
+            };
+            if models::model(id).is_some_and(|m| m.tone_mic_menu)
+                && self
+                    .1
+                    .get(&id)
+                    .is_some_and(|m| mic_bypass::KEYS.iter().all(|k| m.settings.contains_key(*k)))
+            {
+                t.probes.extend(self.mic_bypass_trial(id)?.probes);
+            }
+            Ok(t)
         }
     }
 }

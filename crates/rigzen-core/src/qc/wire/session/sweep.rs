@@ -36,9 +36,9 @@ struct Phones {
 }
 
 #[derive(Clone, PartialEq)]
-struct State {
-    pointer: Pointer,
-    preset: Vec<u8>,
+pub(super) struct State {
+    pub(super) pointer: Pointer,
+    pub(super) preset: Vec<u8>,
 }
 struct Observation {
     inventory: Inventory,
@@ -88,7 +88,7 @@ impl<T: Transport> Session<'_, T> {
         Ok(lists)
     }
 
-    fn state(&mut self) -> Result<State> {
+    pub(super) fn state(&mut self) -> Result<State> {
         let pointer = self.current()?;
         let a: Grid = self.request(PRESET)?;
         let next = self.current()?;

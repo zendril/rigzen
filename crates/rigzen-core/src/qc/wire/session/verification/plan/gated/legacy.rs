@@ -5,7 +5,9 @@ use crate::qc::{
     Catalog,
     preset::Preset,
     source::{
-        repository::tests::{extended_catalog, verification_catalog},
+        repository::tests::{
+            extended_catalog, parametric_xml, synthetic_repo, verification_catalog,
+        },
         tests::neutral_grid,
     },
 };
@@ -30,8 +32,10 @@ fn archived_scalar_journals_keep_their_versions_without_authorizing_gate_writes(
         0,
         Isolation::default(),
     )?;
-    for version in 1..=5 {
-        let repo = if version == 5 {
+    for (id, version) in (1..=5).map(|v| (37, v)).chain([(4001, 4)]) {
+        let repo = if id == 4001 {
+            synthetic_repo(&parametric_xml(id, 3))
+        } else if version == 5 {
             extended_catalog()
         } else {
             verification_catalog()
@@ -39,7 +43,7 @@ fn archived_scalar_journals_keep_their_versions_without_authorizing_gate_writes(
         let old = VerificationPlan::for_schema(
             original(&repo)?,
             8,
-            &[37],
+            &[id],
             0,
             false,
             Isolation::default(),
@@ -55,22 +59,22 @@ fn archived_scalar_journals_keep_their_versions_without_authorizing_gate_writes(
         let hash = digest(&grid);
         let mut events = vec![
             json!({"observed":"before","sha256":digest(old.source.working_grid())}),
-            json!({"intent":"insert","model":37,"position":7,"before":digest(old.source.working_grid())}),
-            json!({"observed":"insertion_readback","model":37,"sha256":hash}),
+            json!({"intent":"insert","model":id,"position":7,"before":digest(old.source.working_grid())}),
+            json!({"observed":"insertion_readback","model":id,"sha256":hash}),
         ];
         for p in &trial.probes {
             let probe = serde_json::to_value(p)?;
             assert!(probe.get("gate").is_none());
             assert_eq!(probe.get("extended").is_some(), version == 5);
-            let (from, edited) = compare::scalar(&grid, 37, p.index, p.target)?;
+            let (from, edited) = compare::scalar(&grid, id, p.index, p.target)?;
             events.extend([
-                json!({"intent":"probe","model":37,"probe":probe,"from_bits":from.to_bits()}),
-                json!({"intent":"restore","model":37,"index":p.index,"observed_sha256":digest(&edited)}),
-                json!({"verified":"shared_scalar","model":37,"probe":probe,"insertion_bits":from.to_bits(),"restored_sha256":hash}),
+                json!({"intent":"probe","model":id,"probe":probe,"from_bits":from.to_bits()}),
+                json!({"intent":"restore","model":id,"index":p.index,"observed_sha256":digest(&edited)}),
+                json!({"verified":"shared_scalar","model":id,"probe":probe,"insertion_bits":from.to_bits(),"restored_sha256":hash}),
             ]);
         }
         events.extend([
-            json!({"verified":"model","model":37,"tested":trial.probes.len()}),
+            json!({"verified":"model","model":id,"tested":trial.probes.len()}),
             json!({"intent":"select_verified_blank","from_sha256":hash,"position":8,"dirty":true}),
             json!({"observed":"clean_blank","position":8,"sha256":digest(old.source.working_grid())}),
         ]);
@@ -93,6 +97,37 @@ fn archived_scalar_journals_keep_their_versions_without_authorizing_gate_writes(
             catalog.summary()["isolated_tests"]["shared_parameters_verified"],
             trial.probes.len()
         );
+        if id == 4001 {
+            // The archived trial adjusted OUTPUT only. The insertion supplies
+            // defaults for the gains but no authority to write them.
+            assert_eq!(trial.probes.len(), 1);
+            assert!(!trial.has_band_gains());
+            assert_eq!(catalog.unverified_numeric_keys(id)?.len(), 3);
+            let missing = VerificationPlan::unverified(
+                original(&repo)?,
+                8,
+                &[id],
+                Isolation::default(),
+                &catalog,
+            )?;
+            assert_eq!(missing.review()["version"], 7);
+            assert_eq!(missing.review()["max_control_tests"], 3);
+            assert!(missing.trials[0].probes.iter().all(|p| p.display == -0.1));
+            let full =
+                VerificationPlan::new(original(&repo)?, 8, &[id], 0, false, Isolation::default())?;
+            assert_eq!(full.review()["version"], 8);
+            assert_eq!(full.trials[0].probes.len(), 4);
+            assert_ne!(full.approval, old.approval);
+            let scene = VerificationPlan::scene_batch(
+                original(&repo)?,
+                8,
+                &[id],
+                "numeric",
+                Isolation::default(),
+            )?;
+            assert_eq!(scene.review()["version"], 3);
+            assert_eq!(scene.review()["controls"], 4);
+        }
         assert!(old.approve(&active.approval).is_err());
     }
     Ok(())

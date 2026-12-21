@@ -8,7 +8,13 @@ struct Counts {
     measured_insertion_defaults: usize,
     adjusted_and_reversed: usize,
     unverified_adjustments: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pending_band_gains: usize,
     scene_trials: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Default, Serialize)]
@@ -29,7 +35,7 @@ pub(super) struct Report {
 }
 
 impl Catalog {
-    /// Exact keys from catalog_session.numeric_keys that have no completed
+    /// Exact numeric candidates, including pending band gains, without a completed
     /// shared adjustment and reversal in the supplied model trial journals.
     /// This is a selection aid only. It does not authorize a trial.
     pub fn unverified_numeric_keys(&self, id: u32) -> Result<Vec<String>> {
@@ -38,7 +44,7 @@ impl Catalog {
 
     fn numeric_model_coverage(&self, id: u32) -> Result<Model> {
         let trial = self.trial(id)?;
-        let scope = self.session_controls(&trial)?;
+        let scope = self.numeric_candidates(&trial)?;
         let mut model = Model {
             id,
             ..Default::default()
@@ -64,6 +70,7 @@ impl Catalog {
                 }
             }
             model.counts.numeric_controls += 1;
+            model.counts.pending_band_gains += usize::from(scale.pending_band_gain(id));
             if scale.observed.is_some() {
                 model.counts.measured_insertion_defaults += 1;
             } else {
@@ -90,15 +97,15 @@ impl Catalog {
 }
 
 impl Report {
-    pub(super) fn numeric_controls(&self) -> usize {
-        self.totals.numeric_controls
+    pub(super) fn rehearsable_controls(&self) -> usize {
+        self.totals.numeric_controls - self.totals.pending_band_gains
     }
 
     pub(super) fn record(&mut self, catalog: &Catalog, id: u32, session: &Value) -> Result<()> {
         let model = if let Some(expected) = session.get("shared_numeric") {
             let model = catalog.numeric_model_coverage(id)?;
             ensure!(
-                *expected == model.counts.numeric_controls,
+                *expected == model.counts.numeric_controls - model.counts.pending_band_gains,
                 "numeric coverage and discovery disagree for QC model {id}"
             );
             model
@@ -111,6 +118,7 @@ impl Report {
             }
         };
         self.totals.numeric_controls += model.counts.numeric_controls;
+        self.totals.pending_band_gains += model.counts.pending_band_gains;
         self.totals.measured_insertion_defaults += model.counts.measured_insertion_defaults;
         self.totals.adjusted_and_reversed += model.counts.adjusted_and_reversed;
         self.totals.unverified_adjustments += model.counts.unverified_adjustments;

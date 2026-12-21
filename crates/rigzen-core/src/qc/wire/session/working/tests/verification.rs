@@ -28,6 +28,7 @@ enum Failure {
     AfterBlank,
     ChangedMetadata,
     SharedBypass,
+    NumericBypass,
     BypassDrift,
 }
 struct Receiver {
@@ -182,7 +183,9 @@ impl Receiver {
         if self.fault == Failure::Unknown {
             anyhow::bail!("delivery unknown");
         }
-        if matches!(self.fault, Failure::SharedBypass | Failure::BypassDrift) {
+        if matches!(self.fault, Failure::SharedBypass | Failure::BypassDrift)
+            || (self.fault == Failure::NumericBypass && self.edits > 1)
+        {
             let mask = &mut self.grid.bypass[2].columns[0];
             if self.edits == 1 {
                 assert_eq!(body, &[26, 10, 90, 8, 42, 4, 8, 38, 40, 0, 112, 2]);
@@ -227,6 +230,11 @@ impl Receiver {
                         .collect(),
                     ..Default::default()
                 };
+                if self.fault == Failure::NumericBypass {
+                    let mask = &mut self.grid.bypass[2].columns[0];
+                    mask.scene_mode = Some(false);
+                    mask.scenes = vec![qc::preset::Flag { bypass: false }; 8];
+                }
                 if self.fault == Failure::ChangedMetadata {
                     self.grid.scene_labels[0] = "changed".into();
                 }
@@ -499,6 +507,78 @@ fn reversible_probe_and_separate_discard_authority() -> Result<()> {
         assert_eq!(entry["verified_shared_controls"][0]["probe"]["unit"], "dB");
         assert_eq!(entry["skipped"], serde_json::json!([]));
         assert_eq!((qc.position, qc.dirty, qc.recalls), (7, false, 2));
+    }
+    Ok(())
+}
+
+#[test]
+fn numeric_bypass_needs_both_readbacks_and_clean_return() -> Result<()> {
+    let build =
+        |ids: &[u32]| VerificationPlan::bypass_only(start(false)?, 8, ids, Default::default());
+    for invalid in [&[][..], &[38], &[37, 37]] {
+        assert!(build(invalid).is_err());
+    }
+    assert!(VerificationPlan::bypass_only(start(true)?, 8, &[37], Default::default()).is_err());
+    let plan = build(&[37])?;
+    let review = plan.review().clone();
+    assert_eq!(review["max_bypass_writes"], 2);
+    assert_eq!(review["max_parameter_writes"], 0);
+    let mut qc = Receiver::new(Failure::NumericBypass, false)?;
+    let mut rows = vec![];
+    let mut snapshots = std::collections::BTreeMap::new();
+    let mut checks = vec![];
+    verify_models(
+        &mut qc,
+        plan.approve(review["plan_id"].as_str().unwrap())?,
+        |mut row, data| {
+            let n = rows.len() + 1;
+            row["sequence"] = n.into();
+            if let Some(bytes) = data {
+                snapshots.insert(n, bytes.to_vec());
+                row["file"] = format!("grid-{n:06}.pb").into();
+            }
+            if row["observed"] == "shared_bypass" {
+                checks.push(n);
+            }
+            rows.push(row);
+            Ok(())
+        },
+    )?;
+    assert_eq!((qc.edits, qc.recalls, checks.len()), (3, 2, 2));
+    let replay = |events: &[Value], corrupt: Option<usize>| {
+        let mut log = vec![];
+        for e in events {
+            serde_json::to_writer(&mut log, e)?;
+            log.push(b'\n');
+        }
+        qc::Catalog::from_target(&verification_catalog())?.with_trials(
+            start(false)?,
+            &serde_json::to_vec(&review)?,
+            &log,
+            |n| {
+                Ok(if Some(n) == corrupt {
+                    vec![]
+                } else {
+                    snapshots[&n].clone()
+                })
+            },
+        )
+    };
+    let book = replay(&rows, None)?;
+    assert_eq!(
+        book.summary()["isolated_tests"]["shared_bypass_verified"],
+        1
+    );
+    assert_eq!(
+        book.summary()["isolated_tests"]["shared_parameters_verified"],
+        0
+    );
+    assert!(replay(&rows[..rows.len() - 1], None).is_err());
+    for n in checks {
+        assert!(replay(&rows, Some(n)).is_err());
+        let mut altered = rows.clone();
+        altered[n - 1]["model"] = 38.into();
+        assert!(replay(&altered, None).is_err());
     }
     Ok(())
 }

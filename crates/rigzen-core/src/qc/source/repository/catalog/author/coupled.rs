@@ -342,20 +342,23 @@ impl Catalog {
             if spec.coupled.iter().any(|g| g.observed.contains_key(key)) {
                 return "Use the exact five-setting Multivoicer group and provide matching isolated activation and reversal trials";
             }
-            if let Some(field) = spec.fields.iter().flatten().find(|f| f.key == key)
-                && field.draft_only.is_some()
-            {
-                return match field.draft_only {
-                    Some("looper_configuration") => {
-                        "Use matching evidence from a completed --looper-menu trial for this exact Looper X key"
-                    }
-                    Some("named_mode") => {
-                        "This setting and its named prerequisite are draft-only until the full sequence is verified"
-                    }
-                    _ => {
-                        "This control requires multiple switches. Keep the group offline until the full sequence is verified"
-                    }
-                };
+            if let Some(field) = spec.fields.iter().flatten().find(|f| f.key == key) {
+                if eq::band_gain(id, field.index) {
+                    return "Use matching shared adjustment and reversal evidence from --unverified for this EQ band";
+                }
+                if field.draft_only.is_some() {
+                    return match field.draft_only {
+                        Some("looper_configuration") => {
+                            "Use matching evidence from a completed --looper-menu trial for this exact Looper X key"
+                        }
+                        Some("named_mode") => {
+                            "This setting and its named prerequisite are draft-only until the full sequence is verified"
+                        }
+                        _ => {
+                            "This control requires multiple switches. Keep the group offline until the full sequence is verified"
+                        }
+                    };
+                }
             }
         }
         "Use a shared numeric key or an edit verified with --extended from tone models"

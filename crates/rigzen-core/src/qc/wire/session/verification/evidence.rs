@@ -5,7 +5,7 @@ use super::*;
 use crate::qc::{Catalog, source::repository::Measurement};
 use std::collections::BTreeMap;
 
-// A v6 or v7 journal names every gated transition. Recompute its intent and
+// Scalar journals name every transition. Recompute its intent and
 // readback from the model and insertion, accepting only recorder metadata.
 fn expect(events: &[Value], at: &mut usize, expected: &Value) -> Result<()> {
     let mut row = events.get(*at).context("truncated QC gated trial")?.clone();
@@ -267,7 +267,30 @@ impl Catalog {
                     "insertion_normalized":from,"tested_display":p.tested_value(),"tested_normalized":p.target}));
                 at += 3;
             }
-            if t.bypass_test {
+            if t.bypass_test && review["version"] == 9 {
+                let (from, changed) = compare::bypass(&grid, 0, t.id)?;
+                for (before, value, after) in [(&grid, !from, &changed), (&changed, from, &grid)] {
+                    expect(
+                        step,
+                        &mut at,
+                        &json!({"intent":"bypass","model":t.id,"value":value,"before":crate::digest(before)}),
+                    )?;
+                    expect(
+                        step,
+                        &mut at,
+                        &json!({"observed":"shared_bypass","model":t.id,"sha256":crate::digest(after)}),
+                    )?;
+                    ensure!(
+                        read_grid(current + at)? == *after,
+                        "QC shared bypass readback changed"
+                    );
+                }
+                expect(
+                    step,
+                    &mut at,
+                    &json!({"verified":"shared_bypass","model":t.id,"initial":from,"restored_sha256":hash}),
+                )?;
+            } else if t.bypass_test {
                 let log = step
                     .get(at..at + 3)
                     .context("missing shared bypass checks")?;
@@ -334,6 +357,26 @@ impl Catalog {
         }
         ensure!(!rows.is_empty(), "no completed QC model trials in journal");
         let complete_batch = rows.len() == plan.trials.len();
+        if matches!(review["version"].as_u64(), Some(9 | 10)) {
+            let mic = review["version"] == 10;
+            ensure!(
+                (!mic || rows.values().all(|row| row.settings.len() == 2))
+                    && complete_batch
+                    && completed_shared_run(
+                        &plan,
+                        &events[current..],
+                        current,
+                        position,
+                        &blank,
+                        &mut read_grid,
+                    )?
+                    && events.last().is_some_and(|e| e["shared_bypass_verified"]
+                        == if mic { 0 } else { plan.trials.len() }
+                        && e["shared_parameters_verified"] == if mic { 2 } else { 0 }
+                        && e["audio_playback"] == false),
+                "incomplete shared bypass trial"
+            );
+        }
         self.add_observations(
             plan.review()["catalog_sha256"]
                 .as_str()
@@ -389,7 +432,7 @@ fn completed_shared_run(
         _ => return Ok(false),
     };
     Ok(result["format"] == "rigzen.qc.verification.result"
-        && result["version"] == 6
+        && result["version"] == plan.review()["version"]
         && result["plan_id"] == plan.approval
         && result["catalog_sha256"] == plan.review()["catalog_sha256"]
         && result["models_inserted"] == plan.trials.len()

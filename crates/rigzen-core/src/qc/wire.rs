@@ -18,6 +18,7 @@ pub use session::catalog_save::{
 };
 pub use session::read_asset_inventory;
 pub use session::read_created;
+pub(super) use session::read_meter;
 pub(crate) use session::recorded_catalog;
 pub(in crate::qc) use session::verification::structure as catalog_structure;
 pub use session::verification::structure::StructuralTest;

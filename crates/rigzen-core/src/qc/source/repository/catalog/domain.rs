@@ -14,6 +14,10 @@ pub(super) enum Domain<'a> {
         unit: &'a str,
         integer: bool,
         steps: Option<u32>,
+        // An explicit calibrated increment. A step count by itself is not
+        // sufficient to quantize an arbitrary continuous control.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        increment: Option<f64>,
         #[serde(flatten)]
         curve: Curve,
     },
@@ -29,6 +33,12 @@ pub(super) enum Domain<'a> {
 pub(super) enum Curve {
     Power { skew: f64 },
     Table { x: Vec<f64>, y: Vec<f64> },
+}
+
+pub(super) fn on_step(value: f64, increment: f64) -> bool {
+    // Compare in display units, allowing only the roundoff of the division.
+    let steps = value / increment;
+    (steps - steps.round()).abs() <= f64::EPSILON * steps.abs().max(1.) * 2.
 }
 
 fn number(s: &str) -> Option<f64> {
@@ -129,6 +139,7 @@ impl<'a> Domain<'a> {
                     unit,
                     integer,
                     steps,
+                    increment: None,
                     curve,
                 })
             }
@@ -176,12 +187,19 @@ impl<'a> Domain<'a> {
                 min,
                 max,
                 integer,
+                increment,
                 curve,
                 ..
             } => {
                 let n = v.as_f64().context("use a shared number in display units")?;
                 ensure!((*min..=*max).contains(&n), "value outside declared bounds");
                 ensure!(!integer || n.fract() == 0., "expected a whole number");
+                if let Some(step) = increment {
+                    ensure!(
+                        on_step(n, *step),
+                        "expected increments of {step} in display units"
+                    );
+                }
                 match curve {
                     Curve::Power { skew } => ((n - min) / (max - min)).powf(*skew),
                     Curve::Table { x, y } => {

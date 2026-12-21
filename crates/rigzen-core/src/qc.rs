@@ -7,6 +7,7 @@ pub use source::repository::Catalog;
 mod coverage;
 pub(crate) mod edit;
 mod evidence;
+pub mod meter;
 pub(crate) mod models;
 mod observations;
 mod patch;

@@ -112,7 +112,7 @@ pub(super) fn exercise(
     plan: &VerificationPlan,
     mut execute: impl FnMut(Step, u8, &[u8], bool) -> Result<Vec<u8>>,
 ) -> Result<Value> {
-    if plan.review()["version"] == 2 {
+    if matches!(plan.review()["version"].as_u64(), Some(2 | 3)) {
         return batch::exercise(plan, execute);
     }
     let start = plan.source.position();
@@ -172,7 +172,7 @@ pub(super) fn replay(
     journal: &[u8],
     read: impl FnMut(usize) -> Result<Vec<u8>>,
 ) -> Result<()> {
-    if preview["version"] == 2 {
+    if matches!(preview["version"].as_u64(), Some(2 | 3)) {
         return batch::replay(catalog, source, preview, journal, read);
     }
     let model = serde_json::from_value(preview["model"].clone())?;

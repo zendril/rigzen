@@ -33,7 +33,7 @@ impl VerificationPlan {
             let pending = measured.unverified_numeric_keys(id)?;
             if !pending.is_empty() {
                 let trial = measured.trial(id)?;
-                let scope = measured.session_controls(&trial)?;
+                let scope = measured.numeric_candidates(&trial)?;
                 for p in &trial.probes {
                     if pending.contains(&p.key)
                         && let Some(raw) = scope.numeric.get(&p.key).and_then(|s| s.observed)
@@ -91,7 +91,7 @@ impl VerificationPlan {
             );
             if let Some(fields) = starts.get(&trial.id) {
                 ensure!(!fields.is_empty(), "empty QC measurements");
-                let scope = catalog.session_controls(trial)?;
+                let scope = catalog.numeric_candidates(trial)?;
                 let mut values = BTreeMap::new();
                 for (key, &bits) in fields {
                     let raw = f32::from_bits(bits);

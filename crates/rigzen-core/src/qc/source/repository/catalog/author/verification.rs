@@ -54,8 +54,10 @@ impl Catalog {
     ) -> Result<Trial> {
         let mut trial = self.trial(id)?;
         ensure!(
-            bypass.is_none() || trial.bypass_test,
-            "shared bypass trial is limited to models with no eligible numeric controls"
+            bypass.is_none()
+                || trial.bypass_test
+                || (id != 27000 && self.1.get(&id).is_some_and(|m| m.bypass)),
+            "shared bypass needs a verified reversal for numeric models"
         );
         trial.bypass = bypass;
         trial.bypass_test = false;
@@ -73,7 +75,8 @@ impl Catalog {
                 .and_then(|d| d["insertion_normalized"].as_f64())
                 .map(|n| n as f32);
             let value = &settings[&p.key];
-            let domain = Domain::parse(params[p.index]).context("missing QC control domain")?;
+            let domain = eq::numeric_domain(id, p.index, params[p.index])
+                .context("missing QC control domain")?;
             p.display = value
                 .as_f64()
                 .context("expected a shared numeric QC value")?;
@@ -124,7 +127,7 @@ impl Catalog {
     }
 
     pub(crate) fn trial(&self, id: u32) -> Result<Trial> {
-        self.trial_for_schema(id, 4)
+        self.trial_for_schema(id, 8)
     }
 
     pub(crate) fn trial_for_schema(&self, id: u32, version: u8) -> Result<Trial> {
@@ -134,7 +137,7 @@ impl Catalog {
         if version == 5 {
             return self.extended_trial(id);
         }
-        ensure!(matches!(version, 1..=4), "unsupported QC trial version");
+        ensure!(matches!(version, 1..=4 | 8), "unsupported QC trial version");
         let spec = self.spec(id)?;
         let special = version >= 3
             && matches!(
@@ -169,9 +172,9 @@ impl Catalog {
                     (version, i, p.name.as_str()),
                     (3, 10, "HIGH PASS")
                         | (3, 11, "LOW PASS")
-                        | (4, 8, "PLAYBACK LEVEL")
-                        | (4, 9, "OVERDUB LEVEL")
-                        | (4, 12, "THRESHOLD")
+                        | (4 | 8, 8, "PLAYBACK LEVEL")
+                        | (4 | 8, 9, "OVERDUB LEVEL")
+                        | (4 | 8, 12, "THRESHOLD")
                 )
             {
                 continue;
@@ -183,7 +186,11 @@ impl Catalog {
             {
                 continue;
             }
-            let Some(domain) = Domain::parse(p) else {
+            // Preserve the original addresses and order of v1–v4 receipts.
+            if version < 8 && eq::band_gain(id, i) {
+                continue;
+            }
+            let Some(domain) = eq::numeric_domain(id, i, p) else {
                 continue;
             };
             let Domain::Continuous {
@@ -191,6 +198,7 @@ impl Catalog {
                 max,
                 integer,
                 unit,
+                increment,
                 curve: Curve::Power { .. },
                 ..
             } = domain
@@ -234,7 +242,7 @@ impl Catalog {
             };
             // A small reversible adjustment. Prefer reducing the display
             // setting, including levels. Do not drive either endpoint.
-            let delta = if integer { 1.0 } else { (max - min) / 100. };
+            let delta = increment.unwrap_or(if integer { 1.0 } else { (max - min) / 100. });
             let display = if declared - delta > min {
                 declared - delta
             } else {

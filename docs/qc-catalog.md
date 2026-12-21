@@ -95,7 +95,7 @@ rigzen qc-catalog regression --catalog private/catalog.json --library private/fi
 
 Rigzen exercises single blocks and mixed serial grids. It checks generated control keys, invalid values, stale approvals, a sparse revision, a repeated definition, and a YAML round trip. With evidence, it also encodes working changes on synthetic grids, checks for unintended route changes and requires a zero-request repeat. The output contains counts only. These commands never open a device, reserve a slot, or prove that a particular combination fits the QC.
 
-On the full-size 4.1.0 observation, this checked 599 individual drafts and 75 mixed grids. The measured run rehearsed one representative revision per model, including 592 numeric changes and seven bypass changes. A separate pass encoded all 4,068 advertised shared numeric settings on synthetic grids. `rehearsed_numeric_controls` counts offline checks. For [isolated hardware coverage](#coverage-on-coros-410), supply the private journals and check `numeric_coverage.adjusted_and_reversed` separately.
+On the full-size 4.1.0 observation, this checked 599 individual drafts and 75 mixed grids. The measured run rehearsed one representative revision per model, including 592 numeric changes and seven bypass changes. A separate pass encoded all 4,079 advertised shared numeric settings on synthetic grids. `rehearsed_numeric_controls` counts offline checks. For [isolated hardware coverage](#coverage-on-coros-410), supply the private journals and check `numeric_coverage.adjusted_and_reversed` separately.
 
 ## Edit a connected catalog tone
 
@@ -269,6 +269,43 @@ This offline preview removes already tested shared keys and drops models with no
 
 If a prior insertion disagreed with the declared value, the plan pins the measured positions in `measured_start_bits`. It computes a small adjustment from the measured value using the catalog scale and validates the requested display value again. A new insertion must reproduce every pinned value on that model exactly before the first setting change. The reversal restores the measured starting value. A changed insertion stops the trial.
 
+### Adjust a parametric EQ band
+
+On full-size CorOS 4.1.0, Parametric-8 (4000) and Parametric-3 (4001) accept band gains from −12 to +12 dB in 0.1 dB steps. Use the exact numbered key. This example cuts a low midrange band by half a decibel.
+
+```yaml
+format: rigzen.tone
+version: 1
+name: Mid trim
+blocks:
+  R1C1:
+    id: 4000
+    controls:
+      2 FREQ (Hz): 310
+      2 Q: 1.3
+      2 GAIN (dB): -0.5
+```
+
+The scale applies to the matching band declarations only. It leaves global output EQ protected. Check `tone models 4000` with the same catalog and evidence used for the session. A previous insertion or adjustment of another control on the block cannot verify a band gain. Supply the [shared trial](#target-missing-numeric-tests) for the band and a [separate scene trial](#verify-several-scene-controls-together) for scene edits. Check `catalog_session.numeric_keys` and `scene_numeric_keys` before requesting changes.
+
+The following previews use a private target and two vacant positions. Replace the example alternate with your own. Earlier numeric journals still replay with their original control lists.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 4000,4001 --unverified --evidence private/previous
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 4000,4001 --scene-batch numeric
+```
+
+### Verify block and microphone bypass
+
+Use `--bypass-only` for a generated block that already has numeric controls. The test inverts the block's shared bypass state across all eight scenes, checks the readback and restores it. For one reviewed two-mic factory cabinet, `--mic-bypass` tests each microphone switch independently. It leaves the block active and the microphone choices unchanged.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 5007 --bypass-only
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 12033 --mic-bypass
+```
+
+Start clean. Review each plan separately before using the [isolated trial procedure](#verify-individual-settings). Both modes require a full journal through the return to the original blank. Include the resulting folders alongside prior evidence. Look for `shared_bypass` on the block, or for `MIC BYPASS [0]` and `MIC BYPASS [8]` in the cabinet's `extended_keys`. A value of `true` bypasses that microphone. These checks authorize shared edits only.
+
 ### Verify a numeric setting by scene
 
 A shared numeric trial alone cannot establish that assigning the control to scenes is safe. For a generated block, select one exact key from the shared controls and preview its separate trial on a disconnected row.
@@ -298,11 +335,11 @@ On CorOS 4.1.0, both drives passed three numeric controls each plus the BRIGHT a
 
 #### Connected scene coverage on CorOS 4.1.0
 
-On a full-size QC, 76 completed batches verified 4,501 distinct model and control pairs across 553 models. Each test assigned the control to scenes, changed scene A, checked that B through H stayed unchanged and reversed the value. Every batch restored the original blank and preserved the entire preset directory.
+On a full-size QC, 77 completed batches verified 4,512 distinct model and control pairs across 553 models. Each test assigned the control to scenes, changed scene A, checked that B through H stayed unchanged and reversed the value. Every batch restored the original blank and preserved the entire preset directory.
 
 | Control type | Controls | Models |
 | --- | ---: | ---: |
-| Independent numeric settings | 3,806 | 551 |
+| Independent numeric settings | 3,817 | 551 |
 | Switches | 629 | 304 |
 | Settings with a fixed parent | 66 | 60 |
 
@@ -334,7 +371,7 @@ Use an archive of a clean blank and a `rigzen.tone` file. Use the catalog from t
 rigzen qc-catalog verify --capture private/blank --spare 8 --tone private/clean.yaml --revision private/brighter.yaml --revision private/brighter.yaml
 ```
 
-Use serial row 1 blocks with shared numeric settings. The four blocks listed under `bypass_only_ids` in a full preview support a shared boolean `bypass` test instead. Supply each revision as a complete document with the same columns, models and control keys. Keep lane controls, scene assignments, latches, Looper X and external routes out of a tone test. The ordinary approval and isolation rules above apply to execution. A dirty start is never allowed for this mode.
+Use serial row 1 blocks with shared numeric settings. The blocks listed under `bypass_only_ids` in a full preview support a shared boolean `bypass` test instead. For a numeric block, include its completed shared bypass trial before requesting `bypass`. Supply each revision as a complete document with the same columns, models and control keys. Keep lane controls, scene assignments, latches, Looper X and external routes out of a tone test. The ordinary approval and isolation rules above apply to execution. A dirty start is never allowed for this mode.
 
 For a capture or IR tone, add `--library private/files.json` to both preview and execution. The approval pins the library and device. Execution repeats both directory reads before inserting anything. Each requested capture selects a key and name together. Each IR key also makes the QC fill its channel's display name. Rigzen checks the exact result across eight scenes and all unrelated bytes. Revisions may swap files. A repeat skips unchanged selectors. Numeric controls return to their insertion values, then blank selection removes the temporary blocks and file references together. The result reports selector writes separately. This tests working state only. It does not establish audio output, preset persistence or general live editing support.
 
@@ -363,7 +400,9 @@ These local records cannot authenticate a device, grant write access, confirm a 
 
 ### Coverage on CorOS 4.1.0
 
-On a full-size 4.1.0 QC, all **599 draft blocks** inserted on the disconnected row and passed a reversible change. Together the model trial journals verify **4,068 of 4,068 eligible shared numeric controls** on 592 blocks and shared bypass on the remaining seven. Each numeric control passed an adjustment and an exact reversal. Four microphone settings differed from the declared insertion defaults. The targeted trials required each fresh insertion to reproduce the previously measured value before testing the control.
+On a full-size 4.1.0 QC, all **599 draft blocks** inserted on the disconnected row and passed a reversible change. Together the model trial journals verify **4,079 of 4,079 eligible shared numeric controls** on 592 blocks and shared bypass on the remaining seven. Each numeric control passed an adjustment and an exact reversal. Four microphone settings differed from the declared insertion defaults. The targeted trials required each fresh insertion to reproduce the previously measured value before testing the control.
+
+All eleven Parametric-8 and Parametric-3 band gains passed both shared and scene tests. An isolated EQ block accepted six settings, then a two-gain revision, with zero edits on an identical repeat. The tests restored the original values. Opto Comp (M) passed shared block bypass and one two-mic cabinet passed both microphone switches. These results verify the working grid. They do not measure acoustic response.
 
 Two blank selections stopped without a confirmed reply. Two independent reads each time established which position was active and confirmed the directory. One case needed a separate reviewed discard of the temporary test block. The other had already reached the clean blank. Only completed model records contributed to coverage. The two incomplete models passed separate trials from a verified clean start. No selection was automatically retried.
 
@@ -377,7 +416,7 @@ Two blank selections stopped without a confirmed reply. Two independent reads ea
 
 The amp, cab and plate chain accepted three single-setting revisions. In a second chain with a capture and dual IR, changing gain, replacing just the second IR and replacing the capture each required one update. Repeating the last definition in each trial required zero edits. The clean grid and directory matched the starting records. There were no preset saves or listening checks. These measurements do not establish license status, support for every setting or general working-grid editing permissions.
 
-The completed [extended trials](#test-switches-and-dependent-controls) verified **1,041 additional shared controls across 404 models**. Of those, 162 required a particular mode. The tests switched modes 86 times to reach the settings and restored the original values afterward. Two Multivoicer selectors require separate group evidence. Only completed trials count. With the eight separately verified Looper X menus, the offline regression exercised 1,049 extended controls, 599 individual model plans and 75 mixed grids. The menu checks count separately from the ordinary `extended_candidates` list.
+The completed [extended trials](#test-switches-and-dependent-controls) verified **1,041 additional shared controls across 404 models**. Of those, 162 required a particular mode. The tests switched modes 86 times to reach the settings and restored the original values afterward. Two Multivoicer selectors require separate group evidence. Only completed trials count. With two separately verified microphone switches and eight Looper X menus, the offline regression exercised 1,051 extended controls, 599 individual model plans and 75 mixed grids. The microphone switches appear in `extended_candidates` after the completed trial. Looper menus count separately.
 
 Separate [microphone trials](#verify-a-cabinet-menu) covered cabinets 12079 and 12081. Each channel accepted ten alternatives to its insertion choice. All 40 changes and 40 reversals passed full-grid readback. Both trials finished on the original clean blank with the directory unchanged.
 
@@ -427,6 +466,6 @@ Two independent archived 4.1.0 target reads produced identical version 1 declara
 
 All 30 registered models passed the existing declaration checks. Of their 329 control positions, 275 were reviewed and 54 remained protected. The reviewed builder exposes 25 grid blocks and three lane roles.
 
-On the same observation, the draft planner accepted **599 grid blocks**. These comprised 25 reviewed blocks, 560 automatically editable blocks, ten editable loaders requiring named assets and four placement-only blocks. The remaining entries were three lanes, two routing helpers, 27 hidden or internal entries and two unresolved layouts. Of the grid blocks, 176 declared a direct or inherited plugin dependency. The offline check exercised 4,956 generated control keys, including [coupled and mode-dependent settings](qc-coupled.md). Across 38 simulated grids, each block took a revision, then the complete definitions reapplied without changes and round-tripped through YAML. Recompute the counts with `qc-catalog show` under `coverage.offline_authoring`.
+On the same observation, the draft planner accepted **599 grid blocks**. These comprised 25 reviewed blocks, 560 automatically editable blocks, ten editable loaders requiring named assets and four placement-only blocks. The remaining entries were three lanes, two routing helpers, 26 hidden or internal entries, one unrecognized looper layout and two unresolved layouts. Of the grid blocks, 176 declared a direct or inherited plugin dependency. The offline check exercised 4,967 generated control keys, including [coupled and mode-dependent settings](qc-coupled.md). Across 38 simulated grids, each block took a revision, then the complete definitions reapplied without changes and round-tripped through YAML. Recompute the counts with `qc-catalog show` under `coverage.offline_authoring`.
 
 Use Neural DSP's [device list](https://neuraldsp.com/device-list) for public model names, release introductions and plugin requirements. [Plugin activation](https://neuraldsp.com/getting-started/activating-plugins-on-quad-cortex) is a separate device and account check. Installed IRs, user captures, ownership, current settings and DSP availability need separate evidence. The repository [QC catalog skill](https://github.com/zendril/rigzen/blob/main/.agents/skills/qc-catalog/SKILL.md) covers follow-up investigation.

@@ -10,8 +10,10 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 mod coupled;
+mod eq;
 mod extended;
 mod looper;
+mod mic_bypass;
 mod regression;
 mod routing;
 mod verification;
@@ -100,6 +102,11 @@ fn fields(index: &Index, id: u32) -> std::result::Result<Spec<'_>, &'static str>
     {
         return Err("hidden_or_internal");
     }
+    // The output equalizer is never a grid block, even if a declaration
+    // drops its visibility flag or supplies literal numeric limits.
+    if id == 4004 {
+        return Err("output_equalizer");
+    }
     match category {
         14 if params
             .iter()
@@ -166,7 +173,17 @@ fn fields(index: &Index, id: u32) -> std::result::Result<Spec<'_>, &'static str>
         if coupled::member(id, i) {
             continue;
         }
-        let Some(domain) = coupled::domain(category, i, p) else {
+        let domain = if eq::band_gain(id, i) {
+            // These addresses are only defined on the original 4.1.0
+            // layouts. Do not guess from an inherited key or similar name.
+            if !eq::layout(id, &spec, params.len()) || !parents.is_empty() {
+                continue;
+            }
+            eq::numeric_domain(id, i, p)
+        } else {
+            coupled::domain(category, i, p)
+        };
+        let Some(domain) = domain else {
             continue;
         };
         let looper_menu = category == 27 && !matches!(domain, Domain::Continuous { .. });

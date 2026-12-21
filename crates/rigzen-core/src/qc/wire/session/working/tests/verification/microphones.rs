@@ -6,6 +6,7 @@ use qc::catalog_mic;
 use std::collections::BTreeMap;
 
 const MODEL: u32 = 12079;
+const SWITCH_CAB: u32 = 12033;
 const DEFAULT: &str = "Series_Example_A";
 const SECOND: &str = "Series_Example_B";
 const THIRD: &str = "Series_Example_C";
@@ -70,6 +71,7 @@ struct Cabinet<'a> {
     sample: &'a Sample,
     inner: Receiver,
     fault: Option<(usize, Fault)>,
+    switches: bool,
 }
 
 impl<'a> Cabinet<'a> {
@@ -78,6 +80,7 @@ impl<'a> Cabinet<'a> {
             sample,
             inner: Receiver::new(Failure::None, false)?,
             fault: None,
+            switches: false,
         })
     }
 
@@ -88,13 +91,29 @@ impl<'a> Cabinet<'a> {
         let grid = &mut self.inner.grid;
         if n == 1 {
             let mut model = vec![8];
-            prost::encoding::encode_varint(MODEL.into(), &mut model);
+            let id = if self.switches { SWITCH_CAB } else { MODEL };
+            prost::encoding::encode_varint(id.into(), &mut model);
             model.extend([40, 0]);
             let row = [bytes(42, &model), vec![112, 2]].concat();
             assert_eq!(body, bytes(26, &bytes(90, &row)));
             let mut origin = Preset::decode(self.sample.cabinet.as_slice())?;
             grid.chains[2].models[0] = origin.chains[0].models.remove(1);
             grid.bypass[2].columns[0] = origin.bypass[0].columns.remove(1);
+            if self.switches {
+                for i in [0, 8] {
+                    grid.chains[2].models[0].params[i]
+                        .param_values
+                        .fill(ParamValue::from_float(0.));
+                }
+            }
+        } else if self.switches {
+            let (index, value) = [(0, 1f32), (0, 0.), (8, 1.), (8, 0.)][n - 2];
+            assert_eq!(&body[..11], &[26, 19, 90, 17, 42, 13, 18, 9, 42, 5, 21]);
+            assert_eq!(&body[11..15], &value.to_le_bytes());
+            assert_eq!(&body[15..], &[48, index as u8, 40, 0, 112, 2]);
+            grid.chains[2].models[0].params[index]
+                .param_values
+                .fill(ParamValue::from_float(value));
         } else {
             let (index, key) = WRITES[n - 2];
             let parameter = [bytes(42, &bytes(26, key.as_bytes())), vec![48, index as u8]].concat();
@@ -163,7 +182,16 @@ struct Archive {
 
 impl Archive {
     fn run(&mut self, board: &mut Cabinet<'_>) -> Result<Value> {
-        let plan = board.sample.plan()?;
+        let plan = if board.switches {
+            VerificationPlan::mic_bypass(
+                board.sample.source()?,
+                8,
+                SWITCH_CAB,
+                Isolation::default(),
+            )?
+        } else {
+            board.sample.plan()?
+        };
         let approval = plan.review()["plan_id"].as_str().unwrap().to_owned();
         verify_models(board, plan.approve(&approval)?, |mut event, observation| {
             let n = self.events.len() + 1;
@@ -199,6 +227,74 @@ impl Archive {
             },
         )
     }
+}
+
+#[test]
+fn mic_bypass_requires_two_exact_reversals_and_complete_return() -> Result<()> {
+    let mut sample = Sample::new()?;
+    let plan =
+        |s: &Sample| VerificationPlan::mic_bypass(s.source()?, 8, SWITCH_CAB, Isolation::default());
+    assert!(plan(&sample).is_err());
+    // The plain two-mic cabinet omits the plugin room and mode fields.
+    let mut grid = Preset::decode(sample.cabinet.as_slice())?;
+    let cab = &mut grid.chains[0].models[1];
+    cab.hash = SWITCH_CAB;
+    cab.params.drain(19..29);
+    sample.cabinet = grid.encode_to_vec();
+    sample.target = qc::source::repository::tests::cabinet_switches(&sample.cabinet);
+    let scope = plan(&sample)?;
+    assert_eq!(scope.review()["max_parameter_writes"], 4);
+    assert_eq!(scope.review()["max_bypass_writes"], 0);
+    let mut board = Cabinet::new(&sample)?;
+    board.switches = true;
+    let mut log = Archive::default();
+    let result = log.run(&mut board)?;
+    assert_eq!(result["shared_parameters_verified"], 2);
+    assert_eq!((board.inner.edits, board.inner.recalls), (5, 2));
+    let book = log.replay(&sample, sample.catalog()?, scope.review())?;
+    let summary = |book: &qc::Catalog| -> Result<Value> {
+        Ok(book.tone_models(Some(SWITCH_CAB))?["models"][0]["catalog_session"].clone())
+    };
+    assert_eq!(summary(&sample.catalog()?)?["shared_extended"], 0);
+    let session = summary(&book)?;
+    assert_eq!(
+        session["extended_keys"],
+        json!(["MIC BYPASS [0]", "MIC BYPASS [8]"])
+    );
+    assert_eq!(session["scene_switches"], 0);
+    let draft = crate::tone::Draft::parse(
+        &serde_json::to_vec(&json!({
+            "format":"rigzen.tone","version":1,"name":"Cab test","blocks":{"R1C1":{"id":SWITCH_CAB}}
+        }))?,
+        &book,
+    )?;
+    let revision = draft.revise(&book, "R1C1", "MIC BYPASS [8]", None, json!(true))?;
+    let rehearsal = crate::tone::catalog_session::rehearse(&book, &draft, &revision)?;
+    assert_eq!(rehearsal["revision_requests"], 1);
+    assert_eq!(rehearsal["repeat_requests"], 0);
+    assert!(crate::tone::catalog_session::rehearse(&sample.catalog()?, &draft, &revision).is_err());
+    let mut count = 0;
+    for row in &log.events {
+        if row["observed"] == "scalar_readback" {
+            let mut damaged = log.clone();
+            damaged
+                .snapshots
+                .remove(&(row["sequence"].as_u64().unwrap() as usize));
+            assert!(
+                damaged
+                    .replay(&sample, sample.catalog()?, scope.review())
+                    .is_err()
+            );
+            count += 1;
+        }
+    }
+    assert_eq!(count, 4);
+    log.events.pop();
+    assert!(
+        log.replay(&sample, sample.catalog()?, scope.review())
+            .is_err()
+    );
+    Ok(())
 }
 
 #[test]

@@ -8,6 +8,34 @@ struct Verify {
 }
 
 #[test]
+fn bypass_only_has_its_own_scope() {
+    let args = [
+        "verify",
+        "--capture",
+        "blank",
+        "--spare",
+        "7",
+        "--bypass-only",
+    ];
+    let parse =
+        |other: &[&str]| Verify::try_parse_from(args.into_iter().chain(other.iter().copied()));
+    assert!(parse(&[]).is_err());
+    assert!(parse(&["--id", "5007"]).unwrap().options.bypass_only);
+    for incompatible in [
+        &["--unverified"][..],
+        &["--mic-bypass"],
+        &["--extended"],
+        &["--clear-only"],
+        &["--per-model", "1"],
+        &["--scene-batch", "numeric"],
+        &["--discard-existing"],
+        &["--evidence", "prior"],
+    ] {
+        assert!(parse(&[&["--id", "5007"][..], incompatible].concat()).is_err());
+    }
+}
+
+#[test]
 fn measured_scene_batch_is_separate_and_requires_shared_proof() {
     let args = [
         "verify",

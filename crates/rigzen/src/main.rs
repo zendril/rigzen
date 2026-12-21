@@ -14,6 +14,7 @@ mod live;
 mod profile;
 mod qc_build;
 mod qc_catalog;
+mod qc_meter;
 mod qc_select;
 const DELIVERY_INTENT: &[u8] = br#"{"delivery":"unknown","automatic_retry":false}"#;
 mod rig_audit;
@@ -153,6 +154,9 @@ enum Command {
     /// Discover, compare and verify versioned full-size QC models.
     #[command(subcommand)]
     QcCatalog(qc_catalog::Action),
+    /// Read QC hardware meters or compare saved readings without recording audio.
+    #[command(subcommand)]
+    QcMeter(qc_meter::Action),
     /// Prepare, measure or compare repeatable QC reamp passes.
     #[command(subcommand)]
     Audio(audio::Action),
@@ -834,6 +838,7 @@ fn main() -> Result<()> {
 fn dispatch(command: Command) -> Result<()> {
     match command {
         Command::QcCatalog(action) => action.run()?,
+        Command::QcMeter(action) => action.run()?,
         Command::Audio(action) => action.run()?,
         Command::Source(action) => action.run()?,
         Command::Tone(action) => action.run()?,
