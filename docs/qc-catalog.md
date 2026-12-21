@@ -296,6 +296,20 @@ Use the same isolation declarations on both verification commands. Each batch ac
 
 On CorOS 4.1.0, both drives passed three numeric controls each plus the BRIGHT and HI PEAK switches respectively. In a check without the shared switch journal, neither switch was available in the editor. Replaying the matching journal enabled both. A [parallel tone with a stereo loop](qc-routing.md#plan-external-loops-and-sidechains) subsequently passed a save and recall with both switches revised by scene. For choices under a shared parent and cabinets with measured defaults, use the [dependent and measured trials](qc-dependent-scenes.md).
 
+#### Connected scene coverage on CorOS 4.1.0
+
+On a full-size QC, 76 completed batches verified 4,501 distinct model and control pairs across 553 models. Each test assigned the control to scenes, changed scene A, checked that B through H stayed unchanged and reversed the value. Every batch restored the original blank and preserved the entire preset directory.
+
+| Control type | Controls | Models |
+| --- | ---: | ---: |
+| Independent numeric settings | 3,806 | 551 |
+| Switches | 629 | 304 |
+| Settings with a fixed parent | 66 | 60 |
+
+A model can appear in several rows. The last row includes 33 numeric settings and 33 choices. One interrupted assignment was excluded. Two fresh reads matched the expected assignment exactly. After a separate reviewed return to a clean blank, a new batch verified that group in full.
+
+The offline assistant exposed every verified control by name. These checks cover working edits on a disconnected row. They do not establish audio behavior or save and recall for every control.
+
 ### Test switches and dependent controls
 
 Some named choices change several settings at once. In separate CorOS 4.1.0 trials, changing `VOICING` or `MIDI CH` on Multivoicer (18012) also changed four other parameters. Both times, Rigzen stopped at the first unexpected readback. Independent observations confirmed the exact unsaved test state and separate discards left the directory unchanged. Both selectors stay blocked as individual scalar edits. Later [Multivoicer group trials](qc-coupled.md) verified the complete changes and reversals for Big Unison and MIDI channel 1. Replaying the required evidence enables these two groups on a connected block.

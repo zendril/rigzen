@@ -22,6 +22,8 @@ Look under `catalog_session` in the model details. Include the same model eviden
 
 The catalog editor accepts scene controls only when the registered layout and catalog agree. Keep other switches, choices and file selections shared. Scene names belong to the preset and can be edited independently of model support.
 
+With the tested CorOS 4.1.0 catalog and all matching evidence, CLI and MCP discovery agreed on 4,669 scene controls across 578 of the 599 grid models. This includes the [4,501 controls checked in the connected batches](qc-catalog.md#connected-scene-coverage-on-coros-410). Use the keys returned for your own catalog and evidence when drafting a tone.
+
 For example, model 1028 can use `FAT: {A: false, B: true}` and model 1183 can use `BRIGHT: {A: true, H: false}` under `controls`. Check `scene_switch_keys` with the matching [extended trial evidence](qc-catalog.md#test-switches-and-dependent-controls) before using either setting in a connected session. The similarly named `BRIGHT` on 1181 has assignment evidence only and stays shared. The editor checks all eight switch values, including inherited scenes, and stops if a position falls between off and on.
 
 ## Write the first two scenes

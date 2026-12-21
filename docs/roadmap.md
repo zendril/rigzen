@@ -81,6 +81,7 @@ For the first clean amp and plate request, search the models declared by the tar
 - [x] [Revise two Multivoicer groups](qc-coupled.md) on one QC block. Verify Big Unison, Off with four interval restorations, MIDI channel 1 and Off. Each repeat required zero requests. The original working grid was restored byte for byte.
 - [x] [Assign 66 scene settings under a fixed parent](qc-dependent-scenes.md) across 60 QC models. Change and reverse 33 named choices and 33 numeric controls on A, preserve the parent and other seven scenes and restore the original blank. Replay all 11 trials.
 - [x] [Verify a cabinet with measured defaults](qc-dependent-scenes.md#verify-numeric-controls-with-measured-defaults). Check nine numeric settings using shared readbacks and both microphone polarity switches in a separate trial. Each test restored the original blank.
+- [x] [Verify 4,501 scene controls across 553 models](qc-catalog.md#connected-scene-coverage-on-coros-410), including the fixed-parent and cabinet trials above. Preserve the other seven scenes, reverse each adjustment and verify a clean return. Compare the CLI and MCP reports for all 599 grid models.
 - [ ] Test further controls and scene scopes, external signal flow, Looper X filter curves and transport behavior.
 - [ ] Compare a second CorOS release. Keep the transport gated until separately validated.
 - [ ] Resolve remaining overrides, symbolic scales, dynamic controls and scene behavior. Verify plugin availability independently of model declarations and insertion tests.
