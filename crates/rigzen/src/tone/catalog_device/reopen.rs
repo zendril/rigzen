@@ -42,6 +42,12 @@ fn source(dir: &Path, catalog: &Catalog, depth: usize) -> Result<SavedTone> {
         let visit = Visit::open(dir, catalog, depth)?;
         return variation::saved(&dir.join("finish"), visit.session, catalog);
     }
+    original_save(dir, catalog)
+}
+
+/// Replay only a completed original session. An editing visit or a summary
+/// cannot substitute for the initial placement, revisions and terminal save.
+pub(crate) fn original_save(dir: &Path, catalog: &Catalog) -> Result<SavedTone> {
     let journal = Journal::open(dir, catalog)?;
     let count = journal.count()?;
     ensure!(

@@ -61,6 +61,8 @@
   },
   "MicroPitch": {
     "side":"B","code":6095873,
+    "menus":{"shape":[6,"Shape"]},
+    "independent":{"mmix":0,"mdpt":7},
     "controllers":{"dlyb":[1]},"preserved_expression":["dlyb"],
     "fields":{"Pitch A":"pcha","Pitch Mix":"pmix","Delay A":"dlya","Feedback":"fdbk","Tone":"tone"}
   },
@@ -71,26 +73,31 @@
   },
   "EQ Compressor": {
     "side":"A","code":6226700,
+    "independent":{"frq2":4,"gthr":10},
     "controllers":{"wid1":[0]},
     "fields":{"Gain 1":"gan1","Gain 2":"gan2","Width 2":"wid2","Bass":"bass","Trim":"trim"}
   },
   "RingMod": {
     "side":"A","code":6031886,
+    "independent":{"smod":7},
     "controllers":{"alg-hotknob-obj":[2],"itsy":[0]},"selectors":{"type":2},
     "fields":{"Tone":"tone","Depth Mod":"dmod"}
   },
   "Crystals": {
     "side":"B","code":6096899,
+    "independent":{"mmix":0},
     "controllers":{"vmix":[1],"vdcy":[1]},"preserved_expression":["vmix","vdcy"],
     "fields":{"Pitch Mix":"pmix","Pitch A":"pcha","Pitch B":"pchb","Rev Delay A":"dlya","Feedback A":"fbka","Feedback B":"fbkb"}
   },
   "H910 H949": {
     "side":"B","code":6096141,
+    "independent":{"mmix":0},
     "controllers":{"fbka":[1],"fbkb":[1]},"preserved_expression":["fbka","fbkb"],
     "fields":{"Pitch Mix":"pmix","Delay A":"dlya","Delay B":"dlyb"}
   },
   "MangledVerb": {
     "side":"B","code":6162690,
+    "independent":{"mmix":0},
     "controllers":{"size":[3],"odrv":[1]},"preserved_expression":["odrv"],
     "fields":{"Decay":"dcay","Pre Delay":"pdly","Low Level":"lolv","Mid Level":"mdlv","High Level":"hilv","Wobble":"wble"}
   },
@@ -106,6 +113,7 @@
   },
   "CrushStation": {
     "side":"B","code":6227458,
+    "independent":{"gthr":10},
     "controllers":{"alg-out-gain-obj":[3],"alg-hotknob-obj":[2],"mmix":[3],"ssag":[4],"cntr":[1]},"preserved_expression":["cntr"],"preserved_switch":["ssag"],
     "fields":{"Drive":"drve","Bass":"bass","Mid":"mids","Mid Freq":"mfrq","Treble":"trbl"}
   },
@@ -135,5 +143,99 @@
     "side":"B","code":6096394,
     "controllers":{"alg-hotknob-obj":[2],"mmix":[4],"pmix":[4],"hela":[4],"helb":[4],"fltr":[1]},
     "fields":{"H-T Gliss":"htgs","T-H Gliss":"thgs","Shape":"shap"}
+  },
+  "Band Delay": {
+    "side":"A","code":5965313,"tempo_mode":true,
+    "controllers":{"fbka":[0],"fbkb":[0],"reso":[4]},
+    "preserved_expression":["mmix"],
+    "independent":{"mdpt":6}
+  },
+  "Blackhole": {
+    "side":"B","code":6162433,"tempo_mode":true,"payload_sync":true,
+    "controllers":{"alg-hotknob-obj":[2],"size":[5],"fdbk":[4],"mdpt":[1]},
+    "preserved_expression":["mdpt"],"preserved_switch":["fdbk"],
+    "independent":{"mmix":0,"mrat":6,"lolv":7,"hilv":8,"reso":9}
+  },
+  "Diatonic": {
+    "side":"A","code":6095105,"payload_sync":true,
+    "menus":{"Quant":[8,"Quant"]},
+    "controllers":{"dlya":[3],"dlyb":[3]},
+    "preserved_expression":["fbkb"],
+    "independent":{"mmix":0}
+  },
+  "Digital Delay": {
+    "side":"A","code":5964038,"tempo_mode":true,"payload_sync":true,
+    "controllers":{"mmix":[0]},"preserved_expression":["mmix"],
+    "independent":{"xfad":6,"mdpt":7,"fltr":9}
+  },
+  "DualVerb": {
+    "side":"B","code":6161665,"tempo_mode":true,"payload_sync":true,
+    "controllers":{"alg-hotknob-obj":[2],"size":[1],"adcy":[3,4,5],"bton":[4]},
+    "preserved_expression":["abmx"],"preserved_switch":["adcy"],
+    "independent":{"aton":7}
+  },
+  "Ducked Delay": {
+    "side":"B","code":5965057,"tempo_mode":true,
+    "controllers":{"mmix":[2],"dlya":[3],"dlyb":[3],"fbka":[2],"fbkb":[2],"fltr":[2]},
+    "preserved_expression":["fbka","fbkb"],
+    "independent":{"trsh":7,"rlse":8}
+  },
+  "HarPeggiator": {
+    "side":"B","code":6097160,"payload_sync":true,
+    "controllers":{"dyns":[2]},"preserved_expression":["amix"],
+    "independent":{"mmix":0}
+  },
+  "ModFilter": {
+    "side":"A","code":6030593,"tempo_mode":true,
+    "controllers":{"alg-hotknob-obj":[2],"itsy":[3,4],"type":[3],"dpth":[3],"sped":[0,3],"wdth":[3]},
+    "preserved_expression":["itsy","sped"],
+    "independent":{"dmod":6,"smod":7}
+  },
+  "MultiTap": {
+    "side":"B","code":5965828,"tempo_mode":true,"payload_sync":true,
+    "controllers":{"alg-hotknob-obj":[2],"mmix":[1]},"preserved_expression":["mmix"],
+    "independent":{"slur":6,"tapr":7,"sprd":8,"fltr":9}
+  },
+  "PitchFuzz": {
+    "side":"B","code":6227723,"tempo_mode":true,"payload_sync":true,
+    "controllers":{"alg-out-gain-obj":[5],"fuzz":[4],"fztn":[4]},
+    "preserved_expression":["fuzz","fztn"],"preserved_switch":["fuzz","fztn"],
+    "independent":{"gthr":10}
+  },
+  "Resonator": {
+    "side":"A","code":6226450,"tempo_mode":true,"payload_sync":true,
+    "controllers":{"alg-hotknob-obj":[2],"mmix":[0],"fdbk":[3,0],"resn":[0]},
+    "preserved_expression":["mmix","resn"],"preserved_switch":["fdbk"],
+    "independent":{"rvrb":5}
+  },
+  "Reverse": {
+    "side":"A","code":5966086,"tempo_mode":true,
+    "controllers":{"alg-hotknob-obj":[2],"fbka":[0,3,5],"fbkb":[0,3,5]},
+    "preserved_expression":["fbka","fbkb"],
+    "independent":{"xfad":6,"mdpt":7,"fltr":9}
+  },
+  "Sculpt": {
+    "side":"A","code":6227215,
+    "menus":{"stereo_mode":[11,"Stereo Mode"]},
+    "controllers":{"alg-out-gain-obj":[5],"alg-hotknob-obj":[2],"xovr":[3],"ldrv":[3],"lbst":[3],"hdrv":[0],"prpk":[3]},
+    "preserved_expression":["penv"],"preserved_switch":["hdrv","lbst","ldrv","prpk","xovr"],
+    "independent":{"mmix":0,"gthr":10}
+  },
+  "Shimmer": {
+    "side":"B","code":6163457,"payload_sync":true,
+    "controllers":{"mmix":[5],"apch":[4],"bpch":[4]},
+    "preserved_expression":["pdcy"],"preserved_switch":["bpch"],
+    "independent":{"dcay":1,"size":2,"ldcy":3,"hdcy":5,"mdcy":8}
+  },
+  "TremoloPan": {
+    "side":"B","code":6031107,"tempo_mode":true,"payload_sync":true,
+    "controllers":{"itsy":[5],"type":[5],"dpth":[5],"sped":[3,4],"shpe":[3,4],"wdth":[3,2]},
+    "preserved_expression":["sped"],
+    "independent":{"dmod":6,"smod":7}
+  },
+  "Vintage Delay": {
+    "side":"B","code":5964295,"tempo_mode":true,
+    "controllers":{"fbka":[5],"fbkb":[5]},"preserved_expression":["mmix"],
+    "independent":{"bits":6,"mdpt":7,"fltr":9}
   }
 }

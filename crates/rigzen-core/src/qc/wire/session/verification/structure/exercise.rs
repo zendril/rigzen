@@ -1,7 +1,10 @@
 //! The preview, synthetic rehearsal, executor and journal replay derive
 //! one immutable sequence. A failed check never initiates a recovery write.
 use super::*;
-use crate::qc::{preset::Flag, source::install::isolated_insertion};
+use crate::qc::{
+    preset::Flag,
+    source::install::{isolated_row_insertion, isolated_split},
+};
 use strict::Action;
 
 const SOURCE: u32 = 10;
@@ -14,9 +17,21 @@ const EMPTY: u8 = 4;
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub(in crate::qc::wire::session::verification) enum Task {
-    Insert { column: u8, id: u32 },
-    Change { change: Change },
-    Select { position: u8 },
+    Split,
+    Insert {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        row: Option<u8>,
+        column: u8,
+        id: u32,
+    },
+    Change {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        row: Option<u8>,
+        change: Change,
+    },
+    Select {
+        position: u8,
+    },
 }
 
 impl StructuralTest {
@@ -28,55 +43,78 @@ impl StructuralTest {
     }
 }
 
-fn tasks(plan: &VerificationPlan) -> Result<Vec<Task>> {
+fn tasks(plan: &VerificationPlan, parallel: bool) -> Result<Vec<Task>> {
     let kind = plan.structure.context("missing QC structural test")?;
     let mut steps = vec![];
-    let change = |change| Task::Change { change };
     let spare = Task::Select {
         position: plan.spare,
     };
-    let insert = Task::Insert {
-        column: AT,
-        id: SOURCE,
+    // Absent row keeps the original disconnected-row approval and journal
+    // byte-for-byte. A parallel receipt must include both addressed lanes.
+    let rows: &[Option<u8>] = if parallel {
+        &[Some(2), Some(3)]
+    } else {
+        &[None]
+    };
+    let setup = |steps: &mut Vec<Task>| {
+        if parallel {
+            steps.push(Task::Split);
+        }
+        for &row in rows {
+            steps.push(Task::Insert {
+                row,
+                column: u8::from(parallel),
+                id: SENTINEL,
+            });
+        }
     };
     if kind == StructuralTest::Replace {
-        // Observe the alternate model in the very same column, as a
-        // normal insertion. Clear it by selecting the verified spare.
-        steps.push(Task::Insert {
-            column: AT,
-            id: ALTERNATIVE,
-        });
+        if parallel {
+            setup(&mut steps);
+        }
+        for &row in rows {
+            steps.push(Task::Insert {
+                row,
+                column: AT,
+                id: ALTERNATIVE,
+            });
+        }
         steps.push(spare);
     }
-    steps.push(Task::Insert {
-        column: 0,
-        id: SENTINEL,
-    });
-    steps.push(insert);
-    match kind {
-        StructuralTest::Remove => {
-            steps.push(change(Change::Remove {
-                column: AT,
-                id: SOURCE,
-            }));
-            steps.push(insert);
-        }
-        StructuralTest::Replace => {
-            for (before, after) in [(SOURCE, ALTERNATIVE), (ALTERNATIVE, SOURCE)] {
-                steps.push(change(Change::Replace {
+    setup(&mut steps);
+    for &row in rows {
+        let insert = Task::Insert {
+            row,
+            column: AT,
+            id: SOURCE,
+        };
+        let change = |change| Task::Change { row, change };
+        steps.push(insert);
+        match kind {
+            StructuralTest::Remove => {
+                steps.push(change(Change::Remove {
                     column: AT,
-                    before,
-                    after,
-                }));
-            }
-        }
-        StructuralTest::Move => {
-            for (from, to) in [(AT, EMPTY), (EMPTY, AT)] {
-                steps.push(change(Change::Move {
-                    from,
-                    to,
                     id: SOURCE,
                 }));
+                steps.push(insert);
+            }
+            StructuralTest::Replace => {
+                for (before, after) in [(SOURCE, ALTERNATIVE), (ALTERNATIVE, SOURCE)] {
+                    steps.push(change(Change::Replace {
+                        column: AT,
+                        before,
+                        after,
+                    }));
+                }
+            }
+            StructuralTest::Move => {
+                for (from, to) in [(AT, EMPTY), (EMPTY, AT)] {
+                    steps.push(change(Change::Move {
+                        from,
+                        to,
+                        id: SOURCE,
+                    }));
+                }
             }
         }
     }
@@ -87,6 +125,45 @@ fn tasks(plan: &VerificationPlan) -> Result<Vec<Task>> {
         position: plan.source.position(),
     });
     Ok(steps)
+}
+
+impl Task {
+    fn address(self) -> (u8, Scope<'static>) {
+        match self {
+            Self::Insert { row: Some(row), .. } | Self::Change { row: Some(row), .. } => {
+                (row, Scope::DisconnectedPair)
+            }
+            _ => (ROW, Scope::Serial),
+        }
+    }
+}
+
+fn before_split(grid: &[u8]) -> Result<()> {
+    let p = Scope::Serial.checked(grid, ROW)?;
+    native::require_split(grid, 0, &NEUTRAL)?;
+    native::require_split(grid, 2, &NEUTRAL)?;
+    ensure!(
+        matches!(
+            (p.chains[0].in_portid, p.chains[0].out_portid),
+            (0, 0) | (1, 19)
+        ) && p.chains[1..]
+            .iter()
+            .all(|r| r.in_portid == 0 && r.out_portid == 0)
+            && p.chains[1].split_control_points.is_empty()
+            && p.chains[3].split_control_points.is_empty()
+            && p.chains.iter().all(|r| r
+                .split_bypass
+                .iter()
+                .chain(&r.mix_bypass)
+                .all(|f| !f.bypass)),
+        "expected a disconnected QC row pair and enabled lanes"
+    );
+    for row in [2, 3] {
+        for column in [1, AT, EMPTY] {
+            eligible(&p, row, column, 0)?;
+        }
+    }
+    Ok(())
 }
 
 impl Action for Task {
@@ -100,11 +177,19 @@ impl Action for Task {
         }
     }
     fn packet(self, id: u64, grid: &[u8]) -> Result<(u16, Vec<u8>)> {
+        let (row, scope) = self.address();
         match self {
-            Self::Change { change } => request(id, ROW, change, grid),
-            Self::Insert { column, id: model } => {
-                eligible(&checked(grid, ROW)?, ROW, column, 0)?;
-                Ok((wire::GRID, isolated_insertion(id, column, model)?))
+            Self::Split => {
+                before_split(grid)?;
+                isolated_split(id, PAIR)
+            }
+            Self::Change { row: None, change } => request(id, ROW, change, grid),
+            Self::Change { change, .. } => scope.request(id, row, change, grid),
+            Self::Insert {
+                column, id: model, ..
+            } => {
+                eligible(&scope.checked(grid, row)?, row, column, 0)?;
+                Ok((wire::GRID, isolated_row_insertion(id, row, column, model)?))
             }
             Self::Select { .. } => anyhow::bail!("expected a QC structural edit"),
         }
@@ -119,18 +204,44 @@ fn trial(plan: &VerificationPlan, id: u32) -> Result<&Trial> {
 }
 
 fn verify(plan: &VerificationPlan, task: Task, old: &[u8], new: &[u8]) -> Result<()> {
+    let (row, scope) = task.address();
     match task {
-        Task::Insert { column, id } => {
-            native::inserted_at(old, new, trial(plan, id)?, column.into())?;
-            eligible(&checked(new, ROW)?, ROW, column, id)?;
+        Task::Split => {
+            native::route(old, new, ROW.into(), None, Some((&NEUTRAL, &PAIR)))?;
+            Scope::DisconnectedPair.checked(new, ROW)?;
         }
-        Task::Change { change } => {
+        Task::Insert { column, id, .. } => {
+            native::insertion(
+                old,
+                new,
+                trial(plan, id)?,
+                row.into(),
+                column.into(),
+                (0, 0),
+            )?;
+            let p = scope.checked(new, row)?;
+            eligible(&p, row, column, id)?;
+            if matches!(scope, Scope::DisconnectedPair) && id == SENTINEL {
+                ensure!(
+                    p.bypass[usize::from(row)].columns[usize::from(column)]
+                        .scenes
+                        .iter()
+                        .all(|s| !s.bypass),
+                    "inactive QC branch sentinel"
+                );
+            }
+        }
+        Task::Change { change, .. } => {
             let replacement = if let Change::Replace { after, .. } = change {
                 Some(trial(plan, after)?)
             } else {
                 None
             };
-            compare(ROW, change, old, new, replacement)?;
+            if matches!(scope, Scope::Serial) {
+                compare(row, change, old, new, replacement)?;
+            } else {
+                scope.compare(row, change, old, new, replacement)?;
+            }
         }
         Task::Select { .. } => anyhow::bail!("unexpected selection"),
     }
@@ -138,25 +249,35 @@ fn verify(plan: &VerificationPlan, task: Task, old: &[u8], new: &[u8]) -> Result
 }
 
 fn simulate(plan: &VerificationPlan, steps: &[Task]) -> Result<usize> {
-    let mut grid = rehearse::blank();
+    let blank = || {
+        let mut grid = rehearse::blank();
+        for row in [0, 2] {
+            grid.chains[row].split_control_points = vec![NEUTRAL];
+        }
+        grid
+    };
+    let mut grid = blank();
     let mut count = 0;
     for &task in steps {
         if matches!(task, Task::Select { .. }) {
-            grid = rehearse::blank();
+            grid = blank();
             continue;
         }
         let old = grid.encode_to_vec();
         task.packet(u64::MAX, &old)?;
         count += 1;
-        let models = &mut grid.chains[ROW as usize].models;
-        let bypass = &mut grid.bypass[ROW as usize].columns;
+        let row = usize::from(task.address().0);
+        let models = &mut grid.chains[row].models;
+        let bypass = &mut grid.bypass[row].columns;
         match task {
-            Task::Insert { column, id }
+            Task::Split => grid.chains[2].split_control_points = vec![PAIR],
+            Task::Insert { column, id, .. }
             | Task::Change {
                 change:
                     Change::Replace {
                         column, after: id, ..
                     },
+                ..
             } => {
                 models[column as usize] = rehearse::synthetic(trial(plan, id)?);
                 let mask = &mut bypass[column as usize];
@@ -165,12 +286,14 @@ fn simulate(plan: &VerificationPlan, steps: &[Task]) -> Result<usize> {
             }
             Task::Change {
                 change: Change::Move { from, to, .. },
+                ..
             } => {
                 models.swap(from as usize, to as usize);
                 bypass.swap(from as usize, to as usize);
             }
             Task::Change {
                 change: Change::Remove { column, .. },
+                ..
             } => {
                 models[column as usize] = Default::default();
                 bypass[column as usize] = Default::default();
@@ -185,8 +308,12 @@ fn simulate(plan: &VerificationPlan, steps: &[Task]) -> Result<usize> {
 pub(in crate::qc::wire::session::verification) fn review(
     plan: &VerificationPlan,
     kind: StructuralTest,
+    parallel: bool,
 ) -> Result<Value> {
-    let initial = checked(plan.source.working_grid(), ROW)?;
+    let initial = Scope::Serial.checked(plan.source.working_grid(), ROW)?;
+    if parallel {
+        before_split(plan.source.working_grid())?;
+    }
     for c in [0, AT, EMPTY] {
         eligible(&initial, ROW, c, 0)?;
     }
@@ -194,8 +321,22 @@ pub(in crate::qc::wire::session::verification) fn review(
         plan.trials.iter().all(|t| !t.plugin && t.assets.is_empty()),
         "structural trials require standard QC models"
     );
-    let sequence = tasks(plan)?;
+    let sequence = tasks(plan, parallel)?;
     let requests = simulate(plan, &sequence)?;
+    if parallel {
+        return Ok(json!({"format":FORMAT,"version":2,"operation":kind,
+            "firmware":crate::firmware::COROS,"catalog_sha256":plan.review()["catalog_sha256"],
+            "start":plan.source.report(false)?,"alternate":plan.spare,"isolation":plan.isolation,
+            "disconnected_rows":[3,4],"parallel":{"split":2,"merge":5},
+            "sentinels":{"at":["R3C2","R4C2"],"model":SENTINEL},
+            "subjects":{"at":["R3C3","R4C3"],"model":SOURCE},
+            "move_targets":(kind==StructuralTest::Move).then_some(["R3C5","R4C5"]),
+            "replacement":(kind==StructuralTest::Replace).then_some(ALTERNATIVE),
+            "model_ids":kind.models(),"steps_zero_based":sequence,"grid_requests":requests,"selection_requests":2,
+            "rehearsal":{"mode":"synthetic","device_access":false,"request_encodings":requests},
+            "saved_preset_writes":0,"audio_playback":false,"asset_selection":false,"port_writes":0,
+            "method":"Set a disconnected split on rows 3 and 4. Verify and reverse one edit on each branch. Preserve both sentinels and return to the exact clean blank. Stop on any mismatch without retry."}));
+    }
     Ok(json!({"format":FORMAT,"version":1,"operation":kind,
         "firmware":crate::firmware::COROS,"catalog_sha256":plan.review()["catalog_sha256"],
         "start":plan.source.report(false)?,"alternate":plan.spare,"isolation":plan.isolation,
@@ -216,50 +357,57 @@ pub(in crate::qc::wire::session::verification) fn exercise(
     let mut current = plan.source.working_grid().to_vec();
     let mut pos = plan.source.position();
     let mut dirty = false;
-    let mut sentinel = None;
-    let mut subject = None;
-    let mut reference = None;
-    for task in tasks(plan)? {
+    let mut sentinel = [None, None];
+    let mut subject = [None, None];
+    let mut reference = [None, None];
+    let parallel = plan.review()["version"] == 2;
+    for task in tasks(plan, parallel)? {
         if !matches!(task, Task::Select { .. }) {
             task.packet(u64::MAX, &current)?;
         }
         let after = execute(task, pos, &current, dirty)?;
         if let Task::Select { position } = task {
             strict::blank(plan, position, &after)?;
-            checked(&after, ROW)?;
+            Scope::Serial.checked(&after, ROW)?;
             pos = position;
             dirty = false;
         } else {
             verify(plan, task, &current, &after)?;
             dirty = true;
+            let row = usize::from(task.address().0);
+            let lane = row - usize::from(ROW);
             match task {
+                Task::Split => {}
                 Task::Insert {
                     id: ALTERNATIVE, ..
-                } => reference = Some(after.clone()),
-                Task::Insert { id: SENTINEL, .. } => sentinel = Some(after.clone()),
-                Task::Insert { id: SOURCE, .. } if subject.is_none() => {
-                    subject = Some(after.clone())
+                } => reference[lane] = Some(after.clone()),
+                Task::Insert { id: SENTINEL, .. } => sentinel[lane] = Some(after.clone()),
+                Task::Insert { id: SOURCE, .. } if subject[lane].is_none() => {
+                    subject[lane] = Some(after.clone())
                 }
                 Task::Change {
                     change: Change::Move { to: EMPTY, .. },
+                    ..
                 } => {} // exact exchange already checked
                 _ => {
                     let expected = match task {
                         Task::Change {
                             change: Change::Remove { .. },
-                        } => sentinel.as_deref(),
+                            ..
+                        } => sentinel[lane].as_deref(),
                         Task::Change {
                             change:
                                 Change::Replace {
                                     after: ALTERNATIVE, ..
                                 },
-                        } => reference.as_deref(),
-                        _ => subject.as_deref(),
+                            ..
+                        } => reference[lane].as_deref(),
+                        _ => subject[lane].as_deref(),
                     }
                     .context("missing QC structural baseline")?;
                     ensure!(
-                        native::cell_at(expected, ROW.into(), AT.into())?
-                            == native::cell_at(&after, ROW.into(), AT.into())?,
+                        native::cell_at(expected, row, AT.into())?
+                            == native::cell_at(&after, row, AT.into())?,
                         "QC structural readback differs from original cell and bypass bytes"
                     );
                 }
@@ -272,7 +420,7 @@ pub(in crate::qc::wire::session::verification) fn exercise(
         "QC structural verification did not restore the exact clean blank"
     );
     Ok(
-        json!({"format":"rigzen.qc.structure-verification.result","version":1,
+        json!({"format":"rigzen.qc.structure-verification.result","version":plan.review()["version"],
         "plan_id":plan.approval,"operation":plan.structure,"firmware":crate::firmware::COROS,
         "catalog_sha256":plan.review()["catalog_sha256"],"grid_requests":plan.review()["grid_requests"],
         "selection_requests":2,"cell_restored":true,"sentinel_unchanged":true,

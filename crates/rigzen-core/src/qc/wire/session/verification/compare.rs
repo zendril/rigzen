@@ -205,6 +205,86 @@ pub(in crate::qc) fn bypass_at(
     })
 }
 
+/// The generated scene trial and connected editor must both see the
+/// reviewed native width and an untouched zero trailer at this exact cell.
+/// Validate its wire representation before using the following address.
+pub(in crate::qc) fn check_bypass_address(
+    data: &[u8],
+    lane: usize,
+    column: u8,
+    trial: &Trial,
+) -> Result<()> {
+    use crate::qc::preset::{Expression, Param, ParamValue};
+    let cell = fields(data, block(data, lane, column.into())?)?;
+    let params = messages(&cell, 2)?;
+    let expression = messages(&cell, 3)?;
+    let trailer = Param {
+        expression: Some(0),
+        expression_min: Some(0.),
+        expression_max: Some(1.),
+        param_values: vec![ParamValue::from_float(0.); 8],
+        ..Default::default()
+    };
+    ensure!(
+        number(data, &cell, 1)? == u64::from(trial.id)
+            && number(data, &cell, 7)? == 0
+            && number(data, &cell, 8)? == 0
+            && params.len() == trial.bypass_index()?
+            && data[params[trial.count].clone()] == trailer.encode_to_vec()
+            && expression.len() <= 1
+            && messages(&cell, 4)?.is_empty(),
+        "QC scene bypass address, expression or trailer changed"
+    );
+    if let Some(span) = expression.first() {
+        let bytes = &data[span.clone()];
+        let e = Expression::decode(bytes)?;
+        ensure!(
+            e.encode_to_vec() == bytes
+                && e.expression.unwrap_or_default() == 0
+                && e.expression_min.unwrap_or_default() == 0.
+                && e.expression_max.unwrap_or(1.) == 1.,
+            "QC bypass has an expression assignment"
+        );
+    }
+    Ok(())
+}
+
+pub(in crate::qc) fn assign_bypass(
+    data: &[u8],
+    lane: usize,
+    column: u8,
+    model: u32,
+) -> Result<(bool, Vec<u8>)> {
+    with_bypass(data, lane, column, model, |b| {
+        let from = b.scenes[0].bypass;
+        ensure!(
+            b.scene_mode == Some(false) && b.scenes.iter().all(|v| v.bypass == from),
+            "unverified shared QC bypass"
+        );
+        b.scene_mode = Some(true);
+        Ok(from)
+    })
+}
+
+pub(in crate::qc) fn scene_bypass(
+    data: &[u8],
+    lane: usize,
+    column: u8,
+    model: u32,
+    scene: usize,
+    value: bool,
+) -> Result<Vec<u8>> {
+    Ok(with_bypass(data, lane, column, model, |b| {
+        ensure!(
+            b.scene_mode == Some(true) && scene < 8,
+            "missing QC bypass assignment"
+        );
+        b.scenes[scene].bypass = value;
+        Ok(())
+    })?
+    .1)
+}
+
 pub(in crate::qc) fn with_bypass<T>(
     data: &[u8],
     lane: usize,

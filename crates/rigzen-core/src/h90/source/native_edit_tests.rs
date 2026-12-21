@@ -38,7 +38,7 @@ fn every_extra_binding_uses_an_independent_display_domain_and_round_trips() -> R
         assert!(BOOK.named(name).is_none());
         let display = &DISPLAY[name];
         let (codes, keys) = match profile {
-            Profile::Objects { codes, objects } => (codes, objects),
+            Profile::Objects { codes, objects, .. } => (codes, objects),
             Profile::Json { codes, fields, .. } => (codes, fields),
         };
         assert!(!codes.is_empty() && !keys.is_empty());
@@ -66,7 +66,7 @@ fn every_extra_binding_uses_an_independent_display_domain_and_round_trips() -> R
                     name: "Test".into(),
                     objects: keys.values().cloned().collect(),
                 };
-                objects(name, &side, &[group], keys)
+                objects(name, &side, &[group])
             }
             Profile::Json {
                 product, version, ..
@@ -279,17 +279,36 @@ fn template_and_directory_unknowns_do_not_grant_editable_targets() -> Result<()>
 }
 
 #[test]
+fn spring_b_distinguishes_numbered_assignments_from_the_two_named_switches() -> Result<()> {
+    let model = BOOK.named("Spring").unwrap();
+    let mut side = effect(model.code)?;
+    let assignment = |target: &str| Record {
+        target: target.into(),
+        kind: 1,
+        data: [0; 32],
+    };
+    side.assignments.push(assignment("tjknobs-knob9"));
+    let blocked = registered_targets(model, 'B', &side).unwrap();
+    assert_eq!(blocked, BTreeSet::from(["dcay"]));
+    side.assignments.push(assignment("tjknobs-knob7"));
+    side.assignments.push(assignment("styp-obj"));
+    side.assignments.push(assignment("trpp-obj"));
+    let blocked = registered_targets(model, 'B', &side).unwrap();
+    assert_eq!(blocked, BTreeSet::from(["dcay", "nspr", "styp", "trpp"]));
+    side.assignments.push(assignment("nspr-obj"));
+    assert!(registered_targets(model, 'B', &side).is_none());
+    Ok(())
+}
+
+#[test]
 fn object_menus_accept_the_exact_label_or_index_but_never_a_float_object() -> Result<()> {
     let name = "PolySynth";
-    let Profile::Objects { objects: keys, .. } = &PROFILES[name] else {
-        unreachable!()
-    };
     let key = "Wave1-obj";
     let groups = [ControlGroup {
         name: "Synth".into(),
         objects: vec![key.into()],
     }];
-    let inspect = |effect: &Effect| objects(name, effect, &groups, keys);
+    let inspect = |effect: &Effect| objects(name, effect, &groups);
     let mut original = effect(0)?;
     original.objects = vec![Object {
         name: key.into(),
@@ -340,16 +359,120 @@ fn object_menus_accept_the_exact_label_or_index_but_never_a_float_object() -> Re
         }
         assert!(inspect(&bad).is_empty(), "{fault}");
     }
-    assert!(objects(name, &original, &[], keys).is_empty());
+    assert!(objects(name, &original, &[]).is_empty());
+    Ok(())
+}
+
+#[test]
+fn vocal_quant_error_requires_the_unassigned_enabled_selector() -> Result<()> {
+    let names = ["Quant-obj", "quant_thresh-obj"];
+    let groups = [ControlGroup {
+        name: "Test".into(),
+        objects: names.map(String::from).into(),
+    }];
+    let inspect = |s: &Effect| objects("VocalShift", s, &groups);
+    let mut original = effect(0)?;
+    original.objects = vec![
+        Object {
+            name: names[0].into(),
+            properties: vec![(0, 3, 1)],
+        },
+        row(names[1], 3.),
+    ];
+    let fields = inspect(&original);
+    let amount = &fields["Quant Error"];
+    assert_eq!(amount.describe()["domain"]["unit"], "cents");
+    assert_eq!(
+        amount.describe()["domain"]["requires"],
+        json!({"control":"Quant","any_of":["on"]})
+    );
+    assert_eq!(amount.describe()["domain"]["integer"], true);
+    for value in [-1., 1.0000000001, 50.5] {
+        assert!(amount.value(&ControlValue::Number(value)).is_err());
+    }
+    let mut edited = original.clone();
+    amount.apply(&mut edited, amount.value(&ControlValue::Number(50.))?)?;
+    let mut observed = readback(edited.clone())?;
+    assert!(edited == observed);
+    inspect(&observed)["Quant Error"].apply(&mut observed, amount.original)?;
+    assert!(original == observed);
+    for fault in 0..9 {
+        let mut bad = original.clone();
+        match fault {
+            0 => bad.objects[0].properties[0].2 = 0,
+            1 => bad.objects[0].properties[0].1 = 1,
+            2 => bad.objects[1].properties.push((1, 1, 0)),
+            3 => bad.objects[1].properties.push((2, 3, 0)),
+            4 => bad.objects[1].properties[0].2 = 1.5f32.to_bits(),
+            5 => bad.properties.get_mut(&4).unwrap().scalar = PropertyValue::Integer(1),
+            6 => bad.objects.push(bad.objects[0].clone()),
+            n => bad.assignments.push(Record {
+                target: names[n - 7].into(),
+                kind: 1,
+                data: [0; 32],
+            }),
+        }
+        assert!(!inspect(&bad).contains_key("Quant Error"), "fault {fault}");
+    }
+    Ok(())
+}
+
+#[test]
+fn synced_single_value_controls_do_not_authorize_their_linked_variants() -> Result<()> {
+    for (name, code, key, label, first, next) in [
+        ("Glitch", 0, "INTERRUPT-obj", "Interrupt", 0., 1.),
+        (
+            "Cosmic Web",
+            6513409,
+            "AutoRetrig-obj",
+            "AutoRetrig",
+            -21.,
+            -50.,
+        ),
+    ] {
+        let groups = [ControlGroup {
+            name: "Test".into(),
+            objects: vec![key.into()],
+        }];
+        let inspect = |s: &Effect| objects(name, s, &groups);
+        let mut original = effect(code)?;
+        original.properties.get_mut(&4).unwrap().scalar = PropertyValue::Integer(1);
+        original.objects = vec![if name == "Glitch" {
+            Object {
+                name: key.into(),
+                properties: vec![(0, 3, first as u32)],
+            }
+        } else {
+            row(key, first)
+        }];
+        let controls = inspect(&original);
+        let c = &controls[label];
+        assert!(c.tempo_sync);
+        assert!(c.value(&ControlValue::Number(0.5)).is_err());
+        let mut edited = original.clone();
+        c.apply(&mut edited, c.value(&ControlValue::Number(next))?)?;
+        let mut read = readback(edited.clone())?;
+        assert!(read == edited);
+        inspect(&read)[label].apply(&mut read, c.original)?;
+        assert!(read == original);
+        for extra in [(2, 3, 0), (1, 1, 0)] {
+            let mut linked = original.clone();
+            linked.objects[0].properties.push(extra);
+            assert!(!inspect(&linked).contains_key(label));
+        }
+        original.assignments.push(Record {
+            target: key.into(),
+            kind: 1,
+            data: [0; 32],
+        });
+        assert!(!inspect(&original).contains_key(label));
+    }
     Ok(())
 }
 
 #[test]
 fn assigned_and_linked_objects_cannot_be_edited_by_position() -> Result<()> {
     let name = "PolySynth";
-    let Profile::Objects { objects: keys, .. } = &PROFILES[name] else {
-        unreachable!()
-    };
     let mut side = effect(0)?;
     side.objects = vec![
         row("Cutoff-obj", 31.5),
@@ -366,7 +489,7 @@ fn assigned_and_linked_objects_cannot_be_edited_by_position() -> Result<()> {
         name: "Synth".into(),
         objects: vec!["Attack-obj".into(), "Cutoff-obj".into()],
     }];
-    let inspect = |s: &Effect| objects(name, s, &groups, keys);
+    let inspect = |s: &Effect| objects(name, s, &groups);
     let matches = inspect(&side);
     assert_eq!(matches.len(), 1);
     let attack = &matches["Attack"];
@@ -388,6 +511,86 @@ fn assigned_and_linked_objects_cannot_be_edited_by_position() -> Result<()> {
     }
     side.objects.push(side.objects[1].clone());
     assert!(inspect(&side).is_empty());
+    Ok(())
+}
+
+#[test]
+fn tempo_mode_restricts_objects_to_reviewed_single_properties() -> Result<()> {
+    let name = "GrainMod";
+    let mut side = effect(0)?;
+    side.properties.get_mut(&4).unwrap().scalar = PropertyValue::Integer(1);
+    let menu = Object {
+        name: "TRIG_MOD_SHAPE-obj".into(),
+        properties: vec![(0, 3, 1)],
+    };
+    side.objects = vec![
+        row("MIX-obj", 54.25),
+        row("DELAY_ms-obj", 300.),
+        row("TRIGGER_RATE-obj", 2.),
+        row("REVERB-obj", 5.5),
+        menu,
+    ];
+    let groups = [ControlGroup {
+        name: "Synthetic".into(),
+        objects: side.objects.iter().map(|r| r.name.clone()).collect(),
+    }];
+    let inspect = |s: &Effect| objects(name, s, &groups);
+    let controls = inspect(&side);
+    assert_eq!(
+        controls.keys().copied().collect::<Vec<_>>(),
+        ["Mix", "Reverb", "Trig Shape"]
+    );
+    assert_eq!(controls["Mix"].describe()["tempo_sync"], true);
+    let mut changed = side.clone();
+    controls["Mix"].apply(&mut changed, 46.)?;
+    controls["Trig Shape"].apply(&mut changed, 2.)?;
+    let mut observed = readback(changed.clone())?;
+    assert!(changed == observed);
+    let reversed = inspect(&observed);
+    for label in ["Mix", "Trig Shape"] {
+        reversed[label].apply(&mut observed, controls[label].original)?;
+    }
+    assert!(observed == side);
+    for extra in [(1, 1, 0), (2, 3, 0), (2, 3, 1)] {
+        let mut linked = side.clone();
+        linked.objects[0].properties.push(extra);
+        assert!(!inspect(&linked).contains_key("Mix"));
+    }
+    side.properties.get_mut(&4).unwrap().scalar = PropertyValue::Integer(2);
+    assert!(inspect(&side).is_empty());
+    Ok(())
+}
+
+#[test]
+fn hall_mix_changes_one_literal_token_and_rejects_companion_fields() -> Result<()> {
+    let mut side = effect(6160654)?;
+    let input = br#"{"algorithm_name":"Hall","product_id":"com.eventide.h9.hall","version":"3","tsyn":false,"mmix":21.750000,"mod_":32.000,"preset_mix":0.18750}"#;
+    side.payload = Some(input.to_vec());
+    let inspect = |s: &Effect| {
+        payload_controls("Hall", 'A', s, s.payload.as_deref().unwrap()).unwrap_or_default()
+    };
+    let mix = &inspect(&side)["Mix"];
+    assert_eq!(mix.key, "mmix");
+    let mut changed = side.clone();
+    mix.apply(&mut changed, mix.value(&ControlValue::Number(23.))?)?;
+    assert!(readback(changed.clone())? == changed);
+    assert_eq!(
+        std::str::from_utf8(changed.payload.as_deref().unwrap())?,
+        std::str::from_utf8(input)?.replace("21.750000", "23.0")
+    );
+    for key in [
+        "mmix_start_exp",
+        "mmix_hot_switch",
+        "mmix_denormalized_pretaper",
+        "mmix_other",
+    ] {
+        let mut bad = side.clone();
+        let mut fields = Buffer::algorithm(input)?;
+        fields.insert(key.into(), json!(0.25));
+        bad.payload = Some(serde_json::to_vec(&fields)?);
+        assert!(!inspect(&bad).contains_key("Mix"));
+        assert!(inspect(&bad).contains_key("Mod Level"));
+    }
     Ok(())
 }
 

@@ -53,16 +53,25 @@ pub struct Options {
     #[arg(long,requires="id",conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only","mic_map","scene_key","unverified","evidence"])]
     looper_menu: Option<String>,
     /// Verify structural edits on a disconnected test row using a fixed sequence.
-    #[arg(long, value_parser = ["remove","replace","move"], conflicts_with_all = ["tone","id","per_model","extended","discard_existing","clear_only"])]
+    #[arg(long, value_parser = ["remove","replace","move"], conflicts_with_all = ["tone","id","per_model","extended","discard_existing","clear_only","evidence"])]
     structure: Option<String>,
+    /// Verify the chosen edit on both branches of a disconnected split.
+    // Clap waives a requirement if a different option conflicts with it.
+    // Reject all other trial modes on this flag itself as well.
+    #[arg(long, requires = "structure", conflicts_with_all = [
+        "tone","id","per_model","extended","discard_existing","clear_only","evidence",
+        "mic_map","scene_key","scene_batch","coupled_selector","looper_menu",
+        "bypass_only","mic_bypass","unverified","restore_retained","revision","library","catalog"
+    ])]
+    parallel: bool,
     /// Verify both factory mic menus on a single reviewed cabinet specified with --id.
     #[arg(long, requires="id", conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only"])]
     mic_map: Option<PathBuf>,
     /// Test assigning one ordinary catalog control to scenes, editing A and reversing it on an isolated row.
     #[arg(long,requires="id",conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only","mic_map"])]
     scene_key: Option<String>,
-    /// Isolated groups. Dependent and measured controls require shared trial evidence.
-    #[arg(long, requires="id", value_parser=["numeric","switches","all","dependent","measured"],
+    /// Isolate controls or block bypass on A. Dependent and measured controls require shared evidence.
+    #[arg(long, requires="id", value_parser=["numeric","switches","all","dependent","measured","bypass"],
         requires_if("dependent","evidence"), requires_if("measured","evidence"),
         conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only","mic_map","scene_key","unverified","looper_menu"])]
     scene_batch: Option<String>,
@@ -97,6 +106,10 @@ pub struct Options {
 
 impl Options {
     pub(super) fn run(self) -> Result<serde_json::Value> {
+        ensure!(
+            !self.parallel || self.structure.is_some(),
+            "--parallel requires a selected --structure operation"
+        );
         let backup = archive::checked(&self.capture)?;
         let isolation = Isolation {
             xlr_disconnected: self.xlr_disconnected,
@@ -177,7 +190,11 @@ impl Options {
             VerificationPlan::for_tone(backup.vacant()?, self.spare, &docs, isolation, Some(&book))?
         } else if let Some(operation) = self.structure {
             let kind = serde_json::from_value(operation.into())?;
-            VerificationPlan::structure(backup.vacant()?, self.spare, kind, isolation)?
+            if self.parallel {
+                VerificationPlan::parallel_structure(backup.vacant()?, self.spare, kind, isolation)?
+            } else {
+                VerificationPlan::structure(backup.vacant()?, self.spare, kind, isolation)?
+            }
         } else if let Some(kind) = self.scene_batch {
             if matches!(kind.as_str(), "dependent" | "measured") {
                 let book =

@@ -9,6 +9,7 @@ mod h90_library_edit;
 mod h90_live;
 mod h90_pair;
 mod h90_select;
+mod inventory;
 #[cfg(any(windows, target_os = "macos"))]
 mod live;
 mod profile;
@@ -151,6 +152,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Rebuild the offline capability inventory and gap list from private inputs.
+    Inventory(Box<inventory::Inputs>),
     /// Discover, compare and verify versioned full-size QC models.
     #[command(subcommand)]
     QcCatalog(qc_catalog::Action),
@@ -837,6 +840,7 @@ fn main() -> Result<()> {
 #[inline(never)]
 fn dispatch(command: Command) -> Result<()> {
     match command {
+        Command::Inventory(inputs) => inputs.run()?,
         Command::QcCatalog(action) => action.run()?,
         Command::QcMeter(action) => action.run()?,
         Command::Audio(action) => action.run()?,

@@ -1,10 +1,11 @@
 //! A single measured scene assignment. Rebuild every packet and require
 //! the exact full grid after each step, including all seven untouched scenes.
 mod batch;
+mod bypass;
 use super::{strict::Action, *};
 use crate::qc::{
     Catalog,
-    source::install::{catalog_assign, catalog_scalar, test_insertion},
+    source::install::{catalog_assign, catalog_scalar, isolated_bypass, test_insertion},
     wire::GRID,
 };
 
@@ -15,6 +16,8 @@ pub(super) enum Step {
     Insert { model: u32 },
     Assign { index: usize },
     SceneA { index: usize, bits: u32 },
+    AssignBypass { index: usize },
+    BypassA { model: u32, bypassed: bool },
     Select { position: u8 },
 }
 impl Action for Step {
@@ -32,7 +35,10 @@ impl Action for Step {
             GRID,
             match self {
                 Self::Insert { model } => test_insertion(id, model)?,
-                Self::Assign { index } => catalog_assign(id, 2, 0, index)?,
+                Self::Assign { index } | Self::AssignBypass { index } => {
+                    catalog_assign(id, 2, 0, index)?
+                }
+                Self::BypassA { model, bypassed } => isolated_bypass(id, 0, model, bypassed)?,
                 Self::SceneA { index, bits } => {
                     catalog_scalar(id, 2, 0, index, f32::from_bits(bits))?
                 }
@@ -112,7 +118,7 @@ pub(super) fn exercise(
     plan: &VerificationPlan,
     mut execute: impl FnMut(Step, u8, &[u8], bool) -> Result<Vec<u8>>,
 ) -> Result<Value> {
-    if matches!(plan.review()["version"].as_u64(), Some(2 | 3)) {
+    if matches!(plan.review()["version"].as_u64(), Some(2..=4)) {
         return batch::exercise(plan, execute);
     }
     let start = plan.source.position();
@@ -172,7 +178,7 @@ pub(super) fn replay(
     journal: &[u8],
     read: impl FnMut(usize) -> Result<Vec<u8>>,
 ) -> Result<()> {
-    if matches!(preview["version"].as_u64(), Some(2 | 3)) {
+    if matches!(preview["version"].as_u64(), Some(2..=4)) {
         return batch::replay(catalog, source, preview, journal, read);
     }
     let model = serde_json::from_value(preview["model"].clone())?;

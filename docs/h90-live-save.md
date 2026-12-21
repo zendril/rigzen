@@ -27,6 +27,10 @@ The controls report includes `save_projection.status` for the current sound. Pre
 | `restoration_required` | Review a separate restoration. Tone export is suspended until it succeeds. |
 | `unchanged` | There are no net edits to keep. |
 
+Check `save_projection.recall_checks` even when the draft round-trips. A `position_rounding` warning shows the requested Flanger Speed Mod value, its normalized position and the value obtained by converting that position back on the 0–99 scale in single precision. An `unstored_subdivision` warning identifies a linked timing control with sync off and no matching saved subdivision. Verify the full working data after selection in both cases. Neither warning predicts the firmware's behavior or changes the requested value.
+
+A control can have a successful offline probe and a separate `save_restriction`. For MicroPitch Shape, the alternate label on the rate control prevents binding the same controls after a fresh selection. The projection stays `working_only` until Shape returns to LFO. The automatic test skips that selector and any Flanger probe with a rounding warning. Check `save_coverage.omitted_from_trial` for these exceptions.
+
 ### Prepare a repeatable save trial
 
 Immediately after recall, `save_coverage.test_revision` can supply a combined trial for eligible knobs. Check `save_coverage.test_sides` for each effect's contribution. A side without a qualifying knob may receive a small input gain reduction. With `no_automatic_change`, that side is absent from the trial. Review its editable controls individually. Automatic proposals never change bypass. A null proposal means no combined trial was prepared. Inspect every suggested change and isolate monitoring before any physical test.
@@ -102,6 +106,12 @@ On H90 firmware 1.13.3.91, a recalled Hall and Thru program accepted changes to 
 
 For each of the five programs, auditioning the accepted YAML again required zero edits. A single save to a distinct inactive INIT slot preserved the working edits, the source program and all 97 other slots. A separate recall verified the adjustments, the new saved identity, working controls and controller records. A final selection restored the original working data. Only the new saved file changed. These trials establish the tested combinations only. They did not assess the sound.
 
+### Expanded offline save checks
+
+On 38 recalled examples from firmware 1.13.3.91, all 286 previously successful effect-knob probes still passed. The native writer also encoded and reversed 83 of the 126 earlier working controls that lacked a save path, plus 13 of 14 newly editable controls. That gives **382 of 426** ordinary edits with one successful probe on those examples. The other 44 still lacked an independent saved field. One of the 382 successful probes was MicroPitch Shape. Its label dependency still blocks saving the live edit. Session-specific measurements are counted separately.
+
+The probes verify one change and an exact return on a copy. The complete proposed revision has its own `save_projection`. Only a verified creation followed by a separate successful recall establishes persistence of that specific audition on the pedal.
+
 ### Broader live-save trials
 
 Including the four two-effect programs above, 38 additional saves covered the other 74 algorithms. Each of the 37 remaining pairs used at least one change on each side. One pair had a second trial with a different definition. The tests changed 137 effect-specific knobs and 27 gain or bypass settings across those saves. An assigned control stayed protected even when that left only a gain reduction or bypass available for one effect.
@@ -113,6 +123,17 @@ The accepted YAML for each of the 38 saves requested zero further edits. Every n
 - **Prism Shift and Flanger** recalled a Speed Mod value one single-precision step above the requested 55. The display and position matched. The difference persisted on an independent selection. A different trial changing Arp Order and Depth Mod while leaving Speed Mod alone passed exact recall.
 
 These checks compare the accepted working controls with the returned program. The separate saved-knob report can still show inherited discrepancies on controls that were never edited. A later match does not replace a failed comparison. See [how to inspect a difference](#inspect-differences-after-a-recall).
+
+### Follow-up recall tests
+
+Two further creations used independent INIT positions. Both accepted definitions required zero edits when repeated. Each save preserved the original working edit and the other 98 programs. Each separate selection checked all saved programs again, followed by a return to the original clean program.
+
+- **Prism Shift and Flanger** matched all eight adjustments with Speed Mod set explicitly to 54. The saved and recalled scalar was 54. Converting 55 to a single-precision position on the 0–99 scale and back gives the adjacent value observed on the earlier recall. The same calculation returns 54 exactly. This observation motivates the rounding warning. It does not establish which calculation the pedal used.
+- **Glitch and H910 H949** matched 13 Glitch adjustments and the H910 H949 Mix setting. The first playlist read after import stopped on a checksum error. The original delivery marker, notification, candidate and a fresh full read verified the save without sending another import. The inventory records the reconstructed save verification separately. The later recall had its own notifications and full readback.
+
+A third observation of each earlier save left its program bytes unchanged. The inactive Delay C subdivision read 1, 2 and 2 across the three selections. Its auditioned subdivision was 2. The 28 ms value, position and display matched every time. Speed Mod returned 55.000003814697266 on all three selections with its position and display unchanged.
+
+The [inventory](inventory.md) replayed 41 H90 working saves including the Hall trial. All 41 saved files passed verification. **39 of 41** first recalls matched the complete audition. Of 188 edited settings, 176 belonged to exact recalls. Another 11 matched in the two programs with differences. The remaining edited setting was Speed Mod at 55. Each entry describes one observed example. These results do not establish general recall for every knob or an audible difference.
 
 ## If an operation stops
 
@@ -139,6 +160,31 @@ rigzen h90-live-save sound.yaml --library LIBRARY --selection SELECT --history E
 A verified return reports `returned_home: true` and `returned_after_differences: true`. The recall comparison remains failed. The inspection flag cannot authorize a save or an outward recall.
 
 In a Windows trial with VocalShift and Bouquet Delay, four edited controls agreed with the recalled program. An untouched Delay C had a different inactive subdivision. Both saved files held the same 28 ms value and neither stored a subdivision for this knob. The active value, control position and display matched. The inspection reported the difference, and a separately approved return restored the original working program. Only the new program changed on disk. The exact recall remained unverified.
+
+### Compare the first failure with later selections
+
+After a verified return, a separate [ordinary library recall](h90-native.md#recall-and-return) of the new `saved_tone.yaml` can supply another observation. Keep its entire outward `h90-select` journal and adjacent attempt record. Return home through that selection's own review. Never resend the original save or its marked departure.
+
+Compare the observations offline. Repeat `--compare-recall` for each additional outward journal in order.
+
+```sh
+rigzen h90-live-save sound.yaml --library LIBRARY --selection SELECT --history EDIT --name "Evening" --slot N --stage REVIEW --recall SAVE --verify RECALLED --inspect-differences --compare-recall LATER
+```
+
+The comparison requires the same device profile, playlist, saved position, exact program bytes and pinned draft. Each transition must preserve all 99 saved positions. Other positions may differ between sessions. The report counts those separately. A snapshot alone is insufficient. Identical pairs of before and after observations cannot count twice. The archives cannot prove independent capture times or what caused a difference.
+
+`recall_comparison.reads` starts with the failed recall. For each differing property, `observed` lists the exact values in that same order. The first recall remains failed even if every later selection matched.
+
+| Pattern | What the supplied observations show |
+| --- | --- |
+| `repeated` | The same different value every time |
+| `intermittent` | The first value differed and at least one later value matched |
+| `variable` | Every value differed from the audition and they varied across reads |
+| `later_only` | The first value matched and a later one differed |
+
+For an untouched subdivision with tempo sync off, check the saved scalar, position and display separately. Leave the subdivision alone. A matching display also cannot establish that a scalar is exact. Even one adjacent floating-point step remains a difference.
+
+When an edited scalar consistently differs, `alternate_audition` may offer a smaller set of changes that passed an offline native save check. Start a separate clean selection of the **original pinned program**. Leave the listed controls at their original settings and preview the remaining `settings` with `h90-live --changes`. An empty list means keeping the original sound. Listen before accepting any revision. Any new save and recall still need their own reviews and verification. The comparison writes nothing and never picks a nearby value.
 
 ### Restore an interrupted first edit
 

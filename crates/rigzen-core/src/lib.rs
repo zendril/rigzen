@@ -4,6 +4,7 @@ pub mod capture;
 pub mod diff;
 pub mod firmware;
 pub mod h90;
+pub mod inventory;
 pub mod links;
 pub mod models;
 pub mod monitor;

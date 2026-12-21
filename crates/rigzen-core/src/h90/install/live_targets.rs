@@ -17,7 +17,12 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 #[path = "live_targets/domains.rs"]
-mod domains;
+pub(super) mod domains;
+#[path = "live_targets/positions.rs"]
+mod positions;
+pub(super) use positions::Trial;
+#[path = "live_targets/stutter.rs"]
+pub(super) mod stutter;
 
 #[derive(Clone, Debug, Serialize)]
 pub(super) struct Target {
@@ -37,6 +42,10 @@ pub(super) struct Target {
     pub position: Option<f32>,
     pub default: Option<f32>,
     pub unit: String,
+    // A measured legacy knob may return to its original state or repeat
+    // one exact point from this session. Never interpolate between them.
+    #[serde(skip)]
+    pub points: Option<Box<[live_knob::Sample; 2]>>,
 }
 
 impl Target {
@@ -65,6 +74,12 @@ impl Target {
         let original = row.value == self.current;
         if !original {
             self.validate_requested(f64::from(row.value))?;
+            if let Some(points) = &self.points {
+                ensure!(
+                    row.position == points[1].row.position && row.display == points[1].row.display,
+                    "H90 position and display differ from the verified measurement"
+                );
+            }
             if self.mode == "display" {
                 ensure!(
                     display_number(row, &self.unit).and_then(|n| n.parse::<f64>().ok())
@@ -92,7 +107,27 @@ impl Target {
         self.validate_domain(value)
     }
 
+    pub(super) fn tremolo_depth(&self) -> bool {
+        self.algorithm == "TremoloVerb"
+            && self.control == "Stereo Depth"
+            && self.address[1..] == [6, 5]
+            && self.mode == "measured_position"
+    }
+
+    pub(super) fn micropitch_shape(&self) -> bool {
+        self.algorithm == "MicroPitch"
+            && self.address[1..] == [6, 6]
+            && self.control == "Shape"
+            && self.mode == "choice"
+    }
+
     pub(super) fn verified_values(&self) -> Option<[f32; 2]> {
+        if self.stutter_trigger() || self.micropitch_shape() {
+            return Some([0., 1.]);
+        }
+        if let Some(points) = &self.points {
+            return Some([self.current, points[1].row.value]);
+        }
         // Filter Post returned 99.05 for a display entry of 99. Only
         // the endpoints completed an exact change and reversal.
         (self.algorithm == "Sculpt"
@@ -145,6 +180,11 @@ impl Target {
             }
             "float" => (),
             "choice" => ensure!(value.fract() == 0., "expected an integer H90 choice index"),
+            "measured_position" => ensure!(
+                self.verified_values()
+                    .is_some_and(|values| values.contains(&value)),
+                "expected a measured H90 value"
+            ),
             "display" => ensure!(
                 value == self.current || value.fract() == 0.,
                 "expected a whole-number H90 display entry"
@@ -158,6 +198,14 @@ impl Target {
     /// Legacy display widgets must restore the recorded position, which
     /// may contain more precision than either the label or its raw scalar.
     pub fn wire_value(&self, requested: f32, reverse: bool) -> Result<(&str, f32)> {
+        if let Some(points) = &self.points {
+            let point = &points[usize::from(!reverse)].row;
+            ensure!(point.value == requested, "unmeasured H90 position");
+            return Ok((
+                "position",
+                point.position.context("missing measured H90 position")?,
+            ));
+        }
         if reverse && self.mode == "display" {
             let pos = self
                 .position
@@ -183,6 +231,7 @@ impl Target {
     pub fn probe(&self) -> Option<f32> {
         let n = self.current;
         let pair = match self.mode.as_str() {
+            "measured_position" => [self.points.as_ref()?[1].row.value; 2],
             _ if self.verified_values().is_some() => [self.min, self.max],
             "bypass" => [1. - n; 2],
             "display" | "choice" => [n.round() - 1., n.round() + 1.],
@@ -209,6 +258,7 @@ impl Target {
 pub(super) struct Discovery {
     pub targets: Vec<Target>,
     pub read_only: Vec<Value>,
+    pub trials: Vec<Trial>,
 }
 
 pub(super) fn discover(before: &WorkingObservation, names: [&str; 2]) -> Result<Vec<Target>> {
@@ -249,6 +299,7 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
     let rows = live_knob::rows(&before.working_data)?;
     let mut targets = Vec::new();
     let mut read_only = Vec::new();
+    let mut trials = Vec::new();
     let mut addresses = BTreeSet::new();
     let mut labels = BTreeSet::new();
     for (bank, side) in ["A", "B"].into_iter().enumerate() {
@@ -270,6 +321,9 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
             mode,
         );
         let free_object = payload.is_none() && mode_off(saved_mode, mode);
+        let trial_fields = payload
+            .filter(|_| free_time)
+            .and_then(|fields| effect.position_fields(name, ['A', 'B'][bank], fields));
         let bindings = effect.verified_assignments(name, ['A', 'B'][bank]);
         let variant = comparison::live_variant(
             &effect,
@@ -300,22 +354,40 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
             {
                 continue;
             }
+            let trigger = name == "Stutter" && row.address[1..] == [6, 3];
+            let shape = name == "MicroPitch" && row.address[1..] == [6, 6];
+            if shape && row.value != 1. {
+                continue;
+            }
             let spec = match row.address[1] {
                 4 => common(
                     row,
                     effect.properties.get(&row.address[2]).map(|v| v.scalar),
                 ),
+                6 if trigger => {
+                    stutter::binding(row, &effect, &rows, &before.working.controls, controls)
+                        .then_some(("Trigger Mode", "choice", "index"))
+                }
                 6 => knob(name, row, controls),
                 _ => None,
             };
-            let Some((control, mode, unit)) = spec else {
+            let trial = if spec.is_none() && row.address[1] == 6 {
+                trial_fields
+                    .as_ref()
+                    .and_then(|fields| positions::proposal(name, row, controls, fields))
+            } else {
+                None
+            };
+            let Some((control, mode, unit)) =
+                spec.or_else(|| trial.map(|_| (row.name.as_str(), "measured_position", "raw")))
+            else {
                 continue;
             };
             ensure!(
                 labels.insert((bank, control)),
                 "ambiguous H90 live control name"
             );
-            let draft_control = if row.address[1] == 6 {
+            let draft_control = if row.address[1] == 6 && trial.is_none() && !trigger {
                 controls
                     .iter()
                     .find(|c| c["address"] == json!(row.address))
@@ -324,7 +396,7 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
             } else {
                 None
             };
-            targets.push(Target {
+            let target = Target {
                 draft_control,
                 address: row.address,
                 side: ['A', 'B'][bank],
@@ -332,7 +404,7 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
                 control: control.into(),
                 current: row.value,
                 min: row.min,
-                max: row.max,
+                max: if trigger || shape { 1. } else { row.max },
                 step: match mode {
                     "bypass" | "display" | "choice" => Some(1.),
                     "float" if row.address[1] == 4 => Some(0.1),
@@ -343,7 +415,27 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
                 position: row.position,
                 default: row.default,
                 unit: unit.into(),
-            });
+                points: None,
+            };
+            if let Some(position) = trial {
+                trials.push(Trial { target, position });
+            } else {
+                targets.push(target);
+            }
+        }
+        // Shape changes two labels on the rate knob. Only the LFO
+        // baseline with a separately bound, unassigned rate is eligible.
+        if name == "MicroPitch"
+            && !targets.iter().any(|t| {
+                t.address == [bank as u32, 6, 8]
+                    && t.control == "Mod Rate"
+                    && t.mode == "display"
+                    && rows.iter().any(|r| {
+                        r.address == t.address && r.object == "tjknobs-knob2" && r.legacy_position
+                    })
+            })
+        {
+            targets.retain(|t| t.address[0] != bank as u32 || !t.micropitch_shape());
         }
         // Inspect the full working list. A missing or unsupported widget must
         // remain visible without entering the list used to authorize writes.
@@ -362,6 +454,10 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
                 .iter()
                 .find(|c| c["address"] == json!(observed.address));
             let mut info = unavailable(side, name, observed, row, checked, assignments);
+            if let Some(trial) = trials.iter().find(|t| t.target.address == observed.address) {
+                info["position_trial"] = json!({"side":side, "control":trial.target.control,
+                    "value":trial.position});
+            }
             if info["reason"] == "assigned" {
                 if let Some(binding) = bindings.get(observed.object.as_str()) {
                     info["assignment"] = binding.clone();
@@ -377,7 +473,11 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
         }
     }
     targets.sort_by_key(|t| t.address);
-    Ok(Discovery { targets, read_only })
+    Ok(Discovery {
+        targets,
+        read_only,
+        trials,
+    })
 }
 
 // A legacy delay can display a number even in a synced program. Require
@@ -520,7 +620,7 @@ fn common(row: &Row, saved: Option<PropertyValue>) -> Option<Spec<'static>> {
     }
 }
 
-fn knob<'a>(algorithm: &str, row: &'a Row, controls: &[Value]) -> Option<Spec<'a>> {
+fn matched<'a>(row: &Row, controls: &'a [Value]) -> Option<&'a Value> {
     let address = json!(row.address);
     let checked = controls.iter().find(|v| v["address"] == address)?;
     if !matches!(checked["status"].as_str(), Some("exact" | "precision"))
@@ -529,6 +629,11 @@ fn knob<'a>(algorithm: &str, row: &'a Row, controls: &[Value]) -> Option<Spec<'a
     {
         return None;
     }
+    Some(checked)
+}
+
+fn knob<'a>(algorithm: &str, row: &'a Row, controls: &[Value]) -> Option<Spec<'a>> {
+    let checked = matched(row, controls)?;
     let label = row.name.as_str();
     if !row.float {
         return (checked["status"] == "exact" && domains::choice(algorithm, row))
@@ -586,6 +691,7 @@ mod tests {
             widget: 1,
             float: true,
             tempo: false,
+            legacy_position: false,
             default: Some(0.),
             display: None,
             choices: vec![],
@@ -689,6 +795,7 @@ mod tests {
     #[test]
     fn quantized_display_limits_new_work_without_losing_old_observations() {
         let target = Target {
+            points: None,
             side: 'A',
             address: [0, 6, 7],
             algorithm: "Sculpt".into(),
@@ -713,6 +820,7 @@ mod tests {
     fn gain_request_checks_user_precision_before_wire_conversion() -> Result<()> {
         let r = gain();
         let mut target = Target {
+            points: None,
             draft_control: None,
             address: r.address,
             control: "input_gain_db".into(),
@@ -786,12 +894,159 @@ mod tests {
     }
 
     #[test]
+    fn whole_step_controls_and_legacy_menus_bind_independent_metadata() {
+        for (algorithm, index, name, min, max, unit) in [
+            ("Cosmic Web", 2, "AutoRetrig", -80., 0., "dB"),
+            ("Instant Phaser", 9, "Manual", 0., 100., "raw"),
+            ("Instant Flanger", 9, "Manual", 0., 100., "raw"),
+            ("VocalShift", 29, "Quant Error", 0., 50., "cents"),
+        ] {
+            let mut row = Row {
+                address: [1, 6, index],
+                name: name.into(),
+                value: 0.,
+                min,
+                max,
+                resolution: Some(1.),
+                ..gain()
+            };
+            let checked = [json!({"status":"exact","address":row.address,"working":0.,"saved":0.})];
+            assert_eq!(knob(algorithm, &row, &checked), Some((name, "float", unit)));
+            row.resolution = Some(0.1);
+            assert!(knob(algorithm, &row, &checked).is_none());
+        }
+        for (algorithm, index, name, object, choices) in [
+            ("Diatonic", 8, "Quant", "Quant-obj", "Off,On"),
+            ("MicroPitch", 6, "Shape", "shape-obj", "-ENV,LFO,+ENV"),
+            ("Quadravox", 8, "Quant", "Quant-obj", "Off,On"),
+            (
+                "Sculpt",
+                11,
+                "Stereo Mode",
+                "stereo_mode-obj",
+                "Dual Mono,Split",
+            ),
+        ] {
+            let mut row = Row {
+                address: [0, 6, index],
+                name: name.into(),
+                value: 0.,
+                min: 0.,
+                max: (choices.split(',').count() - 1) as f32,
+                resolution: Some(1.),
+                widget: 19,
+                float: false,
+                object: object.into(),
+                choices: choices.split(',').map(String::from).collect(),
+                ..gain()
+            };
+            let checked = [json!({"status":"exact","address":row.address,"working":0,"saved":0})];
+            assert_eq!(
+                knob(algorithm, &row, &checked),
+                Some((name, "choice", "index"))
+            );
+            row.choices.swap(0, 1);
+            assert!(knob(algorithm, &row, &checked).is_none());
+            row.choices.swap(0, 1);
+            row.position = Some(0.);
+            assert!(knob(algorithm, &row, &checked).is_none());
+        }
+    }
+
+    #[test]
+    fn legacy_positions_require_a_matched_unlinked_start_and_a_reviewed_widget() {
+        let row = Row {
+            address: [1, 6, 1],
+            name: "Pitch Mix".into(),
+            object: "tjknobs-knob9".into(),
+            display: Some("A10+B10".into()),
+            legacy_position: true,
+            value: 50.,
+            min: 0.,
+            max: 100.,
+            position: Some(0.5),
+            widget: 31,
+            resolution: Some(0.01),
+            ..gain()
+        };
+        let checked = [
+            json!({"status":"exact","key":"pmix","address":row.address,"working":50.,"saved":50.,"linked":{}}),
+        ];
+        let fields = std::collections::BTreeMap::from([("pmix", "tjknobs-knob9")]);
+        let trial = |r: &Row, c: &[Value]| positions::proposal("MicroPitch", r, c, &fields);
+        assert_eq!(trial(&row, &checked), Some(0.25));
+        assert!(knob("MicroPitch", &row, &checked).is_none());
+        let mut modified = checked.clone();
+        modified[0]["linked"]["subdivision"] = json!({"status":"exact"});
+        assert!(trial(&row, &modified).is_none());
+        modified = checked.clone();
+        modified[0]["status"] = "mismatch".into();
+        assert!(trial(&row, &modified).is_none());
+        modified[0]["status"] = "precision".into();
+        assert!(trial(&row, &modified).is_none());
+        modified = checked.clone();
+        modified[0]["saved"] = json!(50.00000001);
+        assert!(trial(&row, &modified).is_none());
+        modified[0]["key"] = "other".into();
+        modified[0]["saved"] = json!(50.);
+        assert!(trial(&row, &modified).is_none());
+        assert!(trial(&row, &[checked[0].clone(), checked[0].clone()]).is_none());
+        for invalid in [
+            Row {
+                name: "Feedback".into(),
+                ..row.clone()
+            },
+            Row {
+                widget: 42,
+                ..row.clone()
+            },
+            Row {
+                tempo: true,
+                ..row.clone()
+            },
+            Row {
+                position: Some(0.50001),
+                ..row.clone()
+            },
+            Row {
+                object: "other-obj".into(),
+                ..row.clone()
+            },
+            Row {
+                max: 101.,
+                ..row.clone()
+            },
+            Row {
+                resolution: None,
+                ..row.clone()
+            },
+            Row {
+                resolution: Some(1. / 29.),
+                ..row.clone()
+            },
+            Row {
+                object: "tjknobs-knob6".into(),
+                ..row.clone()
+            },
+        ] {
+            assert!(trial(&invalid, &checked).is_none());
+        }
+        let mut c = example(&row);
+        c.midi_cc = Some(crate::h90::sysex::MidiCc {
+            number: 0,
+            raw_endpoints: [0., 1.],
+        });
+        assert!(!independent(&row, &c));
+    }
+
+    #[test]
     fn menu_entries_require_an_exact_saved_value_and_all_choices_in_order() -> Result<()> {
         for bank in 0..=1 {
             let mut row = gain();
             row.address = [bank, 6, 3];
             row.object = "THICK-obj".into();
             row.name = "Thick".into();
+            row.resolution = Some(1.);
             row.widget = 19;
             row.float = false;
             row.value = 1.;
@@ -811,6 +1066,7 @@ mod tests {
             assert_eq!(info["current_label"], "On");
             assert_eq!(info["choices"], json!(["Off", "On", "More On"]));
             let target = Target {
+                points: None,
                 draft_control: None,
                 address: row.address,
                 side: ['A', 'B'][bank as usize],

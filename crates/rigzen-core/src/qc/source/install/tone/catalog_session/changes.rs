@@ -3,6 +3,8 @@
 //! anything else, including a changed assignment or an unexplained byte.
 use super::*;
 
+mod branches;
+
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Key {
     File(usize),
@@ -41,6 +43,8 @@ pub(super) enum Step {
     Route(Action, Option<crate::qc::preset::Split>),
     Insert(Slot),
     Structure {
+        row: u8,
+        vacant: Vec<u8>,
         operation: wire::catalog_structure::Change,
         before: Vec<u8>,
     },
@@ -106,13 +110,33 @@ impl Step {
                 column: column.column(),
                 model: bound.blocks[column].id,
             },
-            Self::Structure { operation, before } => {
-                return wire::catalog_structure::request(id, 0, *operation, before);
+            Self::Structure {
+                row,
+                operation,
+                before,
+                vacant,
+            } => {
+                return bound
+                    .structure_scope(vacant)
+                    .request(id, *row, *operation, before);
             }
             Self::Assign((c, Key::Numeric(key, None)))
                 if !c.is_mixer() && crate::qc::models::model(bound.blocks[c].id).is_none() =>
             {
                 let index = bound.controls[c].numeric[key].index;
+                return Ok((
+                    wire::GRID,
+                    sparse::catalog_assign(id, c.row(), c.column(), index)?,
+                ));
+            }
+            Self::Assign((c, Key::Bypass(None)))
+                if bound.controls[c].generated_scene_bypass.is_some() =>
+            {
+                let index = bound.blocks[c].bypass_index()?;
+                ensure!(
+                    bound.controls[c].generated_scene_bypass == Some(index),
+                    "untested QC scene bypass address"
+                );
                 return Ok((
                     wire::GRID,
                     sparse::catalog_assign(id, c.row(), c.column(), index)?,
@@ -266,12 +290,7 @@ impl Step {
                 .1
             }
             (Key::Bypass(Some(scene)), Raw::Bypass(bypass)) => {
-                compare::with_bypass(grid, row, col, model, |b| {
-                    ensure!(b.scene_mode == Some(true), "missing QC bypass assignment");
-                    b.scenes[scenes::index(*scene)?].bypass = *bypass;
-                    Ok(())
-                })?
-                .1
+                compare::scene_bypass(grid, row, col, model, scenes::index(*scene)?, *bypass)?
             }
             (Key::Bypass(None), Raw::Bypass(bypass)) => {
                 let (old, next) = compare::bypass_at(grid, row, col, model)?;
@@ -315,20 +334,34 @@ impl Step {
                 }
                 Ok(())
             }
-            Step::Structure { operation, before } => {
+            Step::Structure {
+                row,
+                operation,
+                before,
+                vacant,
+            } => {
                 ensure!(
                     before == old,
                     "QC structural change started on a different grid"
                 );
                 let replacement = match operation {
                     wire::catalog_structure::Change::Replace { column, .. } => {
-                        Some(&bound.blocks[&Slot::cell(0, *column)])
+                        Some(&bound.blocks[&Slot::cell(*row, *column)])
                     }
                     _ => None,
                 };
-                wire::catalog_structure::compare(0, *operation, old, new, replacement)?;
+                bound
+                    .structure_scope(vacant)
+                    .compare(*row, *operation, old, new, replacement)?;
+                if bound.draft.doc.routed() {
+                    ensure!(
+                        bound.routes(new, Some(bound))?.is_empty(),
+                        "QC routing changed after structural edit"
+                    );
+                    bound.check_branches(new, false)?;
+                }
                 if let wire::catalog_structure::Change::Replace { column, .. } = operation {
-                    bound.inspect_columns(new, true, |col| col == Slot::cell(0, *column))?;
+                    bound.inspect_columns(new, true, |col| col == Slot::cell(*row, *column))?;
                 }
                 Ok(())
             }
@@ -341,6 +374,10 @@ impl Step {
                 ensure!(
                     self.project(bound, old)? == new,
                     "QC readback differs from the exact approved change"
+                );
+                ensure!(
+                    branches::safe_after(bound, self, new)?,
+                    "QC bypass disabled the last active block on a branch"
                 );
                 Ok(())
             }
@@ -481,12 +518,8 @@ impl Delta {
             steps.len() <= 998,
             "catalog tone exceeds QC journal capacity"
         );
-        let mut projected = current.to_vec();
-        for (i, step) in steps.iter().enumerate() {
-            step.request(next, u64::MAX, i)?;
-            projected = step.project(next, &projected)?;
-        }
         let can_apply = conflicts.is_empty();
+        let (projected, bypass_order) = branches::project(next, current, &mut steps, can_apply)?;
         let mut review = json!({"format":"rigzen.tone.catalog.update","version":1,"mode":"qc_catalog",
             "definition_id":next.draft.id()?,"changes":changes,"can_apply":can_apply,
             "manual_changes":manual,"conflicts":conflicts,"pending_manual_changes":pending,
@@ -494,6 +527,9 @@ impl Delta {
             "before_sha256":digest(current),"saved":false,"includes_save":false,"working_only":true});
         if let Some(sidechain) = sidechain {
             review["sidechain"] = sidechain;
+        }
+        if let Some(order) = bypass_order {
+            review["branch_bypass_order"] = order;
         }
         if next.draft.doc.routed() {
             next.draft.describe_route(&mut review)?;

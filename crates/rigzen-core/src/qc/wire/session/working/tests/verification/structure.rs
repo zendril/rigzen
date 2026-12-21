@@ -3,6 +3,7 @@
 use super::*;
 use crate::qc::{source::repository::tests::structure_catalog, wire::StructuralTest};
 use StructuralTest::{Move, Remove, Replace};
+mod parallel;
 mod proof;
 use std::collections::BTreeMap;
 
@@ -34,6 +35,7 @@ enum Fault {
     Route,
 }
 struct Board {
+    parallel: bool,
     receiver: Receiver,
     kind: StructuralTest,
     fault: Option<(usize, Fault)>,
@@ -41,6 +43,7 @@ struct Board {
 impl Board {
     fn new(kind: StructuralTest) -> Result<Self> {
         Ok(Self {
+            parallel: false,
             receiver: Receiver::new(Failure::None, false)?,
             kind,
             fault: None,
@@ -49,13 +52,38 @@ impl Board {
     fn grid(&mut self, raw: &[u8]) -> Result<()> {
         let request = Request::decode(raw)?;
         let count = self.receiver.edits;
-        let (id, col) = match (self.kind, count) {
-            (Replace, 1) => (4003u32, 2),
-            (Replace, 2) | (Move | Remove, 1) => (16005, 0),
-            (Replace, 3 | 5) | (Move | Remove, 2) | (Remove, 4) => (10, 2),
-            (Replace, 4) => (4003, 2),
-            (Remove, 3) => (0, 2),
-            _ => panic!("unexpected QC grid operation"),
+        if self.parallel && (count == 1 || (self.kind == Replace && count == 6)) {
+            assert!(request.id > 0);
+            assert_eq!(request.action, 1);
+            assert_eq!(
+                &raw[request.encoded_len()..],
+                &bytes(26, &bytes(90, &[50, 4, 8, 1, 16, 4, 112, 2]))
+            );
+            self.receiver.grid.chains[2].split_control_points = vec![Split { split: 1, mix: 4 }];
+            return Ok(());
+        }
+        let (id, row, col) = if self.parallel {
+            match (self.kind, count) {
+                (_, 2) | (Replace, 7) => (16005, 2u8, 1u8),
+                (_, 3) | (Replace, 8) => (16005, 3, 1),
+                (Replace, 4 | 10) => (4003, 2, 2),
+                (Replace, 5 | 13) => (4003, 3, 2),
+                (Replace, 9 | 11) | (Move | Remove, 4) | (Remove, 6) => (10, 2, 2),
+                (Replace, 12 | 14) | (Move | Remove, 7) | (Remove, 9) => (10, 3, 2),
+                (Remove, 5) => (0, 2, 2),
+                (Remove, 8) => (0, 3, 2),
+                _ => panic!("unexpected QC parallel request"),
+            }
+        } else {
+            let (id, col) = match (self.kind, count) {
+                (Replace, 1) => (4003u32, 2),
+                (Replace, 2) | (Move | Remove, 1) => (16005, 0),
+                (Replace, 3 | 5) | (Move | Remove, 2) | (Remove, 4) => (10, 2),
+                (Replace, 4) => (4003, 2),
+                (Remove, 3) => (0, 2),
+                _ => panic!("unexpected QC grid operation"),
+            };
+            (id, 2, col)
         };
         let mut cell = vec![];
         if id != 0 {
@@ -63,18 +91,19 @@ impl Board {
             prost::encoding::encode_varint(id.into(), &mut cell);
         }
         cell.extend([40, col]);
-        let expected = bytes(26, &bytes(90, &[bytes(42, &cell), vec![112, 2]].concat()));
+        let expected = bytes(26, &bytes(90, &[bytes(42, &cell), vec![112, row]].concat()));
         assert_eq!(request.action, if id == 0 { 2 } else { 1 });
         assert!(request.id > 0);
         assert_eq!(&raw[request.encoded_len()..], &expected);
         let grid = &mut self.receiver.grid;
         let i = col as usize;
+        let row = usize::from(row);
         if id == 0 {
             let mut blank = buffer(0)?;
-            grid.chains[2].models[i] = blank.chains[2].models.remove(i);
-            grid.bypass[2].columns[i] = blank.bypass[2].columns.remove(i);
+            grid.chains[row].models[i] = blank.chains[row].models.remove(i);
+            grid.bypass[row].columns[i] = blank.bypass[row].columns.remove(i);
         } else {
-            grid.chains[2].models[i] = Block {
+            grid.chains[row].models[i] = Block {
                 hash: id,
                 params: std::iter::repeat_n(
                     if id == 4003 { 0.625 } else { 0.5 },
@@ -88,43 +117,40 @@ impl Board {
                 .collect(),
                 ..Default::default()
             };
-            grid.bypass[2].columns[i].scene_mode = Some(false);
-            grid.bypass[2].columns[i].scenes = vec![qc::preset::Flag { bypass: false }; 8];
+            grid.bypass[row].columns[i].scene_mode = Some(false);
+            grid.bypass[row].columns[i].scenes = vec![qc::preset::Flag { bypass: false }; 8];
         }
         Ok(())
     }
     fn drop_cell(&mut self, raw: &[u8]) {
         assert_eq!(self.kind, Move);
-        let (from, to) = match self.receiver.edits {
-            3 => (2u8, 4u8),
-            4 => (4, 2),
-            _ => panic!("unplanned move"),
+        let (row, from, to) = match (self.parallel, self.receiver.edits) {
+            (false, 3) | (true, 5) => (2u8, 2u8, 4u8),
+            (false, 4) | (true, 6) => (2, 4, 2),
+            (true, 8) => (3, 2, 4),
+            (true, 9) => (3, 4, 2),
+            _ => panic!("unplanned QC move"),
         };
         let mut lanes = vec![];
-        for row in 0..4 {
+        for lane in &self.receiver.grid.chains {
             let mut ids = vec![];
-            for col in 0..8 {
-                let id = match (row, col) {
-                    (2, 0) => 16005,
-                    (2, c) if c == from => 10,
-                    _ => 0,
-                };
-                prost::encoding::encode_varint(id, &mut ids);
+            for block in &lane.models {
+                prost::encoding::encode_varint(block.hash.into(), &mut ids);
             }
             lanes.extend(bytes(10, &bytes(10, &ids)));
         }
         assert_eq!(
             raw,
             [
-                bytes(18, &[8, 2, 16, from, 24, 2, 32, to, 40, 1]),
+                bytes(18, &[8, row, 16, from, 24, row, 32, to, 40, 1]),
                 bytes(26, &lanes)
             ]
             .concat()
         );
-        self.receiver.grid.chains[2]
+        self.receiver.grid.chains[usize::from(row)]
             .models
             .swap(from as usize, to as usize);
-        self.receiver.grid.bypass[2]
+        self.receiver.grid.bypass[usize::from(row)]
             .columns
             .swap(from as usize, to as usize);
     }
@@ -191,7 +217,11 @@ struct Archive {
 }
 impl Archive {
     fn run(&mut self, device: &mut Board) -> Result<Value> {
-        let plan = preview(device.kind)?;
+        let plan = if device.parallel {
+            parallel::preview_pair(device.kind)?
+        } else {
+            preview(device.kind)?
+        };
         let approval = plan.review()["plan_id"].as_str().unwrap().to_owned();
         verify_models(device, plan.approve(&approval)?, |mut row, grid| {
             let n = self.events.len() + 1;

@@ -72,11 +72,18 @@ impl VerificationPlan {
         ensure!(
             matches!(
                 (kind, measured.is_some()),
-                ("numeric" | "switches" | "all", false) | ("dependent" | "measured", true)
+                ("numeric" | "switches" | "all" | "bypass", false)
+                    | ("dependent" | "measured", true)
             ),
             "unknown scene batch"
         );
-        let mut plan = Self::for_schema(source, spare, ids, 0, false, isolation, numeric_profile)?;
+        let mut plan = if kind == "bypass" {
+            // Reuse v9's shared prerequisites. A scene batch additionally
+            // requires generated models, including on evidence replay.
+            Self::bypass_only(source, spare, ids, isolation)?
+        } else {
+            Self::for_schema(source, spare, ids, 0, false, isolation, numeric_profile)?
+        };
         let catalog = Catalog::from_target(plan.source.target_data().1)?;
         if let Some(book) = measured {
             book.check_trial_device(plan.source.device())?;
@@ -93,6 +100,11 @@ impl VerificationPlan {
                 spec.generated() && !matches!(spec.category, 13 | 14 | 27 | 29),
                 "use ordinary generated QC models for a scene batch"
             );
+            if kind == "bypass" {
+                details.push(bypass::review(trial)?);
+                controls += 1;
+                continue;
+            }
             let mut details_for_trial = json!({"model":trial.id, "plugin":trial.plugin});
             if let Some(book) = measured {
                 if kind == "measured" {
@@ -137,7 +149,9 @@ impl VerificationPlan {
             details_for_trial["controls"] = json!(trial.probes);
             details.push(details_for_trial);
         }
-        let version = if plan.trials.iter().any(Trial::has_band_gains) {
+        let version = if kind == "bypass" {
+            4
+        } else if plan.trials.iter().any(Trial::has_band_gains) {
             3
         } else {
             2
@@ -152,7 +166,13 @@ impl VerificationPlan {
             "saved_preset_writes":0,"port_writes":0,"audio_playback":false,"looper_transport":false,
             "method":"Assign each listed setting, change A and reverse it. Check all scenes after each request. Clear the isolated block via the other blank and return to the clean start."
         });
-        if kind == "measured" {
+        if kind == "bypass" {
+            review["method"] = json!(
+                "Assign block bypass to scenes, invert A alone and restore it. Check the entire grid after every request. Clear each temporary assignment through the other blank and return to the clean start."
+            );
+            review["bypass_assignments"] = ids.len().into();
+            review["bypass_writes"] = (2 * ids.len()).into();
+        } else if kind == "measured" {
             review["measured_numeric"] = true.into();
             review["method"] = json!(
                 "Require all measured insertion values. Assign each numeric setting, repeat its verified shared step on A and reverse it. Check every scene and return through the other blank."
@@ -172,6 +192,9 @@ fn changes(
     mut grid: Vec<u8>,
     mut check: impl FnMut(Step, &[u8], &[u8]) -> Result<()>,
 ) -> Result<Vec<u8>> {
+    if trial.bypass_test {
+        return bypass::cycle(trial, &grid, check);
+    }
     // Validate the whole group before sending the first assignment.
     for p in &trial.probes {
         let table = compare::numeric_table(&grid, 2, 0, trial.id, p.index, false)?;
@@ -213,6 +236,7 @@ pub(super) fn exercise(
     let start = plan.source.position();
     let mut at = start;
     let mut grid = plan.source.working_grid().to_vec();
+    let mut alternate = None;
     let mut verified = Vec::new();
     for trial in &plan.trials {
         let inserted = execute(Step::Insert { model: trial.id }, at, &grid, false)?;
@@ -233,10 +257,17 @@ pub(super) fn exercise(
                 grid == plan.source.working_grid(),
                 "scene batch clean start changed"
             );
+        } else if trial.bypass_test {
+            ensure!(
+                *alternate.get_or_insert_with(|| grid.clone()) == grid,
+                "scene bypass trial alternate blank changed"
+            );
         }
-        verified.push(
-            json!({"model":trial.id,"keys":trial.probes.iter().map(|p|&p.key).collect::<Vec<_>>()}),
-        );
+        verified.push(if trial.bypass_test {
+            json!({"model":trial.id,"keys":["bypass"],"assignment_index":trial.bypass_index()?})
+        } else {
+            json!({"model":trial.id,"keys":trial.probes.iter().map(|p|&p.key).collect::<Vec<_>>()})
+        });
     }
     if at != start {
         grid = execute(Step::Select { position: start }, at, &grid, false)?;
@@ -284,6 +315,9 @@ pub(super) fn replay(
     })?;
     log.finish(result)?;
     for trial in &plan.trials {
+        if trial.bypass_test {
+            catalog.record_scene_bypass(&digest, plan.source.device(), trial)?;
+        }
         for p in &trial.probes {
             catalog.record_scene_trial(&digest, plan.source.device(), trial.id, p.index)?;
         }

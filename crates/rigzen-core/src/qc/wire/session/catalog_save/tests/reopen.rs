@@ -63,6 +63,86 @@ fn open() -> Result<(Catalog, Draft, Reopened)> {
     Ok((c, d, s))
 }
 
+#[test]
+fn inventory_keeps_catalog_save_instances_private_and_separate() -> Result<()> {
+    use crate::inventory::{Builder, Query};
+    let (catalog, _, save, _) = source()?;
+    let primary = Builder::new(Some(&catalog))?.finish()?;
+    let mut builder = Builder::new(Some(&catalog))?;
+    builder.add_qc_save(&save)?;
+    assert!(builder.add_qc_save(&save).is_err());
+    let report = builder.finish()?;
+    let summary = report.summary();
+    assert_eq!(summary["qc"]["saved_examples"], 1);
+    assert_eq!(summary["kinds"]["qc_save"], 1);
+    assert_eq!(summary["kinds"]["qc_saved_block"], 4);
+    for (kind, totals) in primary.summary()["totals"].as_object().unwrap() {
+        assert_eq!(summary["totals"][kind], *totals);
+    }
+    let query = |kind, search| {
+        report.query(Query {
+            kind: Some(kind),
+            search,
+            stage: Some("recall"),
+            state: Some("supported"),
+            ..Query::default()
+        })
+    };
+    let session = query("qc_save", None)?;
+    let evidence = &session["rows"][0]["evidence"];
+    assert_eq!(evidence["unrelated_records_unchanged"], 255);
+    assert_eq!(evidence["all_records_unchanged_during_recall"], 256);
+    assert_eq!(evidence["independent_saved_bytes_verified"], false);
+    let blocks = query("qc_saved_block", Some("Model 37"))?;
+    assert_eq!(blocks["matches"], 2);
+    assert_eq!(blocks["rows"][0]["model"], "Test");
+    assert_eq!(query("qc_block", None)?["matches"], 0);
+    let text = json!([session, blocks]).to_string();
+    for key in ["save_id", "definition_id", "evidence_sha256"] {
+        assert!(!text.contains(save.receipt()[key].as_str().unwrap()));
+    }
+    for key in [
+        "destination",
+        "round_trip_via",
+        "name",
+        "R3C2",
+        "R4C2",
+        "Level (dB)",
+    ] {
+        assert!(!text.contains(key));
+    }
+    Ok(())
+}
+
+#[test]
+fn inventory_requires_matching_declarations_and_unit_for_original_qc_saves() -> Result<()> {
+    use crate::inventory::Builder;
+    let (catalog, _, save, grid) = source()?;
+    let mut other = Catalog::load(&catalog.encode()?)?;
+    other.add_observations(
+        &other.target_sha()?,
+        &digest(b"another unit"),
+        Default::default(),
+    )?;
+    let different = Catalog::from_target(&verification_catalog())?;
+    let raw = grid.target_data().1;
+    let declared = Catalog::import(raw, crate::firmware::COROS)?;
+    for book in [None, Some(&different), Some(&other), Some(&declared)] {
+        let mut builder = Builder::new(book)?;
+        assert!(builder.add_qc_save(&save).is_err());
+        assert!(
+            builder.finish()?.summary()["kinds"]
+                .get("qc_save")
+                .is_none()
+        );
+    }
+    let declarations = Catalog::from_target(raw)?;
+    let mut builder = Builder::new(Some(&declarations))?;
+    builder.add_qc_save(&save)?;
+    assert_eq!(builder.finish()?.summary()["qc"]["trials"], Value::Null);
+    Ok(())
+}
+
 fn insert(grid: &mut CreatedGrid, pos: u8, title: &str) {
     let at = grid.listing.len() - (256 - usize::from(pos)) * 2;
     let row = [
@@ -300,6 +380,8 @@ fn variation_checks_the_original_and_the_recall_and_reopens_itself() -> Result<(
     let alt = Draft::parse(ok["saved_yaml"].as_str().unwrap().as_bytes(), &c)?;
     let new = fresh(&e.recalled, 67);
     let saved = plan.saved_tone(e)?;
+    let mut inventory = crate::inventory::Builder::new(Some(&c))?;
+    assert!(inventory.add_qc_save(&saved).is_err());
     assert!(saved.check_definition(&d).is_err());
     let next = saved.reopen(&alt, &c, &new, fresh(&new, 68))?;
     assert_eq!(next.position(), ALT);

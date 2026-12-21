@@ -25,6 +25,8 @@ enum Profile {
     Objects {
         codes: Vec<u32>,
         objects: Keys,
+        #[serde(default)]
+        tempo_independent: BTreeSet<String>,
     },
     Json {
         codes: Vec<u32>,
@@ -50,12 +52,19 @@ enum Range {
     Registered(&'static Field),
     Display(&'static Domain),
     Menu(&'static str),
+    Observed {
+        min: f64,
+        max: f64,
+        unit: &'static str,
+        whole: bool,
+    },
 }
 
 impl Range {
     fn accepts(self, n: f64) -> bool {
         match self {
             Self::Registered(f) => effects::valid(f, n),
+            Self::Observed { min, max, .. } => (min..=max).contains(&n),
             Self::Menu(labels) => {
                 n.fract() == 0. && (0.0..labels.split(',').count() as f64).contains(&n)
             }
@@ -87,6 +96,14 @@ impl Range {
             Self::Registered(f) => json!({"kind":"number","unit":f.unit,"min":f.min,"max":f.max,
                 "integer":f.integer,"choices":f.choices,"labels":f.labels}),
             Self::Display(d) => json!(d),
+            Self::Observed {
+                min,
+                max,
+                unit,
+                whole,
+            } => json!({
+                "kind":"number","min":min,"max":max,"unit":unit,"integer":whole
+            }),
             Self::Menu(labels) => json!({"kind":"choice","unit":"index","min":0,
                 "max":labels.split(',').count()-1,"integer":true,"choices":labels.split(',').collect::<Vec<_>>()}),
         }
@@ -95,6 +112,7 @@ impl Range {
     fn endpoints(self) -> [f64; 2] {
         match self {
             Self::Registered(f) => [f.min, f.max],
+            Self::Observed { min, max, .. } => [min, max],
             Self::Menu(labels) => [0., (labels.split(',').count() - 1) as f64],
             Self::Display(Domain::Number { min, max, .. }) => [*min, *max],
             Self::Display(Domain::Values { values, .. }) => [values[0], values[values.len() - 1]],
@@ -108,6 +126,8 @@ struct Control {
     range: Range,
     original: f32,
     encoding: Encoding,
+    tempo_sync: bool,
+    requires: Option<(&'static str, &'static str)>,
 }
 
 #[derive(Clone, Copy)]
@@ -132,8 +152,11 @@ impl Control {
         if matches!(self.encoding, Encoding::Integer) {
             domain["integer"] = true.into();
         }
+        if let Some((selector, label)) = self.requires {
+            domain["requires"] = json!({"control":selector,"any_of":[label]});
+        }
         json!({"key":self.key,"domain":domain,"encoding":encoding,
-               "working_write":false,"tempo_sync":false})
+               "working_write":false,"tempo_sync":self.tempo_sync})
     }
 
     fn value(&self, value: &ControlValue) -> Result<f32> {
@@ -148,10 +171,14 @@ impl Control {
             _ => bail!("expected a numeric H90 control"),
         };
         let encoded = n as f32;
+        // A display entry can require a whole number even when the
+        // untouched stored scalar has a fractional part.
+        let whole = matches!(self.encoding, Encoding::Integer)
+            || matches!(self.range, Range::Observed { whole: true, .. });
         ensure!(
             self.range.accepts(n)
                 && self.range.accepts_encoded(encoded)
-                && (!matches!(self.encoding, Encoding::Integer) || n.fract() == 0.)
+                && (!whole || n.fract() == 0.)
                 && (n == 0. || encoded != 0.),
             "unsupported native H90 value"
         );
@@ -223,7 +250,18 @@ fn object_value(object: &Object) -> Option<f32> {
     result
 }
 
-fn objects(name: &str, effect: &Effect, groups: &[ControlGroup], keys: &'static Keys) -> Controls {
+fn objects(name: &str, effect: &Effect, groups: &[ControlGroup]) -> Controls {
+    let Some(Profile::Objects {
+        codes,
+        objects: keys,
+        tempo_independent,
+    }) = PROFILES.get(name)
+    else {
+        return Controls::new();
+    };
+    let Some(tempo_sync) = tempo_mode(effect).filter(|_| codes.contains(&effect.code)) else {
+        return Controls::new();
+    };
     let Some(model) = DISPLAY.get(name) else {
         return Controls::new();
     };
@@ -249,7 +287,7 @@ fn objects(name: &str, effect: &Effect, groups: &[ControlGroup], keys: &'static 
     });
     let choices = crate::h90::comparison::object_menus(name, effect.code)
         .map(|(label, key, menu)| (label, key, Range::Menu(menu)));
-    numbers
+    let mut controls: Controls = numbers
         .chain(choices)
         .filter_map(|(control, key, range)| {
             if !directory.contains(key) || effect.assignments.iter().any(|m| m.target == key) {
@@ -257,6 +295,12 @@ fn objects(name: &str, effect: &Effect, groups: &[ControlGroup], keys: &'static 
             }
             let mut rows = effect.objects.iter().filter(|o| o.name == key);
             let object = rows.next()?;
+            // In tempo mode only reviewed independent scalars are editable.
+            // Even a dormant subdivision or an extra position disqualifies one.
+            if tempo_sync && (!tempo_independent.contains(control) || object.properties.len() != 1)
+            {
+                return None;
+            }
             let (original, encoding) = match range {
                 Range::Menu(_) => {
                     let &[(0, 3, index)] = object.properties.as_slice() else {
@@ -273,10 +317,70 @@ fn objects(name: &str, effect: &Effect, groups: &[ControlGroup], keys: &'static 
                     range,
                     original,
                     encoding,
+                    tempo_sync,
+                    requires: None,
                 },
             ))
         })
-        .collect()
+        .collect();
+    // Quant Error is conditional on a separate, exact menu value. Both
+    // objects must be present, independent and unassigned on this side.
+    if name == "VocalShift"
+        && !tempo_sync
+        && let Some(Control {
+            range: Range::Menu("off,on"),
+            key: "Quant-obj",
+            original: 1.,
+            ..
+        }) = controls.get("Quant")
+        && let Some(control) = quant_error(effect, &directory)
+    {
+        controls.insert("Quant Error", control);
+    }
+    controls
+}
+
+fn quant_error(effect: &Effect, directory: &BTreeSet<&str>) -> Option<Control> {
+    const KEY: &str = "quant_thresh-obj";
+    let (_, _, "Quant Error", 1, min, max, "cents") =
+        crate::h90::install::numeric_domain("VocalShift", 29)?
+    else {
+        return None;
+    };
+    let mut rows = effect.objects.iter().filter(|o| o.name == KEY);
+    let &[(0, 1, bits)] = rows.next()?.properties.as_slice() else {
+        return None;
+    };
+    let original = f32::from_bits(bits);
+    if rows.next().is_some()
+        || !directory.contains(KEY)
+        || effect.assignments.iter().any(|r| r.target == KEY)
+        || !(min..=max).contains(&original)
+        || original.fract() != 0.
+    {
+        return None;
+    }
+    Some(Control {
+        key: KEY,
+        range: Range::Observed {
+            min: min.into(),
+            max: max.into(),
+            unit: "cents",
+            whole: true,
+        },
+        original,
+        encoding: Encoding::Object,
+        tempo_sync: false,
+        requires: Some(("Quant", "on")),
+    })
+}
+
+fn tempo_mode(effect: &Effect) -> Option<bool> {
+    match effect.properties.get(&4)?.scalar {
+        PropertyValue::Integer(0) => Some(false),
+        PropertyValue::Integer(1) => Some(true),
+        _ => None,
+    }
 }
 
 type Payload = serde_json::Map<String, Value>;
@@ -362,6 +466,12 @@ pub(super) fn registered_targets(
             known.insert(input.knob(), field.key);
         }
     }
+    // The recalled Spring B layout also identifies these two numbered
+    // knobs. Neither is a registered working-input operation. In particular,
+    // an assignment on Decay is distinct from the named switch objects.
+    if model.name == "Spring" && side == 'B' {
+        known.extend([(9, "dcay"), (7, "nspr")]);
+    }
     let mut blocked = BTreeSet::new();
     let mut unknown = false;
     for row in &effect.assignments {
@@ -399,10 +509,8 @@ pub(super) fn registered_targets(
 fn payload_controls(name: &str, side: char, effect: &Effect, raw: &[u8]) -> Option<Controls> {
     let fields = Buffer::algorithm(raw).ok()?;
     let raw = std::str::from_utf8(raw).ok()?;
+    let tempo_sync = tempo_mode(effect)?;
     if fields.get("algorithm_name")?.as_str()? != name
-        || fields
-            .get("tsyn")
-            .is_some_and(|v| v.as_bool() != Some(false))
         || fields
             .values()
             .any(|entry| entry.is_object() || entry.is_array())
@@ -419,11 +527,17 @@ fn payload_controls(name: &str, side: char, effect: &Effect, raw: &[u8]) -> Opti
             candidates.push((f.name, f.key, Range::Registered(f), f.integer));
         }
     } else if let Some(keys) = legacy::keys(name, side, effect, &fields) {
-        for (label, key) in keys {
-            let range = legacy::range(name, label, key)?;
-            candidates.push((label.as_str(), key.as_str(), range, false));
+        for (label, key, range) in keys {
+            candidates.push((label, key, range, false));
         }
     } else {
+        if tempo_sync
+            || fields
+                .get("tsyn")
+                .is_some_and(|v| v.as_bool() != Some(false))
+        {
+            return None;
+        }
         let Profile::Json {
             codes,
             product: id,
@@ -490,6 +604,8 @@ fn payload_controls(name: &str, side: char, effect: &Effect, raw: &[u8]) -> Opti
                         range,
                         original,
                         encoding,
+                        tempo_sync,
+                        requires: None,
                     },
                 ))
             })
@@ -498,26 +614,12 @@ fn payload_controls(name: &str, side: char, effect: &Effect, raw: &[u8]) -> Opti
 }
 
 fn inspect(name: &str, side: char, effect: &Effect, profile: &DeviceProfile) -> Controls {
-    if effect
-        .properties
-        .get(&4)
-        .is_none_or(|p| p.scalar != PropertyValue::Integer(0))
-    {
-        return Controls::new();
-    }
     if let Some(raw) = &effect.payload {
         return payload_controls(name, side, effect, raw).unwrap_or_default();
     }
-    if let Some(Profile::Objects {
-        codes,
-        objects: keys,
-    }) = PROFILES.get(name)
-        && codes.contains(&effect.code)
-        && let Some(groups) = profile.control_groups(name)
-    {
-        return objects(name, effect, groups, keys);
-    }
-    Controls::new()
+    profile
+        .control_groups(name)
+        .map_or_else(Controls::new, |groups| objects(name, effect, groups))
 }
 
 impl Effect {
@@ -560,6 +662,20 @@ pub(super) fn controls(
             format!("no editable native H90 control {side}.{label} on this reference. Check editable_controls"))?;
         Ok((control, control.value(value)?))
     }).collect::<Result<Vec<_>>>()?;
+    // A selector changed in the same draft cannot invalidate an amount.
+    for (control, _) in &edits {
+        if let Some((selector, label)) = control.requires {
+            let selector_field = matches.get(selector).context("missing H90 selector")?;
+            ensure!(
+                !edits
+                    .iter()
+                    .any(|(entry, next)| entry.key == selector_field.key
+                        && *next != selector_field.original),
+                "H90 {} requires {selector} {label}",
+                control.key
+            );
+        }
+    }
     for (control, next) in edits {
         control.apply(effect, next)?;
     }

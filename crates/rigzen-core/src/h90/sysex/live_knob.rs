@@ -7,8 +7,10 @@ use anyhow::{Context, Result, ensure};
 use flate2::{Compression, write::ZlibEncoder};
 use std::{collections::BTreeMap, io::Write};
 
+pub(in crate::h90) mod micropitch;
 #[cfg(test)]
 mod tests;
+pub(in crate::h90) mod tremolo;
 
 type Address = [u32; 3];
 const EDIT: u8 = 0x18;
@@ -31,6 +33,7 @@ pub(in crate::h90) struct Row {
     pub float: bool,
     pub default: Option<f32>,
     pub tempo: bool,
+    pub legacy_position: bool,
 }
 
 pub(in crate::h90) enum Entry {
@@ -256,9 +259,12 @@ fn describe_sample(at: Address, values: &Fields, recovery: bool) -> Option<Row> 
             }
             (Some(status.to_owned()), false)
         }
-        ([0..=1, 6, 0..=35], 1, true) if !linked => (None, false),
+        ([0..=1, 6, 0..=35], 1, true) if values.range(1..).next().is_none() => (None, false),
         ([0..=1, 6, 0..=35], 19, false)
-            if !linked && min == 0. && max.fract() == 0. && max <= 30. =>
+            if values.range(1..).next().is_none()
+                && min == 0.
+                && max.fract() == 0.
+                && max <= 30. =>
         {
             let Property::Text(Some(menu)) = values.get(&-65529)? else {
                 return None;
@@ -285,6 +291,22 @@ fn describe_sample(at: Address, values: &Fields, recovery: bool) -> Option<Row> 
         ),
         _ => return None,
     };
+    // A position test needs the complete legacy shape and its declared
+    // position bounds. Extra columns (including a dormant subdivision)
+    // cannot silently enter that path even if the scalar happens to match.
+    let legacy_position = widget == 31
+        && values.keys().copied().eq([
+            -65536, -65535, -65534, -65533, -65532, -65531, -65526, -65522, -65521, -65520, -65518,
+            -65515, -65514, 0, 1, 2, 3,
+        ])
+        && number(-65532).is_some()
+        && string(-65531).is_some()
+        && number(-65522) == Some(0.)
+        && number(-65521) == Some(1.)
+        && integer(-65518) == Some(2)
+        && values[&-65515].text() == Some("Effect")
+        && integer(-65514) == Some(1)
+        && values[&3].text() == Some(name.as_str());
     Some(Row {
         address: at,
         object,
@@ -299,6 +321,7 @@ fn describe_sample(at: Address, values: &Fields, recovery: bool) -> Option<Row> 
         choices,
         float,
         tempo,
+        legacy_position,
         default: values
             .get(&-65532)
             .and_then(Property::number)
@@ -550,7 +573,7 @@ pub(in crate::h90) fn changed(
 
 // Preserve all typed fields, including the untrimmed display and the exact
 // position bits. A scalar alone cannot prove a hand-restored control.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(in crate::h90) struct Sample {
     pub row: Row,
     properties: Fields,
@@ -569,13 +592,17 @@ impl Sample {
         self.row.address == other.row.address && self.properties == other.properties
     }
 
-    pub(in crate::h90) fn matches_original(&self, body: &[u8]) -> Result<bool> {
+    pub(in crate::h90) fn original(body: &[u8], address: Address) -> Result<Self> {
         let s = Snapshot::read(body)?;
         let at = *s
             .controls()?
-            .get(&self.row.address)
+            .get(&address)
             .context("missing original H90 control")?;
-        Ok(self.properties == fields(&s.b, at)?)
+        Self::read(address, &fields(&s.b, at)?)
+    }
+
+    pub(in crate::h90) fn matches_original(&self, body: &[u8]) -> Result<bool> {
+        Ok(self.matches(&Self::original(body, self.row.address)?))
     }
 }
 
@@ -616,6 +643,8 @@ pub(in crate::h90) fn manual_changes(before: &[u8], after: &[u8]) -> Result<Vec<
 
 enum Delta {
     Normal(f32),
+    MicroPitchLabel(f32),
+    TremoloDepth,
     InterruptedDelay,
 }
 
@@ -666,7 +695,7 @@ pub(in crate::h90) fn interrupted_delay(before: &[u8], after: &[u8], events: &[u
         Ok(Delta::InterruptedDelay)
     })?;
     ensure!(found, "missing H90 pre-delay delta");
-    feedback_checked(events, after, PRE_DELAY, 998., true)
+    feedback_checked(events, after, PRE_DELAY, 998., Feedback::Delay)
 }
 
 fn differences(
@@ -703,6 +732,16 @@ pub(in crate::h90) fn recall_differences(
     before: &[u8],
     after: &[u8],
 ) -> Result<Vec<serde_json::Value>> {
+    let report = recall_changes(before, after)?;
+    ensure!(!report.is_empty(), "no H90 knob differences on recall");
+    Ok(report)
+}
+
+/// A later observation of a failed save may reproduce the audition exactly.
+pub(in crate::h90) fn recall_changes(
+    before: &[u8],
+    after: &[u8],
+) -> Result<Vec<serde_json::Value>> {
     let a = Snapshot::read(before)?;
     let b = Snapshot::read(after)?;
     let route = |s: &Snapshot<'_>| s.b.routing_metadata(s.b.required(s.program, 0)?);
@@ -712,7 +751,6 @@ pub(in crate::h90) fn recall_differences(
         report.push(recall_knob(at, &old, &new)?);
         Ok(())
     })?;
-    ensure!(!report.is_empty(), "no H90 knob differences on recall");
     Ok(report)
 }
 
@@ -787,6 +825,10 @@ fn compare_controls(
     visit_differences(a, b, |key, mut old, mut new| {
         match expected(key, &old, &new)? {
             Delta::Normal(value) => check_target(key, &mut old, &mut new, value)?,
+            Delta::MicroPitchLabel(value) => {
+                micropitch::check_labels(key, &mut old, &mut new, value)?
+            }
+            Delta::TremoloDepth => tremolo::check(key, &mut old, &mut new)?,
             Delta::InterruptedDelay => stopped_delay_fields(key, &mut old, &mut new)?,
         }
         ensure!(
@@ -839,7 +881,32 @@ pub(in crate::h90) fn feedback(
     at: Address,
     expected: f32,
 ) -> Result<()> {
-    feedback_checked(events, after, at, expected, false)
+    feedback_checked(events, after, at, expected, Feedback::Scalar)
+}
+
+/// A position probe discovers a scalar and display together. Require an
+/// independent notification of all three properties, including on replay.
+pub(in crate::h90) fn position_feedback(
+    events: &[u8],
+    after: &[u8],
+    sample: &Sample,
+) -> Result<()> {
+    feedback_checked(
+        events,
+        after,
+        sample.row.address,
+        sample.row.value,
+        Feedback::Position,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum Feedback {
+    Scalar,
+    Position,
+    Delay,
+    Shape(Address),
+    TremoloDepth,
 }
 
 fn feedback_checked(
@@ -847,7 +914,7 @@ fn feedback_checked(
     after: &[u8],
     at: Address,
     expected: f32,
-    interrupted_delay: bool,
+    expected_fields: Feedback,
 ) -> Result<()> {
     check_size(events)?;
     let observed = Snapshot::read(after)?;
@@ -893,11 +960,21 @@ fn feedback_checked(
             .context("unknown H90 notification address")?;
         let notify = fields(&b, t)?;
         let actual = fields(&observed.b, target)?;
-        if interrupted_delay {
-            ensure!(
-                key == PRE_DELAY && notify.keys().copied().eq(0..=3),
-                "incomplete or extra H90 pre-delay notification"
-            );
+        match expected_fields {
+            Feedback::TremoloDepth => ensure!(
+                key == at && notify.keys().copied().eq([-65536, 0, 1, 2, 3]),
+                "wrong H90 depth label or position feedback"
+            ),
+            Feedback::Shape(rate) => micropitch::notification(key, at, rate, &notify)?,
+            Feedback::Position if key == at => ensure!(
+                notify.keys().copied().eq(0..=2),
+                "incomplete or extra H90 property notification"
+            ),
+            Feedback::Delay => ensure!(
+                key == at && notify.keys().copied().eq(0..=3),
+                "incomplete or extra H90 property notification"
+            ),
+            _ => (),
         }
         ensure!(
             notify.iter().all(|(k, v)| actual.get(k) == Some(v)),
@@ -909,7 +986,7 @@ fn feedback_checked(
                 notify.contains_key(&0) && row.value.to_bits() == expected.to_bits(),
                 "missing or incorrect H90 target notification"
             );
-        } else {
+        } else if !matches!(expected_fields, Feedback::Shape(_)) {
             ensure!(
                 !matches!(key[1], 4 | 6),
                 "unexpected additional H90 effect feedback"
@@ -917,5 +994,8 @@ fn feedback_checked(
         }
     }
     ensure!(seen.contains(&at), "missing H90 target notification");
+    if let Feedback::Shape(rate) = expected_fields {
+        ensure!(seen.contains(&rate), "missing H90 MicroPitch rate label");
+    }
     Ok(())
 }

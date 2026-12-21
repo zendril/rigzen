@@ -168,6 +168,36 @@ pub(super) fn parallel(
     assert_eq!(revision["change_count"], 1);
     assert_eq!(revision["changes"][0]["at"], "R4C2");
     apply(tool, &revision);
+    let current = tool("tone_status", json!({}), true);
+    assert_eq!(
+        cli(&["models"])["verified_parallel_structural_operations"],
+        json!([])
+    );
+    for edit in [
+        json!({"operation":"move","at":"R4C2","to":"R4C4"}),
+        json!({"operation":"replace","at":"R4C2","block":{"id":16005}}),
+        json!({"operation":"remove","at":"R3C8"}),
+    ] {
+        let proposal = tool("tone_chain", edit.clone(), true);
+        assert_eq!(
+            proposal,
+            cli(&["chain", "tone.yaml", "--edit", &edit.to_string()])
+        );
+        assert_eq!(proposal["verified_structural_operations"], json!([]));
+        assert_eq!(proposal["routing"], "linked_parallel");
+        assert_eq!(proposal["parallel"], d["parallel"]);
+        assert_eq!(proposal["device_writes"], 0);
+        assert_eq!(
+            proposal["structural_changes"][0]["operation"],
+            edit["operation"]
+        );
+    }
+    tool(
+        "tone_chain",
+        json!({"operation":"remove","at":"R4C2"}),
+        false,
+    );
+    assert_eq!(tool("tone_status", json!({}), true), current);
     let repeat = tool("tone_preview", json!({"definition":revision["yaml"]}), true);
     assert_eq!(repeat["change_count"], 0);
     assert_eq!(repeat["request_count"], 0);

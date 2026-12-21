@@ -449,7 +449,8 @@ impl Catalog {
     pub(super) fn availability(&self, id: u32) -> Value {
         match self.classify(id) {
             Ok(s) => {
-                json!({"scope":s.scope(),"editable":s.fields.as_ref().map(Vec::len),"required_assets":s.assets})
+                json!({"scope":s.scope(),"editable":s.fields.as_ref().map(Vec::len),
+                    "required_assets":s.assets,"scene_bypass":self.scene_bypass_index(id).is_some()})
             }
             Err(reason) => json!({"scope":"excluded","reason":reason}),
         }
@@ -502,6 +503,7 @@ impl Catalog {
         let row = |key: u32, spec: Spec<'_>| -> Result<Value> {
             let mut row = spec.row(key, id.map(|_| &self.0.definitions))?;
             if spec.role == Role::Cell {
+                row["bypass"]["scenes"] = self.scene_bypass_index(key).is_some().into();
                 row["catalog_session"] = self.session_summary(key, id.is_some())?;
             } else if spec.role == Role::Mixer && self.check_linked_declarations(true).is_ok() {
                 row["catalog_session"] = crate::tone::catalog_session::mixer_scope();
@@ -522,7 +524,8 @@ impl Catalog {
         let mut report = json!({"format":"rigzen.tone.models","version":1,"mode":"catalog_draft",
             "firmware":self.0.firmware,"catalog_sha256":self.draft_sha(),"models":rows,
             "authoring":{"format":"rigzen.tone","version":1,"blocks":"R1C1..R1C8, optionally linked R3. R2 and R4 require parallel_r1 and parallel respectively.",
-                "catalog":"Only the listed shared settings. Use exact choice labels. Required switches appear in normalized YAML.",
+                "catalog":"Use listed shared settings and exact choice labels. Required switches appear in normalized YAML.",
+                "bypass":"Use a boolean, or a map of A through H to booleans when bypass.scenes is true. For working edits check catalog_session.shared_bypass and catalog_session.scene_bypass.",
                 "assets":"If required_assets is present, provide that many private names in the block's assets list. No paths. Availability is unverified.",
                 "defaults":"Unspecified settings remain inherited. Catalog defaults are declarations only.",
                 "reviewed":"Use registered settings and scene scopes. Catalog drafts exclude latches.",
@@ -550,6 +553,14 @@ impl Catalog {
         report["authoring"]["external_io"] = "Use the catalog send, return or FX Loop block ID. Review external_io and shared_jacks before connecting external devices.".into();
         self.observed_coverage(&mut report);
         report["verified_structural_operations"] = json!(self.verified_structural_operations());
+        report["verified_parallel_structural_operations"] =
+            json!(self.verified_parallel_structural_operations());
+        report["authoring"]["structure"] = json!({
+            "linked_serial":"Check verified_structural_operations.",
+            "parallel":"For any split grid, check verified_parallel_structural_operations. A removal or replacement must leave another active block in that branch in every scene.",
+            "scope":"Change one unassigned block. Move only within the same row and branch or common section. Keep links, split endpoints, lane settings and other blocks unchanged.",
+            "connected":"Check permits_structure and verified_structural_operations in attached tone_status before requesting a fresh preview."
+        });
         if let Some(library) = self.library() {
             report["library"] = library.summary();
             report["authoring"]["assets"]="Use exact names in channel order. Search the private library with tone_catalog assets=true and the loader ID. Current availability is rechecked before isolated trials.".into();

@@ -349,6 +349,7 @@ mod tests {
     fn fractional_settings_preserve_wire_values_through_yaml_and_json() -> Result<()> {
         let program = Rig::new()?.session()?.source;
         let mut gain = Target {
+            points: None,
             draft_control: None,
             address: [0, 4, 0],
             algorithm: "Room".into(),

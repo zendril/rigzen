@@ -14,6 +14,7 @@ use std::{
 
 mod assistant;
 mod catalog_device;
+pub(crate) use catalog_device::original_save;
 mod catalog_save;
 mod device;
 mod h90;

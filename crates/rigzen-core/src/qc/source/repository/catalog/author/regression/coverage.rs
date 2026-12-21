@@ -10,6 +10,8 @@ struct Counts {
     unverified_adjustments: usize,
     #[serde(skip_serializing_if = "is_zero")]
     pending_band_gains: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pending_after_bypass: usize,
     scene_trials: usize,
 }
 
@@ -45,6 +47,7 @@ impl Catalog {
     fn numeric_model_coverage(&self, id: u32) -> Result<Model> {
         let trial = self.trial(id)?;
         let scope = self.numeric_candidates(&trial)?;
+        let pending = self.bypass_without_numeric(&trial);
         let mut model = Model {
             id,
             ..Default::default()
@@ -70,7 +73,11 @@ impl Catalog {
                 }
             }
             model.counts.numeric_controls += 1;
-            model.counts.pending_band_gains += usize::from(scale.pending_band_gain(id));
+            if scale.pending_band_gain(id) {
+                model.counts.pending_band_gains += 1;
+            } else if scale.withheld(id, pending) {
+                model.counts.pending_after_bypass += 1;
+            }
             if scale.observed.is_some() {
                 model.counts.measured_insertion_defaults += 1;
             } else {
@@ -98,14 +105,19 @@ impl Catalog {
 
 impl Report {
     pub(super) fn rehearsable_controls(&self) -> usize {
-        self.totals.numeric_controls - self.totals.pending_band_gains
+        self.totals.numeric_controls
+            - self.totals.pending_band_gains
+            - self.totals.pending_after_bypass
     }
 
     pub(super) fn record(&mut self, catalog: &Catalog, id: u32, session: &Value) -> Result<()> {
         let model = if let Some(expected) = session.get("shared_numeric") {
             let model = catalog.numeric_model_coverage(id)?;
             ensure!(
-                *expected == model.counts.numeric_controls - model.counts.pending_band_gains,
+                *expected
+                    == model.counts.numeric_controls
+                        - model.counts.pending_band_gains
+                        - model.counts.pending_after_bypass,
                 "numeric coverage and discovery disagree for QC model {id}"
             );
             model
@@ -119,6 +131,7 @@ impl Report {
         };
         self.totals.numeric_controls += model.counts.numeric_controls;
         self.totals.pending_band_gains += model.counts.pending_band_gains;
+        self.totals.pending_after_bypass += model.counts.pending_after_bypass;
         self.totals.measured_insertion_defaults += model.counts.measured_insertion_defaults;
         self.totals.adjusted_and_reversed += model.counts.adjusted_and_reversed;
         self.totals.unverified_adjustments += model.counts.unverified_adjustments;

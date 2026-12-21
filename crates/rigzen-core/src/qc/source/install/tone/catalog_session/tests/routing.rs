@@ -4,6 +4,8 @@ use super::*;
 use crate::qc::{preset::Split, source::repository::tests::routing_catalog};
 
 mod advanced;
+mod structure;
+mod swaps;
 
 const PARALLEL: &str = r#"format: rigzen.tone
 version: 1
@@ -15,6 +17,20 @@ blocks:
   R4C2: {id: 37}
   R3C8: {id: 10}
 "#;
+
+#[test]
+fn parallel_placement_respects_measured_insertion_and_existing_cells() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let active = f.phases(&f.blank, false)?.pop().unwrap();
+    f.cat.record_inserted_bypass(37, true);
+    let draft = f.draft()?;
+    let bound = Binding::new(&draft, &f.cat, Purpose::Working)?;
+    assert!(bound.check_branches(&f.blank, true).is_err());
+    assert!(f.placement(&draft).is_err());
+    bound.check_branches(&active, true)?;
+    bound.check_branches(&active, false)?;
+    Ok(())
+}
 
 const MIX: &str = "R3.mixer";
 const A: &str = "LEVEL A (dB)";

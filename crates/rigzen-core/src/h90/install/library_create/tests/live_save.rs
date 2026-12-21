@@ -77,6 +77,20 @@ fn edited() -> Result<(Library, LiveSession, LiveTone, Playlist)> {
 }
 
 #[test]
+fn inventory_needs_the_original_or_exact_restoration() -> Result<()> {
+    let (mut initial, clean, _) = open()?;
+    assert!(clean.inventory_pair().is_ok());
+    let key = clean.inventory_id(&initial)?;
+    initial.count.push(0);
+    assert_ne!(key, clean.inventory_id(&initial)?);
+    let (library, changed, _, _) = edited()?;
+    let mut builder = crate::inventory::Builder::new(None)?;
+    assert!(builder.add_h90(&changed, &library).is_err());
+    assert!(builder.finish()?.summary()["h90"].is_null());
+    Ok(())
+}
+
+#[test]
 fn both_sides_get_a_checked_test_revision_without_any_save_permission() -> Result<()> {
     let (mut library, session, _) = open()?;
     let before = session.controls()?;
@@ -388,6 +402,127 @@ fn drift_and_journal_faults_stop_the_import_without_retry() -> Result<()> {
         );
         assert_eq!(pedal.submissions, sent, "{fault}");
     }
+    Ok(())
+}
+
+#[test]
+fn compare_clean_recalls_without_replacing_a_failed_saved_edit() -> Result<()> {
+    use crate::h90::install::RecordedRecall;
+
+    let (library, session, tone, state) = edited()?;
+    let review = session.prepare_save(&tone, &library, "Keep", DEST, None)?;
+    let plan = session.prepare_save(
+        &tone,
+        &library,
+        "Keep",
+        DEST,
+        Some(review.candidate().to_vec()),
+    )?;
+    let mut pedal = Probe::new(state.clone(), DEST, "ok");
+    plan.authorize_save(review.preview()["save_id"].as_str().unwrap(), true, true)?
+        .deliver(&mut pedal)?;
+    let after = &pedal.sim.state;
+    let saved = review.saved_live(&state, &pedal.intent, after.clone(), &pedal.response)?;
+    let capture =
+        |before: &Playlist, plan: Selection<'_>, changes: &[([u32; 3], f32)]| -> Result<_> {
+            let (after, snapshot, events) = observation(before, DEST, changes)?;
+            Ok(RecordedRecall {
+                log: RecallObservation {
+                    before: before.clone(),
+                    after,
+                    intent: serde_json::to_vec_pretty(plan.preview())?,
+                },
+                read: WorkingObservation::test_capture(before, snapshot.clone())?.0,
+                snapshot,
+                events,
+            })
+        };
+    let bad = [(MIX, 31.0_f32.next_up())];
+    let first = capture(after, saved.recall()?, &bad)?;
+    let (home, _, _) = observation(after, 99, &[])?;
+    let later = |changes: &[([u32; 3], f32)]| {
+        capture(&home, review.draft.library_selection(&home, DEST)?, changes)
+    };
+    let compare = |reads: Vec<_>| saved.compare_recalls(&review.draft, &library, &first, reads);
+    assert!(compare(vec![]).is_err());
+    let repeated = compare(vec![later(&bad)])?;
+    assert_eq!(repeated["recall_verified"], false);
+    assert_eq!(repeated["auditioned_controls_match"], false);
+    assert_eq!(repeated["edited_targets_match"], false);
+    assert_eq!(repeated["device_writes"], 0);
+    assert!(repeated.get("verified_changes").is_none());
+    let report = &repeated["recall_comparison"];
+    let scalar = &report["properties"][0];
+    assert_eq!(scalar["pattern"], "repeated");
+    assert_eq!(scalar["auditioned"], 31.);
+    assert_eq!(scalar["adjacent_float"], json!([true, true]));
+    assert_eq!(scalar["observed"], json!([bad[0].1, bad[0].1]));
+    assert_eq!(
+        report["reads"][0]["recall_differences"],
+        repeated["recall_differences"]
+    );
+    let proposal = &report["alternate_audition"];
+    assert_eq!(proposal["leave_original"][0]["control"], "Mix");
+    assert_eq!(
+        proposal["settings"],
+        json!([{"side":"A","control":"Size","value":37.}])
+    );
+    assert_eq!(proposal["save_projection"]["status"], "native_roundtrip");
+    assert_eq!(proposal["recall_verified"], false);
+    assert_eq!(proposal["auditioned"], false);
+    let intermittent = compare(vec![later(&[]), later(&bad)])?;
+    let report = &intermittent["recall_comparison"];
+    assert_eq!(report["properties"][0]["pattern"], "intermittent");
+    assert_eq!(report["reads"][1]["auditioned_controls_match"], true);
+    assert_eq!(report["reads"][1]["edited_targets_match"], true);
+    assert!(report["alternate_audition"].is_null());
+    assert_eq!(intermittent["recall_verified"], false);
+    let variable = compare(vec![later(&[(MIX, 32.), (SIZE, 40.)])])?;
+    let props = variable["recall_comparison"]["properties"]
+        .as_array()
+        .unwrap();
+    assert_eq!(props[0]["pattern"], "variable");
+    assert!(
+        props
+            .iter()
+            .any(|p| p["address"] == json!(SIZE) && p["pattern"] == "later_only")
+    );
+    assert!(variable["recall_comparison"]["alternate_audition"].is_null());
+    assert!(compare(vec![later(&[]), later(&[])]).is_err());
+    let mut wrong = later(&bad)?;
+    wrong.events.clear();
+    assert!(compare(vec![Ok(wrong)]).is_err());
+    let mut wrong = later(&bad)?;
+    wrong.log.intent = first.log.intent.clone();
+    assert!(compare(vec![Ok(wrong)]).is_err());
+    let mut wrong = later(&bad)?;
+    wrong
+        .log
+        .before
+        .entries
+        .insert(DEST, home.entries[&EDIT].clone());
+    assert!(compare(vec![Ok(wrong)]).is_err());
+    let mut wrong = later(&bad)?;
+    wrong
+        .log
+        .after
+        .entries
+        .insert(1, home.entries[&EDIT].clone());
+    assert!(compare(vec![Ok(wrong)]).is_err());
+    let mut wrong = later(&bad)?;
+    wrong.read = later(&[])?.read;
+    assert!(compare(vec![Ok(wrong)]).is_err());
+    let exact = capture(after, saved.recall()?, &[])?;
+    assert!(
+        saved
+            .compare_recalls(&review.draft, &library, &exact, [later(&bad)])
+            .is_err()
+    );
+    assert!(
+        saved
+            .recalled(&first.log, &first.read, &first.snapshot, &first.events)
+            .is_err()
+    );
     Ok(())
 }
 

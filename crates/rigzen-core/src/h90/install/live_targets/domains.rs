@@ -30,6 +30,7 @@ const DOMAINS: &[Domain] = &[
     ("Chorus", 2, "Depth", 31, 0.0, 99.0, "raw"),
     ("Cosmic Web", 0, "Mix", 1, 0.0, 100.0, "raw"),
     ("Cosmic Web", 1, "Reverb", 31, 0.0, 100.0, "raw"),
+    ("Cosmic Web", 2, "AutoRetrig", 1, -80.0, 0.0, "dB"),
     ("Cosmic Web", 3, "Level A", 31, 0.0, 100.0, "raw"),
     ("Cosmic Web", 4, "Level B", 31, 0.0, 100.0, "raw"),
     ("Cosmic Web", 9, "Detune A", 1, -50.0, 50.0, "cents"),
@@ -118,10 +119,12 @@ const DOMAINS: &[Domain] = &[
     ("Instant Flanger", 4, "LFO Width", 1, 0.0, 100.0, "raw"),
     ("Instant Flanger", 5, "Env Thresh", 1, -60.0, 0.0, "dB"),
     ("Instant Flanger", 8, "Low Cut", 31, 20.0, 3000.0, "Hz"),
+    ("Instant Flanger", 9, "Manual", 1, 0.0, 100.0, "raw"),
     ("Instant Phaser", 0, "Depth", 1, 0.0, 100.0, "raw"),
     ("Instant Phaser", 4, "LFO Width", 1, 0.0, 100.0, "raw"),
     ("Instant Phaser", 5, "Env Thresh", 1, -60.0, 0.0, "dB"),
     ("Instant Phaser", 8, "Age", 1, 0.0, 100.0, "%"),
+    ("Instant Phaser", 9, "Manual", 1, 0.0, 100.0, "raw"),
     ("Looper", 9, "Decay", 31, 0.0, 100.0, "raw"),
     ("Looper", 10, "Filter", 31, -50.0, 50.0, "raw"),
     ("MangledVerb", 0, "Mix", 31, 0.0, 100.0, "raw"),
@@ -320,6 +323,7 @@ const DOMAINS: &[Domain] = &[
     ("VocalShift", 23, "Gain C", 1, -60.0, 6.0, "dB"),
     ("VocalShift", 27, "Rise", 1, 0.0, 3000.0, "ms"),
     ("VocalShift", 28, "Fall", 1, 0.0, 3000.0, "ms"),
+    ("VocalShift", 29, "Quant Error", 1, 0.0, 50.0, "cents"),
     ("VocalShift", 31, "Detune", 1, -50.0, 50.0, "cents"),
     ("VocalShiftMIDI", 0, "Unison Mix", 1, 0.0, 100.0, "raw"),
     (
@@ -380,6 +384,15 @@ const DOMAINS: &[Domain] = &[
     ("Wormhole", 13, "Warp Treble", 1, -6.0, 6.0, "dB"),
 ];
 
+/// The native writer has its own allowlist. Reuse these units and bounds
+/// only after it has identified the exact saved layout and group-six index.
+pub(in crate::h90) fn numeric_domain(algorithm: &str, index: u32) -> Option<Domain> {
+    DOMAINS
+        .iter()
+        .copied()
+        .find(|d| (d.0, d.1) == (algorithm, index))
+}
+
 pub(super) fn unit(algorithm: &str, row: &Row) -> Option<&'static str> {
     let key = (
         algorithm,
@@ -400,13 +413,17 @@ pub(super) fn unit(algorithm: &str, row: &Row) -> Option<&'static str> {
 pub(super) fn step(algorithm: &str, row: &Row) -> Option<f64> {
     matches!(
         (algorithm, row.widget, row.address[2]),
-        ("Glitch", 1, 9) | ("VocalShiftMIDI", 1, 11)
+        ("Glitch" | "Instant Flanger" | "Instant Phaser", 1, 9)
+            | ("Cosmic Web", 1, 2)
+            | ("VocalShift", 1, 29)
+            | ("VocalShiftMIDI", 1, 11)
     )
     .then_some(1.)
 }
 
 pub(super) fn choice(algorithm: &str, row: &Row) -> bool {
     row.widget == 19
+        && row.resolution == Some(1.)
         && row.position.is_none()
         && !row.float
         && row.min == 0.

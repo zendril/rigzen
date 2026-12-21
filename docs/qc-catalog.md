@@ -297,7 +297,9 @@ rigzen qc-catalog verify --capture private/blank --spare 8 --id 4000,4001 --scen
 
 ### Verify block and microphone bypass
 
-Use `--bypass-only` for a generated block that already has numeric controls. The test inverts the block's shared bypass state across all eight scenes, checks the readback and restores it. For one reviewed two-mic factory cabinet, `--mic-bypass` tests each microphone switch independently. It leaves the block active and the microphone choices unchanged.
+Use `--bypass-only` for ordinary numeric blocks. A registered block without a scene address needs a reviewed insertion and an overlapping numeric readback. The planner excludes external I/O, asset loaders and Looper X. Use the [inventory queue](inventory.md) to identify active insertions. If a fresh insertion is bypassed, the trial stops before sending the first bypass command. Review that grid before leaving it. An initial mask does not establish plugin ownership.
+
+The shared trial changes all eight bypass flags, checks the complete readback and restores them. It grants no numeric trial credit. For one reviewed two-mic factory cabinet, `--mic-bypass` tests each microphone switch independently. It leaves the block active and the microphone choices unchanged.
 
 ```sh
 rigzen qc-catalog verify --capture private/blank --spare 8 --id 5007 --bypass-only
@@ -305,6 +307,20 @@ rigzen qc-catalog verify --capture private/blank --spare 8 --id 12033 --mic-bypa
 ```
 
 Start clean. Review each plan separately before using the [isolated trial procedure](#verify-individual-settings). Both modes require a full journal through the return to the original blank. Include the resulting folders alongside prior evidence. Look for `shared_bypass` on the block, or for `MIC BYPASS [0]` and `MIC BYPASS [8]` in the cabinet's `extended_keys`. A value of `true` bypasses that microphone. These checks authorize shared edits only.
+
+### Verify bypass by scene
+
+For an eligible generated model with a completed shared trial, preview a separate trial using the same QC, catalog and isolation checks. Supply up to 16 distinct IDs. A registered model without an independently reviewed scene address remains shared-only.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --scene-batch bypass --id 5007,4000,4001
+```
+
+The [isolated procedure](#verify-individual-settings) uses the disconnected row. The trial assigns the bypass address to scenes, changes A, checks that B through H remain untouched and reverses A. The clean blank removes the temporary assignment. Include both complete evidence folders with `tone models`, the editor and the inventory. Check `catalog_session.scene_bypass` before offering a map of scene letters. A missing reversal, mismatched address, unexpected output state or incomplete return cannot establish this scope.
+
+On the 4.1.0 full-size QC, 529 generated models passed a separate bypass assignment, change on A, preservation of B through H, reversal and clean return. Alongside ten models with registered scene addresses, **539 of 599** qualify for scene bypass. The 21 other models with shared bypass lack verified scene scope. These trials do not establish the result of switching every scene in every grid, saving the assignment or hearing the change.
+
+Two incomplete batches were excluded. A missing output-state response stopped one before a selection. A truncated readback stopped the other during a reversal. In both cases two independent readings matched the expected temporary state. A separate discard recovered the clean blank. Fresh smaller trials from verified blanks provided the complete evidence. The original preset and all 256 directory records matched after the sweep.
 
 ### Verify a numeric setting by scene
 
@@ -403,6 +419,8 @@ These local records cannot authenticate a device, grant write access, confirm a 
 On a full-size 4.1.0 QC, all **599 draft blocks** inserted on the disconnected row and passed a reversible change. Together the model trial journals verify **4,079 of 4,079 eligible shared numeric controls** on 592 blocks and shared bypass on the remaining seven. Each numeric control passed an adjustment and an exact reversal. Four microphone settings differed from the declared insertion defaults. The targeted trials required each fresh insertion to reproduce the previously measured value before testing the control.
 
 All eleven Parametric-8 and Parametric-3 band gains passed both shared and scene tests. An isolated EQ block accepted six settings, then a two-gain revision, with zero edits on an identical repeat. The tests restored the original values. Opto Comp (M) passed shared block bypass and one two-mic cabinet passed both microphone switches. These results verify the working grid. They do not measure acoustic response.
+
+A later shared bypass sweep added 542 model reversals on the disconnected row. Together with prior coverage, **560 of 599** draft blocks now qualify for shared bypass. The inventory separates 550 with dedicated shared reversal journals from ten supported through the existing registry. Each completed trial checked the full bypass change, exact reversal and return to the clean blank. Of the 39 remaining models, 22 were observed bypassed at insertion. The other 17 require separate handling for assets, external I/O or Looper X. A fresh bypassed insertion stops the current trial before the first bypass request. An incomplete journal grants no additional capability.
 
 Two blank selections stopped without a confirmed reply. Two independent reads each time established which position was active and confirmed the directory. One case needed a separate reviewed discard of the temporary test block. The other had already reached the clean blank. Only completed model records contributed to coverage. The two incomplete models passed separate trials from a verified clean start. No selection was automatically retried.
 

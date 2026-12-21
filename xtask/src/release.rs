@@ -19,6 +19,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
 const DOCS: &[&str] = &[
     "README.md",
+    "docs/inventory.md",
     "docs/qc-catalog.md",
     "docs/qc-meters.md",
     "docs/qc-coupled.md",

@@ -2,6 +2,7 @@ use super::*;
 use crate::qc::source::repository::tests::scene_catalog;
 use crate::source::Adjustment;
 
+mod bypass;
 mod switches;
 
 const KNOB: &str = "DISTORTION";

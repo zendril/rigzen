@@ -42,9 +42,15 @@ struct Preview {
     /// Set true to return all verified session edits to the original working values.
     #[serde(default)]
     restore: bool,
+    /// Verify a fresh repeat and reverse each listed change. Use exact exercise_only probes.
+    #[serde(default)]
+    exercise: bool,
     /// Review a change, repeat and exact reversal for every eligible effect knob.
     #[serde(default)]
     exercise_knobs: bool,
+    /// Review reversible legacy position trials. Optional changes must exactly match position_trial entries.
+    #[serde(default)]
+    exercise_positions: bool,
     /// Propose the working-only save trial from h90_controls immediately after recall.
     #[serde(default)]
     save_trial: bool,
@@ -53,24 +59,34 @@ struct Preview {
 impl Preview {
     fn request(self) -> Result<LiveRequest> {
         ensure!(
-            self.tone_yaml.is_none() && !self.exercise_knobs && !self.save_trial,
+            self.tone_yaml.is_none()
+                && !self.exercise_knobs
+                && !self.save_trial
+                && !self.exercise_positions,
             "a complete live tone requires the active session"
         );
-        match (self.changes, self.restore) {
-            (Some(changes), false) => Ok(LiveRequest::Change {
-                changes: changes
-                    .into_iter()
-                    .map(|c| LiveChange {
-                        side: c.side,
-                        control: c.control,
-                        value: c.value,
-                    })
-                    .collect(),
+        match (self.changes, self.restore, self.exercise) {
+            (Some(changes), false, true) => Ok(LiveRequest::Exercise {
+                changes: live_changes(changes),
             }),
-            (None, true) => Ok(LiveRequest::Restore {}),
+            (Some(changes), false, false) => Ok(LiveRequest::Change {
+                changes: live_changes(changes),
+            }),
+            (None, true, false) => Ok(LiveRequest::Restore {}),
             _ => anyhow::bail!("provide changes or restore the session"),
         }
     }
+}
+
+fn live_changes(changes: Vec<Change>) -> Vec<LiveChange> {
+    changes
+        .into_iter()
+        .map(|c| LiveChange {
+            side: c.side,
+            control: c.control,
+            value: c.value,
+        })
+        .collect()
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -175,9 +191,21 @@ impl State {
             log.pending = None;
             history += log.completed;
         }
-        let request = if preview.exercise_knobs || preview.save_trial {
+        let request = if preview.exercise_positions {
+            ensure!(
+                !preview.exercise_knobs
+                    && !preview.exercise
+                    && !preview.save_trial
+                    && !preview.restore
+                    && preview.tone_yaml.is_none(),
+                "choose a single H90 revision"
+            );
+            self.session
+                .position_exercise(preview.changes.map(live_changes))?
+        } else if preview.exercise_knobs || preview.save_trial {
             ensure!(
                 preview.changes.is_none()
+                    && !preview.exercise
                     && preview.tone_yaml.is_none()
                     && !preview.restore
                     && preview.exercise_knobs != preview.save_trial,
@@ -190,7 +218,7 @@ impl State {
             }
         } else if let Some(text) = preview.tone_yaml {
             ensure!(
-                preview.changes.is_none() && !preview.restore,
+                preview.changes.is_none() && !preview.restore && !preview.exercise,
                 "choose a single H90 revision"
             );
             self.session
@@ -265,7 +293,7 @@ impl Server {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "List sides, units, ranges, original and working values plus save_probe for each eligible control. save_coverage.test_revision is an optional working test proposal. Only the specified probe value is checked against the pinned writer. No device access.",
+        description = "List sides, units, ranges, original and working values plus save_probe for each eligible control. Check activation before describing an effect on the sound. Only exercise can use exercise_only entries from read_only_controls. save_coverage.test_revision is an optional working test proposal. Only the specified probe value is checked against the pinned writer. No device access.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -277,7 +305,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Preview 1 to 64 changes, a complete tone_yaml, restore, exercise_knobs, or save_trial for the checked working proposal immediately after recall. Use h90_controls for labels and units. Complete tones revert omitted edits and protect manual changes. Check save_projection before auditioning. Saving requires separate review. This replaces the previous preview. No device access.",
+        description = "Preview 1 to 64 changes, a complete tone_yaml, restore, exercise_knobs, exercise_positions, or save_trial for the checked working proposal immediately after recall. Set exercise with changes for a reversible test, including exact exercise_only probes. For exercise_positions, only use exact position_trial entries from h90_controls. Use the measured raw values for subsequent edits. Complete tones revert omitted edits and protect manual changes. Check save_projection before auditioning. Saving requires separate review. This replaces the previous preview. No device access.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -467,6 +495,17 @@ mod tests {
         assert_eq!(actual.len(), 2);
         assert_eq!(actual[1].side, 'B');
         assert_eq!(actual[1].value, 35.);
+        let trial = parse(json!({"exercise":true,"changes":changes}))?.request()?;
+        assert!(matches!(trial, LiveRequest::Exercise { changes } if changes.len() == 2));
+        for bad in [
+            json!({"exercise":true}),
+            json!({"exercise":true,"restore":true}),
+            json!({"exercise":true,"changes":changes,"exercise_knobs":true}),
+            json!({"exercise":true,"changes":changes,"exercise_positions":true}),
+            json!({"exercise":true,"changes":changes,"save_trial":true}),
+        ] {
+            assert!(parse(bad)?.request().is_err());
+        }
         let restore = || parse(json!({"restore":true})).unwrap();
         assert!(matches!(restore().request()?, LiveRequest::Restore {}));
         assert!(
@@ -480,7 +519,7 @@ mod tests {
                 .is_err()
         );
         for bad in [
-            json!({"exercise":true,"changes":changes}),
+            json!({"exercise":"yes","changes":changes}),
             json!({"side":"A","control":"Mix","value":35,"path":"other"}),
             json!({"changes":[{"side":"A","control":"Gain","value":0,"address":[0,4,0]}]}),
             json!({"selection":"other","restore":true}),

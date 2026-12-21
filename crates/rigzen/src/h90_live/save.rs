@@ -1,12 +1,16 @@
 //! Save, recall and return each have their own approval and durable claim.
 //! No path is taken from a live document or a receipt.
-use super::{Library, LiveSession, LiveTone, archive, open, read};
+use super::{Library, LiveSession, LiveTone, NativeLibrary, archive, open, read};
 use crate::h90_library_create as create;
 use anyhow::{Context, Result, ensure};
 use clap::Args;
-use rigzen_core::h90::install::{LibraryCreation, LiveSaved, RecallObservation, Selection};
+use rigzen_core::h90::install::{
+    LibraryCreation, LiveSaved, RecallObservation, RecordedRecall, Selection,
+};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+mod inventory;
+pub(crate) use inventory::RecordedSave;
 
 #[derive(Args)]
 #[command(group(clap::ArgGroup::new("recall_journal").args(["verify", "return_from"]).multiple(true)))]
@@ -42,6 +46,9 @@ pub(crate) struct Save {
     /// Inspect a failed tone comparison offline or review a separate return home.
     #[arg(long, requires_all = ["recall", "recall_journal"], conflicts_with = "leave_saved_edit")]
     inspect_differences: bool,
+    /// Compare a failed first recall with a later h90-select journal of the same saved tone. Repeatable.
+    #[arg(long, requires_all = ["inspect_differences", "verify"], conflicts_with_all = ["execute","return_from"])]
+    compare_recall: Vec<PathBuf>,
     /// Verify one save, recall or return journal offline.
     #[arg(long, conflicts_with = "execute")]
     verify: Option<PathBuf>,
@@ -118,15 +125,24 @@ fn selection_marker(parent: &Path, plan: &Selection<'_>) -> Result<PathBuf> {
 }
 
 fn selection_log(run: &Path, marker: &Path, slot: u8) -> Result<(RecallObservation, Value)> {
+    let log = read_selection(run)?;
+    let receipt = check_selection(run, marker, slot, &log)?;
+    Ok((log, receipt))
+}
+
+fn read_selection(run: &Path) -> Result<RecallObservation> {
     ensure!(
         run.symlink_metadata()?.is_dir(),
         "expected an H90 selection journal"
     );
-    let log = RecallObservation {
+    Ok(RecallObservation {
         before: archive::checked(&run.join("before"))?.installation_playlist()?,
         intent: archive::member(run, "intent.json")?,
         after: archive::checked(&run.join("after"))?.installation_playlist()?,
-    };
+    })
+}
+
+fn check_selection(run: &Path, marker: &Path, slot: u8, log: &RecallObservation) -> Result<Value> {
     ensure!(
         marker.symlink_metadata()?.is_file() && read(marker)? == log.intent,
         "H90 selection attempt and journal differ"
@@ -140,7 +156,17 @@ fn selection_log(run: &Path, marker: &Path, slot: u8) -> Result<(RecallObservati
         "missing matching H90 recall notifications"
     );
     create::check_receipt(run, &mut receipt)?;
-    Ok((log, receipt))
+    Ok(receipt)
+}
+
+fn recorded(run: &Path, log: RecallObservation) -> Result<RecordedRecall> {
+    let after = run.join("after");
+    Ok(RecordedRecall {
+        log,
+        read: archive::checked(&after)?.working_observation()?,
+        snapshot: archive::member(&after, "snapshot.syx")?,
+        events: archive::member(run, "events.syx")?,
+    })
 }
 
 fn recalled<'a>(
@@ -207,11 +233,45 @@ impl Save {
             .context("missing H90 save approval")?;
         let marker = create::attempt(stage, id)?;
         if let Some(run) = &self.recall {
-            let (saved, _) = replay_save(&review, run, &marker)?;
-            return self.selection_step(
-                &saved,
-                marker.parent().context("missing H90 review parent")?,
-            );
+            let (saved, report) = replay_save(&review, run, &marker)?;
+            let parent = marker.parent().context("missing H90 review parent")?;
+            if !self.compare_recall.is_empty() {
+                let draft = NativeLibrary::new(&library)?.compile(
+                    &serde_json::to_vec(&report["saved_tone"]["definition"])?,
+                    None,
+                )?;
+                let run = self
+                    .verify
+                    .as_deref()
+                    .context("missing failed H90 recall")?;
+                let mut reconstructed = report["reconstructed_from_observations"] == true;
+                let mut load = |dir: &Path, log, marker: PathBuf| {
+                    let receipt = check_selection(dir, &marker, self.slot, &log)?;
+                    reconstructed |= receipt["reconstructed_from_observations"] == true;
+                    recorded(dir, log)
+                };
+                let first = load(
+                    run,
+                    read_selection(run)?,
+                    selection_marker(parent, &saved.recall()?)?,
+                )?;
+                let later = self.compare_recall.iter().map(|dir| {
+                    // Normal h90-select journals keep the attempt claim next
+                    // to the output directory. Recompute its ID from the draft.
+                    let full = std::path::absolute(dir)?;
+                    let parent = full.parent().context("missing H90 selection parent")?;
+                    let log = read_selection(dir)?;
+                    let plan = draft.library_selection(&log.before, self.slot)?;
+                    let marker = selection_marker(parent, &plan)?;
+                    load(dir, log, marker)
+                });
+                let mut result = saved.compare_recalls(&draft, &library, &first, later)?;
+                if reconstructed {
+                    result["reconstructed_from_observations"] = true.into();
+                }
+                return Ok(self.report(result));
+            }
+            return self.selection_step(&saved, parent);
         }
         if let Some(run) = &self.verify {
             return Ok(self.report(replay_save(&review, run, &marker)?.1));
@@ -414,6 +474,13 @@ mod tests {
         assert!(inspect(&[&recall[..], &["--verify", "recalled"]].concat()).is_ok());
         assert!(inspect(&home).is_ok());
         assert!(inspect(&[&home[..], &["--verify", "returned"]].concat()).is_ok());
+        let compare = ["--compare-recall", "again"];
+        let verified = ["--verify", "first"];
+        assert!(inspect(&[&recall[..], &verified, &compare, &compare].concat()).is_ok());
+        assert!(parse(&[&recall[..], &verified, &compare].concat()).is_err());
+        assert!(inspect(&[&recall[..], &compare].concat()).is_err());
+        assert!(inspect(&[&home[..], &verified, &compare].concat()).is_err());
+        assert!(inspect(&[&home[..], &execute, consent[2], &compare].concat()).is_err());
         for (i, base) in [&[][..], &recall, &home].into_iter().enumerate() {
             assert!(parse(base).is_ok());
             assert!(parse(&[base, &["--verify", "run"]].concat()).is_ok());

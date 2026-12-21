@@ -28,6 +28,10 @@ pub(in crate::qc) struct Scale {
 }
 
 impl Scale {
+    pub(super) fn withheld(&self, id: u32, pending: bool) -> bool {
+        self.pending_band_gain(id) || (pending && self.extended.is_none())
+    }
+
     pub(super) fn pending_band_gain(&self, id: u32) -> bool {
         eq::band_gain(id, self.index) && self.observed.is_some() && !self.verified_edit
     }
@@ -133,6 +137,10 @@ impl Scale {
 pub(in crate::qc) struct SessionControls {
     pub numeric: BTreeMap<String, Scale>,
     pub bypass: bool,
+    #[serde(skip)]
+    pub inserted_bypassed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generated_scene_bypass: Option<usize>,
     pub requires_trial: bool,
 }
 
@@ -221,13 +229,24 @@ impl Catalog {
         !self.1.is_empty()
     }
 
+    // A switch trial observes defaults but exercises no numeric key.
+    // Keep the defaults for probe selection without promoting those keys.
+    pub(super) fn bypass_without_numeric(&self, trial: &Trial) -> bool {
+        self.1.get(&trial.id).is_some_and(|m| {
+            m.bypass
+                && !trial.probes.is_empty()
+                && !trial.probes.iter().any(|p| m.settings.contains_key(&p.key))
+        })
+    }
+
     pub(in crate::qc) fn session_controls(&self, trial: &Trial) -> Result<SessionControls> {
         let mut controls = self.numeric_candidates(trial)?;
         // Pre-calibration journals can reveal neutral band defaults, but
         // only an exact shared edit and reversal grants working access.
+        let pending = self.bypass_without_numeric(trial);
         controls
             .numeric
-            .retain(|_, s| !s.pending_band_gain(trial.id));
+            .retain(|_, s| !s.withheld(trial.id, pending));
         Ok(controls)
     }
 
@@ -344,6 +363,12 @@ impl Catalog {
         Ok(SessionControls {
             numeric,
             bypass,
+            inserted_bypassed: self
+                .6
+                .initial_bypass
+                .get(&id)
+                .is_some_and(|states| states.contains(&true)),
+            generated_scene_bypass: self.scene_bypass_index(id).filter(|_| generated),
             requires_trial,
         })
     }
@@ -367,7 +392,7 @@ impl Catalog {
             .collect();
         let tests = self.session_extras(id, false)?;
         let needs_library = self.spec(id)?.assets.is_some() && self.library().is_none();
-        let scene_bypass = controls.bypass && models::bypass(id).is_some();
+        let scene_bypass = controls.bypass && self.scene_bypass_index(id).is_some();
         let scene_switches: Vec<_> = controls
             .numeric
             .iter()
@@ -401,7 +426,7 @@ impl Catalog {
             "scene_numeric":scene_keys.len(),
             "requires_fresh_insertion":true, "working_only":true
         });
-        if self.needs_looper_numeric_trial(id) {
+        if self.needs_looper_numeric_trial(id) || self.bypass_without_numeric(&trial) {
             info["requires_numeric_trial"] = true.into();
         }
         if detail {
@@ -470,7 +495,16 @@ impl Catalog {
             "no eligible QC session change for model {id}"
         );
         let tested = self.1.get(&id).is_some_and(|m| m.bypass);
-        Ok(json!({"control":"bypass","value":true,"unit":null,
-            "required_assets":assets,"verified_edit":tested,"observed_default":tested}))
+        ensure!(
+            self.6
+                .initial_bypass
+                .get(&id)
+                .is_none_or(|states| states.len() == 1),
+            "QC model {id} has inconsistent insertion bypass states"
+        );
+        Ok(
+            json!({"control":"bypass","value":!controls.inserted_bypassed,"unit":null,
+            "required_assets":assets,"verified_edit":tested,"observed_default":tested}),
+        )
     }
 }

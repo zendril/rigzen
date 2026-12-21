@@ -2,7 +2,10 @@
 //! Preserve every controller byte. A source identifier here is only an
 //! opaque discriminator and cannot be used to construct a new assignment.
 use super::*;
-use crate::h90::comparison::legacy_knobs;
+use crate::h90::{
+    comparison::{legacy_field, legacy_knobs, menu},
+    install::numeric_domain,
+};
 
 #[cfg(test)]
 #[path = "native_legacy_tests.rs"]
@@ -13,6 +16,10 @@ mod tests;
 struct Layout {
     side: char,
     code: u32,
+    #[serde(default)]
+    tempo_mode: bool,
+    #[serde(default)]
+    payload_sync: bool,
     controllers: BTreeMap<String, Vec<u8>>,
     #[serde(default)]
     preserved_expression: Vec<String>,
@@ -20,7 +27,16 @@ struct Layout {
     preserved_switch: Vec<String>,
     #[serde(default)]
     selectors: BTreeMap<String, i32>,
+    #[serde(default)]
     fields: Keys,
+    /// Only these exact fields use measured working bounds. A layout
+    /// with either tempo flag set never offers the ordinary fields.
+    #[serde(default)]
+    independent: BTreeMap<String, u32>,
+    /// Saved decimal token to working integer index and label. Require
+    /// both the exact payload layout and the reviewed ordered menu.
+    #[serde(default)]
+    menus: BTreeMap<String, (u32, String)>,
 }
 
 static LAYOUTS: LazyLock<BTreeMap<String, Layout>> = LazyLock::new(|| {
@@ -61,7 +77,7 @@ fn source(record: &Record) -> Option<u8> {
     };
     let (ok, range) = match record.target.as_str() {
         HOT => (record.kind == 0 && id == 2, 0.0..=1.0),
-        OUTPUT => (record.kind == 0 && id == 3, -60.0..=12.0),
+        OUTPUT => (record.kind == 0 && matches!(id, 3 | 5), -60.0..=12.0),
         _ => (record.kind == 1, 0.0..=1.0),
     };
     (ok && b[..16] == [0, 0, 3, 0, id, 0, 0, 0, 255, 255, 255, 255, 0, class, 0, 0]
@@ -75,16 +91,91 @@ fn source(record: &Record) -> Option<u8> {
     .then_some(id)
 }
 
+type Candidate = (&'static str, &'static str, Range);
+
+impl Effect {
+    /// Independent legacy fields on a checked controller layout. This is
+    /// only an identity check for a position trial, never a numeric domain.
+    pub(in crate::h90) fn position_fields(
+        &self,
+        name: &str,
+        side: char,
+        fields: &Payload,
+    ) -> Option<BTreeMap<&'static str, &'static str>> {
+        let profile = LAYOUTS.get(name)?;
+        if profile.tempo_mode
+            || profile.payload_sync
+            || fields.values().any(|v| v.is_object() || v.is_array())
+        {
+            return None;
+        }
+        // Check all layout discriminators, preserved endpoints, selectors
+        // and controller records, including mappings on other knobs.
+        keys(name, side, self, fields)?;
+        let raw = std::str::from_utf8(self.payload.as_deref()?).ok()?;
+        let mut objects = legacy_knobs(name, self, fields)?;
+        objects.retain(|&key, object| {
+            let prefix = format!("{}_", key.trim_end_matches('_'));
+            !profile.controllers.contains_key(key)
+                && !profile.selectors.contains_key(key)
+                && !fields.contains_key(*object)
+                && !fields
+                    .keys()
+                    .any(|other| other != key && other.starts_with(&prefix))
+                && fields[key].is_f64()
+                && number_token(raw, key).is_ok()
+        });
+        Some(objects)
+    }
+}
+
+impl Layout {
+    fn candidates(&'static self, name: &str) -> Option<Vec<Candidate>> {
+        let mut result = Vec::new();
+        if !(self.tempo_mode || self.payload_sync) {
+            for (label, key) in &self.fields {
+                result.push((label.as_str(), key.as_str(), range(name, label, key)?));
+            }
+        }
+        for (key, &index) in &self.independent {
+            let (_, integer) = legacy_field(name, index, key)?;
+            let (_, _, label, widget, min, max, unit) = numeric_domain(name, index)?;
+            if integer || !matches!(widget, 1 | 31) {
+                return None;
+            }
+            result.push((
+                label,
+                key,
+                Range::Observed {
+                    min: min.into(),
+                    max: max.into(),
+                    unit,
+                    whole: widget == 31,
+                },
+            ));
+        }
+        for (key, (index, label)) in &self.menus {
+            let (object, true) = legacy_field(name, *index, key)? else {
+                return None;
+            };
+            let options = menu(name, *index, object, label)?;
+            result.push((label, key, Range::Menu(options)));
+        }
+        Some(result)
+    }
+}
+
 pub(super) fn keys(
     name: &str,
     side: char,
     effect: &Effect,
     fields: &Payload,
-) -> Option<&'static Keys> {
+) -> Option<Vec<Candidate>> {
     let profile = LAYOUTS.get(name)?;
     if profile.side != side
         || profile.code != effect.code
-        || fields.get("tsyn")?.as_bool()?
+        || tempo_mode(effect)? != profile.tempo_mode
+        || fields.get("tsyn")?.as_bool()? != profile.payload_sync
         || !matches!(fields.get("slow_mode")?, Value::Bool(false))
             && fields["slow_mode"].as_f64() != Some(0.)
         || fields.get("brake").is_some_and(|v| v.as_f64() != Some(0.))
@@ -92,10 +183,12 @@ pub(super) fn keys(
         return None;
     }
     let objects = legacy_knobs(name, effect, fields)?;
+    let candidates = profile.candidates(name)?;
+    let editable = |key: &str| candidates.iter().any(|&(_, field, _)| field == key);
     for (key, &selector) in &profile.selectors {
         if !objects.contains_key(key.as_str())
             || fields.get(key)?.as_f64()? != f64::from(selector)
-            || profile.fields.values().any(|target| target == key)
+            || editable(key)
         {
             return None;
         }
@@ -104,7 +197,7 @@ pub(super) fn keys(
     // disappears. Require all observed mirrors and never edit their targets.
     let raw = std::str::from_utf8(effect.payload.as_deref()?).ok()?;
     let mirror = |key: &str, suffix: &str| {
-        if !objects.contains_key(key) || profile.fields.values().any(|target| target == key) {
+        if !objects.contains_key(key) || editable(key) {
             return None;
         }
         let field = format!("{key}_{suffix}");
@@ -147,9 +240,25 @@ pub(super) fn keys(
             return None;
         }
     }
-    (expected.is_empty()
-        && profile.fields.values().all(|key| {
-            objects.contains_key(key.as_str()) && !profile.controllers.contains_key(key)
-        }))
-    .then_some(&profile.fields)
+    for &(_, key, _) in &candidates {
+        if profile.controllers.contains_key(key) {
+            return None;
+        }
+        if let Some((index, _)) = profile.menus.get(key) {
+            let (object, _) = legacy_field(name, *index, key)?;
+            if objects.contains_key(key)
+                || !fields.get(key)?.is_f64()
+                || fields.contains_key(object)
+            {
+                return None;
+            }
+        } else if !objects.contains_key(key) {
+            let &index = profile.independent.get(key)?;
+            let (object, _) = legacy_field(name, index, key)?;
+            if (key, object) != ("gthr", "threshold-obj") || fields.contains_key("threshold") {
+                return None;
+            }
+        }
+    }
+    expected.is_empty().then_some(candidates)
 }

@@ -573,6 +573,26 @@ fn numeric_bypass_needs_both_readbacks_and_clean_return() -> Result<()> {
         book.summary()["isolated_tests"]["shared_parameters_verified"],
         0
     );
+    let model = &book.tone_models(Some(37))?["models"][0]["catalog_session"];
+    assert_eq!(model["shared_bypass"], true);
+    assert_eq!(model["shared_numeric"], 0);
+    assert_eq!(model["requires_numeric_trial"], true);
+    let keys = book.unverified_numeric_keys(37)?;
+    assert!(!keys.is_empty());
+    let values = [(keys[0].clone(), Value::from(0))].into();
+    assert!(book.requested_trial(37, &values, None).is_err());
+    assert!(
+        book.requested_trial(37, &Default::default(), Some(true))
+            .is_ok()
+    );
+    let mut unsafe_log = rows.clone();
+    unsafe_log[0]["output_state"]["headphones_plugged"] = true.into();
+    assert!(replay(&unsafe_log, None).is_err());
+    unsafe_log[0]
+        .as_object_mut()
+        .unwrap()
+        .remove("output_state");
+    assert!(replay(&unsafe_log, None).is_err());
     assert!(replay(&rows[..rows.len() - 1], None).is_err());
     for n in checks {
         assert!(replay(&rows, Some(n)).is_err());

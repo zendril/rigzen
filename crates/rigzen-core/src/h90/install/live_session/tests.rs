@@ -137,6 +137,308 @@ fn id(plan: &LiveRevision) -> String {
     plan.review()["edit_id"].as_str().unwrap().into()
 }
 
+// The synthetic Room fixture has a deliberately arbitrary taper. Move Size
+// out of ordinary discovery to test measurement without teaching the editor
+// a formula or changing the public Room profile.
+fn trial_session(rig: &Rig) -> Result<LiveSession> {
+    let mut session = rig.session()?;
+    let index = session
+        .targets
+        .iter()
+        .position(|t| t.address == SIZE)
+        .unwrap();
+    let mut target = session.targets.remove(index);
+    target.mode = "measured_position".into();
+    target.draft_control = None;
+    target.step = None;
+    session
+        .read_only
+        .push(json!({"address":SIZE,"control":"Size"}));
+    session.trials.push(live_targets::Trial {
+        target,
+        position: 0.25,
+    });
+    Ok(session)
+}
+
+#[test]
+fn position_trials_require_the_whole_receipt_and_replay_only_the_measured_point() -> Result<()> {
+    let rig = Rig::new()?;
+    let mut session = trial_session(&rig)?;
+    let request = session.position_exercise(None)?;
+    let setting = |n| LiveRequest::Change {
+        changes: vec![change("Size", n)],
+    };
+    assert!(session.plan(&setting(32.)).is_err());
+    let mut plan = session.plan(&request)?;
+    assert_eq!(plan.len(), 2);
+    let bytes = serde_json::to_vec_pretty(plan.review())?;
+    let mut replay = session.replay_plan(&request, &bytes)?;
+    assert!(
+        replay
+            .authorize(&session, &id(&plan), &rig.clean()?)
+            .is_err()
+    );
+    assert_eq!(plan.review()["steps"][0]["unit"], "position");
+    assert_eq!(plan.review()["steps"][0]["to"], 0.25);
+    assert_eq!(plan.review()["steps"][1]["to"], 40. / 128.);
+    let point = rig.marked(&[(SIZE, 32.)])?;
+    let back = rig.marked(&[])?;
+    let forward = rig.events(SIZE, 32);
+    let reverse = rig.events(SIZE, 40);
+    plan.authorize(&session, &id(&plan), &rig.clean()?)?;
+    plan.next_write()?;
+    assert!(plan.next_write().is_err());
+    plan.observe(&forward, &point, Some(&point))?;
+    assert!(session.plan(&setting(32.)).is_err());
+    plan.next_write()?;
+    plan.observe(&reverse, &back, None)?;
+    let receipt = plan.finish(&mut session, rig.read(&back)?)?;
+    assert_eq!(receipt["verification"]["steps"][0]["display"], "32");
+    assert_eq!(receipt["verification"]["zero_write_repeats"], 1);
+    assert_eq!(receipt["verification"]["working_restored"], true);
+    let mut replayed = trial_session(&rig)?;
+    replay.observe(&forward, &point, Some(&point))?;
+    replay.observe(&reverse, &back, None)?;
+    assert_eq!(replay.finish(&mut replayed, rig.read(&back)?)?, receipt);
+    assert_eq!(replayed.controls()?, session.controls()?);
+    assert!(session.position_exercise(None).is_err());
+    let report = session.controls()?;
+    let item = report["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["address"] == json!(SIZE))
+        .unwrap();
+    assert_eq!(item["allowed_values"], json!([40., 32.]));
+    assert_eq!(item["measured_points"][1]["position"], 0.25);
+    for bad in [0.25, 31., 32.00000001, 39., 41.] {
+        assert!(session.plan(&setting(bad)).is_err());
+    }
+    let mut edit = session.plan(&setting(32.))?;
+    let preview = edit.preview_with_saving(&session, &rig.library)?;
+    assert_eq!(preview["save_projection"]["status"], "working_only");
+    assert_eq!(preview["steps"][0]["mode"], "position");
+    assert_eq!(preview["steps"][0]["to"], 32.);
+    assert_eq!(preview["steps"][0]["position"], 0.25);
+    edit.observe(&forward, &point, None)?;
+    edit.finish(&mut session, rig.read(&point)?)?;
+    assert!(session.plan(&setting(32.))?.is_empty());
+    let tone = session.tone()?;
+    let parsed = LiveTone::parse(tone["yaml"].as_str().unwrap().as_bytes())?;
+    assert!(session.plan(&session.tone_request(&parsed)?)?.is_empty());
+    assert_eq!(rig.session()?.selection, session.selection);
+    assert!(trial_session(&rig)?.tone_request(&parsed).is_err());
+    let mut restore = session.plan(&LiveRequest::Restore {})?;
+    restore.observe(&reverse, &back, None)?;
+    restore.finish(&mut session, rig.read(&back)?)?;
+    session.restored()?;
+    assert!(session.inventory_pair().is_ok());
+    Ok(())
+}
+
+#[test]
+fn position_trials_reject_misaddressed_requests_and_unconfirmed_readbacks() -> Result<()> {
+    let rig = Rig::new()?;
+    let session = trial_session(&rig)?;
+    for changes in [
+        vec![],
+        vec![change("Size", 0.25), change("Size", 0.25)],
+        vec![change("Mix", 0.25)],
+        vec![change("Size", 0.250000001)],
+        vec![change("Size", 32.)],
+    ] {
+        assert!(
+            session
+                .plan(&LiveRequest::ExercisePositions { changes })
+                .is_err()
+        );
+    }
+    let request = session.position_exercise(None)?;
+    let a = rig.marked(&[(SIZE, 32.)])?;
+    let b = rig.marked(&[(SIZE, 31.)])?;
+    let both = rig.marked(&[(SIZE, 32.), (MIX, 21.)])?;
+    for (events, first, again) in [
+        (rig.events(SIZE, 31), &b, Some(&b)),
+        (rig.events(MIX, 32), &a, Some(&a)),
+        (rig.events(SIZE, 31), &a, Some(&a)),
+        (rig.events(SIZE, 32), &a, None),
+        (rig.events(SIZE, 32), &a, Some(&b)),
+        (rig.events(SIZE, 32), &both, Some(&both)),
+    ] {
+        let mut plan = session.plan(&request)?;
+        assert!(
+            plan.observe(&events, first, again.map(Vec::as_slice))
+                .is_err()
+        );
+        assert!(plan.next_write().is_err());
+        assert!(plan.observe(&rig.events(SIZE, 32), &a, Some(&a)).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn interrupted_position_with_a_repeat_requires_both_exact_observations() -> Result<()> {
+    let rig = Rig::new()?;
+    let mut session = trial_session(&rig)?;
+    let request = session.position_exercise(None)?;
+    let events = rig.events(SIZE, 32);
+    let point = rig.marked(&[(SIZE, 32.)])?;
+    let other = rig.marked(&[])?;
+    let plan = session.plan(&request)?;
+    let initial = serde_json::to_vec_pretty(plan.review())?;
+    let observe = |mut p: LiveRevision| -> Result<LiveRevision> {
+        p.observe(&events, &point, Some(&point))?;
+        Ok(p)
+    };
+    assert!(
+        observe(plan)?
+            .rechecked_position_probe(&mut session, rig.read(&point)?, rig.read(&point)?)
+            .is_err()
+    );
+    for (first, second) in [(&point, &other), (&other, &point), (&other, &other)] {
+        let replay = observe(session.replay_plan(&request, &initial)?)?;
+        assert!(
+            replay
+                .rechecked_position_probe(&mut session, rig.read(first)?, rig.read(second)?)
+                .is_err()
+        );
+    }
+    let replay = observe(session.replay_plan(&request, &initial)?)?;
+    let result =
+        replay.rechecked_position_probe(&mut session, rig.read(&point)?, rig.read(&point)?)?;
+    assert_eq!(result["rechecked_position_probe"]["step"], 1);
+    assert!(session.restore_only && session.pending_position.is_some());
+    assert!(session.plan(&request).is_err());
+    assert_eq!(session.plan(&LiveRequest::Restore {})?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_rechecked_position_restore_needs_original_evidence_and_confers_no_edit() -> Result<()> {
+    let rig = Rig::new()?;
+    let mut session = trial_session(&rig)?;
+    let request = session.position_exercise(None)?;
+    let point = rig.marked(&[(SIZE, 32.)])?;
+    let back = rig.marked(&[])?;
+    let forward = rig.events(SIZE, 32);
+    let reverse = rig.events(SIZE, 40);
+    let initial = serde_json::to_vec_pretty(session.plan(&request)?.review())?;
+    for (first, snapshot, other) in [(&point, &back, &point), (&point, &point, &back)] {
+        let plan = session.replay_plan(&request, &initial)?;
+        assert!(
+            plan.rechecked_probe(
+                &mut session,
+                &forward,
+                rig.read(first)?,
+                snapshot,
+                rig.read(other)?,
+                other
+            )
+            .is_err()
+        );
+    }
+    let plan = session.replay_plan(&request, &initial)?;
+    let receipt = plan.rechecked_probe(
+        &mut session,
+        &forward,
+        rig.read(&point)?,
+        &point,
+        rig.read(&point)?,
+        &point,
+    )?;
+    assert_eq!(receipt["rechecked_probe"]["restoration_required"], true);
+    let request = LiveRequest::Restore {};
+    let review = serde_json::to_vec_pretty(session.plan(&request)?.review())?;
+    let fresh = session.plan(&request)?;
+    assert!(
+        fresh
+            .rechecked_position_restore(&mut session, rig.read(&back)?, rig.read(&back)?)
+            .is_err()
+    );
+    for (first, other) in [(&point, &point), (&point, &back), (&back, &point)] {
+        let mut check = session.replay_plan(&request, &review)?;
+        check.observe(&reverse, &back, None)?;
+        assert!(
+            check
+                .rechecked_position_restore(&mut session, rig.read(first)?, rig.read(other)?)
+                .is_err()
+        );
+        assert!(session.restore_only && session.pending_position.is_some());
+    }
+    let mut bad = session.replay_plan(&request, &review)?;
+    assert!(bad.observe(&forward, &back, None).is_err());
+    let mut restored = session.replay_plan(&request, &review)?;
+    restored.observe(&reverse, &back, None)?;
+    let receipt =
+        restored.rechecked_position_restore(&mut session, rig.read(&back)?, rig.read(&back)?)?;
+    assert_eq!(receipt["verification"]["working_restored"], true);
+    assert!(receipt["rechecked_position_restore"].is_object());
+    assert!(!session.restore_only && session.pending_position.is_none());
+    assert!(session.targets.iter().all(|t| t.address != SIZE));
+    session.restored()?;
+    Ok(())
+}
+
+#[test]
+fn interrupted_position_trial_only_permits_the_outstanding_reversal() -> Result<()> {
+    let rig = Rig::new()?;
+    let mut session = trial_session(&rig)?;
+    let request = session.position_exercise(None)?;
+    let mut plan = session.plan(&request)?;
+    let point = rig.marked(&[(SIZE, 32.)])?;
+    plan.observe(&rig.events(SIZE, 32), &point, Some(&point))?;
+    plan.interrupted(&mut session, rig.read(&point)?)?;
+    assert!(session.plan(&request).is_err());
+    assert!(session.tone().is_err());
+    let mut restore = session.plan(&LiveRequest::Restore {})?;
+    assert_eq!(restore.len(), 1);
+    let back = rig.marked(&[])?;
+    restore.observe(&rig.events(SIZE, 40), &back, None)?;
+    restore.finish(&mut session, rig.read(&back)?)?;
+    assert!(session.pending_position.is_none());
+    assert!(
+        session
+            .plan(&LiveRequest::Change {
+                changes: vec![change("Size", 32.)]
+            })
+            .is_err()
+    );
+    session.restored()?;
+    Ok(())
+}
+
+#[test]
+fn snapped_position_requires_an_independent_review_and_cannot_be_promoted() -> Result<()> {
+    let rig = Rig::new()?;
+    let mut session = trial_session(&rig)?;
+    let request = session.position_exercise(None)?;
+    let mut live = session.plan(&request)?;
+    let bytes = serde_json::to_vec_pretty(live.review())?;
+    let point = rig.marked(&[(SIZE, 31.)])?;
+    let events = rig.events(SIZE, 31);
+    live.authorize(&session, &id(&live), &rig.clean()?)?;
+    live.next_write()?;
+    assert!(live.observe(&events, &point, Some(&point)).is_err());
+    assert!(live.next_write().is_err());
+    let mut check = session.replay_plan(&request, &bytes)?;
+    check.observe(&events, &point, Some(&point))?;
+    let result = check.interrupted(&mut session, rig.read(&point)?)?;
+    assert_eq!(result["verification"]["zero_write_repeats"], 0);
+    assert_eq!(result["verification"]["steps"][0]["verified"], false);
+    assert_eq!(
+        result["probe_difference"]["requested_value_verified"],
+        false
+    );
+    let mut restore = session.plan(&LiveRequest::Restore {})?;
+    assert_eq!(restore.review()["steps"][0]["from"], 31.);
+    let back = rig.marked(&[])?;
+    restore.observe(&rig.events(SIZE, 40), &back, None)?;
+    restore.finish(&mut session, rig.read(&back)?)?;
+    assert!(session.targets.iter().all(|t| t.address != SIZE));
+    Ok(())
+}
+
 #[test]
 fn excess_mix_endpoint_is_visible_only_for_restoration() -> Result<()> {
     let rig = Rig::new()?;
@@ -544,6 +846,20 @@ fn exercise_and_replay_bind_repeat_and_exact_reverse_to_same_receipt() -> Result
         );
         assert_eq!(done["verification"]["working_restored"], true);
         assert_eq!(done["result_id"], reversal_digest(session.restored()?));
+        let observed = session.inventory_reversals(&[])?;
+        assert_eq!(observed.get(&MIX), Some(&("verified_pair", false)));
+        let mut reference = rig.session()?;
+        let prior = std::slice::from_ref(&session);
+        assert_eq!(
+            reference.inventory_reversals(prior)?[&MIX],
+            ("verified_pair", true)
+        );
+        assert!(session.inventory_reversals(prior).is_err());
+        reference.baseline.push(0);
+        assert!(reference.inventory_reversals(prior).is_err());
+        reference.baseline.pop();
+        reference.source["name"] = "Another".into();
+        assert!(reference.inventory_reversals(prior).is_err());
         receipts.push(done);
     }
     assert_eq!(receipts[0], receipts[1]);
@@ -622,7 +938,16 @@ fn rechecked_probe_requires_two_complete_reads_and_only_permits_restoration() ->
     assert!(session.plan(&exercise()).is_err());
     assert!(session.plan(&request(21.)).is_err());
     assert!(session.restored().is_err());
-    assert_eq!(session.plan(&LiveRequest::Restore {})?.len(), 1);
+    let mut back = session.plan(&LiveRequest::Restore {})?;
+    assert_eq!(back.len(), 1);
+    assert!(session.inventory_reversals(&[]).is_err());
+    let home = rig.marked(&[])?;
+    back.observe(&rig.events(MIX, 16), &home, None)?;
+    back.finish(&mut session, rig.read(&home)?)?;
+    assert_eq!(
+        session.inventory_reversals(&[])?[&MIX].0,
+        "two_reads_and_separate_restoration"
+    );
     Ok(())
 }
 
@@ -839,6 +1164,10 @@ fn only_replayed_exercise_prefix_permits_a_new_restore_review() -> Result<()> {
     restore.observe(&rig.events(MIX, 16), &back, None)?;
     let done = restore.finish(&mut session, rig.read(&back)?)?;
     assert_eq!(done["result_id"], reversal_digest(session.restored()?));
+    assert_eq!(
+        session.inventory_reversals(&[])?[&MIX].0,
+        "repeat_and_separate_restoration"
+    );
     assert_eq!(session.plan(&request(21.))?.len(), 1);
     Ok(())
 }

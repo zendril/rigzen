@@ -37,6 +37,7 @@ impl LiveSession {
         // Recompute both original request hashes and the review ID in
         // this private, consumed session. replay_plan removes both packets.
         self.targets.push(Target {
+            points: None,
             address,
             side: 'B',
             algorithm: "SP2016 Reverb".into(),

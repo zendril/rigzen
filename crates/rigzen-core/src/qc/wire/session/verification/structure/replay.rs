@@ -3,11 +3,11 @@
 use super::*;
 
 /// Only this module can attest to a complete, independently replayed run.
-pub(in crate::qc) struct Completion<'a>(&'a str, &'a str, StructuralTest);
+pub(in crate::qc) struct Completion<'a>(&'a str, &'a str, StructuralTest, bool);
 
 impl<'a> Completion<'a> {
-    pub(in crate::qc) fn binding(self) -> (&'a str, &'a str, StructuralTest) {
-        (self.0, self.1, self.2)
+    pub(in crate::qc) fn binding(self) -> (&'a str, &'a str, StructuralTest, bool) {
+        (self.0, self.1, self.2, self.3)
     }
 }
 
@@ -19,7 +19,13 @@ pub(in crate::qc::wire::session::verification) fn replay(
     read: impl FnMut(usize) -> Result<Vec<u8>>,
 ) -> Result<()> {
     let kind = serde_json::from_value(preview["operation"].clone())?;
-    let plan = VerificationPlan::structure(
+    let parallel = preview["version"] == 2;
+    let make = if parallel {
+        VerificationPlan::parallel_structure
+    } else {
+        VerificationPlan::structure
+    };
+    let plan = make(
         source,
         serde_json::from_value(preview["alternate"].clone())?,
         kind,
@@ -36,5 +42,6 @@ pub(in crate::qc::wire::session::verification) fn replay(
             .context("missing QC declaration digest")?,
         plan.source.device(),
         kind,
+        parallel,
     ))
 }

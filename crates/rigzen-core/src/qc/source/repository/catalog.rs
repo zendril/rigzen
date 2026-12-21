@@ -77,15 +77,31 @@ pub struct Catalog(
     BTreeMap<u32, Measurement>,
     Option<String>,
     Option<crate::qc::AssetLibrary>,
-    std::collections::BTreeSet<crate::qc::wire::StructuralTest>,
+    StructuralEvidence,
     // Kept outside the portable declarations and their fingerprint.
     BTreeMap<u32, BTreeMap<usize, Menu>>,
-    BTreeSet<(u32, usize)>,
+    TrialDetails,
     // Complete, selector-specific Multivoicer trials on this QC only.
     BTreeMap<String, SelectorTrial>,
     // Same completed v6 trial for a model, its shared mode and a dependent.
     BTreeMap<(u32, usize, usize), String>,
 );
+
+#[derive(Default)]
+struct TrialDetails {
+    // Different plugin availability can change the initial mask. Keep all
+    // observations and never derive an edit or license from any of them.
+    initial_bypass: BTreeMap<u32, BTreeSet<bool>>,
+    parameters: BTreeSet<(u32, usize)>,
+    // Model to independently tested block-bypass assignment address.
+    bypass: BTreeMap<u32, usize>,
+}
+
+#[derive(Default)]
+struct StructuralEvidence {
+    serial: BTreeSet<crate::qc::wire::StructuralTest>,
+    parallel: BTreeSet<crate::qc::wire::StructuralTest>,
+}
 
 struct SelectorTrial {
     off_restored: bool,
@@ -184,6 +200,17 @@ impl Document {
     }
 }
 
+#[test]
+fn inventory_compares_handshake_and_target_declarations_after_origin_checks() -> Result<()> {
+    let raw = super::tests::verification_catalog();
+    let handshake = Catalog::decode(&raw, COROS, Origin::Handshake)?;
+    let target = Catalog::from_target(&raw)?;
+    assert_ne!(handshake.draft_sha(), target.draft_sha());
+    assert_eq!(handshake.inventory_scope()?, target.inventory_scope()?);
+    assert_eq!(Catalog::import(&raw, COROS)?.inventory_scope()?.0, None);
+    Ok(())
+}
+
 impl Catalog {
     /// Offline imports have an operator-supplied firmware label. The XML has no firmware field.
     pub fn import(bytes: &[u8], firmware: &str) -> Result<Self> {
@@ -231,9 +258,9 @@ impl Catalog {
             BTreeMap::new(),
             None,
             None,
-            BTreeSet::new(),
+            StructuralEvidence::default(),
             BTreeMap::new(),
-            BTreeSet::new(),
+            TrialDetails::default(),
             BTreeMap::new(),
             BTreeMap::new(),
         )
@@ -319,19 +346,30 @@ impl Catalog {
     }
 
     pub fn structure_verified(&self, kind: crate::qc::wire::StructuralTest) -> bool {
-        self.4.contains(&kind)
+        self.4.serial.contains(&kind)
     }
 
     pub fn verified_structural_operations(&self) -> &BTreeSet<crate::qc::wire::StructuralTest> {
-        &self.4
+        &self.4.serial
+    }
+
+    /// A proof on a serial row cannot authorize a change on a split grid.
+    pub fn verified_parallel_structural_operations(
+        &self,
+    ) -> BTreeSet<crate::qc::wire::StructuralTest> {
+        self.4
+            .serial
+            .intersection(&self.4.parallel)
+            .copied()
+            .collect()
     }
 
     pub(in crate::qc) fn accept_structure(
         &mut self,
         receipt: crate::qc::wire::catalog_structure::Completion<'_>,
     ) -> Result<()> {
-        let (digest, device, kind) = receipt.binding();
-        self.record_structure(digest, device, kind)
+        let (digest, device, kind, parallel) = receipt.binding();
+        self.record_structure(digest, device, kind, parallel)
     }
 
     #[cfg(test)]
@@ -341,7 +379,17 @@ impl Catalog {
         device: &str,
         kind: crate::qc::wire::StructuralTest,
     ) -> Result<()> {
-        self.record_structure(digest, device, kind)
+        self.record_structure(digest, device, kind, false)
+    }
+
+    #[cfg(test)]
+    pub(in crate::qc) fn add_parallel_structure_observation(
+        &mut self,
+        digest: &str,
+        device: &str,
+        kind: crate::qc::wire::StructuralTest,
+    ) -> Result<()> {
+        self.record_structure(digest, device, kind, true)
     }
 
     fn record_structure(
@@ -349,9 +397,14 @@ impl Catalog {
         digest: &str,
         device: &str,
         kind: crate::qc::wire::StructuralTest,
+        parallel: bool,
     ) -> Result<()> {
         self.add_observations(digest, device, BTreeMap::new())?;
-        self.4.insert(kind);
+        if parallel {
+            self.4.parallel.insert(kind);
+        } else {
+            self.4.serial.insert(kind);
+        }
         Ok(())
     }
 
@@ -417,12 +470,47 @@ impl Catalog {
         index: usize,
     ) -> Result<()> {
         self.add_observations(digest, device, BTreeMap::new())?;
-        self.6.insert((model, index));
+        self.6.parameters.insert((model, index));
         Ok(())
     }
 
     pub(in crate::qc) fn scene_trial(&self, model: u32, index: usize) -> bool {
-        self.6.contains(&(model, index))
+        self.6.parameters.contains(&(model, index))
+    }
+
+    pub(in crate::qc) fn record_inserted_bypass(&mut self, model: u32, bypassed: bool) {
+        self.6
+            .initial_bypass
+            .entry(model)
+            .or_default()
+            .insert(bypassed);
+    }
+
+    pub(in crate::qc) fn record_scene_bypass(
+        &mut self,
+        digest: &str,
+        device: &str,
+        trial: &Trial,
+    ) -> Result<()> {
+        let index = trial.bypass_index()?;
+        ensure!(
+            trial.bypass_test
+                && trial.probes.is_empty()
+                && self.native_parameter_count(trial.id)? == index,
+            "invalid QC scene bypass trial"
+        );
+        self.add_observations(digest, device, BTreeMap::new())?;
+        self.6.bypass.insert(trial.id, index);
+        Ok(())
+    }
+
+    /// A shared reversal alone cannot grant scene scope. Both receipts
+    /// must belong to this model on the same device and catalog.
+    pub(in crate::qc) fn scene_bypass_index(&self, model: u32) -> Option<usize> {
+        models::bypass(model).or_else(|| {
+            self.1.get(&model)?.bypass.then_some(())?;
+            self.6.bypass.get(&model).copied()
+        })
     }
 
     // Multivoicer VOICING and MIDI CH on 4.1.0 each change four other settings.
@@ -452,12 +540,14 @@ impl Catalog {
         self.describe_coupled(row, id, detail);
         self.describe_mics(row, id, detail);
         self.describe_routing(row, id, detail);
-        if self.1.is_empty() {
+        if self.1.is_empty() && self.6.bypass.is_empty() {
             return;
         }
         let observed = self.1.get(&id);
-        let mut summary = json!({"inserted":observed.is_some(),
+        let mut summary = json!({"inserted":observed.is_some() || self.6.bypass.contains_key(&id),
             "shared_bypass_verified":observed.is_some_and(|m|m.bypass),
+            "scene_bypass_verified":self.6.bypass.contains_key(&id),
+            "inserted_bypass_states":self.6.initial_bypass.get(&id),
             "shared_controls":observed.map_or(0, |m|m.settings.len()),
             "defaults_observed":observed.map_or(0, |m|m.defaults.len()),
             "default_disagreements":observed.map_or(0, Measurement::disagreements),
@@ -470,10 +560,11 @@ impl Catalog {
     }
 
     fn observed_coverage(&self, report: &mut Value) {
-        if !self.1.is_empty() {
+        if !self.1.is_empty() || !self.6.bypass.is_empty() {
             report["isolated_tests"] = json!({
-                "models_inserted":self.1.len(),
+                "models_inserted":self.1.len() + self.6.bypass.keys().filter(|id| !self.1.contains_key(id)).count(),
                 "shared_bypass_verified":self.1.values().filter(|m|m.bypass).count(),
+                "scene_bypass_verified":self.6.bypass.len(),
                 "models_adjusted":self.1.values().filter(|m|!m.settings.is_empty()).count(),
                 "shared_parameters_verified":self.1.values().map(|m|m.settings.len()).sum::<usize>(),
                 "defaults_observed":self.1.values().map(|m|m.defaults.len()).sum::<usize>(),
@@ -481,6 +572,22 @@ impl Catalog {
                 "evidence":"private_qc_trials","licenses_confirmed":false,
                 "device_write_allowed":false});
         }
+    }
+
+    // The original draft pins its exact catalog, including provenance.
+    // Compare independently verified target and handshake declarations
+    // using the same target identity as session selection.
+    pub(crate) fn inventory_scope(&self) -> Result<(Option<String>, Option<&str>)> {
+        let trusted = self.0.firmware_source != Origin::Declared && self.0.firmware == COROS;
+        let device = self
+            .2
+            .as_deref()
+            .or_else(|| self.library().map(|lib| lib.device_sha256.as_str()));
+        Ok((trusted.then(|| self.target_sha()).transpose()?, device))
+    }
+
+    pub(crate) fn inventory_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.0.definitions.models.keys().copied()
     }
 
     pub fn summary(&self) -> Value {

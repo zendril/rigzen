@@ -22,6 +22,7 @@ mod chain;
 mod journal;
 mod reopen;
 mod variation;
+pub(crate) use reopen::original_save;
 pub(super) use reopen::reopen;
 mod transport;
 pub use chain::Chain;
@@ -250,11 +251,10 @@ impl Editor {
         data["permits_insertions"] = self.permissions.allow_inserts.into();
         data["permits_routing"] =
             (self.permissions.allow_inserts && self.permissions.allow_routing).into();
-        let verified = self.catalog.verified_structural_operations();
+        let verified = self.current.verified_structural_operations(&self.catalog);
         data["verified_structural_operations"] = serde_json::json!(verified);
         data["permits_structure"] =
-            (self.permissions.allow_structure && !verified.is_empty() && data["routing"].is_null())
-                .into();
+            (self.permissions.allow_structure && !verified.is_empty()).into();
         Ok(data)
     }
 

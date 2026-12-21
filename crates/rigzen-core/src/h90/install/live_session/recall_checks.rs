@@ -1,0 +1,103 @@
+//! Advisory only. Re-encoding a program proves neither the working
+//! precision after a selection nor the state of an unstored subdivision.
+use super::*;
+
+/// For this legacy scale, an integer can lose a bit after a normalized
+/// position round trip. The calculation is a risk check, never an alternate
+/// request, a prediction of the firmware, or a tolerance for readback.
+pub(super) fn precision(t: &Target, value: f32) -> Option<Value> {
+    if t.algorithm != "Flanger"
+        || t.control != "Speed Mod"
+        || t.address[1..] != [6, 7]
+        || t.mode != "display"
+        || (t.min, t.max) != (0., 99.)
+        || value.fract() != 0.
+        || !(t.min..=t.max).contains(&value)
+    {
+        return None;
+    }
+    let position = value / t.max;
+    let scaled = position * t.max;
+    (scaled != value).then(|| {
+        json!({
+            "side":t.side, "control":t.control, "algorithm":t.algorithm,
+            "check":"position_rounding", "requested":value, "position":position,
+            "rescaled":scaled, "recall_verified":false
+        })
+    })
+}
+
+/// A working time control with an independent scalar can have no saved
+/// subdivision at all. Keep checking that field even when sync is off.
+pub(super) fn subdivision(row: &Value) -> Option<Value> {
+    (row["reason"] == "linked_time_or_rate"
+        && row["tempo_sync"] == false
+        && row["comparison"] == "exact"
+        && row["saved"].is_number()
+        && row["linked"]
+            .as_object()
+            .is_some_and(|v| !v.contains_key("subdivision")))
+    .then(|| {
+        json!({
+            "side":row["side"], "control":row["control"], "algorithm":row["algorithm"],
+            "check":"unstored_subdivision","tempo_sync":false,"recall_verified":false
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounding_advice_is_specific_to_the_bound_scale() {
+        let mut target = Target {
+            address: [1, 6, 7],
+            side: 'B',
+            algorithm: "Flanger".into(),
+            control: "Speed Mod".into(),
+            current: 60.,
+            min: 0.,
+            max: 99.,
+            step: Some(1.),
+            mode: "display".into(),
+            position: None,
+            default: None,
+            points: None,
+            unit: "raw".into(),
+            draft_control: None,
+        };
+        let warning = precision(&target, 55.).unwrap();
+        assert_eq!(
+            warning["rescaled"].as_f64(),
+            Some(f64::from(55_f32.next_up()))
+        );
+        assert_eq!(warning["recall_verified"], false);
+        assert!(precision(&target, 54.).is_none());
+        for n in 0..=99 {
+            let v = n as f32;
+            assert_eq!(precision(&target, v).is_some(), (v / 99.) * 99. != v);
+        }
+        target.algorithm = "Rotary".into();
+        assert!(precision(&target, 55.).is_none());
+    }
+
+    #[test]
+    fn unstored_time_advice_requires_an_explicit_comparison() {
+        let row = json!({"side":"A","control":"Delay","algorithm":"Synthetic",
+            "tempo_sync":false,"linked":{},"comparison":"exact","saved":34.,
+            "reason":"linked_time_or_rate"});
+        assert!(subdivision(&row).is_some());
+        for (key, value) in [
+            ("tempo_sync", json!(true)),
+            ("linked", json!({"subdivision":0})),
+            ("linked", Value::Null),
+            ("comparison", json!("different")),
+            ("saved", Value::Null),
+        ] {
+            let mut other = row.clone();
+            other[key] = value;
+            assert!(subdivision(&other).is_none());
+        }
+    }
+}

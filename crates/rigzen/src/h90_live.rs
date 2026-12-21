@@ -14,7 +14,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 mod mcp;
 mod save;
-pub(crate) use save::Save;
+pub(crate) use save::{RecordedSave, Save};
 
 const MAX_HISTORY: usize = 128;
 
@@ -45,6 +45,9 @@ pub(crate) struct Edit {
     /// Propose one reversible test per eligible effect knob on both sides, excluding gains and bypass.
     #[arg(long, conflicts_with_all=["changes","restore","revision","verify","mcp","exercise","audition","refresh"])]
     exercise_knobs: bool,
+    /// Test only listed legacy knob positions, optionally narrowed by --changes. Each test reverses.
+    #[arg(long, conflicts_with_all=["restore","revision","verify","mcp","exercise","exercise_knobs","save_trial","audition","refresh"])]
+    exercise_positions: bool,
     /// Propose a working edit using knobs with checked native save fields. No save or recall.
     #[arg(long, conflicts_with_all=["history","changes","restore","revision","verify","mcp","exercise","exercise_knobs","audition","refresh"])]
     save_trial: bool,
@@ -104,6 +107,9 @@ fn replay(session: &mut LiveSession, dir: &Path) -> Result<Value> {
     let review: Value = serde_json::from_slice(&bytes)?;
     let request: LiveRequest = serde_json::from_value(review["request"].clone())?;
     let mut plan = session.replay_plan(&request, &bytes)?;
+    if matches!(request, LiveRequest::ExercisePositions { .. }) {
+        delivery_marker(dir, &review)?;
+    }
     let recorded = crate::h90_library_create::result_recorded(dir)?;
     let after = archive::checked(&dir.join("after"))?.working_observation()?;
     let mut expected =
@@ -116,16 +122,27 @@ fn replay(session: &mut LiveSession, dir: &Path) -> Result<Value> {
         }
         ensure!(!independent_final, "missing intermediate H90 observation");
         expected.insert(step_name(i, "events"));
-        // A missing first read also prevented the repeat read. Preserve
-        // both original files if present, even when either fails validation.
+        // An exercise can also stop after the snapshot, before the
+        // repeat. Retain that snapshot and require two matching full reads.
+        // Never replace a surviving repeat, even if it fails validation.
         if !recorded
             && plan.needs_repeat()
-            && !dir.join(step_name(i, "snapshot")).try_exists()?
             && !dir.join(step_name(i, "repeat")).try_exists()?
             && dir.join("recheck").try_exists()?
         {
+            let snapshot = step_name(i, "snapshot");
+            let first = if dir.join(&snapshot).try_exists()? {
+                let original = archive::member(dir, &snapshot)?;
+                if !matches!(request, LiveRequest::ExercisePositions { .. }) {
+                    check_retained_probe(dir, &review, &original)?;
+                }
+                expected.insert(snapshot);
+                original
+            } else {
+                archive::member(&dir.join("after"), "snapshot.syx")?
+            };
             expected.insert("recheck".to_owned());
-            recheck = Some(i);
+            recheck = Some((i, first));
             break;
         }
         if plan.needs_repeat() {
@@ -146,7 +163,11 @@ fn replay(session: &mut LiveSession, dir: &Path) -> Result<Value> {
     }
     if !recorded {
         let change = matches!(request, LiveRequest::Change { .. });
-        if change {
+        let restore = matches!(request, LiveRequest::Restore {});
+        let checked_position = matches!(request, LiveRequest::ExercisePositions { .. })
+            && recheck.is_none()
+            && dir.join("recheck").try_exists()?;
+        if change || restore || checked_position {
             // Never accept an abbreviated ordinary change as an exercise
             // or as a completed, saveable edit. Require both full reads and
             // the original delivery marker even when every step survived.
@@ -171,15 +192,34 @@ fn replay(session: &mut LiveSession, dir: &Path) -> Result<Value> {
                 archive::checked(&dir.join("recheck"))?.working_observation()?,
             );
         }
-        if let Some(i) = recheck {
+        if restore {
+            ensure!(
+                !independent_final,
+                "missing original H90 restoration snapshot"
+            );
+            return plan.rechecked_position_restore(
+                session,
+                after,
+                archive::checked(&dir.join("recheck"))?.working_observation()?,
+            );
+        }
+        if let Some((i, first)) = recheck {
             let second = dir.join("recheck");
             return plan.rechecked_probe(
                 session,
                 &archive::member(dir, &step_name(i, "events"))?,
                 after,
-                &archive::member(&dir.join("after"), "snapshot.syx")?,
+                &first,
                 archive::checked(&second)?.working_observation()?,
                 &archive::member(&second, "snapshot.syx")?,
+            );
+        }
+        if checked_position {
+            ensure!(!independent_final, "missing H90 position snapshot");
+            return plan.rechecked_position_probe(
+                session,
+                after,
+                archive::checked(&dir.join("recheck"))?.working_observation()?,
             );
         }
         return plan.interrupted(session, after);
@@ -221,6 +261,24 @@ pub(crate) fn restored(
         return Ok(delay_return(session, dir, &review)?.1);
     }
     resume(draft, first, selection, history)?.restored()
+}
+
+// For an interrupted ordinary exercise, retain the original forward
+// snapshot. The full reads must both reproduce it before the core replays
+// the notification, validates the restoration boundary and checks all slots.
+fn check_retained_probe(dir: &Path, review: &Value, original: &[u8]) -> Result<()> {
+    ensure!(
+        review["request"]["operation"] == "exercise" && !original.is_empty(),
+        "expected an interrupted H90 exercise snapshot"
+    );
+    delivery_marker(dir, review)?;
+    for folder in ["after", "recheck"] {
+        ensure!(
+            archive::member(&dir.join(folder), "snapshot.syx")? == original,
+            "H90 exercise snapshot differs from independent read"
+        );
+    }
+    Ok(())
 }
 
 fn delivery_marker(dir: &Path, review: &Value) -> Result<()> {
@@ -290,7 +348,7 @@ pub(crate) fn require_recall_feedback(feedback: &Value) -> Result<()> {
     Ok(())
 }
 
-fn open(
+pub(crate) fn open(
     source: &[u8],
     library: &Path,
     selection: &Path,
@@ -412,6 +470,13 @@ impl Edit {
             session.save_trial(&library)?
         } else if self.exercise_knobs {
             session.knob_exercise()?
+        } else if self.exercise_positions {
+            session.position_exercise(
+                self.changes
+                    .as_deref()
+                    .map(serde_json::from_str)
+                    .transpose()?,
+            )?
         } else if self.audition {
             session.tone_request(&LiveTone::parse(&source)?)?
         } else if let Some(path) = self.revision {
@@ -500,6 +565,46 @@ mod tests {
     }
 
     #[test]
+    fn an_interrupted_repeat_requires_the_marker_and_both_exact_snapshots() -> anyhow::Result<()> {
+        use std::{
+            fs,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+        let root = std::env::temp_dir().join(format!(
+            "rigzen-stopped-repeat-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+        ));
+        let edit = root.join("probe");
+        let id = "b".repeat(64);
+        let review = serde_json::json!({"edit_id":id,"request":{"operation":"exercise"}});
+        let check = || super::check_retained_probe(&edit, &review, b"original");
+        for folder in ["after", "recheck"] {
+            fs::create_dir_all(edit.join(folder))?;
+            fs::write(edit.join(folder).join("snapshot.syx"), b"original")?;
+        }
+        assert!(check().is_err());
+        let marker = root.join(format!("h90-live-{id}.attempt.json"));
+        fs::write(&marker, b"invalid")?;
+        assert!(check().is_err());
+        fs::write(marker, crate::DELIVERY_INTENT)?;
+        check()?;
+        for folder in ["after", "recheck"] {
+            let file = edit.join(folder).join("snapshot.syx");
+            fs::write(&file, b"different")?;
+            assert!(check().is_err());
+            fs::remove_file(&file)?;
+            assert!(check().is_err());
+            fs::write(file, b"original")?;
+        }
+        let mut wrong = review.clone();
+        wrong["request"]["operation"] = "change".into();
+        assert!(super::check_retained_probe(&edit, &wrong, b"original").is_err());
+        fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
+    #[test]
     fn reserve_room_for_a_verified_restoration() {
         for request in [
             LiveRequest::Change { changes: vec![] },
@@ -536,6 +641,11 @@ mod tests {
         };
         assert!(parse(&[]).is_ok());
         assert!(parse(&["--changes", "[]", "--exercise"]).is_ok());
+        assert!(parse(&["--exercise-positions"]).is_ok());
+        assert!(parse(&["--changes", "[]", "--exercise-positions"]).is_ok());
+        for other in ["--exercise-knobs", "--save-trial", "--mcp", "--audition"] {
+            assert!(parse(&["--exercise-positions", other]).is_err());
+        }
         assert!(parse(&["--audition"]).is_ok());
         assert!(parse(&["--save-trial"]).is_ok());
         assert!(parse(&["--save-trial", "--exercise-knobs"]).is_err());

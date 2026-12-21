@@ -2,6 +2,7 @@
 //! sparse encoder. The common receiver handles insertion, polling and recall.
 use super::*;
 use std::collections::BTreeMap;
+mod bypass;
 
 fn preview() -> Result<VerificationPlan> {
     VerificationPlan::scene_control(start(false)?, 8, 37, "Level (dB)", Isolation::default())
@@ -78,7 +79,10 @@ struct Archive {
 
 impl Archive {
     fn run(&mut self, board: &mut Board) -> Result<Value> {
-        let p = preview()?;
+        self.record(board, preview()?)
+    }
+
+    fn record(&mut self, board: &mut impl Transport, p: VerificationPlan) -> Result<Value> {
         let id = p.review()["plan_id"].as_str().unwrap().to_owned();
         verify_models(board, p.approve(&id)?, |mut event, grid| {
             let n = self.rows.len() + 1;
@@ -93,17 +97,18 @@ impl Archive {
     }
 
     fn replay(&self, book: qc::Catalog, source: VacantGrid) -> Result<qc::Catalog> {
+        self.load(book, source, preview()?.review())
+    }
+
+    fn load(&self, book: qc::Catalog, source: VacantGrid, review: &Value) -> Result<qc::Catalog> {
         let mut journal = vec![];
         for row in &self.rows {
             serde_json::to_writer(&mut journal, row)?;
             journal.push(b'\n');
         }
-        book.with_trials(
-            source,
-            &serde_json::to_vec(preview()?.review())?,
-            &journal,
-            |n| self.grids.get(&n).cloned().context("missing scene grid"),
-        )
+        book.with_trials(source, &serde_json::to_vec(review)?, &journal, |n| {
+            self.grids.get(&n).cloned().context("missing scene grid")
+        })
     }
 }
 

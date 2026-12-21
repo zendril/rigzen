@@ -243,9 +243,9 @@ impl Extension {
             restructure::remap(operation, &mut old)?;
             restructure::remap(operation, &mut previous.history.defaults)?;
             match operation {
-                wire::catalog_structure::Change::Replace { column, .. } => phase
+                (row, wire::catalog_structure::Change::Replace { column, .. }) => phase
                     .bound
-                    .inspect_columns(current, true, |col| col == Slot::cell(0, column))?,
+                    .inspect_columns(current, true, |col| col == Slot::cell(row, column))?,
                 _ => Settings::new(),
             }
         } else {

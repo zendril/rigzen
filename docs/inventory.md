@@ -1,0 +1,100 @@
+# Capability inventory
+
+Start with a player request. To change scene B, find the block and its exact control, then check **Scene**. To toggle the entire block, use the bypass row. A scene name, a shared bypass test and an assigned knob are three different operations.
+
+`rigzen inventory` runs entirely offline. It rebuilds each result using the current program, the selected declarations and verified local journals. A report cannot be supplied as proof to an editor. Keep all inputs and outputs in a private folder. The report contains model and control labels and information about the selected examples. It omits raw programs, preset names, device identifiers, local paths and audio.
+
+## Run it
+
+With no inputs the command prints the scope and ten roadmap areas. Missing populations are unknown. To inspect QC declarations, add a catalog. Use the same library and evidence folders that you use for tone discovery.
+
+```sh
+rigzen inventory
+rigzen inventory --catalog private/catalog.json
+rigzen inventory --catalog private/catalog.json --library private/assets.json --evidence private/trial
+rigzen inventory --manifest private/inputs.json --html private/coverage.html
+rigzen inventory --manifest private/inputs.json --out private/coverage.json
+rigzen inventory --manifest private/inputs.json --kind qc_bypass --stage scene --state supported
+rigzen inventory --manifest private/inputs.json --kind h90_knob --search Mix
+rigzen inventory --manifest private/inputs.json --mcp
+```
+
+The usual output is a summary with counts by group, operation, status and reason, plus the roadmap, candidate QC trials and H90 evidence gaps. The JSON export includes every row. The HTML export is a searchable standalone file. Each export requires a new file. Both views can contain private information.
+
+Use a local JSON manifest for repeatable runs. Paths are relative to the manifest folder unless absolute. Omit either device, optional QC library, evidence, exercises or saves if unavailable. Only supply files you trust. No discovery of neighboring folders or use of paths embedded in receipts occurs.
+
+```json
+{
+  "qc": {
+    "catalog": "catalog.json",
+    "library": "assets.json",
+    "evidence": ["shared-trial", "scene-trial"],
+    "saves": [
+      {"session": "saved-session", "evidence": ["shared-trial"]}
+    ]
+  },
+  "h90": {
+    "library": "library",
+    "examples": [
+      {
+        "source": "pair.yaml",
+        "selection": "outward",
+        "exercises": ["exercise"],
+        "additional": [
+          {"selection": "another-recall", "exercises": ["probe", "restore"]}
+        ]
+      }
+    ],
+    "saves": [
+      {
+        "source": "accepted.yaml",
+        "selection": "save-selection",
+        "history": ["audition"],
+        "stage": "review",
+        "saved": "creation",
+        "recalled": "recall"
+      }
+    ]
+  }
+}
+```
+
+- For the QC, use the original [private catalog and trial directories](qc-catalog.md). A missing folder, a mixed unit or a changed journal fails the run. An older plan format can have different proof requirements. Scene bypass requires its own complete trial and matching shared evidence for generated blocks.
+- Under `qc.saves`, supply up to 99 original [connected catalog sessions](qc-catalog.md#save-and-verify-a-recall). Each must include its own successful creation, departure and recall. By default it reuses the top-level evidence. If that has expanded since the session started, set the entry’s `evidence` to the trial folders used for that session. The optional per-save `catalog` and `library` paths select the original inputs. The target declarations and the QC must still agree with the primary scope. A different scope can invalidate the original approval. The inventory checks the working settings and all unrelated directory entries. It counts the blocks in the recalled example separately from general model coverage. The independent saved file remains unverified.
+- For the H90, supply one to 99 [library selections](h90-native.md) from a single library. List all exercises and necessary restorations for each selection in chronological order. The session must end restored. Omit exercises to inspect a clean selection without attributing later tests.
+- For the same H90 example, `additional` accepts up to 32 other selections with exercise records. Each must match the original starting sound and saved program. Each must finish restored. The inventory can count a verified pair before a stop, or a confirmed adjustment followed by a separate verified restoration. The method is recorded on the knob. A missing reversal stays unverified. Only the primary selection can supply measured positions or enable edits.
+- Under `h90.saves`, add up to 99 [save and recall trials](h90-live-save.md) independently. Supply the accepted live definition, the original selection, ordered working changes, the review folder with its original parent and attempt records, the successful creation and a separate recall. The inventory replays the original save and selection checks. It can report a verified saved file and a failed full recall together. A stale or missing observation is an error. A valid recall with a reproducible difference remains a visible failure.
+- Selection and save examples are numbered in the order supplied. Preserve their order across snapshots. A control on side A of one example can have different assignments, routing or saved encoding on another. The algorithm, library example, working selection and saved example populations are counted separately.
+
+## Interpret the results
+
+| Stage | Meaning in this inventory |
+| --- | --- |
+| Discover | The declaration or observation is present. |
+| Understand | This path knows the control domain. A measured point has narrower scope. |
+| Author | The named path accepts a definition or a change, within its stated scope. |
+| Live | The editor can offer an adjustment for this input. Check activation, model prerequisites, active assignments and the fresh device state before use. |
+| Scene | The QC editor offers individual scene changes for this block or parameter. H90 controls do not use QC scenes. |
+| Reverse | A qualifying trial observed an adjustment and reversal on the specific target. A missing trial stays unverified. |
+| Save | A partial H90 result covers one independently compiled and reversed probe. An actual creation row requires the separately observed saved file and preservation checks. |
+| Recall | A complete match requires separate recall evidence and comparison with the audition. A partial match on an H90 saved control means this particular edit matched in a program with a discrepancy. The program itself fails strict recall. |
+
+A supported state describes the named operation. Partial means the scope is narrower. Blocked identifies an unmet condition. Unsupported marks a missing product path. Unverified means these inputs have no qualifying proof. Inapplicable operations are excluded from the denominator.
+
+For QC block parameters, shared and scene key counts are the named session lists. A parameter can exist without an editable key. Factory microphone selectors, asset selectors and coupled controls have their own constraints. The block row covers insertion. Use separate control and bypass rows for revision. Neither insertion nor a reversible working trial establishes saved or recalled behavior. Plugin declarations and initial bypass do not establish ownership.
+
+Coupled settings have separate group rows because changing one selector can affect multiple stored parameters. A sidechain row describes a particular route option. Check both the option and its prerequisites before choosing a source.
+
+For chain edits, each row combines one layout with one operation. The trial covers a disconnected row or split. The actual tone still has to pass its own branch, scene, controller and route checks.
+
+For H90 knobs, the inventory counts effect controls by example, side and address. Shared gain and bypass, native library choices, and controller assignments have separate groups. A reversible exercise alone need not enable routine edits. Check `exercise_only`, `activation`, `dependent_label` and `allowed_values` on the individual knob. A `save_restriction` can block a live save even if an isolated file edit passes. A `recall_check` identifies a precision or unstored timing field that deserves a separate check on recall. An inactive value may be writable without affecting the sound. A proposed position experiment starts read-only. Replaying a successful measurement can establish a specific value on that selection. Unrecognized values, linked rates, assignments and incomplete saved fields stay restricted. A saved-example row describes only the edited effects. It adds no general permission to other examples.
+
+## Find gaps and rerun
+
+The `inventory_summary` and `inventory_query` MCP tools serve the same snapshot as the CLI. Supply paths only at startup. Search by name, control, ID or reason. Combine `kind`, `stage`, `state` and `search` as needed. A state requires a stage. Query pages contain at most 40 entries. Pass `next` as the following `offset`. A stage alone omits inapplicable rows.
+
+A QC trial queue groups eligible IDs in sets of at most 16. It uses the same planner as isolated bypass verification. Models observed bypassed at insertion are held for review. Candidate IDs never authorize a request. Preview the actual trial on fresh vacant positions with the [QC procedure](qc-catalog.md), complete the reversals and add the qualifying journal to the manifest. Restart the report or MCP session after collecting new evidence, changing the build or switching firmware.
+
+The `queue.h90` lists reference individual knob row IDs. The first three identify missing reversal evidence for editable knobs, exercise-only controls and position proposals. The last identifies editable knobs without a successful native save probe. These are independent checks. Use the [H90 control report](h90-native.md#exercise-and-restore-controls) for a fresh selection before considering a trial. Neither the list nor a prior reversal supplies an edit request.
+
+The ten [roadmap areas](roadmap.md#capability-inventory) also cover work that cannot be enumerated by a model list. Their descriptions and next checks are maintained with the product. Counters are computed on each run. Untested combinations, external signal paths, controller response, recovery on a different rig and listening remain separate questions.

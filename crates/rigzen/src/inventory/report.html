@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Rigzen • Capability inventory</title>
+<style>
+:root{--ink:#172e31;--mute:#536568;--line:#cedbd8;--bg:#f5f6f2;--accent:#00685b;--amber:#884400}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+.wrap{width:min(1370px,94%);margin:auto}header{background:#143338;color:#f6fbf6;box-shadow:inset 0 4px #76dabe;padding:32px 0 23px}
+.label,th,.tiny{font:600 12px/1.4 "Segoe UI",system-ui;letter-spacing:.1em;text-transform:uppercase}header .label{color:#9fe6cf}h1,h2,h3,p{margin:0}h1{font-size:clamp(28px,4vw,44px);line-height:1.16;margin:10px 0;letter-spacing:-.035em}header p{color:#d9e7e4;font-size:16px;max-width:83ch}
+button,select,input{font:inherit;color:inherit;line-height:1.3;background:white;border:1px solid #abc0ba;padding:10px 14px;border-radius:7px;min-height:42px}button,select,summary{cursor:pointer}button:hover{background:#e8f3ef}button[aria-pressed=true]{background:var(--accent);color:white;border-color:var(--accent)}:focus-visible{outline:3px solid #d08425;outline-offset:3px}nav{padding:20px 0;display:flex;gap:8px;flex-wrap:wrap}nav button{font-weight:600}
+main{padding-bottom:36px}p+p{margin-top:8px}h2{letter-spacing:-.025em;font-size:24px;margin-bottom:6px}h3{font-size:18px;line-height:1.3;margin-bottom:8px}section p{max-width:95ch;color:#334e51}section{margin-bottom:16px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(285px,100%),1fr));gap:15px;margin:18px 0}
+article,.sheet{border:1px solid var(--line);background:white;border-radius:12px;overflow:hidden}article{padding:20px 22px}
+.big{font-variant-numeric:tabular-nums;font-size:36px;font-weight:650;letter-spacing:-.05em;display:block;color:var(--accent)}.stripe{height:9px;border-radius:4px;margin:9px 0 14px;display:flex;overflow:hidden;background:#dae3e0}.stripe>*{height:100%}.one{background:#007963}.two{background:#70b6a6}.three{background:#e0a057}.four{background:#b0bbb8}
+.note,.muted,small{color:var(--mute);font-size:14px}.note{margin:12px 0;max-width:108ch}strong{font-weight:650}
+table{font-size:15px;border-spacing:0;width:100%;text-align:left}th{color:#4c6568;background:#eaf0ed}td,th{vertical-align:top;padding:12px 16px;border-bottom:1px solid #e1e9e5}tr:last-child td{border:0}tbody tr:hover{background:#f6faf8}
+.sheet{overflow-x:auto;margin:10px 0 14px}td:first-child{font-weight:600}.tight{white-space:nowrap}.cols{min-width:740px}
+.code{font:13px/1.4 ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;color:var(--mute)}.badge{padding:3px 8px;display:inline-block;white-space:nowrap;border-radius:5px;font-size:13px;font-weight:600;background:#eef1f0;color:#46575a}.yes{background:#dff4ea;color:#005b4b}.maybe{background:#fff0da;color:var(--amber)}
+.searchbar{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:18px 0 12px}.searchbar label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:var(--mute)}.searchbar label:first-child{flex:1 1 270px}.searchbar select,.searchbar input{font-size:16px;font-weight:400;width:100%;max-width:90vw;color:var(--ink)}
+.pager{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap}button:disabled{opacity:.45;cursor:auto}
+details{text-align:left;font-weight:400}summary{color:var(--accent);font-weight:600}details p{max-width:58ch;font-size:14px;margin:7px 0;white-space:normal}footer{padding:15px 0;border-top:1px solid var(--line);font-size:13px;color:var(--mute)}
+@media(max-width:680px){body{font-size:15px}nav button{font-size:13px;padding:8px 10px}article{padding:16px}td,th{padding:10px}header{padding:22px 0 17px}.sheet table{min-width:580px}}
+
+.supported{background:#dff4ea;color:#005b4b}.partial{background:#fff0da;color:#864306}.unsupported,.blocked{background:#fbe1dc;color:#843626}
+.not_applicable{background:transparent}.sheet td small{display:block;font-weight:400}.tight button{min-height:30px;border:1px solid transparent}.tight button:hover{border-color:var(--accent)}td:last-child{overflow-wrap:anywhere;min-width:9em}#matches td:nth-child(2){min-width:12em}td:first-child{min-width:9em}.pager{margin:16px 0}#queue details,#pending details{margin:14px 0}#road .note{margin-bottom:0}#road{grid-template-columns:repeat(auto-fit,minmax(min(400px,100%),1fr))}#road details{border-top:1px solid var(--line);padding:10px 0 0;margin-top:14px}#road summary{display:flex;align-items:baseline;gap:10px;justify-content:space-between}#road details p{max-width:100%}
+</style>
+</head>
+<body>
+<header><div class="wrap"><p class="label">Rigzen &nbsp; / &nbsp; Private offline report</p>
+<h1>Capability inventory</h1><p id="profile"></p></div></header>
+<main class="wrap">
+<nav aria-label="Inventory view">
+<button id="overviewTab" aria-controls="overview" aria-pressed="true">Coverage</button>
+<button id="browseTab" aria-controls="browse" aria-pressed="false">Find a control</button>
+<button id="planTab" aria-controls="plan" aria-pressed="false">Roadmap &amp; trials</button>
+</nav>
+<section id="overview">
+<div id="cards" class="cards"></div>
+<h2>What each operation can do</h2>
+<p>Each cell counts supported rows among applicable rows. Unverified cases stay in the denominator. Choose a group or a count to inspect its evidence.</p>
+<div class="sheet"><table><thead id="matrixHead"></thead><tbody id="matrix"></tbody></table></div>
+<h2>How to read the evidence</h2>
+<p>Live describes an available working edit on the selected example. A reversal is counted only when the supplied trials show one. A native save probe checks one value offline. Recalling the original source leaves later edits unverified.</p>
+<div id="key" class="cards"></div>
+</section>
+<section id="browse" hidden>
+<h2>Look up a block, algorithm or control</h2>
+<p>Use the example number and side to distinguish identical H90 labels. QC entries keep the model ID and parameter index. Choose a stage and a state to narrow the results.</p>
+<div class="searchbar">
+<label>Search<input type="search" id="search" placeholder="Name, ID, control or reason" autocomplete="off"></label>
+<label>Group<select id="kind"></select></label><label>Operation<select id="stage"></select></label>
+<label>State<select id="state"></select></label><button id="clear">Reset</button>
+</div>
+<div class="pager"><strong id="count" aria-live="polite"></strong><span><button id="prev">Previous</button> <button id="next">Next</button></span></div>
+<div class="sheet"><table><thead id="head"></thead><tbody id="matches"></tbody></table></div>
+</section>
+<section id="plan" hidden>
+<h2>What to verify next</h2>
+<p>The counts come from these inputs. Each check below describes the product’s scope and what the test needs. A check’s status can’t establish a result on your devices.</p>
+<div class="searchbar"><label>Find an action<input id="action" type="search" placeholder="Reopen, routing, expression…" autocomplete="off"></label>
+<label>Test needs<select id="need"></select></label><label>Product status<select id="scope"></select></label></div>
+<p class="note" id="checks" aria-live="polite"></p>
+<div id="road" class="cards"></div>
+<div id="qcTrials"><h2>QC trial candidates</h2>
+<p>Each group contains up to sixteen model IDs. A fresh preview and separate operator approval are required. Blocks observed bypassed at insertion need separate review.</p>
+<div id="queue"></div></div>
+<div id="h90Trials"><h2>H90 evidence gaps</h2>
+<p>The first three groups lack a verified reversal on the example. The fourth lists editable knobs without a successful offline save probe. An entry can belong to both checks. Select a control to see its restrictions.</p>
+<div id="pending"></div></div>
+</section>
+<footer>Offline snapshot · No network, device access or save commands. Keep this report private. Listening quality remains untested.</footer>
+</main>
+<script type="application/json" id="data">__RIGZEN_DATA__</script>
+<script>
+"use strict"
+const $ = id => document.getElementById(id)
+const {header:h,rows} = JSON.parse($("data").textContent)
+const groups = {
+  qc_chain:"QC chain edits", qc_block:"QC blocks", qc_bypass:"QC bypass", qc_parameter:"QC block parameters",
+  qc_group:"QC coupled settings",qc_sidechain:"QC sidechains",
+  qc_save:"QC saved examples",qc_saved_block:"QC recalled blocks",
+  qc_other:"QC lanes and other entries", qc_other_parameter:"QC other declarations",
+  h90_algorithm:"H90 algorithms",h90_assignment:"H90 assignment choices",
+  h90_native_control:"H90 library controls",h90_side:"H90 example sides",
+  h90_effect:"H90 effect settings",h90_knob:"H90 knobs",h90_save:"H90 saved examples",h90_saved_control:"H90 saved controls"
+}
+const stages = {discover:"Find", understand:"Domain", author:"Draft", live:"Live",
+  scene:"Scene",reverse:"Reversal",save:"Save",recall:"Recall"}
+const states = {supported:"Supported",partial:"Partial",blocked:"Blocked",unsupported:"Unsupported",
+  not_applicable:"N/A",unverified:"Unverified"}
+const names = v => groups[v] || stages[v] || states[v] || String(v).replaceAll("_"," ")
+const node = (parent, tag, value, cls) => {
+  const e = document.createElement(tag)
+  if (value != null) e.textContent = value
+  if (cls) e.className = cls
+  parent.append(e)
+  return e
+}
+const number = v => v.toLocaleString("en-US")
+function headline(parent, labels) {
+  parent.replaceChildren()
+  const row = node(parent,"tr")
+  for(const label of labels) node(row,"th",label)
+}
+function card(title, n, total, body) {
+  if(!total) return
+  const el = node($("cards"),"article")
+  node(el,"div",title,"label")
+  node(el,"strong",number(n)+" / "+number(total),"big")
+  const bar=node(el,"div",null,"stripe")
+  node(bar,"i",null,"one").style.width = (100*n/total)+"%"
+  node(el,"p",body,"note")
+}
+function view(id) {
+  for(const v of ["overview","browse","plan"]) {
+    $(v).hidden = v !== id
+    $(v+"Tab").setAttribute("aria-pressed",String(v === id))
+  }
+  if(id==="browse") draw()
+}
+for(const tab of ["overview","browse","plan"]) $(tab+"Tab").onclick=()=>view(tab)
+const kinds=Object.keys(groups).filter(k=>h.kinds[k])
+const observed = k => h.totals[k]?.live.supported ?? 0
+const scope = [h.qc ? "Quad Cortex · CorOS "+h.qc.firmware+" · "+number(h.qc.entries)+" entries" : "QC inputs absent",
+  h.h90 ? "H90 · "+h.h90.firmware+" · "+h.h90.examples+" selections" : "H90 inputs absent"]
+$("profile").textContent=scope.join("    /    ")
+card("QC · Shared bypass",observed("qc_bypass"),h.kinds.qc_bypass,"Blocks available for whole-tone bypass edits.")
+card("QC · Scene bypass",h.totals.qc_bypass?.scene.supported??0,h.kinds.qc_bypass,"Blocks available for separate A–H bypass states.")
+card("QC · Working recall",h.totals.qc_save?.recall.supported??0,h.kinds.qc_save,"Verified creations with matching settings after departure and recall. The QC stored file was not extracted.")
+card("H90 · Editable knobs",h.h90?.editable_knobs,h.kinds.h90_knob,"Includes "+(h.h90?.restricted_knobs??0)+" restricted to specific values. Of these editable knobs, "+(h.h90?.inactive_editable??0)+" are inactive and "+(h.h90?.unknown_activation??0)+" have an unresolved mode.")
+card("H90 · Reversed edits",h.h90?.editable_reversed,h.h90?.editable_knobs,"Editable knobs with a verified change and reversal. Exercise-only probes stay outside this count.")
+card("H90 · Offline save probes",h.h90?.save_probes_passed,h.h90?.editable_knobs,"Editable knobs with one tested value in a rebuilt native file. Actual recall is a separate check.")
+card("H90 · Exact recall",h.totals.h90_save?.recall.supported??0,h.kinds.h90_save,"Complete recalled working states that matched the audition. Each saved example has its own evidence.")
+if (h.h90?.position_trials) {
+  const box=node($("cards"),"article")
+  node(box,"div","H90 · Position proposals","label")
+  node(box,"strong",number(h.h90.position_trials),"big")
+  node(box,"p","Separate experiments on locked display controls. Successful reversals establish only the points tested on that selection.","note")
+}
+if(!kinds.length) node($("cards"),"article","No device inputs. Open the roadmap for the checks to run.")
+headline($("matrixHead"),["Group",...h.stages.map(names)])
+for(const kind of kinds) {
+  const row=node($("matrix"),"tr")
+  const link=node(node(row,"td"),"button",names(kind))
+  link.onclick=()=>{reset();$("kind").value=kind;view("browse")}
+  for(const key of h.stages) {
+    const values=h.totals[kind][key]
+    const total=h.kinds[kind]-(values.not_applicable??0)
+    const n=values.supported??0
+    const cell=node(row,"td",null,"tight")
+    const anyEvidence=Object.keys(values).some(k=>!["unverified","not_applicable"].includes(k))
+    const count=node(cell,total?"button":"span",!total?"N/A":!anyEvidence?"Unverified":number(n)+" / "+number(total),
+      "badge "+(!total?"not_applicable":n===total?"supported":n>0?"partial":""))
+    cell.title=Object.entries(values).map(([k,v])=>names(k)+" "+v).join(" · ")
+    if(total) {
+      count.setAttribute("aria-label",[names(kind),names(key),cell.title].join(" · "))
+      count.onclick=()=>{reset();$("kind").value=kind;$("stage").value=key;view("browse")}
+    }
+    if(values.partial) node(cell,"small",number(values.partial)+" partial")
+  }
+}
+for(const [name,description] of Object.entries(h.legend)) {
+  const item=node($("key"),"article")
+  node(item,"span",names(name),"badge "+name)
+  node(item,"p",description,"note")
+}
+const tests = [...new Set(h.roadmap.flatMap(a=>a.operations.map(o=>o.test)))].sort()
+options("need",tests,"All test types")
+options("scope",[...new Set(h.roadmap.flatMap(a=>a.operations.map(o=>o.status)))].sort(),"All states")
+function roadmap() {
+$("road").replaceChildren()
+let shown=0
+const term=$("action").value.trim().toLowerCase()
+for(const a of h.roadmap) {
+  const relevant=a.operations.filter(o=>(!$("need").value||o.test===$("need").value)&&
+    (!$("scope").value||o.status===$("scope").value)&&
+    [a.area,o.action,o.scope].join(" ").toLowerCase().includes(term))
+  if(!relevant.length)continue
+  shown+=relevant.length
+  const item=node($("road"),"article")
+  node(item,"h3",a.area)
+  node(item,"strong",a.player)
+  node(item,"p",a.scope)
+  if(a.count) node(item,"p",a.metric+" · "+(a.count.available!=null?number(a.count.available):
+    number(a.count.editable??a.count.supported??a.count.offline_passed)+" / "+number(a.count.total)),"note")
+  node(item,"p",a.next)
+  node(item,"p",a.source,"note")
+  for(const o of relevant) {
+    const check=node(item,"details")
+    const label=node(check,"summary",o.action)
+    node(label,"span",names(o.status), "badge "+o.status)
+    node(check,"p",o.scope)
+    node(check,"p","Test · "+names(o.test),"tiny")
+    if(term || $("need").value || $("scope").value)check.open=true
+  }
+}
+$("checks").textContent=number(shown)+" matching actions"
+}
+for(const field of ["action","need","scope"]) $(field).oninput=roadmap
+roadmap()
+for(const [key,label] of [["qc_shared_bypass","Shared bypass"],["qc_scene_bypass","Scene bypass"]]) {
+  const sets=h.queue[key]
+  const total=sets.reduce((a,b)=>a+b.length,0)
+  const detail=node($("queue"),"details")
+  node(detail,"summary",label+" · "+total+" models in "+sets.length+" groups")
+  sets.forEach((ids,i)=>node(detail,"p",(i+1)+"  /  "+ids.join(", "),"code"))
+}
+
+$("qcTrials").hidden=!h.qc
+$("h90Trials").hidden=!h.h90
+const entries=new Map(rows.map(row=>[row.id,row]))
+for(const [key,label] of [["editable_without_reversal","Editable knobs"],["exercise_only","Exercise only"],
+  ["position_trial","Proposed positions"],["editable_without_save_probe","Native save gaps"]]) {
+  const ids=h.queue.h90[key]
+  const detail=node($("pending"),"details")
+  node(detail,"summary",label+" · "+number(ids.length))
+  for(const id of ids) {
+    const r=entries.get(id)
+    const line=node(detail,"p")
+    const button=node(line,"button",r.evidence.example+" · "+r.evidence.side+" · "+r.model+" · "+r.control)
+    button.onclick=()=>{reset();$("kind").value=r.kind;$("search").value=id;view("browse")}
+    node(line,"span","  "+names(r.reason),"note")
+  }
+}
+
+function options(id, keys, label) {
+  const box=$(id)
+  node(box,"option",label).value=""
+  for(const key of keys) node(box,"option",names(key)).value=key
+}
+options("kind",kinds,"All groups")
+options("stage",h.stages,"All operations")
+options("state",Object.keys(h.legend),"All applicable states")
+let offset=0
+const size=30
+const data=rows.map(r=>[r,[r.id,r.kind,r.model,r.control,r.reason].join(" ").toLowerCase()])
+function draw(){
+  const kind=$("kind").value, stage=$("stage").value
+  $("state").disabled=!stage
+  if(!stage) $("state").value=""
+  const state=$("state").value, term=$("search").value.trim().toLowerCase()
+  const exact=entries.get($("search").value.trim())
+  const selected=data.filter(([r,s])=>
+    (!kind || r.kind===kind) && (exact ? r===exact : s.includes(term)) &&
+    (!stage || (state ? r.stages[stage]===state : r.stages[stage]!=="not_applicable")))
+  const end=Math.min(selected.length,offset+size)
+  $("count").textContent=end?number(offset+1)+"–"+number(end)+" of "+number(selected.length):"No matching entries"
+  $("prev").disabled=offset===0
+  $("next").disabled=end>=selected.length
+  const cols=stage?[stage]:h.stages
+  headline($("head"),["Model","Control",...cols.map(names),"Basis"])
+  $("matches").replaceChildren()
+  for(const [r] of selected.slice(offset,end)) {
+    const row=node($("matches"),"tr")
+    const first=node(row,"td",r.model)
+    node(first,"small",names(r.kind))
+    const info=node(row,"td",r.control)
+    node(info,"small",r.id,"code")
+    for (const key of cols) {
+      const state=r.stages[key]
+      node(node(row,"td"),"span",names(state),"badge "+state).title=h.legend[state]
+    }
+    const details=node(node(row,"td"),"details")
+    node(details,"summary",names(r.reason))
+    for(const [key,v] of Object.entries(r.evidence)) {
+      if(v!=null) node(details,"p",names(key)+" · "+(Array.isArray(v)&&v.every(x=>typeof x!=="object")?v.join(", "):typeof v==="object"?JSON.stringify(v):v))
+    }
+  }
+}
+function reset(){
+  for(const id of ["kind","search","stage","state"]) $(id).value=""
+  offset=0
+}
+for(const id of ["kind","stage","state"]) $(id).onchange=()=>{offset=0;draw()}
+$("search").oninput=()=>{offset=0;draw()}
+$("prev").onclick=()=>{offset=Math.max(0,offset-size);draw()}
+$("next").onclick=()=>{if(!$("next").disabled) offset+=size;draw()}
+$("clear").onclick=()=>{reset();draw()}
+</script>
+</body></html>

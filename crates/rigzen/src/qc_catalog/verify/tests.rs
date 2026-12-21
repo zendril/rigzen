@@ -36,6 +36,35 @@ fn bypass_only_has_its_own_scope() {
 }
 
 #[test]
+fn scene_bypass_is_separate_from_shared_bypass_and_ordinary_scene_groups() {
+    let args = [
+        "verify",
+        "--capture",
+        "blank",
+        "--spare",
+        "7",
+        "--scene-batch",
+        "bypass",
+    ];
+    let parse =
+        |extra: &[&str]| Verify::try_parse_from(args.into_iter().chain(extra.iter().copied()));
+    assert!(parse(&[]).is_err());
+    let options = parse(&["--id", "5007,4000,4001"]).unwrap().options;
+    assert_eq!(options.scene_batch.as_deref(), Some("bypass"));
+    assert_eq!(options.id, [5007, 4000, 4001]);
+    assert!(!options.bypass_only && !options.execute);
+    for extra in [
+        "--bypass-only",
+        "--mic-bypass",
+        "--discard-existing",
+        "--unverified",
+        "--execute",
+    ] {
+        assert!(parse(&["--id", "5007", extra]).is_err());
+    }
+}
+
+#[test]
 fn measured_scene_batch_is_separate_and_requires_shared_proof() {
     let args = [
         "verify",

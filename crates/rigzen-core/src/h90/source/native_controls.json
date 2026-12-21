@@ -24,8 +24,13 @@
   },
   "Cosmic Web": {
     "codes": [6513409],
+    "tempo_independent": ["Mix", "Reverb", "AutoRetrig", "Level A", "Level B", "Pitch A", "Pitch B", "Detune A", "Detune B", "Reverse", "Crystals", "Ping Pong"],
     "objects": {
       "Mix":"Mix-obj",
+      "Reverb":"RevTaper-obj",
+      "AutoRetrig":"AutoRetrig-obj",
+      "Level A":"LevelA-obj",
+      "Level B":"LevelB-obj",
       "Feedback A":"FeedbackA-obj",
       "Feedback B":"FeedbackB-obj",
       "Detune A":"DetuneA-obj",
@@ -34,7 +39,9 @@
   },
   "Glitch": {
     "codes": [0],
+    "tempo_independent": ["Interrupt", "Glitch Type", "Chance", "Env Sens", "Glitch Fade", "Flux Dest", "Flux", "Alias Amt", "Burst Pitch", "Clock Target", "Clock Slew", "Reverb Mix", "Width", "Filter"],
     "objects": {
+      "Reverb Mix":"REVERB-obj",
       "Flux":"FLUX-obj",
       "Glitch Time":"LENGTH_ms-obj",
       "Glitch Fade":"FADE-obj",
@@ -49,7 +56,9 @@
   },
   "GrainMod": {
     "codes": [0],
+    "tempo_independent": ["Mix", "Width", "Reverb", "Trig Shape", "Grain Duration Mod", "Dur Shape", "Filter", "Filter Mod", "Filter Shape"],
     "objects": {
+      "Reverb":"REVERB-obj",
       "Delay":"DELAY_ms-obj",
       "Direction Mod":"DIR_MOD-obj",
       "Direction Mod Rate":"DIR_MOD_RATE-obj",
@@ -322,6 +331,7 @@
     "expression": {"5":"hilv"},
     "hot_switch_2": {"8":"size"},
     "fields": {
+      "Mix":"mmix",
       "Decay":"dcay","Low Decay":"ldcy","High Decay":"hdcy","Pre Delay":"pdly",
       "Low Level":"lolv","Mid Level":"mdlv","Mod Level":"mod_"
     }

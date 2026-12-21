@@ -365,6 +365,11 @@ impl<T: Transport> Run<'_, '_, T> {
         }
         if t.bypass_test {
             let (from, edited) = compare::bypass(&grid, 0, t.id)?;
+            ensure!(
+                self.plan.review()["version"] != 9 || !from,
+                "QC model {} inserted bypassed, stopping before the shared bypass test",
+                t.id
+            );
             let (to, reversed) = compare::bypass(&edited, 0, t.id)?;
             ensure!(
                 from != to && reversed == grid,

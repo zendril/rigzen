@@ -109,6 +109,22 @@ fn no_active_sidechains(grid: &Preset) -> bool {
 }
 
 impl Binding {
+    pub(super) fn structure_scope<'a>(
+        &self,
+        vacant: &'a [u8],
+    ) -> wire::catalog_structure::Scope<'a> {
+        let doc = &self.draft.doc;
+        if doc.routed() {
+            wire::catalog_structure::Scope::Routed {
+                ports: doc.layout().ports(),
+                splits: [0, 2].map(|row| doc.split_at(row).map(|p| p.points())),
+                vacant,
+            }
+        } else {
+            wire::catalog_structure::Scope::Serial
+        }
+    }
+
     pub(super) fn routes(&self, bytes: &[u8], prior: Option<&Binding>) -> Result<Vec<Action>> {
         let mut source = grid(bytes)?;
         let before = ports(&source);
@@ -183,8 +199,32 @@ impl Binding {
     /// Check the resulting native bypass masks, including any manual
     /// changes and insertion defaults omitted from the musical definition.
     pub(super) fn check_branches(&self, bytes: &[u8], allow_new: bool) -> Result<()> {
+        self.branch_masks(bytes, allow_new, None)
+    }
+
+    pub(super) fn check_surviving_branches(&self, bytes: &[u8], omit: Option<Slot>) -> Result<()> {
+        self.branch_masks(bytes, false, omit)
+    }
+
+    fn branch_masks(&self, bytes: &[u8], allow_new: bool, omit: Option<Slot>) -> Result<()> {
+        if let Some((row, scene)) = self.inactive_branches(bytes, allow_new, omit)?.first() {
+            anyhow::bail!(
+                "QC row {} has no active parallel block in scene {scene}",
+                row + 1
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn inactive_branches(
+        &self,
+        bytes: &[u8],
+        allow_new: bool,
+        omit: Option<Slot>,
+    ) -> Result<Vec<(u8, char)>> {
+        let mut inactive = vec![];
         if self.draft.doc.splits().next().is_none() {
-            return Ok(());
+            return Ok(inactive);
         }
         let g = grid(bytes)?;
         for (upper, p) in self.draft.doc.splits() {
@@ -196,18 +236,21 @@ impl Binding {
                     let mut active = false;
                     for column in p.split - 1..p.merge {
                         let slot = Slot::cell(row, column);
+                        if Some(slot) == omit {
+                            continue;
+                        }
                         let Some(trial) = self.blocks.get(&slot) else {
                             continue;
                         };
                         let model = &g.chains[usize::from(row)].models[usize::from(column)];
                         if allow_new && model.hash == 0 {
-                            active |= self.draft.doc.blocks[&binding::at(slot)]
+                            active |= !self.draft.doc.blocks[&binding::at(slot)]
                                 .bypass
                                 .as_ref()
                                 .and_then(|v| {
                                     v.as_bool().or_else(|| v[scene.to_string()].as_bool())
                                 })
-                                != Some(true);
+                                .unwrap_or(self.controls[&slot].inserted_bypassed);
                             continue;
                         }
                         let mask = &g.bypass[usize::from(row)].columns[usize::from(column)];
@@ -222,14 +265,12 @@ impl Binding {
                         );
                         active |= !mask.scenes[s].bypass;
                     }
-                    ensure!(
-                        active,
-                        "QC row {} has no active parallel block in scene {scene}",
-                        row + 1
-                    );
+                    if !active {
+                        inactive.push((row, scene));
+                    }
                 }
             }
         }
-        Ok(())
+        Ok(inactive)
     }
 }

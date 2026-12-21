@@ -137,6 +137,11 @@ impl Catalog {
                 "QC gated trial started with a different review or snapshot"
             );
         }
+        if review["version"] == 9 {
+            let outputs: crate::qc::sweep::Outputs =
+                serde_json::from_value(events[0]["output_state"].clone())?;
+            outputs.guard(plan.isolation)?;
+        }
         let mut position = plan.source.position();
         let mut blank = plan.source.working_grid().to_vec();
         let mut current = if plan.source.dirty() {
@@ -269,6 +274,12 @@ impl Catalog {
             }
             if t.bypass_test && review["version"] == 9 {
                 let (from, changed) = compare::bypass(&grid, 0, t.id)?;
+                // Historical generated v9 trials allowed either initial state.
+                // Registered v9 trials have always required an active insertion.
+                ensure!(
+                    !from || crate::qc::models::model(t.id).is_none(),
+                    "registered QC bypass trial started bypassed"
+                );
                 for (before, value, after) in [(&grid, !from, &changed), (&changed, from, &grid)] {
                     expect(
                         step,
@@ -345,6 +356,9 @@ impl Catalog {
                 );
             }
             let defaults = self.insertion_defaults(t.id, &grid)?;
+            if let Ok((from, _)) = compare::bypass(&grid, 0, t.id) {
+                self.record_inserted_bypass(t.id, from);
+            }
             rows.insert(
                 t.id,
                 Measurement {

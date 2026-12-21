@@ -41,6 +41,8 @@ const MENUS: &[(&str, u32, &str, &str)] = &[
     ("Cosmic Web", 13, "Reverse", PATHS),
     ("Cosmic Web", 14, "Crystals", PATHS),
     ("Cosmic Web", 15, "Ping Pong", PATHS),
+    ("Diatonic", 8, "Quant", "Off,On"),
+    ("Glitch", 1, "Interrupt", "Off,On"),
     (
         "Glitch",
         2,
@@ -58,6 +60,8 @@ const MENUS: &[(&str, u32, &str, &str)] = &[
     ("GrainMod", 10, "Trig Shape", GRAIN),
     ("GrainMod", 14, "Dur Shape", GRAIN),
     ("GrainMod", 18, "Filter Shape", GRAIN),
+    ("Head Space", 2, "Speed", "Half,Full"),
+    ("MicroPitch", 6, "Shape", "-ENV,LFO,+ENV"),
     ("PolyFlex", 3, "Shift A", GLIDE),
     ("PolyFlex", 4, "Flex A", GLIDE),
     ("PolyFlex", 6, "Shift B", GLIDE),
@@ -96,6 +100,8 @@ const MENUS: &[(&str, u32, &str, &str)] = &[
         "Arp Order",
         "L-M-H,L-H-M,M-L-H,M-H-L,H-L-M,H-M-L",
     ),
+    ("Quadravox", 8, "Quant", "Off,On"),
+    ("Quadravox+", 2, "Quant", "off,on"),
     ("Quadravox+", 3, "Root", ROOT),
     ("Quadravox+", 4, "Scale", SCALE),
     (
@@ -112,9 +118,17 @@ const MENUS: &[(&str, u32, &str, &str)] = &[
     ("Quadravox+", 19, "Glide B", GLIDE),
     ("Quadravox+", 20, "Glide C", GLIDE),
     ("Quadravox+", 21, "Glide D", GLIDE),
+    (
+        "SP2016 Reverb",
+        1,
+        "ReverbType",
+        "Vntg St Room,Vntg Room,Vntg Plate,Mdrn St Room,Mdrn Room,Mdrn Plate",
+    ),
+    ("Sculpt", 11, "Stereo Mode", "Dual Mono,Split"),
     ("Spring", 4, "Spring Type", "Small,Large"),
     ("Spring", 9, "Tremolo", "Pre,Post"),
     ("Sticky Tape", 6, "Tape Speed", "1.875,3.75,7.5,15.0,30.0"),
+    ("Stutter", 1, "Interrupt", "Off,On"),
     ("Stutter", 10, "Pitch", BURST),
     (
         "Stutter",
@@ -130,6 +144,7 @@ const MENUS: &[(&str, u32, &str, &str)] = &[
     ),
     ("VocalShift", 1, "Root", ROOT),
     ("VocalShift", 2, "Scale", SCALE),
+    ("VocalShift", 4, "Quant", "off,on"),
     ("VocalShift", 6, "Shift A", VOICES),
     ("VocalShift", 7, "Shift B", VOICES),
     ("VocalShift", 8, "Shift C", VOICES),
@@ -137,8 +152,10 @@ const MENUS: &[(&str, u32, &str, &str)] = &[
     ("VocalShift", 25, "Glide B", VOCAL_GLIDE),
     ("VocalShift", 26, "Glide C", VOCAL_GLIDE),
     ("VocalShift", 30, "Latency", "High,Low"),
+    ("VocalShift", 32, "Hold", "A,B,C,A+B,A+C,B+C,A+B+C"),
     ("VocalShiftMIDI", 1, "Root", ROOT),
     ("VocalShiftMIDI", 2, "Scale", CHROMATIC),
+    ("VocalShiftMIDI", 4, "Quant", "off,on"),
     ("VocalShiftMIDI", 9, "Spread", "Narrow,Medium,Wide"),
     ("VocalShiftMIDI", 21, "Latency", "High,Low"),
     ("VocalTune", 0, "Root", ROOT),
@@ -161,7 +178,15 @@ pub(in crate::h90) fn menu(
                 .get(algorithm)?
                 .controls
                 .get(index as usize)?;
-            if knob.kind != Kind::Integer || knob.saved.as_deref() != Some(&knob.object) {
+            // Legacy integer knobs store an ordinal in the algorithm JSON.
+            // Never infer the saved key by stripping a suffix from an object.
+            let saved = match (algorithm, index) {
+                ("Diatonic" | "Quadravox", 8) => "Quant",
+                ("MicroPitch", 6) => "shape",
+                ("Sculpt", 11) => "stereo_mode",
+                _ => &knob.object,
+            };
+            if knob.kind != Kind::Integer || knob.saved.as_deref() != Some(saved) {
                 return None;
             }
             &knob.object

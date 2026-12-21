@@ -95,7 +95,12 @@ fn insert(
         trailer.param_values.fill(ParamValue::from_float(0.));
         let bypass = &mut grid.bypass[row].columns[index];
         bypass.scene_mode = Some(false);
-        bypass.scenes = vec![Flag { bypass: false }; 8];
+        bypass.scenes = vec![
+            Flag {
+                bypass: binding.controls[&column].inserted_bypassed
+            };
+            8
+        ];
         step.compare(binding, &before, &grid.encode_to_vec())?;
     }
     Ok((grid.encode_to_vec(), count))

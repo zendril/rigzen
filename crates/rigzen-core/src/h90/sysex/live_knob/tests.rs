@@ -2,6 +2,50 @@ use super::*;
 use crate::h90::{builder, source::tests::program};
 
 #[test]
+fn legacy_position_trial_excludes_incomplete_and_mode_linked_rows() {
+    let text = |n: &str| Property::Text(Some(n.to_owned()));
+    let scalar = |v: f32| Property::Float(v.to_bits());
+    let integer = Property::Integer;
+    let fields = Fields::from([
+        (-65536, text("Blend")),
+        (-65535, scalar(0.)),
+        (-65534, scalar(100.)),
+        (-65533, scalar(0.01)),
+        (-65532, scalar(10.)),
+        (-65531, text("blend")),
+        (-65526, text("tjknobs-knob1")),
+        (-65522, scalar(0.)),
+        (-65521, scalar(1.)),
+        (-65520, integer(31)),
+        (-65518, integer(2)),
+        (-65515, text("Effect")),
+        (-65514, integer(1)),
+        (0, scalar(75.)),
+        (1, scalar(0.75)),
+        (2, text("Right")),
+        (3, text("Blend")),
+    ]);
+    let eligible = |fields: &Fields| describe([0, 6, 0], fields).is_some_and(|r| r.legacy_position);
+    assert!(eligible(&fields));
+    for key in fields.keys() {
+        let mut changed = fields.clone();
+        changed.remove(key);
+        assert!(!eligible(&changed));
+    }
+    for (key, value) in [
+        (4, integer(0)),
+        (3, text("Wrong")),
+        (-65521, scalar(0.95)),
+        (-65522, integer(0)),
+        (-65515, text("Other")),
+    ] {
+        let mut changed = fields.clone();
+        changed.insert(key, value);
+        assert!(!eligible(&changed));
+    }
+}
+
+#[test]
 fn endpoint_excess_is_only_visible_for_exact_recovery() -> Result<()> {
     let at = [0, 6, 0];
     let level = 100.0_f32;
@@ -98,6 +142,9 @@ fn choice_requires_a_complete_ordered_menu_and_only_the_integer_can_change() -> 
         let mut fractional = original.clone();
         fractional.insert(0, Property::Float(1.5f32.to_bits()));
         assert!(describe(at, &fractional).is_none());
+        let mut linked = original.clone();
+        linked.insert(2, Property::Integer(0));
+        assert!(describe(at, &linked).is_none());
         for (a, b) in [(0, 2), (2, 0)] {
             let mut prior = make(a, "A,B,C");
             let mut next = make(b, "A,B,C");

@@ -14,6 +14,7 @@
   "Hall": {
     "chapter": "Reverb",
     "controls": {
+      "Mix": {"kind":"number","min":0,"max":100,"unit":"raw"},
       "Decay": {"kind":"number","min":0,"max":99,"unit":"s"},
       "Low Decay": {"kind":"number","min":0.1,"max":5.2,"unit":"x Decay"},
       "High Decay": {"kind":"number","min":0.1,"max":5.2,"unit":"x Decay"},

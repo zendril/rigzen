@@ -21,6 +21,10 @@
   "Cosmic Web": {
     "chapter": "Granular",
     "controls": {
+      "Reverb":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "AutoRetrig":{"kind":"number","min":-80,"max":0,"unit":"dB","integer":true},
+      "Level A":{"kind":"number","min":0,"max":100,"unit":"raw"},
+      "Level B":{"kind":"number","min":0,"max":100,"unit":"raw"},
       "Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
       "Feedback A":{"kind":"number","min":0,"max":100,"unit":"raw"},
       "Feedback B":{"kind":"number","min":0,"max":100,"unit":"raw"},
@@ -31,6 +35,7 @@
   "Glitch": {
     "chapter": "Granular",
     "controls": {
+      "Reverb Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
       "Flux":{"kind":"number","min":1,"max":16,"unit":"raw","integer":true},
       "Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
       "Chance":{"kind":"number","min":0,"max":100,"unit":"raw"},
@@ -43,6 +48,7 @@
   "GrainMod": {
     "chapter": "Granular",
     "controls": {
+      "Reverb":{"kind":"number","min":0,"max":100,"unit":"raw"},
       "Mix":{"kind":"number","min":0,"max":100,"unit":"raw"},
       "Width":{"kind":"number","min":0,"max":100,"unit":"raw"}
     }

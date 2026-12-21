@@ -9,6 +9,8 @@ use std::{
 
 #[path = "qc_catalog/chain.rs"]
 mod chain;
+#[path = "qc_catalog/inventory.rs"]
+mod inventory;
 
 fn rigzen() -> Command {
     Command::new(env!("CARGO_BIN_EXE_rigzen"))
@@ -18,6 +20,19 @@ fn rigzen() -> Command {
 fn isolated_structural_trial_rejects_mixed_plans_before_opening_a_capture() {
     for args in [
         &["--structure", "swap"][..],
+        &["--parallel"],
+        &["--parallel", "--id", "10"],
+        &["--parallel", "--tone", "unused"],
+        &["--parallel", "--extended"],
+        &["--parallel", "--clear-only"],
+        &[
+            "--parallel",
+            "--structure",
+            "replace",
+            "--evidence",
+            "unused",
+        ],
+        &["--parallel", "--structure", "remove", "--id", "10"],
         &["--structure", "move", "--id", "10"],
         &["--structure", "remove", "--extended"],
         &["--structure", "replace", "--discard-existing"],
@@ -248,9 +263,12 @@ fn recorded_discovery_matches_cli_and_offline_mcp() {
         );
         serde_json::from_slice::<Value>(&out.stdout).unwrap()
     };
+    let discovered = tool("tone_models", json!({"id":50123}), true);
+    assert_eq!(discovered, cli(&["models", "50123"]));
+    assert_eq!(discovered["models"][0]["bypass"]["scenes"], false);
     assert_eq!(
-        tool("tone_models", json!({"id":50123}), true),
-        cli(&["models", "50123"])
+        discovered["models"][0]["catalog_session"]["scene_bypass"],
+        false
     );
     let definition = "format: rigzen.tone\nversion: 1\nname: Test\nblocks:\n  R1C1: {id: 50123, controls: {Gain: 3}}";
     let checked = tool("tone_check", json!({"definition":definition}), true);
@@ -355,6 +373,33 @@ fn recorded_discovery_matches_cli_and_offline_mcp() {
     assert_eq!(applied["mode"], "catalog_draft");
     assert_eq!(applied["device_write_allowed"], false);
     tool("tone_apply", approval, false);
+    // A shared draft flag on a generated model does not grant scene bypass.
+    tool(
+        "tone_adjust",
+        json!({"at":"R1C1","control":"bypass","scene":"B","value":true}),
+        false,
+    );
+    let rejected = rigzen()
+        .current_dir(&dir)
+        .args([
+            "tone",
+            "adjust",
+            "tone.yaml",
+            "--catalog",
+            "one.json",
+            "--at",
+            "R1C1",
+            "--control",
+            "bypass",
+            "--scene",
+            "B",
+            "--value",
+            "true",
+        ])
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("unsupported bypass"));
     let decimal = json!({"format":"rigzen.tone","version":1,"name":"Test",
         "blocks":{"R1C1":{"id":50123,"controls":{"Gain":3.0}}}});
     fs::write(dir.join("tone.json"), decimal.to_string()).unwrap();

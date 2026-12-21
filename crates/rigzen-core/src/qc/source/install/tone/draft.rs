@@ -145,7 +145,7 @@ impl Draft {
             ensure!(
                 b.bypass
                     .as_ref()
-                    .is_none_or(|v| bypass(v, !spec.generated() && models::bypass(b.id).is_some())),
+                    .is_none_or(|v| bypass(v, catalog.scene_bypass_index(b.id).is_some())),
                 "unsupported bypass value or scene assignment at {at}"
             );
             let mut row = json!({"at":at,"id":b.id,"model":spec.name,"plugin_dependencies":spec.plugins,

@@ -1,0 +1,274 @@
+//! Only startup arguments can name files. Saved inventories are outputs, never proof.
+use crate::{h90_live, qc_catalog, read, write_new};
+use anyhow::{Context, Result, ensure};
+use clap::Args;
+use rigzen_core::{
+    inventory::{Builder, Inventory, Query},
+    qc::Catalog,
+};
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+
+mod assistant;
+
+#[derive(Args)]
+pub(crate) struct Inputs {
+    /// Private JSON file containing QC inputs and/or H90 selections. Relative paths use its folder.
+    #[arg(long)]
+    manifest: Option<PathBuf>,
+    /// Private QC catalog. Use a manifest instead to include H90 sessions.
+    #[arg(long, conflicts_with = "manifest")]
+    catalog: Option<PathBuf>,
+    #[arg(long, requires = "catalog")]
+    library: Option<PathBuf>,
+    #[arg(long, requires = "catalog")]
+    evidence: Vec<PathBuf>,
+    /// New private full inventory (.json). Never overwritten.
+    #[arg(long, conflicts_with_all=["html","mcp"])]
+    out: Option<PathBuf>,
+    /// New private stand-alone, searchable report.
+    #[arg(long, conflicts_with = "mcp")]
+    html: Option<PathBuf>,
+    /// Share a fixed offline inventory over stdio.
+    #[arg(long)]
+    mcp: bool,
+    #[command(flatten)]
+    filter: Filter,
+}
+
+#[derive(Args, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Filter {
+    /// One of the kinds in the summary.
+    #[arg(long)]
+    kind: Option<String>,
+    /// Find an ID, model, key or reason.
+    #[arg(long)]
+    search: Option<String>,
+    /// Choose one of the eight stages.
+    #[arg(long)]
+    stage: Option<String>,
+    /// Limit the selected stage to a single state.
+    #[arg(long, requires = "stage")]
+    state: Option<String>,
+    /// Start of the next 40-row page.
+    #[arg(long)]
+    offset: Option<usize>,
+}
+
+impl Filter {
+    fn query(&self, report: &Inventory) -> Result<serde_json::Value> {
+        report.query(Query {
+            kind: self.kind.as_deref(),
+            search: self.search.as_deref(),
+            stage: self.stage.as_deref(),
+            state: self.state.as_deref(),
+            offset: self.offset.unwrap_or(0),
+        })
+    }
+}
+
+use rmcp::schemars;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    qc: Option<Quad>,
+    h90: Option<Eventide>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Quad {
+    catalog: PathBuf,
+    library: Option<PathBuf>,
+    #[serde(default)]
+    evidence: Vec<PathBuf>,
+    #[serde(default)]
+    saves: Vec<QuadSave>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QuadSave {
+    session: PathBuf,
+    catalog: Option<PathBuf>,
+    library: Option<PathBuf>,
+    // None uses the primary trials. An explicit list restores the original
+    // control scope, including an empty scope, without changing primary rows.
+    evidence: Option<Vec<PathBuf>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Eventide {
+    library: PathBuf,
+    examples: Vec<Example>,
+    #[serde(default)]
+    saves: Vec<h90_live::RecordedSave>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Example {
+    source: PathBuf,
+    selection: PathBuf,
+    #[serde(default)]
+    exercises: Vec<PathBuf>,
+    #[serde(default)]
+    additional: Vec<ExerciseHistory>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExerciseHistory {
+    selection: PathBuf,
+    exercises: Vec<PathBuf>,
+}
+
+impl Quad {
+    fn scope(
+        root: &Path,
+        catalog: &Path,
+        library: Option<&Path>,
+        evidence: &[PathBuf],
+    ) -> Result<Catalog> {
+        let mut book = Catalog::load(&read(&root.join(catalog))?)?;
+        if let Some(library) = library {
+            book = book.with_library(&read(&root.join(library))?)?;
+        }
+        let proof = evidence.iter().map(|dir| root.join(dir)).collect();
+        qc_catalog::with_evidence(book, proof)
+    }
+
+    fn load(self, root: &Path) -> Result<Builder> {
+        ensure!(self.saves.len() <= 99, "too many saved QC examples");
+        let book = Self::scope(root, &self.catalog, self.library.as_deref(), &self.evidence)?;
+        let mut builder = Builder::new(Some(&book))?;
+        for (i, save) in self.saves.into_iter().enumerate() {
+            let original;
+            let scope =
+                if save.catalog.is_some() || save.library.is_some() || save.evidence.is_some() {
+                    original = Self::scope(
+                        root,
+                        save.catalog.as_deref().unwrap_or(&self.catalog),
+                        save.library.as_deref().or(self.library.as_deref()),
+                        save.evidence.as_deref().unwrap_or(&self.evidence),
+                    )
+                    .with_context(|| format!("invalid QC input scope at save {}", i + 1))?;
+                    &original
+                } else {
+                    &book
+                };
+            crate::tone::original_save(&root.join(save.session), scope)
+                .and_then(|tone| builder.add_qc_save(&tone))
+                .with_context(|| format!("invalid saved QC example {}", i + 1))?;
+        }
+        Ok(builder)
+    }
+}
+
+impl Manifest {
+    fn load(self, root: &Path) -> Result<Inventory> {
+        let mut builder = match self.qc {
+            Some(q) => q.load(root)?,
+            None => Builder::new(None)?,
+        };
+        if let Some(h90) = self.h90 {
+            ensure!(
+                (1..=99).contains(&h90.examples.len()),
+                "use 1 to 99 H90 selections"
+            );
+            let library = root.join(h90.library);
+            for (i, e) in h90.examples.into_iter().enumerate() {
+                let source = read(&root.join(e.source))?;
+                let history: Vec<_> = e.exercises.into_iter().map(|p| root.join(p)).collect();
+                let (session, lib) =
+                    h90_live::open(&source, &library, &root.join(e.selection), &history)
+                        .with_context(|| {
+                            format!("invalid H90 selection or exercise at example {}", i + 1)
+                        })?;
+                ensure!(
+                    e.additional.len() <= 32,
+                    "too many additional H90 histories"
+                );
+                let mut other = Vec::new();
+                for (j, prior) in e.additional.into_iter().enumerate() {
+                    ensure!(
+                        !prior.exercises.is_empty(),
+                        "missing additional H90 exercise"
+                    );
+                    let sequence: Vec<_> =
+                        prior.exercises.into_iter().map(|p| root.join(p)).collect();
+                    let (trial, _) =
+                        h90_live::open(&source, &library, &root.join(prior.selection), &sequence)
+                            .with_context(|| {
+                            format!("invalid H90 history {} for example {}", j + 1, i + 1)
+                        })?;
+                    other.push(trial);
+                }
+                builder
+                    .add_h90_with_history(&session, &lib, &other)
+                    .with_context(|| format!("invalid H90 inventory example {}", i + 1))?;
+            }
+            ensure!(h90.saves.len() <= 99, "too many saved H90 examples");
+            for (i, save) in h90.saves.into_iter().enumerate() {
+                save.replay(root, &library, &mut builder)
+                    .with_context(|| format!("invalid saved H90 example {}", i + 1))?;
+            }
+        }
+        builder.finish()
+    }
+}
+
+impl Inputs {
+    pub(crate) fn run(self) -> Result<()> {
+        let f = self.filter;
+        let query = f.kind.is_some()
+            || f.search.is_some()
+            || f.stage.is_some()
+            || f.state.is_some()
+            || f.offset.is_some();
+        ensure!(
+            !query || (!self.mcp && self.out.is_none() && self.html.is_none()),
+            "use filters only for a CLI query"
+        );
+        let report = if let Some(path) = self.manifest {
+            let m: Manifest = serde_json::from_slice(&read(&path)?)?;
+            ensure!(
+                m.qc.is_some() || m.h90.is_some(),
+                "empty inventory manifest"
+            );
+            m.load(path.parent().context("missing manifest folder")?)?
+        } else {
+            let qc = self.catalog.map(|catalog| Quad {
+                catalog,
+                library: self.library,
+                evidence: self.evidence,
+                saves: Vec::new(),
+            });
+            Manifest { qc, h90: None }.load(Path::new(""))?
+        };
+        if self.mcp {
+            return assistant::serve(report);
+        }
+        if let Some(path) = self.out {
+            write_new(&path, &serde_json::to_vec(&report)?)?;
+        }
+        if let Some(path) = self.html {
+            write_new(&path, html(&report)?.as_bytes())?;
+        }
+        let value = if query {
+            f.query(&report)?
+        } else {
+            report.summary().clone()
+        };
+        println!("{}", serde_json::to_string_pretty(&value)?);
+        Ok(())
+    }
+}
+
+fn html(report: &Inventory) -> Result<String> {
+    let data = serde_json::to_string(report)?.replace('<', "\\u003c");
+    Ok(include_str!("inventory/report.html").replacen("__RIGZEN_DATA__", &data, 1))
+}

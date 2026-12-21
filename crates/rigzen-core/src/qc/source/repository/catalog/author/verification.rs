@@ -43,6 +43,19 @@ pub(crate) struct Trial {
     pub(in crate::qc) assets: Vec<crate::qc::assets::Selection>,
 }
 
+impl Trial {
+    // The assignment address follows the complete native parameter list,
+    // including its extra trailer. The trailer itself is never a control.
+    // Registered blocks use only their independently reviewed scene address.
+    pub(crate) fn bypass_index(&self) -> Result<usize> {
+        ensure!(
+            models::model(self.id).is_none() && (1..127).contains(&self.count),
+            "unsupported QC scene bypass address"
+        );
+        Ok(self.count + 1)
+    }
+}
+
 impl Catalog {
     /// Bind exact musical values only for the same shared, continuous fields
     /// eligible for isolated probes. Never accept raw positions from YAML.
@@ -58,6 +71,10 @@ impl Catalog {
                 || trial.bypass_test
                 || (id != 27000 && self.1.get(&id).is_some_and(|m| m.bypass)),
             "shared bypass needs a verified reversal for numeric models"
+        );
+        ensure!(
+            settings.is_empty() || !self.bypass_without_numeric(&trial),
+            "QC model {id} requires numeric trial evidence beyond a bypass trial"
         );
         trial.bypass = bypass;
         trial.bypass_test = false;
@@ -124,6 +141,29 @@ impl Catalog {
             );
         }
         Ok(trial.assets.len())
+    }
+
+    // A registered block without a scene address can still exercise the
+    // shared grid flag. Require a reviewed insertion and a shared readback
+    // on an address that is also eligible for this catalog's numeric trial.
+    pub(crate) fn ordinary_bypass_trial(&self, id: u32) -> Result<Trial> {
+        let spec = self.spec(id)?;
+        let mut trial = self.trial_for_schema(id, 4)?;
+        let reviewed = models::model(id)
+            .filter(|m| m.bypass_index.is_none())
+            .and_then(|m| m.readback.as_ref())
+            .is_some_and(|r| r.insert && trial.probes.iter().any(|p| r.shared.contains(&p.index)));
+        ensure!(
+            (spec.generated() || reviewed)
+                && spec.assets.is_none()
+                && !matches!(spec.category, 13 | 14 | 27 | 29)
+                && !matches!(id, 13000..=13008 | 14000 | 14001 | 27000 | 29001..=29008)
+                && !trial.probes.is_empty(),
+            "choose an ordinary numeric QC model eligible for shared bypass verification"
+        );
+        trial.probes.clear();
+        trial.bypass_test = true;
+        Ok(trial)
     }
 
     pub(crate) fn trial(&self, id: u32) -> Result<Trial> {

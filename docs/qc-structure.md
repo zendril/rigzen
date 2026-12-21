@@ -1,6 +1,8 @@
 # Verify a QC structural edit
 
-Each trial exercises one operation on disconnected row 3 of an otherwise empty, unsaved Quad Cortex grid. Use a private backup of a **clean, selected vacant position** and a different vacant position in the same local setlist. The trial starts and finishes on scene A at the original blank. A completed journal applies only to the same unit, firmware, model declarations and operation.
+Each trial exercises one operation on the disconnected third row or on both branches of a disconnected split across rows 3 and 4. Use a private backup of a **clean, selected vacant position** and a different vacant position in the same local setlist. The trial starts and finishes on scene A at the original blank. A completed journal applies only to the same unit, firmware, model declarations, route scope and operation.
+
+## Verify a serial row
 
 | Trial | Fixed test | Expected return |
 | --- | --- | --- |
@@ -9,6 +11,14 @@ Each trial exercises one operation on disconnected row 3 of an otherwise empty, 
 | `move` | Move Chief DS1 from R3C3 to vacant R3C5 | The model and bypass bytes must exchange with the vacant cell in both directions. |
 
 Gain (16005) at R3C1 must stay unchanged throughout each edit and reversal. A removal also requires the same empty model and bypass bytes as the untouched cell in the corresponding column on the other primary row. The trial checks all other cells, routing and metadata, allowing only device-managed DSP layout codes to change outside the touched cells. It sends no parameter, asset, routing or save requests. It makes two blank selections and checks the original clean grid byte for byte at the end.
+
+## Verify both branches
+
+Use `--parallel` with `--structure` to test the same operation separately on rows 3 and 4. Rigzen sets a temporary split from column 2 through column 5 on the disconnected pair. Each branch has a Gain at column 2 that must stay active and unchanged. Each test block starts in column 3. Movement uses column 5 on the same row. For replacement, the trial first measures Low-High Cut in both positions on a separate clean grid with the same split and Gain blocks.
+
+The parallel plan includes nine working requests for movement or removal and fourteen for replacement. Each plan includes two additional blank selections. Both edit reversals must preserve the opposite branch, the split, all lane settings and all unrelated cells. The final selection must restore the exact original clean grid. The trial never connects a port or saves a preset.
+
+Keep the parallel journal separate from the serial journal. Supply both directories as repeated `--evidence` arguments for the corresponding edit on a split grid. Each operation requires its own pair of proofs. Existing serial journals remain valid for a single row and linked serial rows.
 
 ## Review and run
 
@@ -19,7 +29,7 @@ rigzen qc-catalog verify --capture private/blank --spare 8 --structure remove
 rigzen qc-catalog verify --capture private/blank --spare 8 --structure remove --execute --muted --approve PLAN_ID --out private/remove-trial
 ```
 
-The first call is offline. Review the positions, model IDs, human-readable addresses, zero-based step list and request counts. The second call requires the exact approved plan and an unused output directory. The QC must still match the original backup and live output checks. A nonempty or dirty starting grid is refused. The operation name is the only test selection. Caller-defined blocks, positions within the row and arbitrary commands are unavailable.
+The first call is offline. Review the positions, model IDs, human-readable addresses, zero-based step list and request counts. The second call requires the exact approved plan and an unused output directory. The QC must still match the original backup and live output checks. A nonempty or dirty starting grid is refused. For a parallel trial, add `--parallel` to both commands, use the new plan ID and choose a separate output directory. Caller-defined blocks, positions within the row and arbitrary commands are unavailable.
 
 Keep the journal, plan, backup and readbacks private. Supply the completed folder using `--evidence` along with any required model trials. Rigzen recreates the approved plan, checks the output guard, reconstructs the packets and validates every recorded transition through the final clean-blank receipt. A partial run grants no structural permission. Model defaults, parameter permissions, asset support, audio and saved-preset recall require separate checks.
 
@@ -27,7 +37,7 @@ Keep the journal, plan, backup and readbacks private. Supply the completed folde
 
 ## Results on CorOS 4.1.0
 
-On a full-size QC, removal, replacement and movement each passed a separate trial. Each trial restored the affected cells, preserved the neighboring Gain block and returned to the original clean blank with the directory unchanged. None saved a preset. To use the results on an existing tone, follow the [connected chain workflow](qc-chain.md).
+On a full-size QC, removal, replacement and movement each passed a separate trial. Each trial restored the affected cells, preserved the neighboring Gain block and returned to the original clean blank with the directory unchanged. Separate parallel trials on the same firmware verified all three operations in both branches, including replacement against independent insertions. Both Gain blocks, the split and the opposite branch were preserved through each edit. All three trials returned to the original blank. None saved a preset. To use the results on an existing tone, follow the [connected chain workflow](qc-chain.md).
 
 ## Protocol basis
 

@@ -1,5 +1,5 @@
-//! Resolve A-H assignments through the reviewed registry. The catalog
-//! normalizer and the registered scale must agree on every requested value.
+//! Resolve A-H assignments through the registry or matching model trials.
+//! The catalog normalizer and registered scales must agree where both apply.
 use super::*;
 use crate::qc::{
     edit::{fields, messages},
@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 pub(super) struct Assignment {
     pub column: Slot,
-    // None is the registered bypass address for the model.
+    // None is the registered or independently verified bypass address.
     pub control: Option<String>,
     pub values: BTreeMap<char, Raw>,
 }
@@ -26,7 +26,7 @@ impl Assignment {
         let mut tables = vec![];
         if let Some(map) = block.bypass.as_ref().and_then(Value::as_object) {
             ensure!(
-                scope.bypass && models::bypass(id).is_some(),
+                scope.bypass && catalog.scene_bypass_index(id).is_some(),
                 "unverified bypass scene assignment on model {id}"
             );
             let mut values = BTreeMap::new();
@@ -191,6 +191,9 @@ impl Assignment {
                 settings.insert(self.key(Some(scene)), Raw::Number(value.to_bits()));
             }
         } else {
+            if bound.controls[&c].generated_scene_bypass.is_some() {
+                compare::check_bypass_address(data, c.row().into(), c.column(), &bound.blocks[&c])?;
+            }
             compare::with_bypass(data, usize::from(c.row()), c.column(), id, |b| {
                 ensure!(b.scene_mode == Some(true), "missing QC bypass assignment");
                 for (scene, value) in SCENES.into_iter().zip(&b.scenes) {
@@ -316,10 +319,18 @@ pub(super) fn assign(
     } else {
         // Binding::new has required device-scoped scene evidence and an
         // independently verified shared edit for this exact address.
-        ensure!(
-            matches!(key, Key::Numeric(_, None)),
-            "unsupported catalog assignment"
-        );
+        match key {
+            Key::Numeric(_, None) => {}
+            Key::Bypass(None) => {
+                let trial = &bound.blocks[column];
+                ensure!(
+                    bound.controls[column].generated_scene_bypass == Some(trial.bypass_index()?),
+                    "untested QC scene bypass address"
+                );
+                compare::check_bypass_address(data, column.row().into(), column.column(), trial)?;
+            }
+            _ => anyhow::bail!("unsupported catalog assignment"),
+        }
     }
     match key {
         Key::Numeric(name, None) => {
@@ -346,22 +357,9 @@ pub(super) fn assign(
             next[mode.start] = 1;
             Ok(next)
         }
-        Key::Bypass(None) => Ok(compare::with_bypass(
-            data,
-            usize::from(column.row()),
-            column.column(),
-            model,
-            |b| {
-                ensure!(
-                    b.scene_mode == Some(false)
-                        && b.scenes.iter().all(|f| f.bypass == b.scenes[0].bypass),
-                    "unverified shared QC bypass"
-                );
-                b.scene_mode = Some(true);
-                Ok(())
-            },
-        )?
-        .1),
+        Key::Bypass(None) => {
+            Ok(compare::assign_bypass(data, column.row().into(), column.column(), model)?.1)
+        }
         _ => anyhow::bail!("unsupported QC scene assignment"),
     }
 }

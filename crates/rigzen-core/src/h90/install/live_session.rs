@@ -13,15 +13,24 @@ use crate::h90::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+#[path = "live_session/activation.rs"]
+mod activation;
 #[path = "live_session/definition.rs"]
 mod definition;
 pub use definition::LiveTone;
 #[path = "live_session/interrupted_delay.rs"]
 mod interrupted_delay;
+#[path = "live_session/positions.rs"]
+mod positions;
+use positions::Expected;
 #[path = "live_session/refresh.rs"]
 mod refresh;
+#[path = "live_session/reversals.rs"]
+mod reversals;
 #[path = "live_session/save.rs"]
 mod save;
+#[path = "live_session/stutter.rs"]
+mod stutter;
 pub use save::LiveSaved;
 
 pub struct LiveSession {
@@ -32,8 +41,15 @@ pub struct LiveSession {
     baseline: Vec<u8>,
     current: WorkingObservation,
     targets: Vec<Target>,
+    trials: Vec<live_targets::Trial>,
+    pending_position: Option<Target>,
+    // Only a complete, standalone exercise on this selection can open
+    // either side's restricted Stutter trigger menu for working edits.
+    tested_triggers: [bool; 2],
     read_only: Vec<Value>,
     manual: refresh::Manual,
+    // Inventory evidence only. Never consulted when authorizing a change.
+    exercised: reversals::Reversals,
     chain: String,
 }
 
@@ -50,6 +66,7 @@ pub struct LiveChange {
 pub enum LiveRequest {
     Change { changes: Vec<LiveChange> },
     Exercise { changes: Vec<LiveChange> },
+    ExercisePositions { changes: Vec<LiveChange> },
     Restore {},
 }
 
@@ -61,7 +78,9 @@ impl LiveRequest {
 
 struct Move {
     address: [u32; 3],
-    expected: f32,
+    micropitch_shape: bool,
+    tremolo_depth: bool,
+    expected: Expected,
     request: Option<ParameterWrite>,
     repeat: bool,
     reverse: bool,
@@ -79,6 +98,7 @@ pub struct LiveRevision {
     stopped: bool,
     chain: String,
     evidence: Vec<Value>,
+    measurements: Vec<[wire_live::Sample; 2]>,
 }
 
 enum Movement {
@@ -114,14 +134,23 @@ fn push(
         target.wire_value(to, reverse)?
     };
     let (message, hash) = wire_live::encode(target.address, wire_value, mode)?;
-    summary.push(
-        json!({"side":target.side,"algorithm":target.algorithm,"control":target.control,
+    let mut item = json!({"side":target.side,"algorithm":target.algorithm,"control":target.control,
             "from":from,"to":to,"unit":target.unit,"mode":mode,"property_sha256":hash,
-            "repeat_check":repeat,"reverse":reverse}),
-    );
+            "repeat_check":repeat,"reverse":reverse});
+    let expected = if let Some(points) = &target.points {
+        let point = &points[usize::from(!reverse)];
+        item["position"] = json!(wire_value);
+        item["display"] = json!(point.row.display);
+        Expected::Measured(Box::new(point.clone()))
+    } else {
+        Expected::Scalar(to)
+    };
+    summary.push(item);
     steps.push(Move {
         address: target.address,
-        expected: to,
+        micropitch_shape: target.micropitch_shape(),
+        tremolo_depth: target.tremolo_depth(),
+        expected,
         request: Some(ParameterWrite(message)),
         repeat,
         reverse,
@@ -150,8 +179,11 @@ impl NativeDraft {
             .as_str()
             .context("missing H90 selection ID")?
             .to_owned();
-        let live_targets::Discovery { targets, read_only } =
-            live_targets::inventory(&clean, [&self.names[0], &self.names[1]])?;
+        let live_targets::Discovery {
+            targets,
+            read_only,
+            trials,
+        } = live_targets::inventory(&clean, [&self.names[0], &self.names[1]])?;
         let mut addresses = BTreeSet::new();
         let mut keys = BTreeSet::new();
         ensure!(
@@ -171,17 +203,56 @@ impl NativeDraft {
             baseline: clean.working_data.clone(),
             current: clean,
             targets,
+            trials,
+            pending_position: None,
+            tested_triggers: [false; 2],
             read_only,
             manual: refresh::Manual::default(),
+            exercised: reversals::Reversals::default(),
             chain: id,
         })
     }
 }
 
 impl LiveSession {
+    /// Internal only. Bind each example to the actual directory, profile and
+    /// saved library bytes. Never publish this identifier in inventory output.
+    pub(crate) fn inventory_id(&self, library: &crate::h90::factory::Library) -> Result<String> {
+        let profile = self.current.inventory.device_profile()?;
+        ensure!(
+            profile == library.profile(),
+            "different H90 inventory profile"
+        );
+        let programs: Vec<_> = library
+            .programs
+            .iter()
+            .map(|(n, b)| (*n, crate::digest(b)))
+            .collect();
+        Ok(crate::digest(&serde_json::to_vec(&(
+            &profile.fingerprint,
+            crate::digest(&library.count),
+            crate::digest(&library.directory),
+            programs,
+        ))?))
+    }
+
+    pub(crate) fn inventory_pair(&self) -> Result<[&str; 2]> {
+        if self.chain != self.selection {
+            self.restored()
+                .context("H90 example must finish restored")?;
+        }
+        Ok([
+            self.source["a"]["algorithm"]
+                .as_str()
+                .context("missing H90 algorithm A")?,
+            self.source["b"]["algorithm"].as_str().unwrap_or("Thru"),
+        ])
+    }
+
     pub fn controls(&self) -> Result<Value> {
         let rows = wire_live::readback_rows(&self.current.working_data, self.restore_only)?;
         let mut controls = vec![];
+        let mut read_only = self.read_only.clone();
         for t in &self.targets {
             let mut item = serde_json::to_value(t)?;
             item["original"] = json!(t.current);
@@ -193,17 +264,52 @@ impl LiveSession {
             item["original_position"] = json!(t.position);
             live_targets::describe_value(&mut item, row);
             item["protected"] = self.manual.protects(t).into();
+            if t.tremolo_depth() {
+                item["current_label"] = json!(row.name);
+                item["dependent_label"] = json!({"200":"Stereo Depth","50":"Mono Depth"});
+            } else if t.micropitch_shape() {
+                item["choices"] = json!(["-ENV", "LFO"]);
+                item["dependent_label"] = json!({"LFO":"Mod Rate", "-ENV":"Mod Sens"});
+            } else if t.algorithm == "MicroPitch"
+                && t.control == "Mod Rate"
+                && row.name != t.control
+            {
+                item["current_label"] = json!(row.name);
+            }
+            if t.stutter_trigger() && !self.trigger_available(t, row, &mut item) {
+                read_only.push(item);
+                continue;
+            }
+            if let Some(condition) = self.activation(t, &rows) {
+                item["activation"] = condition.describe();
+                if !condition.editable() {
+                    item["reason"] = "requires_selector".into();
+                    item["editable"] = false.into();
+                    item["assignment_count"] = 0.into();
+                    if condition.exercise() {
+                        item["exercise_only"] =
+                            json!({"side":t.side,"control":t.control,"value":t.probe()});
+                    }
+                    read_only.push(item);
+                    continue;
+                }
+            }
             item["probe"] = json!(t.probe());
             if let Some(values) = t.verified_values() {
                 item["allowed_values"] = json!(values);
                 item["step"] = Value::Null;
             }
+            if let Some(points) = &t.points {
+                item["measured_points"] = json!(points.each_ref().map(|sample| {
+                    json!({"value":sample.row.value,"display":sample.row.display,"position":sample.row.position})
+                }));
+            }
             controls.push(item);
         }
         let mut report = json!({"format":"rigzen.h90.live-controls","version":1,"working_only":true,"slot":self.current.slot,"controls":controls,
-            "read_only_controls":self.read_only,
-            "knobs":{"editable":self.targets.iter().filter(|t|t.address[1]==6).count(),
-                "read_only":self.read_only.iter().filter(|v|v["address"][1]==6).count()},
+            "read_only_controls":read_only,
+            "knobs":{"editable":controls.iter().filter(|v|v["address"][1]==6).count(),
+                "read_only":read_only.iter().filter(|v|v["address"][1]==6).count()},
             "selection_id":self.selection,"revision_id":self.chain,"device_writes":0,"hardware_verified":false});
         if !self.manual.is_empty() {
             report["manual_controls"] = self.manual.controls(&self.targets).into();
@@ -223,8 +329,18 @@ impl LiveSession {
             "resolve protected or interrupted H90 work before a knob exercise"
         );
         wire_live::same(&self.baseline, &self.current.working_data)?;
+        let rows = wire_live::rows(&self.current.working_data)?;
         let mut changes = Vec::new();
         for target in self.targets.iter().filter(|t| t.address[1] == 6) {
+            if target.stutter_trigger() {
+                continue;
+            }
+            if self
+                .activation(target, &rows)
+                .is_some_and(|s| !s.exercise())
+            {
+                continue;
+            }
             let value = target.probe().with_context(|| {
                 format!(
                     "no reversible probe for H90 {}.{}",
@@ -271,7 +387,10 @@ impl LiveSession {
         let mut used = BTreeSet::new();
         let mut steps = vec![];
         let mut summary = vec![];
-        let exercise = matches!(request, LiveRequest::Exercise { .. });
+        let exercise = matches!(
+            request,
+            LiveRequest::Exercise { .. } | LiveRequest::ExercisePositions { .. }
+        );
         let restore = matches!(request, LiveRequest::Restore {});
         ensure!(
             self.manual.is_empty() || !(exercise || restore),
@@ -303,7 +422,7 @@ impl LiveSession {
                 } else {
                     // Past exercises can document a rejected probe. Limit
                     // that domain to offline replay with no deliverable packet.
-                    if recorded.is_some() && exercise {
+                    if recorded.is_some() && exercise && target.points.is_none() {
                         target.validate_domain(n)?;
                     } else {
                         target.validate_requested(n)?;
@@ -316,6 +435,36 @@ impl LiveSession {
             if from == to && (!restore || row.position == target.position) {
                 ensure!(!exercise, "choose a different H90 exercise value");
                 return Ok(());
+            }
+            if target.micropitch_shape() {
+                let rate = self
+                    .targets
+                    .iter()
+                    .find(|t| t.address == [target.address[0], 6, 8])
+                    .context("missing MicroPitch rate")?;
+                ensure!(
+                    !self.manual.protects(rate)
+                        && !matches!(request, LiveRequest::Change{changes}
+                        if changes.iter().any(|c| c.side == target.side && c.control == rate.control)),
+                    "keep MicroPitch Shape separate from Mod Rate"
+                );
+            }
+            if target.stutter_trigger() {
+                self.check_trigger(target, row, &rows, request, &steps)?;
+            }
+            if recorded.is_none()
+                && !restore
+                && (exercise
+                    || to != target.current
+                    || (target.algorithm == "Stutter"
+                        && matches!(target.control.as_str(), "Chance" | "Env Sens")))
+                && let Some(condition) = self.activation(target, &rows)
+            {
+                condition.validate(target.side, request)?;
+                ensure!(
+                    condition.editable() || target.probe() == Some(to),
+                    "use the exact H90 exercise_only probe"
+                );
             }
             ensure!(
                 !self.manual.protects(target),
@@ -391,9 +540,12 @@ impl LiveSession {
                 }
             }
             LiveRequest::Restore {} => {
-                for t in &self.targets {
+                for t in self.restore_targets() {
                     change(t, None)?;
                 }
+            }
+            LiveRequest::ExercisePositions { changes } => {
+                self.schedule_positions(changes, &mut steps, &mut summary)?;
             }
         }
         ensure!(steps.len() <= 128, "H90 request exceeds 128 steps");
@@ -420,6 +572,7 @@ impl LiveSession {
             stopped: false,
             chain: self.chain.clone(),
             evidence: vec![],
+            measurements: vec![],
         })
     }
 
@@ -516,7 +669,10 @@ impl LiveRevision {
                 && (state.edit_marker == Some(1) || step.reverse && state.edit_marker.is_none()),
             "expected the same program and a valid edit marker"
         );
-        let mut observed = step.expected;
+        let (expected, measurement) =
+            step.expected
+                .verify(&self.last, &data, events, step.address, step.tremolo_depth)?;
+        let mut observed = expected;
         if !self.authorized
             && step.reverse
             && self.review["request"]["operation"] == "exercise"
@@ -530,9 +686,10 @@ impl LiveRevision {
             };
             let original = row(&self.before)?;
             let actual = row(&data)?;
-            if step.expected == original.value && wire_live::residue_pair(&original, &actual) {
+            if expected == original.value && wire_live::residue_pair(&original, &actual) {
                 observed = actual.value;
-                self.review["position_residue"] = json!({"expected":step.expected,"observed":observed,"restoration_required":true});
+                self.review["position_residue"] =
+                    json!({"expected":expected,"observed":observed,"restoration_required":true});
             }
         }
         // A rounded display does not prove the requested numeric value.
@@ -548,14 +705,18 @@ impl LiveRevision {
                 .into_iter()
                 .find(|r| r.address == step.address)
                 .context("missing H90 exercise readback")?;
-            if rounded_probe(row.widget, row.value, row.display.as_deref(), step.expected) {
+            if rounded_probe(row.widget, row.value, row.display.as_deref(), expected) {
                 observed = row.value;
-                self.review["probe_difference"] = json!({"requested":step.expected,"observed":observed,
+                self.review["probe_difference"] = json!({"requested":expected,"observed":observed,
                     "restoration_required":true,"requested_value_verified":false});
             }
         }
-        wire_live::changed(&self.last, &data, step.address, observed)?;
-        wire_live::feedback(events, &data, step.address, observed)?;
+        if step.micropitch_shape {
+            wire_live::micropitch::verify(&self.last, &data, events, step.address, observed)?;
+        } else if matches!(step.expected, Expected::Scalar(_)) {
+            wire_live::changed(&self.last, &data, step.address, observed)?;
+            wire_live::feedback(events, &data, step.address, observed)?;
+        }
         ensure!(
             step.repeat == repeat.is_some(),
             "missing or unexpected H90 repeat observation"
@@ -576,16 +737,35 @@ impl LiveRevision {
             );
         }
         if step.reverse
-            && observed == step.expected
+            && observed == expected
             && self.review["require_restoration"] == true
-            && self.review["request"]["operation"] == "exercise"
+            && self.is_exercise()
         {
             wire_live::same(&self.before, &data)?;
         }
-        self.evidence.push(
-            json!({"working_sha256":digest(&data),"events_sha256":digest(events),
-            "repeat_sha256":repeat.map(digest),"value":observed,"verified":observed==step.expected}),
-        );
+        let mut evidence = json!({"working_sha256":digest(&data),"events_sha256":digest(events),
+            "repeat_sha256":repeat.map(digest),"value":observed,"verified":observed==expected});
+        if let (Expected::ProbePosition(position), Some(points)) = (&step.expected, measurement) {
+            let actual = &points[1].row;
+            if actual.position != Some(*position) || actual.display == points[0].row.display {
+                // Stop delivery on any disagreement. Only a separate offline
+                // replay with all three properties confirmed and repeated can
+                // identify the pending point for a new reversal review.
+                ensure!(
+                    !self.authorized && step.request.is_none() && step.repeat,
+                    "H90 position or display did not confirm the trial"
+                );
+                self.review["probe_difference"] = json!({
+                    "requested_position":position,"observed_position":actual.position,
+                    "restoration_required":true,"requested_value_verified":false
+                });
+                evidence["verified"] = false.into();
+            }
+            evidence["position"] = json!(actual.position);
+            evidence["display"] = json!(actual.display);
+            self.measurements.push(points);
+        }
+        self.evidence.push(evidence);
         self.last = data;
         self.verified += 1;
         self.stopped = false;
@@ -605,10 +785,8 @@ impl LiveRevision {
         repeat: &[u8],
     ) -> Result<Value> {
         ensure!(
-            !self.authorized
-                && self.needs_repeat()
-                && self.review["request"]["operation"] == "exercise",
-            "expected a stopped H90 exercise with a missing forward read"
+            !self.authorized && self.needs_repeat() && self.is_exercise(),
+            "expected a stopped H90 exercise with a missing forward observation"
         );
         first.same_target(&second)?;
         ensure!(
@@ -640,7 +818,7 @@ impl LiveRevision {
                 && !self.stopped
                 && self.verified > 0
                 && self.verified <= self.steps.len()
-                && self.review["request"]["operation"] == "exercise"
+                && self.is_exercise()
                 && !session.restore_only,
             "expected an independently observed H90 exercise"
         );
@@ -727,6 +905,11 @@ impl LiveRevision {
             },
             "unexpected H90 restoration state"
         );
+        self.apply_measurements(session, interrupted)?;
+        if !interrupted && restored {
+            self.confirm_trigger(session);
+        }
+        self.record_reversals(session, restored);
         let mut result = self.review;
         let proof = json!({"steps":self.evidence,"saved_programs_unchanged":99,"working_restored":restored,
             "edit_marker":after.working.edit_marker,"zero_write_repeats":self.steps.iter().zip(&self.evidence).filter(|(s,e)|s.repeat && e["verified"]==true).count(),

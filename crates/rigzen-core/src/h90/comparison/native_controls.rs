@@ -58,6 +58,17 @@ static PROFILES: LazyLock<Profiles> = LazyLock::new(|| {
         .expect("invalid H90 comparison profiles")
 });
 
+/// Use only with a complete layout accepted by legacy_knobs. The index
+/// binds an independently reviewed numeric range to its exact saved key.
+pub(in crate::h90) fn legacy_field(
+    name: &str,
+    index: u32,
+    key: &str,
+) -> Option<(&'static str, bool)> {
+    let row = PROFILES.effects.get(name)?.controls.get(index as usize)?;
+    (row.saved.as_deref() == Some(key)).then_some((&row.object, row.kind == Kind::Integer))
+}
+
 /// Read-only object identities for a fully identified legacy payload.
 /// The offline editor applies separate side, domain and controller gates.
 pub(in crate::h90) fn legacy_knobs(
@@ -114,9 +125,19 @@ pub(in crate::h90) fn legacy_knobs(
         {
             continue;
         }
+        if (name, row.object.as_str(), key, saved)
+            == ("Sculpt", "stereo_mode-obj", "stereomode", "stereo_mode")
+            && row.kind == Kind::Integer
+            && matches!(value, 0.0 | 1.0)
+            && !fields.contains_key("stereomode")
+        {
+            continue;
+        }
         if (row.object.as_str(), key, saved) == ("Quant-obj", "Quant", "Quant")
             && row.kind == Kind::Integer
-            && value == 1.0
+            // Only Diatonic also has a saved, explicit decimal zero.
+            // An absent Quant field is not evidence for an Off value.
+            && (value == 1.0 || name == "Diatonic" && value == 0.0 && fields[saved].is_f64())
         {
             continue;
         }

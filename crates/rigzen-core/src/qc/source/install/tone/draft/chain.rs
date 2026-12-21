@@ -138,10 +138,24 @@ impl Draft {
         report["requires_fresh_preview"] = true.into();
         report["device_writes"] = 0.into();
         report["insertion_only"] = matches!(edit, Edit::Insert { .. }).into();
-        report["verified_structural_operations"] = json!(catalog.verified_structural_operations());
+        report["verified_structural_operations"] =
+            json!(self.verified_structural_operations(catalog));
         if let Some(alternative) = edit.alternative(self, catalog)? {
             report["alternative"] = alternative;
         }
         Ok((next, report))
+    }
+
+    /// The attached MCP session, CLI proposal and connected planner use
+    /// precisely the same set of operation proofs for this layout.
+    pub fn verified_structural_operations(
+        &self,
+        catalog: &Catalog,
+    ) -> BTreeSet<crate::qc::wire::StructuralTest> {
+        if self.doc.splits().next().is_some() {
+            catalog.verified_parallel_structural_operations()
+        } else {
+            catalog.verified_structural_operations().clone()
+        }
     }
 }

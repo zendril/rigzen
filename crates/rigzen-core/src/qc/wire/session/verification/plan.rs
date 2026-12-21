@@ -51,7 +51,7 @@ impl VerificationPlan {
         Self::for_schema(source, spare, &[id], 0, false, isolation, 10)
     }
 
-    /// Exercise shared bypass on otherwise numeric, generated blocks. Both
+    /// Exercise shared bypass on ordinary numeric blocks. Both
     /// transitions require full readbacks and the batch must finish cleanly.
     pub fn bypass_only(
         source: VacantGrid,
@@ -143,17 +143,7 @@ impl VerificationPlan {
             let mut trial = if version == 10 {
                 catalog.mic_bypass_trial(id)?
             } else if version == 9 {
-                let spec = catalog.spec(id)?;
-                let mut t = catalog.trial_for_schema(id, 4)?;
-                ensure!(
-                    spec.generated()
-                        && !matches!(spec.category, 13 | 14 | 27 | 29)
-                        && !t.probes.is_empty(),
-                    "choose an ordinary generated QC model with numeric settings for a bypass trial"
-                );
-                t.probes.clear();
-                t.bypass_test = true;
-                t
+                catalog.ordinary_bypass_trial(id)?
             } else {
                 catalog.trial_for_schema(id, version)?
             };
@@ -280,9 +270,29 @@ impl VerificationPlan {
         kind: structure::StructuralTest,
         isolation: Isolation,
     ) -> Result<Self> {
+        Self::structural_test(source, spare, kind, isolation, false)
+    }
+
+    /// Exercise exactly one operation on both branches of a disconnected split.
+    pub fn parallel_structure(
+        source: VacantGrid,
+        spare: u8,
+        kind: structure::StructuralTest,
+        isolation: Isolation,
+    ) -> Result<Self> {
+        Self::structural_test(source, spare, kind, isolation, true)
+    }
+
+    fn structural_test(
+        source: VacantGrid,
+        spare: u8,
+        kind: structure::StructuralTest,
+        isolation: Isolation,
+        parallel: bool,
+    ) -> Result<Self> {
         let mut plan = Self::new(source, spare, kind.models(), 0, false, isolation)?;
         plan.structure = Some(kind);
-        let review = structure::review(&plan, kind)?;
+        let review = structure::review(&plan, kind, parallel)?;
         plan.complete_trial(review)
     }
 

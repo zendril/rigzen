@@ -86,6 +86,18 @@ impl SavedTone {
         &self.receipt
     }
 
+    pub(crate) fn inventory_scope(&self) -> Result<(String, &str)> {
+        let target = Catalog::from_target(self.recalled.target_data().1)?;
+        Ok((target.draft_sha().to_owned(), self.recalled.device()))
+    }
+
+    pub(crate) fn inventory_blocks(&self) -> impl Iterator<Item = (u32, &str)> {
+        self.bound
+            .blocks
+            .values()
+            .map(|trial| (trial.id, trial.name.as_str()))
+    }
+
     pub fn position(&self) -> u8 {
         self.recalled.position()
     }

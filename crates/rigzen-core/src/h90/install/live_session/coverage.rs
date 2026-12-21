@@ -54,7 +54,15 @@ impl LiveSession {
         let mut total = [0_usize; 2];
         let mut knobs = Vec::new();
         let mut gains = Vec::new();
-        for (target, row) in self.targets.iter().zip(rows) {
+        let mut skipped = Vec::new();
+        // A conditional control can move between the live and read-only
+        // lists after a selector change. Match by address, never by order.
+        for row in rows {
+            let target = self
+                .targets
+                .iter()
+                .find(|t| row["address"] == json!(t.address))
+                .context("missing H90 save probe target")?;
             let knob = target.address[1] == 6;
             let group = usize::from(knob);
             total[group] += 1;
@@ -63,7 +71,15 @@ impl LiveSession {
             } else if let Some(value) = target.probe() {
                 if self.project(&writer, &[(target, value)]).is_ok() {
                     eligible[group] += 1;
-                    if knob {
+                    if target.micropitch_shape() {
+                        // The saved field can round trip offline, but the alternate
+                        // label cannot yet be rebound on a fresh selection.
+                        row["save_restriction"] = json!("dependent_label");
+                        skipped.push(json!({"side":target.side,"control":target.control,"reason":"dependent_label"}));
+                    } else if let Some(advice) = recall_checks::precision(target, value) {
+                        row["recall_check"] = advice.clone();
+                        skipped.push(advice);
+                    } else if knob {
                         knobs.push((target, value));
                     } else if target.control == "input_gain_db" && value < target.current {
                         gains.push((target, value));
@@ -87,11 +103,30 @@ impl LiveSession {
             "hardware_verified":false,"saves":0,"recall_verified":false,
             "test_revision":null
         });
+        if !skipped.is_empty() {
+            coverage["omitted_from_trial"] = Value::Array(skipped);
+        }
+        for row in report["read_only_controls"]
+            .as_array_mut()
+            .context("missing H90 read-only controls")?
+        {
+            if let Some(check) = recall_checks::subdivision(row) {
+                row["recall_check"] = check;
+            }
+        }
         // Only offer a multi-control proposal at the start. A side with no
         // qualifying knobs may use a small input gain reduction. No bypass,
         // imports or selections. The operator reviews the exact revision.
         let mut proposal = None;
         if self.chain == self.selection {
+            // Leave the selector in the verified active mode when the
+            // combined revision exercises an amount that requires it.
+            let rows = wire_live::rows(&self.current.working_data)?;
+            let selectors = knobs
+                .iter()
+                .filter_map(|(t, _)| Some((t.side, self.activation(t, &rows)?.selector)))
+                .collect::<BTreeSet<_>>();
+            knobs.retain(|(t, _)| !selectors.contains(&(t.side, t.control.as_str())));
             for (t, value) in gains {
                 if !knobs.iter().any(|(knob, _)| knob.side == t.side) {
                     knobs.push((t, value));
@@ -153,19 +188,32 @@ impl LiveSession {
                 .find(|t| t.address == step.address)
                 .context("missing projected H90 control")?;
             net.retain(|(t, _)| t.address != step.address);
-            if step.expected != target.current {
-                net.push((target, step.expected));
+            let expected = step.expected.scalar()?;
+            if expected != target.current {
+                net.push((target, expected));
             }
         }
         if net.is_empty() {
             return Ok(json!({"status":"unchanged","net_changes":0}));
         }
-        if self.project(writer, &net).is_ok() {
-            return Ok(json!({"status":"native_roundtrip","net_changes":net.len()}));
+        if !net.iter().any(|(t, _)| t.micropitch_shape()) && self.project(writer, &net).is_ok() {
+            let mut result = json!({"status":"native_roundtrip","net_changes":net.len()});
+            let warnings = net
+                .iter()
+                .filter_map(|(t, v)| recall_checks::precision(t, *v))
+                .chain(self.read_only.iter().filter_map(recall_checks::subdivision))
+                .collect::<Vec<_>>();
+            if !warnings.is_empty() {
+                result["recall_checks"] = Value::Array(warnings);
+            }
+            return Ok(result);
         }
         let blocked = net
             .iter()
-            .filter(|item| self.project(writer, std::slice::from_ref(*item)).is_err())
+            .filter(|item| {
+                item.0.micropitch_shape()
+                    || self.project(writer, std::slice::from_ref(*item)).is_err()
+            })
             .map(|(t, _)| json!({"side":t.side,"control":t.control}))
             .collect::<Vec<_>>();
         Ok(json!({"status":"working_only","net_changes":net.len(),

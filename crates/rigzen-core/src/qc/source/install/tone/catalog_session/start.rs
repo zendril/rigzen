@@ -103,6 +103,7 @@ impl Start {
             "QC target catalog differs from the authoring declarations"
         );
         let routing = if draft.doc.routed() {
+            bound.check_branches(check.working_grid(), true)?;
             bound.routes(check.working_grid(), None)?
         } else {
             vec![]
@@ -173,6 +174,7 @@ impl Start {
         let permit = self.selection(id)?;
         permit.verify_vacant(&source, &selected)?;
         let bound = permit.plan.bound;
+        bound.check_branches(selected.working_grid(), true)?;
         let routes = bound.routes(selected.working_grid(), None)?;
         let route = routes
             .iter()

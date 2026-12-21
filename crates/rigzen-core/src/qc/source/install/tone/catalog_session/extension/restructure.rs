@@ -1,13 +1,13 @@
 //! An isolated test on the same unit gates each operation independently.
-//! A placement can make one structural change to an unassigned serial block.
+//! A placement can make one structural change to an unassigned block on its path.
 //! All other settings are inherited exactly, including manual adjustments.
 use super::*;
 use wire::catalog_structure::Change;
 
-pub(super) fn operation(old: &Binding, new: &Binding) -> Result<Change> {
+pub(super) fn operation(old: &Binding, new: &Binding) -> Result<(u8, Change)> {
     ensure!(
-        !old.draft.doc.routed() && !new.draft.doc.routed(),
-        "move, replace and remove need a verified single-row QC layout"
+        !old.draft.changes_routing(&new.draft),
+        "keep the existing QC link and split endpoints during a structural edit"
     );
     let changed = |left: &Binding, right: &Binding| {
         left.blocks
@@ -18,6 +18,11 @@ pub(super) fn operation(old: &Binding, new: &Binding) -> Result<Change> {
     };
     let removed = changed(old, new);
     let added = changed(new, old);
+    let row = removed
+        .first()
+        .context("missing QC structural source")?
+        .0
+        .row();
     let mut expected = old.draft.doc.clone();
     let check = |binding: &Binding, col: Slot| -> Result<()> {
         let b = &binding.blocks[&col];
@@ -41,6 +46,14 @@ pub(super) fn operation(old: &Binding, new: &Binding) -> Result<Change> {
         ([(from, id)], [(to, next)])
             if id == next && from != to && !old.blocks.contains_key(to) =>
         {
+            ensure!(row == to.row(), "move within one QC row");
+            if let Some(span) = old.draft.doc.split_at(row & !1) {
+                let section = |c: u8| (c + 1 < span.split, c + 1 > span.merge);
+                ensure!(
+                    section(from.column()) == section(to.column()),
+                    "keep the QC model on its existing branch or common path"
+                );
+            }
             check(old, *from)?;
             check(new, *to)?;
             let block = expected
@@ -74,18 +87,18 @@ pub(super) fn operation(old: &Binding, new: &Binding) -> Result<Change> {
             && old.library == new.library,
         "keep the remaining QC definition unchanged in a structural revision"
     );
-    Ok(op)
+    Ok((row, op))
 }
 
-pub(super) fn remap(change: Change, values: &mut Settings) -> Result<()> {
+pub(super) fn remap((row, change): (u8, Change), values: &mut Settings) -> Result<()> {
     let (column, destination) = match change {
         Change::Move { from, to, .. } => (from, Some(to)),
         Change::Remove { column, .. } | Change::Replace { column, .. } => (column, None),
     };
     let previous = std::mem::take(values);
     for ((col, key), value) in previous {
-        let target = if col == Slot::cell(0, column) {
-            destination.map(|c| Slot::cell(0, c))
+        let target = if col == Slot::cell(row, column) {
+            destination.map(|c| Slot::cell(row, c))
         } else {
             Some(col)
         };
@@ -99,20 +112,20 @@ pub(super) fn remap(change: Change, values: &mut Settings) -> Result<()> {
     Ok(())
 }
 
-fn describe(op: Change) -> Value {
+fn describe(row: u8, op: Change) -> Value {
     match op {
         Change::Move { from, to, id } => {
-            json!({"operation":"move","from":binding::at(Slot::cell(0,from)),"to":binding::at(Slot::cell(0,to)),"id":id})
+            json!({"operation":"move","from":binding::at(Slot::cell(row,from)),"to":binding::at(Slot::cell(row,to)),"id":id})
         }
         Change::Remove { column, id } => {
-            json!({"operation":"remove","at":binding::at(Slot::cell(0,column)),"id":id})
+            json!({"operation":"remove","at":binding::at(Slot::cell(row,column)),"id":id})
         }
         Change::Replace {
             column,
             before,
             after,
         } => {
-            json!({"operation":"replace","at":binding::at(Slot::cell(0,column)),"before":before,"after":after})
+            json!({"operation":"replace","at":binding::at(Slot::cell(row,column)),"before":before,"after":after})
         }
     }
 }
@@ -142,8 +155,15 @@ impl Session {
         observed: &VacantGrid,
     ) -> Result<(Value, Binding, Vec<Step>)> {
         let next = Binding::new(draft, catalog, Purpose::Working)?;
-        let op = operation(&self.bound, &next)?;
-        if !catalog.structure_verified(op.kind()) {
+        let (row, op) = operation(&self.bound, &next)?;
+        if !draft
+            .verified_structural_operations(catalog)
+            .contains(&op.kind())
+        {
+            ensure!(
+                draft.doc.splits().next().is_none(),
+                "this QC edit requires matching serial and parallel structural trials"
+            );
             self.bound.draft.check_retained(draft)?;
             anyhow::bail!("this QC operation requires a matching isolated structural trial");
         }
@@ -152,18 +172,34 @@ impl Session {
             existing.steps.is_empty() && existing.review["can_apply"] == true,
             "resolve QC setting conflicts before changing the row"
         );
+        if draft.doc.routed() {
+            let bytes = observed.working_grid();
+            ensure!(
+                next.routes(bytes, Some(&self.bound))?.is_empty(),
+                "QC routing cannot change in a structural edit"
+            );
+            // A move transports the exact mask within the same path.
+            // A replacement's initial mask is unknown until readback.
+            let omit = match op {
+                Change::Remove { column, .. } | Change::Replace { column, .. } => {
+                    Some(Slot::cell(row, column))
+                }
+                Change::Move { .. } => None,
+            };
+            self.bound.check_surviving_branches(bytes, omit)?;
+        }
         let max_settings = match op {
             Change::Replace { column, .. } | Change::Remove { column, .. } => {
                 let prior = self.bound.requested(&self.history.defaults);
                 ensure!(
                     prior
                         .iter()
-                        .filter(|((c, _), _)| *c == Slot::cell(0, column))
+                        .filter(|((c, _), _)| *c == Slot::cell(row, column))
                         .all(|(key, was)| existing.result.get(key) == Some(was)),
                     "adopt or resolve manual changes on {} before removing or replacing it",
-                    binding::at(Slot::cell(0, column))
+                    binding::at(Slot::cell(row, column))
                 );
-                next.max_column_requests(|c| c == Slot::cell(0, column))
+                next.max_column_requests(|c| c == Slot::cell(row, column))
             }
             Change::Move { .. } => 0,
         };
@@ -172,9 +208,11 @@ impl Session {
         // including when two cells happen to use the same model.
         for (&col, controls) in &self.bound.controls {
             let to = match op {
-                Change::Move { from, to, .. } if col == Slot::cell(0, from) => Slot::cell(0, to),
+                Change::Move { from, to, .. } if col == Slot::cell(row, from) => {
+                    Slot::cell(row, to)
+                }
                 Change::Replace { column, .. } | Change::Remove { column, .. }
-                    if col == Slot::cell(0, column) =>
+                    if col == Slot::cell(row, column) =>
                 {
                     continue;
                 }
@@ -188,11 +226,17 @@ impl Session {
             );
         }
         let step = Step::Structure {
+            row,
+            vacant: if draft.doc.routed() && matches!(op, Change::Remove { .. }) {
+                self.history.baseline.working_grid().to_vec()
+            } else {
+                vec![]
+            },
             operation: op,
             before: observed.working_grid().to_owned(),
         };
         step.request(&next, u64::MAX, 0)?;
-        let change = describe(op);
+        let change = describe(row, op);
         let r = existing.review;
         let mut review = json!({
             "format":"rigzen.tone.catalog.structure","version":1,"mode":"qc_catalog","phase":"extension",
@@ -216,6 +260,11 @@ impl Session {
             anyhow::bail!("invalid QC structural preview");
         };
         fields.extend(extra);
+        if draft.doc.routed() {
+            draft.describe_route(&mut review)?;
+            review["routing_changes"] = json!([]);
+            review["requires_routing_approval"] = false.into();
+        }
         review["preview_id"] = digest(&serde_json::to_vec(&review)?).into();
         Ok((review, next, vec![step]))
     }

@@ -11,6 +11,10 @@ use crate::h90::{
 
 #[path = "coverage.rs"]
 mod coverage;
+#[path = "recall_checks.rs"]
+mod recall_checks;
+#[path = "recall_comparison.rs"]
+mod recall_comparison;
 
 enum Check {
     Proposed,
@@ -48,6 +52,10 @@ impl LiveSession {
             "the accepted H90 definition must match all net working changes with zero edits"
         );
         for &(target, value) in &changes {
+            ensure!(
+                !target.micropitch_shape(),
+                "restore MicroPitch Shape to LFO before saving the working program"
+            );
             ensure!(
                 tone.settings().iter().any(|c| c.side == target.side
                     && c.control == target.control
@@ -353,12 +361,13 @@ impl<'a> LiveSaved<'a> {
     /// playlist. Only the strict path can establish recall of the edited tone.
     fn checked_selection(
         &self,
+        plan: &Selection<'_>,
         log: &RecallObservation,
         read: &WorkingObservation,
         snapshot: &[u8],
         events: &[u8],
     ) -> Result<Value> {
-        let mut report = self.recall()?.verify(log)?;
+        let mut report = plan.verify(log)?;
         let feedback = log
             .after
             .check_library_events(self.slot, snapshot, events)?;
@@ -371,10 +380,61 @@ impl<'a> LiveSaved<'a> {
                 && read.inventory.edit_marker.is_none(),
             "missing independent clean H90 recall or matching notifications"
         );
-        log.after.require_alternate(self.session.home)?;
         report["feedback"] = feedback;
         report["save_id"] = self.receipt["save_id"].clone();
         Ok(report)
+    }
+
+    pub(crate) fn inventory_id(&self, library: &Library) -> Result<String> {
+        self.session.inventory_id(library)
+    }
+
+    fn edited_targets_match(
+        &self,
+        read: &WorkingObservation,
+        differences: &[Value],
+    ) -> Result<bool> {
+        Ok(self
+            .matches_by_change(read, differences)?
+            .into_iter()
+            .all(|same| same))
+    }
+
+    // Keep per-change detail out of the existing signed-off recall and return
+    // records. Their hashes remain pinned to the complete original observation.
+    pub(crate) fn matches_by_change(
+        &self,
+        read: &WorkingObservation,
+        differences: &[Value],
+    ) -> Result<Vec<bool>> {
+        let targets = discover(read, self.names.each_ref().map(String::as_str))?;
+        let changes = self.receipt["live"]["changes"]
+            .as_array()
+            .context("missing H90 edits")?;
+        let settings = self.session.changed_settings()?;
+        ensure!(settings.len() == changes.len(), "H90 change count differs");
+        settings
+            .iter()
+            .zip(changes)
+            .map(|((t, value), entry)| {
+                ensure!(
+                    entry["side"] == json!(t.side)
+                        && entry["algorithm"] == t.algorithm
+                        && entry["control"] == t.control,
+                    "H90 edited target differs"
+                );
+                Ok(
+                    !differences.iter().any(|d| d["address"] == json!(t.address))
+                        && targets.iter().any(|now| {
+                            now.address == t.address
+                                && now.side == t.side
+                                && now.algorithm == t.algorithm
+                                && now.control == t.control
+                                && now.current.to_bits() == value.to_bits()
+                        }),
+                )
+            })
+            .collect()
     }
 
     /// Diagnose an actual property mismatch and offer a separately bound
@@ -386,24 +446,15 @@ impl<'a> LiveSaved<'a> {
         snapshot: &[u8],
         events: &[u8],
     ) -> Result<(Value, Selection<'s>)> {
-        let mut report = self.checked_selection(log, read, snapshot, events)?;
+        let mut report = self.checked_selection(&self.recall()?, log, read, snapshot, events)?;
+        log.after.require_alternate(self.session.home)?;
         let differences =
             wire_live::recall_differences(&self.session.current.working_data, &read.working_data)?;
         ensure!(
             !differences.is_empty(),
             "no H90 working differences to inspect"
         );
-        let targets = discover(read, self.names.each_ref().map(String::as_str))?;
-        let matched = self.session.changed_settings()?.iter().all(|(t, value)| {
-            !differences.iter().any(|d| d["address"] == json!(t.address))
-                && targets.iter().any(|now| {
-                    now.address == t.address
-                        && now.side == t.side
-                        && now.algorithm == t.algorithm
-                        && now.control == t.control
-                        && now.current.to_bits() == value.to_bits()
-                })
-        });
+        let matched = self.edited_targets_match(read, &differences)?;
         let mut proof = self.proof.clone();
         for item in [&mut report, &mut proof] {
             item["recall_verified"] = false.into();
@@ -431,7 +482,8 @@ impl<'a> LiveSaved<'a> {
         snapshot: &[u8],
         events: &[u8],
     ) -> Result<(Value, Selection<'s>)> {
-        let mut report = self.checked_selection(log, read, snapshot, events)?;
+        let mut report = self.checked_selection(&self.recall()?, log, read, snapshot, events)?;
+        log.after.require_alternate(self.session.home)?;
         wire_live::same_controls(&self.session.current.working_data, &read.working_data)?;
         let targets = discover(read, self.names.each_ref().map(String::as_str))?;
         for (t, value) in self.session.changed_settings()? {

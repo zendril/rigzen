@@ -44,10 +44,20 @@ mod trial;
 pub use trial::PairTrial;
 mod working;
 pub(crate) use readiness::creation_supported;
+pub(in crate::h90) use working::numeric_domain;
 pub use working::{
     ActiveSave, ActiveSaveWrite, LiveChange, LiveRequest, LiveRevision, LiveSaved, LiveSession,
     LiveTone, ParameterTrial, ParameterWrite, ToneUpdate, WorkingObservation,
 };
+
+/// A complete recorded selection with both notifications and an independent
+/// working read. The comparison replays the transition before using any data.
+pub struct RecordedRecall {
+    pub log: RecallObservation,
+    pub read: WorkingObservation,
+    pub snapshot: Vec<u8>,
+    pub events: Vec<u8>,
+}
 
 /// A verified return to the original library selection. A failed
 /// pre-delay exercise is always distinguished from a restored edit.

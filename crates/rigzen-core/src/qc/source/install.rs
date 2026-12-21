@@ -20,19 +20,31 @@ pub(in crate::qc) fn test_insertion(id: u64, model: u32) -> Result<Vec<u8>> {
 }
 
 pub(in crate::qc) fn isolated_insertion(id: u64, column: u8, model: u32) -> Result<Vec<u8>> {
-    ensure!(column < 8, "invalid isolated QC column");
-    let (command, body) = action::Action::Insert {
-        row: 2,
-        column,
-        model,
-    }
-    .request(id, 'A')?;
+    isolated_row_insertion(id, 2, column, model)
+}
+
+pub(in crate::qc) fn isolated_row_insertion(
+    id: u64,
+    row: u8,
+    column: u8,
+    model: u32,
+) -> Result<Vec<u8>> {
+    ensure!(
+        matches!(row, 2 | 3) && column < 8,
+        "invalid isolated QC address"
+    );
+    let (command, body) = action::Action::Insert { row, column, model }.request(id, 'A')?;
     ensure!(
         command == crate::qc::wire::GRID,
         "invalid insertion command"
     );
     Ok(body)
 }
+
+pub(in crate::qc) fn isolated_split(id: u64, points: Split) -> Result<(u16, Vec<u8>)> {
+    action::Action::Split { row: 2, points }.request(id, 'A')
+}
+
 pub(in crate::qc) fn isolated_bypass(
     id: u64,
     column: u8,
