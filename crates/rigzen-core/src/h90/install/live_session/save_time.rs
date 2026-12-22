@@ -26,6 +26,25 @@ fn checked_subdivision(t: &Target) -> Option<u32> {
     .then_some(expected)
 }
 
+pub(super) fn position_warning(t: &Target, value: f32) -> Option<Value> {
+    let rule = LIVE.position_rule(&t.algorithm, t.address[2], &t.control)?;
+    let end = &t.points.as_deref()?[1].row;
+    let position = end.position?;
+    let difference = rule.recall_position_mismatches.iter().find(|d| {
+        d.value.to_bits() == value.to_bits() && d.auditioned.to_bits() == position.to_bits()
+    })?;
+    if end.value.to_bits() != value.to_bits() || checked_subdivision(t).is_none() {
+        return None;
+    }
+    Some(json!({
+        "side":t.side,"algorithm":t.algorithm,"control":t.control,
+        "check":"measured_position_mismatch","requested":value,
+        "position":position,"recalled_position":difference.recalled,
+        "known_nonexact_recall":true,"recall_verified":false,"save_allowed":false,
+        "alternative_requests":[],"requires_new_audition":true
+    }))
+}
+
 /// Only a complete forward movement, matching repeat and reversal adds
 /// these points to the session's targets. Interrupted probes stay separate.
 pub(super) fn require_single<'a>(changes: &[(&'a Target, f32)]) -> Result<Option<&'a [Sample; 2]>> {
@@ -126,6 +145,34 @@ mod tests {
                 Sample::timing_point(address, name, key, 3., 0.46875, 0)?,
             ])),
         })
+    }
+
+    #[test]
+    fn a_known_position_mismatch_blocks_new_saves_at_only_the_measured_pair() -> Result<()> {
+        let key = "FreezeRelease-obj";
+        let label = "Freeze Rel";
+        let mut t = measured("PolySynth", 22, label, key)?;
+        let at = t.address;
+        t.max = 2000.;
+        t.current = 1250.;
+        let pair = |value, position| -> Result<_> {
+            Ok(Some(Box::new([
+                Sample::timing_point_with_max(at, label, key, 1250., 0.5, 20, 2000.)?,
+                Sample::timing_point_with_max(at, label, key, value, position, 20, 2000.)?,
+            ])))
+        };
+        t.points = pair(1316., 0.375)?;
+        assert!(require_single(&[(&t, 1316.)])?.is_some());
+        let check = recall_checks::precision(&t, 1316.).unwrap();
+        assert_eq!(check["check"], "measured_position_mismatch");
+        assert_eq!(check["save_allowed"], false);
+        assert_eq!(check["known_nonexact_recall"], true);
+        assert!(recall_checks::check_new_save(&t, 1316.).is_err());
+        t.points = pair(1316., 0.375_f32.next_up())?;
+        assert!(position_warning(&t, 1316.).is_none());
+        t.points = pair(1315., 0.375)?;
+        assert!(position_warning(&t, 1315.).is_none());
+        Ok(())
     }
 
     #[test]

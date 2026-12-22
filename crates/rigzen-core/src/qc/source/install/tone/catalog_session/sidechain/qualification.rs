@@ -170,6 +170,7 @@ pub struct SidechainTrial {
 pub struct QualifiedSidechain {
     session: Session,
     receipt: Value,
+    discard_checks: Option<[String; 3]>,
 }
 
 impl Session {
@@ -359,7 +360,11 @@ impl SidechainTrial {
             pending: json!([]),
             manual_revision: None,
         };
-        Ok(QualifiedSidechain { session, receipt })
+        Ok(QualifiedSidechain {
+            session,
+            receipt,
+            discard_checks: None,
+        })
     }
 }
 
@@ -367,8 +372,35 @@ impl QualifiedSidechain {
     pub fn receipt(&self) -> &Value {
         &self.receipt
     }
+    /// A complete two-step trial has already proved the reversal. Two fresh
+    /// reads may establish a newer discard baseline, never an edit or save.
+    /// Require both catalogs to match the original blank and the restored
+    /// trial independently, as well as matching each other in order.
+    pub fn recheck_for_discard(mut self, first: VacantGrid, last: VacantGrid) -> Result<Self> {
+        ensure!(
+            self.discard_checks.is_none(),
+            "QC discard already rechecked"
+        );
+        let trial = &self.session.current;
+        for read in [&first, &last] {
+            confirm(trial, read)?;
+            successor(&self.session.history.baseline, read, trial.position(), true)?;
+        }
+        confirm(&first, &last)?;
+        self.discard_checks = Some([
+            fingerprint(trial)?,
+            fingerprint(&first)?,
+            fingerprint(&last)?,
+        ]);
+        self.session.current = last;
+        Ok(self)
+    }
+
     pub fn status(&self) -> Result<Value> {
         let mut status = self.session.status()?;
+        if let Some(checks) = &self.discard_checks {
+            status["discard_observations_sha256"] = json!(checks);
+        }
         status["sidechain_qualification"] = self.receipt.clone();
         Ok(status)
     }
@@ -412,6 +444,6 @@ impl QualifiedSidechain {
     }
 
     pub fn discard(self, draft: &Draft, isolation: Isolation) -> Result<wire::CatalogDiscard> {
-        wire::CatalogDiscard::new(self.session, draft, isolation)
+        wire::CatalogDiscard::plan(self.session, draft, isolation, self.discard_checks)
     }
 }

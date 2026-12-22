@@ -1,6 +1,6 @@
 # Select an upstream sidechain on a verified grid
 
-Start with exactly two blocks on row 1. Put a supported source before a model with a matching `SOURCE` declaration. Models 5018 through 5021, 16007, 16008, 16013, 24004 and 24007 are candidates on CorOS 4.1.0. Each requires the ordinary model evidence for this unit and a fresh check of its own grid. Only model 5018 has a connected source example below. Check `source_models` and `source_cells` in the catalog session scope, then verify that the live selector actually offers this block. The examples below use model 10 at R1C1 and model 5018 at R1C3. Start a [catalog session](qc-catalog.md) without any sidechain declaration and verify the placement. Keep the original catalog session and trial evidence throughout.
+Start with exactly two blocks on row 1. Put a supported source before a model with a matching `SOURCE` declaration. Models 5018 through 5021, 16007, 16008, 16013, 24004 and 24007 are candidates on CorOS 4.1.0. Each requires the ordinary model evidence for this unit and a fresh check of its own grid. The nine models above passed the connected trial described below. Check `source_models` and `source_cells` in the catalog session scope, then verify that the live selector actually offers this block. The examples below use model 10 at R1C1 and model 5018 at R1C3. Start a [catalog session](qc-catalog.md) without any sidechain declaration and verify the placement. Keep the original catalog session and trial evidence throughout.
 
 ```yaml
 format: rigzen.tone
@@ -53,8 +53,21 @@ After a verified return to the original clean blank, include the **whole trial s
 
 The resulting `connected_scope` allows a separate working revision in a new vacant session with the identical two-block grid and defaults. Choose R1C1 or Off on R1C3. Other positions, settings edits while this selector is present, saving, reopening and variation are outside this trial. Editing the sidechain never proves audio performance.
 
+### Confirm a restored trial before discard
+
+Use this check only after a complete qualification has confirmed both requests, the exact restored working grid and an unchanged directory. The pedal must still be on that same unsaved grid. If the offline discard review cannot reconcile the session catalogs, check the original journal. A missing readback, a changed grid or an attempted discard cannot be repaired by this procedure.
+
+For a completed trial without a discard attempt, take two new, consecutive, read-only observations. Replace POSITION with the current vacant working position. Keep both original observation folders and the trial receipt intact.
+
+```sh
+rigzen read qc --target --vacant-position POSITION --out SESSION/sidechain-trial/discard-check
+rigzen read qc --target --vacant-position POSITION --out SESSION/sidechain-trial/discard-repeat
+```
+
+Both reads must match the verified return, each other and the original session’s device, catalog definitions and directory. They must be later than the trial and in order. Each must reproduce the complete restored working bytes. Preview the discard again. Inspect `discard_observations_sha256` and the destination. The new approval binds all three observations. Changing or removing a read invalidates it. This grants no edit or save permission.
+
 ## Connected result
 
-On a full-size QC with CorOS 4.1.0, a Windows trial selected R1C1 in one request. The working grid changed exactly the R1C1 source flag, the R1C3 sink flag and all eight shared selector values. Repeating the selection needed zero writes. A separate Off revision restored the original working bytes exactly. Its repeat also needed zero writes. Audio and recall of an active sidechain remain unverified.
+On a full-size QC with CorOS 4.1.0, Windows trials selected R1C1 in one request for each of the nine SOURCE models listed above. The working grid changed exactly the R1C1 source flag, the R1C3 sink flag and all eight shared selector values. Repeating the selection needed zero writes. A separate Off revision restored the original working bytes exactly on every model. Its repeat also needed zero writes. Discard returned to the clean blank and preserved all 256 directory entries in each trial. Audio and recall of an active sidechain remain unverified.
 
 A second working session selected R1C2 for a sink at R1C4 after removing a split and unlinking the lower rows. Rigzen verified the source selection and Off on the same grid. Both repeated previews requested zero changes. The test ended with a verified discard and no save.

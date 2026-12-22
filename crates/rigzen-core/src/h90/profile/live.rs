@@ -104,6 +104,16 @@ pub(in crate::h90) enum ProbeKind {
     Time,
 }
 
+/// A recorded discrepancy limits saving. Never use the recalled position
+/// to synthesize a new request or to relax the exact comparison.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::h90) struct RecallPositionMismatch {
+    pub value: f32,
+    pub auditioned: f32,
+    pub recalled: f32,
+}
+
 /// This identifies a candidate for a single normalized position probe.
 /// It does not declare any input syntax, conversion or writable domain.
 #[derive(Deserialize)]
@@ -122,6 +132,8 @@ pub(in crate::h90) struct Position {
     /// A nonzero subdivision is preservable only for this exact unsynced
     /// field. All other timing projections still require an explicit zero.
     pub dormant_subdivision: Option<u32>,
+    #[serde(default)]
+    pub recall_position_mismatches: Vec<RecallPositionMismatch>,
     // Exact legacy widget identity. These are never a writable interval.
     pub bounds: Option<[f32; 2]>,
     #[serde(default)]
@@ -298,6 +310,20 @@ impl Live {
         }
         for p in &self.positions {
             let (name, index, label) = (p.algorithm, p.index, p.label);
+            let mut observed = BTreeSet::new();
+            for mismatch in &p.recall_position_mismatches {
+                ensure!(
+                    p.probe == ProbeKind::Time
+                        && p.guarded_save.is_some()
+                        && mismatch.value.is_finite()
+                        && (0.0..=1.0).contains(&mismatch.auditioned)
+                        && (0.0..=1.0).contains(&mismatch.recalled)
+                        && mismatch.auditioned != mismatch.recalled
+                        && observed
+                            .insert((mismatch.value.to_bits(), mismatch.auditioned.to_bits())),
+                    "invalid H90 recall position mismatch for {name}.{label}"
+                );
+            }
             ensure!(
                 addresses.insert((name, index))
                     && labels.insert((name, label))

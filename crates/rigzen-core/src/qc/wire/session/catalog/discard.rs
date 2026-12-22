@@ -21,13 +21,25 @@ pub struct CatalogDiscardPermit(CatalogDiscard);
 
 fn same_context(prior: &VacantGrid, later: &VacantGrid) -> Result<()> {
     ensure!(
-        prior.observed_us() < later.observed_us()
-            && prior.device() == later.device()
-            && prior.target_data().0 == later.target_data().0
-            && Repository::read(prior.target_data().1)
-                .compare(&Repository::read(later.target_data().1))
-                .compatible,
-        "QC device, directory, catalog or observation order changed"
+        prior.observed_us() < later.observed_us(),
+        "QC discard observations are out of order"
+    );
+    ensure!(
+        prior.device() == later.device(),
+        "QC discard device changed"
+    );
+    ensure!(
+        prior.target_data().0 == later.target_data().0,
+        "QC discard directory changed"
+    );
+    let comparison =
+        Repository::read(prior.target_data().1).compare(&Repository::read(later.target_data().1));
+    ensure!(
+        comparison.compatible,
+        "QC discard catalog check failed ({}, {} of {} model blobs changed)",
+        comparison.report["comparison"],
+        comparison.report["changed_blob_count"],
+        comparison.report["nonempty_blob_count"]
     );
     Ok(())
 }
@@ -50,19 +62,19 @@ impl CatalogDiscard {
         draft: &Draft,
         isolation: Isolation,
     ) -> Result<Self> {
+        Self::plan(session, draft, isolation, None)
+    }
+
+    pub(in crate::qc) fn plan(
+        session: catalog_session::Session,
+        draft: &Draft,
+        isolation: Isolation,
+        discard_checks: Option<[String; 3]>,
+    ) -> Result<Self> {
         // The same exact-definition and manual-edit checks as persistence
         // apply before we can propose losing any unsaved settings.
         let (baseline, trial, _, library) = session.into_discard(draft)?;
-        Self::review_trial(baseline, trial, draft.id()?, library, isolation)
-    }
-
-    fn review_trial(
-        baseline: VacantGrid,
-        trial: VacantGrid,
-        definition: String,
-        library: Option<AssetLibrary>,
-        isolation: Isolation,
-    ) -> Result<Self> {
+        let definition = draft.id()?;
         ensure!(isolation.h90_slot.is_none(), "no H90 in a catalog discard");
         same_context(&baseline, &trial)?;
         let blank = blank_review(&baseline, baseline.report(false)?);
@@ -95,6 +107,9 @@ impl CatalogDiscard {
             "requires_exact_working_grid":true, "selection_requests":1,
             "sends_save":false,"sends_grid_edit":false,"automatic_retry":false,
         });
+        if let Some(checks) = discard_checks {
+            review["discard_observations_sha256"] = json!(checks);
+        }
         let id = digest(&serde_json::to_vec(&(
             &review,
             baseline.report(true)?,

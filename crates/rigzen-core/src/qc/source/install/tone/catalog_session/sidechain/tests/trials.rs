@@ -120,6 +120,64 @@ fn four_exact_trials_are_discard_only_and_replay_every_observation() -> Result<(
         let (mut loaded, _, _) = raw(sink)?;
         loaded.bind_review(b"independent scene trial", b"events");
         let restored = || plan()?.verify(&record, &result, observed, observed(3)?);
+        for (a, b) in [
+            (observed(3)?, observed(5)?),
+            (observed(5)?, observed(4)?),
+            (observed(4)?, observed(4)?),
+            (read(8, 7, true, &active)?, observed(5)?),
+            (observed(4)?, read(9, 7, true, &active)?),
+            (observed(4)?, read(9, 7, false, &before)?),
+            (observed(4)?, read(9, 8, true, &before)?),
+        ] {
+            assert!(restored()?.recheck_for_discard(a, b).is_err());
+        }
+        let fresh = || restored()?.recheck_for_discard(observed(4)?, observed(5)?);
+        assert!(
+            fresh()?
+                .recheck_for_discard(observed(6)?, observed(7)?)
+                .is_err()
+        );
+        let checked = fresh()?.discard(&d, Isolation::default())?;
+        let checked_id = checked.review()["discard_id"].as_str().unwrap().to_string();
+        let checked_intent = serde_json::to_vec_pretty(checked.review())?;
+        assert_ne!(checked_id, discard_id);
+        assert!(checked.authorize(&discard_id).is_err());
+        let alternate = restored()?.recheck_for_discard(observed(4)?, observed(6)?)?;
+        assert!(
+            alternate
+                .discard(&d, Isolation::default())?
+                .authorize(&checked_id)
+                .is_err()
+        );
+        let blank = read(11, 4, false, &rehearsal::blank(true)?.encode_to_vec())?;
+        let verified = fresh()?
+            .discard(&d, Isolation::default())?
+            .authorize(&checked_id)?
+            .verify(&observed(6)?, &blank)?;
+        let verified = serde_json::to_vec_pretty(&verified)?;
+        let (mut other, _, _) = raw(sink)?;
+        other.bind_review(b"independent scene trial", b"events");
+        assert!(
+            restored()?
+                .import(
+                    &mut other,
+                    &d,
+                    &checked_intent,
+                    &verified,
+                    &observed(6)?,
+                    &blank
+                )
+                .is_err()
+        );
+        fresh()?.import(
+            &mut other,
+            &d,
+            &checked_intent,
+            &verified,
+            &observed(6)?,
+            &blank,
+        )?;
+        assert_eq!(scope(&other, sink).unwrap()["permits_save"], false);
         assert!(
             restored()?
                 .import(&mut loaded, &d, &intent, b"{}", &last, &returned)

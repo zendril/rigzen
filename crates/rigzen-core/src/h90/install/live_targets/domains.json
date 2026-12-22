@@ -429,7 +429,7 @@
   {"algorithm":"PolyFlex","index":15,"label":"AE Hold Time","probe":"time","replay_only":true},
   {"algorithm":"PolySynth","index":1,"label":"Attack","probe":"time"},
   {"algorithm":"PolySynth","index":8,"label":"LFO Rate","probe":"time","guarded_save":"LFORate-obj","dormant_subdivision":18},
-  {"algorithm":"PolySynth","index":22,"label":"Freeze Rel","probe":"time","guarded_save":"FreezeRelease-obj","dormant_subdivision":20},
+  {"algorithm":"PolySynth","index":22,"label":"Freeze Rel","probe":"time","guarded_save":"FreezeRelease-obj","dormant_subdivision":20,"recall_position_mismatches":[{"value":1316,"auditioned":0.375,"recalled":0.374926894903183}]},
   {"algorithm":"Prism Shift","index":14,"label":"Slew Time","probe":"time"},
   {"algorithm":"Quadravox","index":4,"label":"Pitch C","probe":"legacy"},
   {"algorithm":"Quadravox+","index":1,"label":"Pitch Mix","probe":"object"},

@@ -62,11 +62,11 @@ fn missing_or_invalid_documents_fail_before_use() {
 
 #[test]
 fn malformed_sections_and_dangling_cross_references_are_rejected() {
-    let reject = |key: &str, edit: fn(&mut Value)| {
+    fn reject(key: &str, edit: impl FnOnce(&mut Value)) {
         let mut files = defaults();
         change(&mut files, key, edit);
         assert!(validate(&files).is_err(), "{key}");
-    };
+    }
     reject("models", |v| {
         v["algorithms"][0]["working_inputs"][0]["index"] = json!(42)
     });
@@ -131,6 +131,23 @@ fn malformed_sections_and_dangling_cross_references_are_rejected() {
             .unwrap();
         row.as_object_mut().unwrap().remove("guarded_save");
     });
+    for invalid in [
+        json!([{"value":8,"auditioned":0.25,"recalled":0.25}]),
+        json!([{"value":8,"auditioned":0.25,"recalled":1.01}]),
+        json!([{"value":8,"auditioned":-0.25,"recalled":0.0}]),
+        json!([{"value":8,"auditioned":0.25,"recalled":0.3},
+               {"value":8,"auditioned":0.25,"recalled":0.4}]),
+    ] {
+        reject("domains", |v| {
+            let row = v
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|r| r["recall_position_mismatches"].is_array())
+                .unwrap();
+            row["recall_position_mismatches"] = invalid;
+        });
+    }
     reject("domains", |v| v[0]["index"] = json!(1));
     reject("domains", |v| v[0]["widget"] = json!(19));
     reject("domains", |v| v[0]["command"] = json!("unknown"));
