@@ -1,6 +1,6 @@
 # Select an upstream sidechain on a verified grid
 
-Start with exactly two blocks on row 1. Put a supported source before a model with a matching `SOURCE` declaration. Models 5018 through 5021, 16007, 16008, 16013, 24004 and 24007 are candidates on CorOS 4.1.0. Each requires the ordinary model evidence for this unit and a fresh check of its own grid. The nine models above passed the connected trial described below. Check `source_models` and `source_cells` in the catalog session scope, then verify that the live selector actually offers this block. The examples below use model 10 at R1C1 and model 5018 at R1C3. Start a [catalog session](qc-catalog.md) without any sidechain declaration and verify the placement. Keep the original catalog session and trial evidence throughout.
+Start with exactly two blocks on row 1. Put a supported source before a model with a matching `SOURCE` declaration. Models 5018 through 5021, 16007, 16008, 16013, 24004 and 24007 are candidates on CorOS 4.1.0. Each requires the ordinary model evidence for this unit and a fresh check of its own grid. These nine models passed the connected trial below. Four more require [a separate qualification](#qualify-a-different-selector-on-a-vacant-grid). Check `source_models` and `source_cells` in the catalog session scope, then verify that the live selector actually offers this block. The examples below use model 10 at R1C1 and model 5018 at R1C3. Start a [catalog session](qc-catalog.md) without any sidechain declaration and verify the placement. Keep the original catalog session and trial evidence throughout.
 
 ```yaml
 format: rigzen.tone
@@ -68,6 +68,10 @@ Both reads must match the verified return, each other and the original sessionâ€
 
 ## Connected result
 
-On a full-size QC with CorOS 4.1.0, Windows trials selected R1C1 in one request for each of the nine SOURCE models listed above. The working grid changed exactly the R1C1 source flag, the R1C3 sink flag and all eight shared selector values. Repeating the selection needed zero writes. A separate Off revision restored the original working bytes exactly on every model. Its repeat also needed zero writes. Discard returned to the clean blank and preserved all 256 directory entries in each trial. Audio and recall of an active sidechain remain unverified.
+On a full-size QC with CorOS 4.1.0, Windows trials selected R1C1 in one request for each of the nine SOURCE models listed above. The working grid changed exactly the R1C1 source flag, the R1C3 sink flag and all eight shared selector values. Repeating the selection needed zero writes. A separate Off revision restored the original working bytes exactly on every model. Its repeat also needed zero writes. Discard returned to the clean blank and preserved all 256 directory entries in each trial.
+
+The four models with separate qualification also passed both requests and exact restoration. For Multivoicer, two independent observations confirmed the restored state before discard. A new session for each of the four then selected R1C1, repeated with zero writes, selected Off and repeated with zero writes. Each session restored the original working bytes and returned to the clean blank with all 256 records unchanged.
+
+Together these tests cover all 13 declared models on the tested two-block layout. The four additional models remain restricted to their qualified defaults. Audio and recall of an active sidechain remain unverified.
 
 A second working session selected R1C2 for a sink at R1C4 after removing a split and unlinking the lower rows. Rigzen verified the source selection and Off on the same grid. Both repeated previews requested zero changes. The test ended with a verified discard and no save.
