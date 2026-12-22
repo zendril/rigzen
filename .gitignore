@@ -25,6 +25,12 @@ rigzen-levels.html
 !/crates/rigzen-core/src/h90/source/native_legacy.json
 !/crates/rigzen-core/src/h90/comparison/native_controls/profiles.json
 !/crates/rigzen-core/src/qc/models.json
+!/crates/rigzen-core/src/qc/catalog_rules.json
+!/crates/rigzen-core/src/device_profile/revisions.json
+!/crates/rigzen-core/src/h90/install/live_session/activation.json
+!/crates/rigzen-core/src/h90/install/live_targets/domains.json
+!/crates/rigzen-core/src/h90/comparison/native_controls/menus.json
+!/crates/rigzen-core/src/h90/source/assignments.json
 *.yaml
 !/crates/rigzen-core/src/qc/source/install/tone/example.yaml
 *.yml

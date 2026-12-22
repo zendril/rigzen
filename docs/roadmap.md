@@ -310,6 +310,10 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 
 ## Firmware compatibility and rig migration
 
+- [x] Load [versioned QC and H90 profiles](device-profiles.md) at startup. Validate and compare declarations, stage independent local updates and roll back by device. Verify that the exported profiles reproduce the existing capability inventory exactly.
+- [x] Build pending firmware reviews, plan verification from checked evidence and preview migration of standalone QC tones, catalog drafts and supported H90 definitions. Test stale identities, omitted settings, mapping conflicts and refusal of unverified hardware access offline.
+- [ ] Qualify each new physical release against its exact identity, transport, declarations, operation readbacks and saved recalls. A pending candidate cannot establish these results.
+
 - [ ] Track compatibility by device, firmware, file layout and operation. Start with the CorOS 4.1.0 handshake and H90 program and assignment layouts. Test old and new codecs and transports in `rigzen-core`, share CLI and MCP validation and keep unverified live operations blocked.
 - [ ] Preview migrations of older sources, collections, recipes and native exports to an explicit target. Version Rigzen schemas separately from device firmware. Report changed defaults, missing assets and unsupported mappings. Block lossy conversions and write only to new files.
 - [ ] Verify synthetic migrations by rebuilding and comparing scenes, routing, controls, MIDI, assignments and shared program references. Check repeat migration and recovery from untouched originals. Require separate authorized save, recall and independent readback before claiming hardware compatibility.

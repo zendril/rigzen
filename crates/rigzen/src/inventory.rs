@@ -38,7 +38,7 @@ pub(crate) struct Inputs {
 
 #[derive(Args, Deserialize, rmcp::schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct Filter {
+pub(crate) struct Filter {
     /// One of the kinds in the summary.
     #[arg(long)]
     kind: Option<String>,
@@ -58,13 +58,25 @@ struct Filter {
 
 impl Filter {
     fn query(&self, report: &Inventory) -> Result<serde_json::Value> {
-        report.query(Query {
+        report.query(self.options())
+    }
+
+    pub(crate) fn requested(&self) -> bool {
+        self.kind.is_some()
+            || self.search.is_some()
+            || self.stage.is_some()
+            || self.state.is_some()
+            || self.offset.is_some()
+    }
+
+    pub(crate) fn options(&self) -> Query<'_> {
+        Query {
             kind: self.kind.as_deref(),
             search: self.search.as_deref(),
             stage: self.stage.as_deref(),
             state: self.state.as_deref(),
             offset: self.offset.unwrap_or(0),
-        })
+        }
     }
 }
 
@@ -221,25 +233,26 @@ impl Manifest {
     }
 }
 
+pub(crate) fn from_manifest(path: &Path) -> Result<Inventory> {
+    let m: Manifest =
+        serde_json::from_value(rigzen_core::device_profile::strict_json(&read(path)?)?)?;
+    ensure!(
+        m.qc.is_some() || m.h90.is_some(),
+        "empty inventory manifest"
+    );
+    m.load(path.parent().context("missing manifest folder")?)
+}
+
 impl Inputs {
     pub(crate) fn run(self) -> Result<()> {
         let f = self.filter;
-        let query = f.kind.is_some()
-            || f.search.is_some()
-            || f.stage.is_some()
-            || f.state.is_some()
-            || f.offset.is_some();
+        let query = f.requested();
         ensure!(
             !query || (!self.mcp && self.out.is_none() && self.html.is_none()),
             "use filters only for a CLI query"
         );
         let report = if let Some(path) = self.manifest {
-            let m: Manifest = serde_json::from_slice(&read(&path)?)?;
-            ensure!(
-                m.qc.is_some() || m.h90.is_some(),
-                "empty inventory manifest"
-            );
-            m.load(path.parent().context("missing manifest folder")?)?
+            from_manifest(&path)?
         } else {
             let qc = self.catalog.map(|catalog| Quad {
                 catalog,

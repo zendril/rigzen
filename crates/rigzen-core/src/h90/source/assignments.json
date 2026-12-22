@@ -1,0 +1,7 @@
+[
+  ["Hall","Size",{"knob":8,"key":"size","kind":"hot_switch","sides":["A"]}],
+  ["Hall","High Level",{"knob":5,"key":"hilv","kind":"expression","sides":["A"]}],
+  ["Looper","Mix",{"knob":10,"key":"mmix","kind":"expression","sides":["A"]}],
+  ["RingMod","Speed",{"knob":7,"key":"sped","kind":"expression","sides":["A"]}],
+  ["ModEchoVerb","Flanger Mix",{"knob":3,"key":"fxmx","kind":"expression","sides":["A"]}]
+]

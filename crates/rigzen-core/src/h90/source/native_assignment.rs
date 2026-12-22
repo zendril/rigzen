@@ -21,31 +21,36 @@ struct Editable {
 // side, backed by both an exact assignment record and its JSON mirrors.
 type Candidate = (&'static str, &'static Binding);
 type Supplement = (&'static str, &'static str, Binding);
-static SUPPLEMENTAL: std::sync::LazyLock<Vec<Supplement>> = std::sync::LazyLock::new(|| {
-    [
-        ("Hall", "Size", 8, "size", Kind::HotSwitch),
-        ("Hall", "High Level", 5, "hilv", Kind::Expression),
-        ("Looper", "Mix", 10, "mmix", Kind::Expression),
-        ("RingMod", "Speed", 7, "sped", Kind::Expression),
-        ("ModEchoVerb", "Flanger Mix", 3, "fxmx", Kind::Expression),
-    ]
-    .into_iter()
-    .map(|(name, label, knob, key, kind)| {
-        (
-            name,
-            label,
-            Binding {
-                key,
-                knob,
-                kind,
-                sides: vec!['A'],
-                editable_cc: Vec::new(),
-                variation: None,
-            },
-        )
-    })
-    .collect()
-});
+static SUPPLEMENTAL: std::sync::LazyLock<Vec<Supplement>> =
+    std::sync::LazyLock::new(|| crate::h90::profile::active("assignments"));
+
+pub(super) fn validate_profile(input: Sections<'_>, catalog: &Catalog) -> Result<()> {
+    let extra = input.read::<Vec<Supplement>>("assignments")?;
+    ensure!(!extra.is_empty(), "empty supplemental H90 assignments");
+    let mut targets = BTreeSet::new();
+    let mut labels = BTreeSet::new();
+    for (name, label, target) in extra {
+        let layout = catalog
+            .native
+            .effects
+            .get(name)
+            .context("unknown H90 assignment layout")?;
+        ensure!(
+            catalog.book.named(name).is_none()
+                && layout.product.is_some()
+                && targets.insert((name, target.knob))
+                && labels.insert((name, label))
+                && crate::h90::profile::text(label)
+                && target.sides == ['A']
+                && target.editable_cc.is_empty()
+                && target.variation.is_none()
+                && matches!(target.kind, Kind::HotSwitch | Kind::Expression)
+                && layout.knob(target.knob, target.key),
+            "invalid H90 supplemental assignment {name}.{label}"
+        );
+    }
+    Ok(())
+}
 
 fn candidates(
     name: &str,

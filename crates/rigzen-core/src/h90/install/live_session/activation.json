@@ -1,0 +1,39 @@
+[
+  {
+    "algorithm":"SP2016 Reverb","selector":"ReverbType","index":1,
+    "controls":{
+      "Low Freq":["Vntg St Room","Vntg Room","Mdrn St Room","Mdrn Room"],
+      "Low Gain":["Vntg St Room","Vntg Room","Mdrn St Room","Mdrn Room"],
+      "High Freq":["Vntg St Room","Vntg Room","Mdrn St Room","Mdrn Room"],
+      "High Gain":["Vntg St Room","Vntg Room","Mdrn St Room","Mdrn Room"]
+    }
+  },
+  {
+    "algorithm":"Instant Phaser","selector":"Source","index":1,
+    "read_only_choices":"Oscillator,Envelope,Manual,Osc + Env,Osc + Man,Env + Man,All",
+    "controls":{
+      "Manual":["Manual","Osc + Man","Env + Man","All"],
+      "Env Thresh":["Envelope","Osc + Env","Env + Man","All"]
+    }
+  },
+  {
+    "algorithm":"Instant Flanger","selector":"Source","index":1,
+    "read_only_choices":"Oscillator,Manual,Envelope,Osc + Man,Osc + Env,Man + Env,All",
+    "controls":{
+      "Manual":["Manual","Osc + Man","Man + Env","All"],
+      "Env Thresh":["Envelope","Osc + Env","Man + Env","All"]
+    }
+  },
+  {
+    "algorithm":"MicroPitch","selector":"Shape","index":6,
+    "controls":{"Mod Rate":["LFO"]}
+  },
+  {
+    "algorithm":"Stutter","selector":"Trigger Mode","index":3,
+    "controls":{"Chance":["Chance"],"Env Sens":["Envelope"]}
+  },
+  {
+    "algorithm":"VocalShift","selector":"Quant","index":4,
+    "controls":{"Quant Error":["on"]}
+  }
+]

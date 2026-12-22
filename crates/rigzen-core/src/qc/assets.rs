@@ -1,4 +1,5 @@
 //! Local QC library metadata. Keep device keys out of drafts and search results.
+use super::profile::RULES;
 use crate::firmware::COROS;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -15,12 +16,7 @@ pub(super) enum Kind {
 
 impl Kind {
     fn for_model(id: u32) -> Result<Self> {
-        match id {
-            14000 => Ok(Self::CaptureV1),
-            14001 => Ok(Self::CaptureV2),
-            29001..=29008 => Ok(Self::Ir),
-            _ => anyhow::bail!("model {id} has no known local asset selector"),
-        }
+        Ok(RULES.loader(id)?.kind)
     }
 }
 
@@ -157,10 +153,16 @@ impl AssetLibrary {
                 next = Some(i);
                 break;
             }
-            let model = match a.kind {
-                Kind::CaptureV1 => 14000,
-                Kind::CaptureV2 => 14001,
-                Kind::Ir => model.unwrap_or(29001),
+            let model = match model {
+                Some(id) => id,
+                None => {
+                    RULES
+                        .asset_loaders
+                        .iter()
+                        .find(|l| l.kind == a.kind && l.channels == 1)
+                        .context("missing QC asset loader")?
+                        .id
+                }
             };
             results.push(
                 json!({"kind":a.kind,"name":a.name,"factory":a.factory,"loader":model,
@@ -187,12 +189,8 @@ impl AssetLibrary {
     }
 
     pub(super) fn resolve(&self, id: u32, names: &[String]) -> Result<Vec<Selection>> {
-        let count = match id {
-            29003 | 29004 | 29007 | 29008 => 2,
-            _ => 1,
-        };
         ensure!(
-            names.len() == count,
+            names.len() == RULES.loader(id)?.channels,
             "wrong number of files for this QC loader"
         );
         names
@@ -213,7 +211,9 @@ impl AssetLibrary {
     /// A manual file change is safe to adopt only with an unambiguous name
     /// and a matching key from this exact inventory.
     pub(super) fn identify(&self, model: u32, channel: usize, value: &str) -> Result<Selection> {
-        let kind = Kind::for_model(model)?;
+        let loader = RULES.loader(model)?;
+        ensure!(channel < loader.channels, "invalid QC loader channel");
+        let kind = loader.kind;
         let file = self
             .entries
             .iter()

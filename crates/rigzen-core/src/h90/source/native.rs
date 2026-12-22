@@ -1,6 +1,7 @@
 //! Private library examples are starting sounds. Their parameters are not
 //! factory defaults and the example does not extend any transport registry.
 use super::*;
+use crate::h90::profile::{Catalog, Sections};
 use crate::{
     digest,
     h90::{
@@ -11,6 +12,15 @@ use crate::{
     source::Adjustment,
 };
 use std::sync::Arc;
+
+pub(super) fn validate_profile(
+    input: Sections<'_>,
+    catalog: &Catalog,
+    display: &BTreeMap<String, display::Display>,
+) -> Result<()> {
+    native_edit::validate_profile(input, catalog, display)?;
+    native_assignment::validate_profile(input, catalog)
+}
 
 #[path = "native_assignment.rs"]
 mod native_assignment;

@@ -39,10 +39,126 @@ struct Layout {
     menus: BTreeMap<String, (u32, String)>,
 }
 
-static LAYOUTS: LazyLock<BTreeMap<String, Layout>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("native_legacy.json"))
-        .expect("invalid H90 legacy edit profiles")
-});
+static LAYOUTS: LazyLock<BTreeMap<String, Layout>> =
+    LazyLock::new(|| crate::h90::profile::active("native_legacy"));
+
+pub(super) fn validate_profile(
+    input: Sections<'_>,
+    catalog: &Catalog,
+    displays: &BTreeMap<String, display::Display>,
+    profiles: &BTreeMap<String, Profile>,
+) -> Result<()> {
+    let layouts = input.read::<BTreeMap<String, Layout>>("native_legacy")?;
+    ensure!(!layouts.is_empty(), "empty H90 legacy layouts");
+    for (name, p) in &layouts {
+        let layout = catalog
+            .native
+            .effects
+            .get(name)
+            .context("missing H90 legacy layout")?;
+        ensure!(
+            layout.product.is_some()
+                && layout.code == p.code
+                && matches!(p.side, 'A' | 'B')
+                && (!(p.tempo_mode || p.payload_sync) || p.fields.is_empty()),
+            "incompatible H90 legacy effect {name}"
+        );
+        let float = |key: &str| {
+            layout
+                .controls
+                .iter()
+                .any(|r| r.kind == NativeKind::Float && r.saved.as_deref() == Some(key))
+        };
+        for (key, ids) in &p.controllers {
+            ensure!(
+                !ids.is_empty()
+                    && ids.iter().collect::<BTreeSet<_>>().len() == ids.len()
+                    && ids.iter().all(|&id| match key.as_str() {
+                        HOT => id == 2,
+                        OUTPUT => matches!(id, 3 | 5),
+                        _ => id <= 5 && float(key),
+                    }),
+                "invalid H90 controller for {name}.{key}"
+            );
+        }
+        ensure!(
+            p.preserved_switch
+                .iter()
+                .all(|k| p.controllers.contains_key(k))
+                && p.preserved_switch
+                    .iter()
+                    .chain(&p.preserved_expression)
+                    .chain(p.selectors.keys())
+                    .all(|k| float(k)),
+            "invalid H90 legacy mirror or selector in {name}"
+        );
+        let mut labels = BTreeSet::new();
+        let mut keys = BTreeSet::new();
+        let mut editable = |label: &str, key: &str| {
+            labels.insert(label.to_owned())
+                && keys.insert(key.to_owned())
+                && !p.controllers.contains_key(key)
+                && !p.selectors.contains_key(key)
+                && !p
+                    .preserved_expression
+                    .iter()
+                    .chain(&p.preserved_switch)
+                    .any(|k| k == key)
+        };
+        for (label, key) in &p.fields {
+            let domain = if name == "Rotary" {
+                catalog.book.named(name).is_some_and(|m| {
+                    m.code != p.code
+                        && matches!(key.as_str(), "mmis" | "tone" | "dmod" | "smod")
+                        && m.controls.iter().any(|f| f.name == label && f.key == key)
+                })
+            } else {
+                displays.get(name).is_some_and(|d| unconditional(d, label))
+            };
+            ensure!(
+                domain && float(key) && editable(label, key),
+                "invalid H90 legacy field {name}.{label}"
+            );
+        }
+        for (key, &index) in &p.independent {
+            let d = catalog
+                .live
+                .numeric(name, index)
+                .context("unknown H90 legacy numeric domain")?;
+            ensure!(
+                layout
+                    .controls
+                    .get(index as usize)
+                    .is_some_and(|r| r.kind == NativeKind::Float && r.saved.as_ref() == Some(key))
+                    && editable(d.label, key),
+                "invalid H90 independent numeric control {name}.{key}"
+            );
+        }
+        for (key, (index, label)) in &p.menus {
+            ensure!(
+                catalog.live.menu(name, *index, label).is_some()
+                    && layout.controls.get(*index as usize).is_some_and(|r| r.kind
+                        == NativeKind::Integer
+                        && r.saved.as_ref() == Some(key))
+                    && editable(label, key),
+                "invalid H90 legacy menu {name}.{label}"
+            );
+        }
+        ensure!(!keys.is_empty(), "empty H90 legacy control set in {name}");
+        if let Some(Profile::Json { fields, codes, .. }) = profiles.get(name)
+            && codes.contains(&p.code)
+        {
+            ensure!(
+                fields
+                    .iter()
+                    .all(|(label, key)| p.fields.get(label) == Some(key)
+                        || p.preserved_expression.contains(key)),
+                "conflicting H90 saved bindings for {name}"
+            );
+        }
+    }
+    Ok(())
+}
 
 const HOT: &str = "alg-hotknob-obj";
 const OUTPUT: &str = "alg-out-gain-obj";

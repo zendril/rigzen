@@ -40,6 +40,7 @@ const DOCS: &[&str] = &[
     "docs/scene-map.md",
     "docs/roadmap.md",
     "docs/profiles.md",
+    "docs/device-profiles.md",
     "docs/source.md",
     "docs/install.md",
 ];

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod h90;
+pub mod profile;
 mod qc;
 mod qc_saved;
 mod roadmap;
@@ -99,6 +100,7 @@ impl Row {
 
 #[derive(Default)]
 pub struct Builder {
+    scopes: BTreeMap<String, String>,
     rows: Vec<Row>,
     qc: Option<Value>,
     qc_scope: Option<qc_saved::Scope>,
@@ -112,6 +114,9 @@ pub struct Builder {
 
 #[derive(Serialize)]
 pub struct Inventory {
+    // Pseudonymous input bindings only. The original inventory format is unchanged.
+    #[serde(skip)]
+    scopes: BTreeMap<String, String>,
     header: Value,
     rows: Vec<Row>,
 }
@@ -196,8 +201,14 @@ impl Builder {
         let report = session.controls_with_saving(library)?;
         let proof = session.inventory_reversals(history)?;
         self.example(&report, pair, &proof)?;
+        self.scopes.insert(
+            format!("h90/{:02}", self.selections.len()),
+            profile::hash(&(&key, &report["selection_id"]))?,
+        );
         if self.h90.is_none() {
             self.library(library)?;
+            self.scopes
+                .insert("h90/library".into(), profile::hash(&key)?);
             self.library_id = Some(key);
         }
         Ok(())
@@ -316,6 +327,7 @@ impl Builder {
                 "review_required":true,"executable":false},
         });
         Ok(Inventory {
+            scopes: self.scopes,
             header,
             rows: self.rows,
         })

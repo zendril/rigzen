@@ -66,25 +66,8 @@ struct Unit {
 }
 
 pub(super) fn setting_key(id: u32, i: usize) -> String {
-    let Some(c) = crate::qc::models::control(id, i) else {
-        return format!("native [{i}]");
-    };
-    let duplicate = crate::qc::models::fields(id)
-        .is_some_and(|items| items.iter().filter(|p| p.name == c.name).count() > 1);
-    let mut key = if duplicate {
-        format!("{} [{i}]", c.name)
-    } else {
-        c.name.into()
-    };
-    if let Some(r) = c.range().filter(|r| {
-        !matches!(
-            r.unit,
-            "knob" | "pan" | "balance" | "position" | "bipolar" | "ratio"
-        )
-    }) {
-        key.push_str(&format!(" ({})", r.unit));
-    }
-    key
+    let fields = crate::qc::models::fields(id).unwrap_or_default();
+    crate::qc::profile::RULES.setting_key(fields, i)
 }
 fn show<T: Serialize>(v: States<T>) -> Result<Value> {
     Ok(match v {

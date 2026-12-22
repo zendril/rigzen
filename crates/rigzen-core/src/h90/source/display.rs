@@ -3,6 +3,7 @@
 //! See docs/h90.md for the chapters and scope. No device keys, native
 //! defaults, encoders or assignments can be derived from these domains.
 use super::*;
+use crate::h90::profile::{Sections, text};
 use std::sync::LazyLock;
 
 #[derive(Deserialize, Serialize)]
@@ -46,32 +47,89 @@ pub(super) struct Display {
     pub(super) controls: BTreeMap<String, Domain>,
 }
 
-pub(super) static DISPLAY: LazyLock<BTreeMap<String, Display>> = LazyLock::new(|| {
-    let parse = |raw| {
-        serde_json::from_str::<BTreeMap<String, Display>>(raw)
-            .expect("invalid bundled H90 display profiles")
-    };
-    let mut profiles = parse(include_str!("display.json"));
-    for raw in [
-        include_str!("display_working.json"),
-        include_str!("display_objects.json"),
-    ] {
-        for (name, supplemental) in parse(raw) {
-            let profile = profiles.entry(name).or_insert_with(|| Display {
+pub(super) static DISPLAY: LazyLock<BTreeMap<String, Display>> =
+    LazyLock::new(|| load(Sections::Active).expect("validated H90 displays"));
+
+pub(super) fn load(input: Sections<'_>) -> Result<BTreeMap<String, Display>> {
+    let mut profiles = input.read::<BTreeMap<String, Display>>("display")?;
+    ensure!(!profiles.is_empty(), "empty H90 displays");
+    for section in ["display_working", "display_objects"] {
+        let extra = input.read::<BTreeMap<String, Display>>(section)?;
+        ensure!(!extra.is_empty(), "empty H90 {section}");
+        for (name, supplemental) in extra {
+            let profile = profiles.entry(name.clone()).or_insert_with(|| Display {
                 chapter: supplemental.chapter.clone(),
                 working_ranges: BTreeSet::new(),
                 controls: BTreeMap::new(),
             });
-            assert_eq!(profile.chapter, supplemental.chapter);
+            ensure!(
+                profile.chapter == supplemental.chapter && !supplemental.controls.is_empty(),
+                "inconsistent H90 display supplement for {name}"
+            );
             for (label, domain) in supplemental.controls {
-                assert!(matches!(domain, Domain::Number { requires: None, .. }));
+                ensure!(
+                    matches!(domain, Domain::Number { requires: None, .. })
+                        && !profile.controls.contains_key(&label),
+                    "duplicate or nonnumeric H90 supplemental display {name}.{label}"
+                );
                 profile.working_ranges.insert(label.clone());
-                assert!(profile.controls.insert(label, domain).is_none());
+                profile.controls.insert(label, domain);
             }
         }
     }
-    profiles
-});
+    for (name, profile) in &profiles {
+        ensure!(
+            text(name) && text(&profile.chapter) && !profile.controls.is_empty(),
+            "incomplete H90 display {name}"
+        );
+        for (label, domain) in &profile.controls {
+            ensure!(
+                text(label) && domain.valid(&profile.controls),
+                "invalid H90 display range {name}.{label}"
+            );
+        }
+    }
+    Ok(profiles)
+}
+
+impl Domain {
+    fn valid(&self, controls: &BTreeMap<String, Domain>) -> bool {
+        let distinct = |labels: &[String]| {
+            labels.iter().all(|s| text(s))
+                && labels.iter().collect::<BTreeSet<_>>().len() == labels.len()
+        };
+        match self {
+            Self::Choice { choices, .. } => choices.len() > 1 && distinct(choices),
+            Self::Values { values, unit } => {
+                text(unit)
+                    && values.len() > 1
+                    && values.iter().all(|n| (*n as f32).is_finite())
+                    && values.windows(2).all(|w| w[0] < w[1])
+            }
+            Self::Number {
+                min,
+                max,
+                unit,
+                step,
+                requires,
+                ..
+            } => {
+                (*min as f32).is_finite()
+                    && (*max as f32).is_finite()
+                    && min < max
+                    && unit.as_deref().is_none_or(text)
+                    && step.is_none_or(|v| v > 0)
+                    && self.accepts_number(*min)
+                    && self.accepts_number(*max)
+                    && requires.as_ref().is_none_or(|rule| {
+                        matches!(controls.get(&rule.control),Some(Self::Choice{choices,..})
+                            if !rule.any_of.is_empty() && distinct(&rule.any_of)
+                            && rule.any_of.iter().all(|v|choices.contains(v)))
+                    })
+            }
+        }
+    }
+}
 
 pub(super) fn discovery(query: Option<&str>) -> Value {
     let algorithms = DISPLAY

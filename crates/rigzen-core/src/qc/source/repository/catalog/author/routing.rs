@@ -43,18 +43,7 @@ impl Catalog {
         id: u32,
         name: &str,
     ) -> Option<(&'static [u8], &'static [u8])> {
-        Some(match (id, name) {
-            (13000, "Send 1") => (&[1], &[]),
-            (13001, "Send 2") => (&[2], &[]),
-            (13002, "Return 1") => (&[], &[1]),
-            (13003, "Return 2") => (&[], &[2]),
-            (13004, "FX Loop 1") => (&[1], &[1]),
-            (13005, "FX Loop 2") => (&[2], &[2]),
-            (13006, "Send 1/2") => (&[1, 2], &[]),
-            (13007, "Return 1/2") => (&[], &[1, 2]),
-            (13008, "FX Loop 1/2") => (&[1, 2], &[1, 2]),
-            _ => return None,
-        })
+        RULES.external_jacks(id, name)
     }
 
     pub(in crate::qc::source::repository::catalog) fn describe_routing(

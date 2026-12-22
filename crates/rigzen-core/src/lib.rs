@@ -1,6 +1,7 @@
 //! Rigzen's offline analysis layer. Callers supply bytes, never paths or device handles.
 pub mod audio;
 pub mod capture;
+pub mod device_profile;
 pub mod diff;
 pub mod firmware;
 pub mod h90;

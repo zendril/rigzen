@@ -1,0 +1,147 @@
+use super::*;
+use serde_json::{Value, json};
+
+type Files = BTreeMap<String, &'static str>;
+
+fn defaults() -> Files {
+    DEFAULTS
+        .iter()
+        .map(|&(key, data)| (key.to_owned(), data))
+        .collect()
+}
+
+fn change(files: &mut Files, section: &str, edit: impl FnOnce(&mut Value)) {
+    let mut data: Value = serde_json::from_str(files[section]).unwrap();
+    edit(&mut data);
+    files.insert(section.into(), serde_json::to_string(&data).unwrap().leak());
+}
+
+#[test]
+fn defaults_and_normalized_sections_are_valid() -> Result<()> {
+    let mut files = defaults();
+    validate(&files)?;
+    for &(section, _) in DEFAULTS {
+        change(&mut files, section, |_| {});
+    }
+    validate(&files)
+}
+
+#[test]
+fn different_candidates_resolve_their_own_metadata() -> Result<()> {
+    let mut files = defaults();
+    change(&mut files, "models", |m| {
+        m["algorithms"][0]["initial"]["mmix"] = json!(41)
+    });
+    change(&mut files, "domains", |d| d[0]["max"] = json!(80));
+    change(&mut files, "menus", |m| m[0]["choices"] = json!("Low,High"));
+    validate(&files)?;
+    let input = Sections::Candidate(&files);
+    let candidate: Book = input.read("models")?;
+    let live = Live::read(input)?;
+    assert_eq!(candidate.named("Room").unwrap().initial["mmix"], 41.);
+    assert_eq!(live.numeric("Aggravate", 0).unwrap().max, 80.);
+    assert_eq!(live.menu("Aggravate", 2, "Octave"), Some("Low,High"));
+    assert_eq!(LIVE.numeric("Aggravate", 0).unwrap().max, 100.);
+    assert_eq!(LIVE.menu("Aggravate", 2, "Octave"), Some("Off,On"));
+    Ok(())
+}
+
+#[test]
+fn missing_or_invalid_documents_fail_before_use() {
+    for &(key, _) in DEFAULTS {
+        let mut files = defaults();
+        files.remove(key);
+        assert!(validate(&files).is_err(), "{key}");
+        files.insert(key.into(), "{}");
+        assert!(validate(&files).is_err(), "{key}");
+    }
+    let mut files = defaults();
+    files.insert("unknown".into(), "[]");
+    assert!(validate(&files).is_err());
+}
+
+#[test]
+fn malformed_sections_and_dangling_cross_references_are_rejected() {
+    let reject = |key: &str, edit: fn(&mut Value)| {
+        let mut files = defaults();
+        change(&mut files, key, edit);
+        assert!(validate(&files).is_err(), "{key}");
+    };
+    reject("models", |v| {
+        v["algorithms"][0]["working_inputs"][0]["index"] = json!(42)
+    });
+    reject("models", |v| {
+        v["algorithms"][0]["initial"]["mmix"] = json!(101)
+    });
+    reject("models", |v| {
+        v["algorithms"][0]["controls"][0]["name"] = json!("Decay")
+    });
+    reject("native_profiles", |v| v["firmware"] = json!("unreviewed"));
+    reject("native_profiles", |v| {
+        v["effects"]["Aggravate"]["controls"][0]["kind"] = json!("integer")
+    });
+    reject("native_profiles", |v| {
+        v["effects"]["Aggravate"]["controls"][1]["object"] = json!("MIX-obj")
+    });
+    reject("display", |v| {
+        v["Aggravate"]["controls"]["Pump Rate"]["requires"]["control"] = json!("missing")
+    });
+    reject("display", |v| {
+        v["Aggravate"]["controls"]["Mids"]["max"] = json!(-110)
+    });
+    reject("display_working", |v| {
+        v["PolyFlex"]["chapter"] = json!("Other chapter")
+    });
+    reject("display_objects", |v| {
+        let map = v.as_object_mut().unwrap();
+        let entry = map.values_mut().next().unwrap();
+        entry["controls"]["Missing object"] = json!({"kind":"number","min":0,"max":1});
+    });
+    reject("native_controls", |v| {
+        v["Aggravate"]["objects"]["Mix"] = json!("FUZZ-obj")
+    });
+    reject("native_controls", |v| {
+        v["Hall"]["expression"]["4"] = json!("hilv")
+    });
+    reject("native_legacy", |v| {
+        v["MicroPitch"]["menus"]["shape"][0] = json!(1)
+    });
+    reject("native_legacy", |v| {
+        v["Vibrato"]["controllers"]["smod"] = json!([1])
+    });
+    reject("assignments", |v| v[0][2]["kind"] = json!("midi_cc"));
+    reject("assignments", |v| v[0][2]["knob"] = json!(2));
+    reject("domains", |v| v[0]["max"] = json!(-1));
+    reject("domains", |v| v[0]["step"] = json!(0));
+    reject("domains", |v| v[0]["index"] = json!(1));
+    reject("domains", |v| v[0]["widget"] = json!(19));
+    reject("domains", |v| v[0]["command"] = json!("unknown"));
+    reject("menus", |v| v[0]["choices"] = json!("x,x"));
+    reject("menus", |v| v[0]["index"] = json!(0));
+    reject("activation", |v| {
+        v[0]["controls"]["Low Gain"] = json!(["unknown"])
+    });
+    reject("activation", |v| {
+        v[0]["controls"]["Unknown"] = json!(["Mdrn Room"])
+    });
+    reject("activation", |v| v[0]["independent"] = json!(true));
+}
+
+#[test]
+fn changing_a_profile_cannot_claim_new_trials_or_readbacks() {
+    let reject = |edit: fn(&mut Value)| {
+        let mut files = defaults();
+        change(&mut files, "models", edit);
+        assert!(validate(&files).is_err());
+    };
+    reject(|m| m["algorithms"][0]["working_mix_trial"]["verified_percent"] = json!([14, 15, 18]));
+    reject(|m| m["algorithms"][0]["code"] = json!(111));
+    reject(|m| m["layouts"][0]["working_readback"] = json!(["series", "parallel"]));
+    reject(|m| {
+        for key in ["create", "working_readback", "creation_readback"] {
+            m["layouts"][0][key] = json!(["series", "parallel"]);
+        }
+    });
+    reject(|m| m["layouts"][0]["creation_readback"] = json!(["series", "series"]));
+    reject(|m| m["series_creation_trials"] = json!([["Spring", "Spring"]]));
+}

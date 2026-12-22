@@ -136,6 +136,10 @@ impl Builder {
                 "reconstructed_from_observations":recall["reconstructed_from_observations"],
                 "recall_differences":differences,"full_recall":exact}),
         ));
+        self.scopes.insert(
+            format!("h90/saved/{n:02}"),
+            profile::hash(&(&self.library_id, id))?,
+        );
         self.saves.insert(id.to_owned());
         self.rows.extend(rows);
         Ok(())

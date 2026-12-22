@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "firmware": "4.1.0",
+  "ordinary_categories": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 16, 18, 21, 24, 26, 30, 32, 33],
+  "excluded_models": [
+    {"id":4004,"reason":"output_equalizer"}
+  ],
+  "protected_controls": ["bypass", "grid mode", "plugin mode"],
+  "implicit_units": ["balance", "bipolar", "knob", "pan", "position", "ratio"],
+  "asset_loaders": [
+    {"id":14000,"kind":"capture_v1","channels":1},
+    {"id":14001,"kind":"capture_v2","channels":1},
+    {"id":29001,"kind":"ir","channels":1},
+    {"id":29002,"kind":"ir","channels":1},
+    {"id":29003,"kind":"ir","channels":2},
+    {"id":29004,"kind":"ir","channels":2},
+    {"id":29005,"kind":"ir","channels":1},
+    {"id":29006,"kind":"ir","channels":1},
+    {"id":29007,"kind":"ir","channels":2},
+    {"id":29008,"kind":"ir","channels":2}
+  ],
+  "external_io": [
+    {"id":13000,"name":"Send 1","sends":[1],"returns":[]},
+    {"id":13001,"name":"Send 2","sends":[2],"returns":[]},
+    {"id":13002,"name":"Return 1","sends":[],"returns":[1]},
+    {"id":13003,"name":"Return 2","sends":[],"returns":[2]},
+    {"id":13004,"name":"FX Loop 1","sends":[1],"returns":[1]},
+    {"id":13005,"name":"FX Loop 2","sends":[2],"returns":[2]},
+    {"id":13006,"name":"Send 1/2","sends":[1,2],"returns":[]},
+    {"id":13007,"name":"Return 1/2","sends":[],"returns":[1,2]},
+    {"id":13008,"name":"FX Loop 1/2","sends":[1,2],"returns":[1,2]}
+  ],
+  "parametric_eq": {
+    "min_symbol": "MIN_EQ_DB",
+    "max_symbol": "MAX_EQ_DB",
+    "min_db": -12,
+    "max_db": 12,
+    "steps": 241,
+    "increment_db": 0.1,
+    "models": [
+      {"id":4000,"name":"Parametric-8","bands":8},
+      {"id":4001,"name":"Parametric-3","bands":3}
+    ]
+  },
+  "looper_menus": [
+    {"index":13,"name":"RECORD MODE","kind":"switch","default":1,"labels":"Momentary,Toggle"},
+    {"index":14,"name":"OVERDUB MODE","kind":"switch","default":1,"labels":"Momentary,Toggle"},
+    {"index":15,"name":"DUPLICATE MODE","kind":"switch","default":1,"labels":"Free,Sync"},
+    {"index":16,"name":"PUNCH MODE","kind":"switch","default":1,"labels":"Momentary,Toggle"},
+    {"index":18,"name":"QUANTIZE","kind":"rotarySwitch","default":0,"labels":"OFF,1 Beat,2 Beats,3 Beats,4 Beats,5 Beats,6 Beats,7 Beats,8 Beats,16 Beats"},
+    {"index":20,"name":"PRE ROLL","kind":"rotarySwitch","default":0,"labels":"OFF,1 BAR, 2 BARS, 4 BARS"},
+    {"index":21,"name":"METRONOME MUTE","kind":"toggleButton","default":0,"labels":"MUTE,UNMUTE"},
+    {"index":22,"name":"REC. LENGTH","kind":"rotarySwitch","default":0,"labels":"OFF,1 BAR,2 BARS,3 BARS,4 BARS,5 BARS,6 BARS,7 BARS,8 BARS,9 BARS,10 BARS,11 BARS,12 BARS,13 BARS,14 BARS,15 BARS,16 BARS,17 BARS,18 BARS,19 BARS,20 BARS,21 BARS,22 BARS,23 BARS,24 BARS,25 BARS,26 BARS,27 BARS,28 BARS,29 BARS,30 BARS,31 BARS,32 BARS"}
+  ],
+  "multivoicer": {
+    "voicing": "Other¤Big Unison (8-8-R-8-8)",
+    "intervals": [
+      {"initial":[18,"+5th"],"selected":[21,"+8th"]},
+      {"initial":[16,"+3rd"],"selected":[0,"-15th"]},
+      {"initial":[18,"+5th"],"selected":[7,"-8th"]},
+      {"initial":[21,"+8th"],"selected":[28,"+15th"]}
+    ],
+    "active_indices": [5, 11, 17, 23],
+    "interval_indices": [7, 13, 19, 25]
+  }
+}

@@ -126,6 +126,9 @@ impl Measurement {
 }
 
 fn version(s: &str) -> bool {
+    // Keep the suffix in the catalog identity. Only numeric syntax is shared
+    // with a final release, never permissions or compatibility.
+    let s = s.strip_suffix("-beta").unwrap_or(s);
     s.split('.').count() == 3
         && s.split('.')
             .all(|n| n.parse::<u16>().is_ok_and(|i| i.to_string() == n))
@@ -517,9 +520,10 @@ impl Catalog {
     // A scalar readback or an inverse selection cannot establish that the
     // player's original voicing survived. Keep the declaration for drafts.
     fn coupled_settings(model: u32, index: usize) -> Option<&'static [usize]> {
+        let group = &crate::qc::profile::RULES.multivoicer;
         match (model, index) {
-            (18012, 49) => Some(&[7, 13, 19, 25]),
-            (18012, 50) => Some(&[5, 11, 17, 23]),
+            (18012, 49) => Some(&group.interval_indices),
+            (18012, 50) => Some(&group.active_indices),
             _ => None,
         }
     }

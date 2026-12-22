@@ -20,6 +20,20 @@ mod regression;
 mod rehearsal;
 #[path = "revision.rs"]
 mod revision;
+pub(in crate::h90) fn validate_profile(
+    input: crate::h90::profile::Sections<'_>,
+    catalog: &crate::h90::profile::Catalog,
+) -> Result<()> {
+    let display = display::load(input)?;
+    ensure!(
+        display
+            .keys()
+            .all(|name| catalog.book.named(name).is_none() && name != catalog.book.thru.name),
+        "ambiguous H90 display and standalone profiles"
+    );
+    native::validate_profile(input, catalog, &display)
+}
+
 pub use draft::draft;
 pub use native::{NativeDraft, NativeLibrary};
 pub use regression::regression;

@@ -91,43 +91,29 @@ pub(super) fn reviewed() -> Vec<Parameter> {
             ("units", "dB"),
         ],
     ));
-    for name in [
-        "RECORD MODE",
-        "OVERDUB MODE",
-        "DUPLICATE MODE",
-        "PUNCH MODE",
-    ] {
-        let labels = if name == "DUPLICATE MODE" {
-            "Free,Sync"
-        } else {
-            "Momentary,Toggle"
+    // Route and clock are reserved positions, outside the configuration
+    // menus. Fill the gaps around them in native parameter order.
+    let mut menus = RULES.looper_menus.iter();
+    for index in 13..23 {
+        let mut p = match index {
+            17 => menu(
+                "ROUTING MODE",
+                "rotarySwitch",
+                "0",
+                "Grid,In 1,In 2,Ret 1,Ret 2,In 1/2,Ret 1/2,Out1,Out2,Out3,Out4,Out1/2,Out3/4,Multi",
+            ),
+            19 => menu("MIDI CLOCK START", "switch", "0", "OFF,ON"),
+            _ => {
+                let Some(m) = menus.next().filter(|m| m.index == index) else {
+                    return vec![];
+                };
+                menu(m.name, m.kind, &m.default.to_string(), m.labels)
+            }
         };
-        params.push(menu(name, "switch", "1", labels));
-    }
-    params.push(menu(
-        "ROUTING MODE",
-        "rotarySwitch",
-        "0",
-        "Grid,In 1,In 2,Ret 1,Ret 2,In 1/2,Ret 1/2,Out1,Out2,Out3,Out4,Out1/2,Out3/4,Multi",
-    ));
-    let mut length = "OFF,1 BAR".to_owned();
-    for n in 2..=32 {
-        length.push_str(&format!(",{n} BARS"));
-    }
-    for mut p in [
-        menu(
-            "QUANTIZE",
-            "rotarySwitch",
-            "0",
-            "OFF,1 Beat,2 Beats,3 Beats,4 Beats,5 Beats,6 Beats,7 Beats,8 Beats,16 Beats",
-        ),
-        menu("MIDI CLOCK START", "switch", "0", "OFF,ON"),
-        menu("PRE ROLL", "rotarySwitch", "0", "OFF,1 BAR, 2 BARS, 4 BARS"),
-        menu("METRONOME MUTE", "toggleButton", "0", "MUTE,UNMUTE"),
-        menu("REC. LENGTH", "rotarySwitch", "0", &length),
-    ] {
-        p.fields.insert("expAssignable".into(), "false".into());
-        if p.name == "QUANTIZE" {
+        if index >= 18 {
+            p.fields.insert("expAssignable".into(), "false".into());
+        }
+        if index == 18 {
             p.fields.insert("units".into(), String::new());
         }
         params.push(p);

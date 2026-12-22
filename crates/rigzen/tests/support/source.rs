@@ -1648,6 +1648,18 @@ fn source_recipe_review_creates_a_separate_verified_revision_and_config() {
     ]);
     let source = "session file.json";
     let original = get(&f.0.join(source));
+    f.ok(&["profiles", "export", "qc", "--out", "qc-data.json"]);
+    let configured = f.json(&[
+        "--device-profile",
+        "qc-data.json",
+        "source",
+        "mcp-config",
+        source,
+    ]);
+    let startup = &configured["mcpServers"]["rigzen"]["args"];
+    assert_eq!(startup[0], "--device-profile");
+    assert!(std::path::Path::new(startup[1].as_str().unwrap()).is_absolute());
+    assert_eq!(startup[2], "source");
     let config = f.json(&["source", "mcp-config", source]);
     let args = &config["mcpServers"]["rigzen"]["args"];
     assert_eq!(args[0], "source");

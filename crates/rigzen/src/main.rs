@@ -13,6 +13,7 @@ mod inventory;
 #[cfg(any(windows, target_os = "macos"))]
 mod live;
 mod profile;
+mod profiles;
 mod qc_build;
 mod qc_catalog;
 mod qc_meter;
@@ -146,12 +147,16 @@ use std::{
 #[derive(Parser)]
 #[command(version, about = "Inspect, compare and plan guitar rig settings")]
 struct Cli {
+    #[command(flatten)]
+    profiles: profiles::Selection,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Manage and review device support data offline.
+    Profiles(Box<profiles::Inputs>),
     /// Rebuild the offline capability inventory and gap list from private inputs.
     Inventory(Box<inventory::Inputs>),
     /// Discover, compare and verify versioned full-size QC models.
@@ -596,8 +601,9 @@ impl ReviewInputs {
         Ok(rig)
     }
 
-    fn config(self, format: ConfigFormat) -> Result<String> {
-        let mut args = vec!["mcp".to_owned()];
+    fn config(self, format: ConfigFormat, profiles: profiles::Selection) -> Result<String> {
+        let mut args = profiles.config_args()?;
+        args.push("mcp".to_owned());
         let inputs = &self.inputs;
         if inputs.demo {
             args.push("--demo".to_owned());
@@ -832,19 +838,22 @@ async fn serve_mcp(inputs: ReviewInputs) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    dispatch(Cli::parse().command)
+    let cli = Cli::parse();
+    cli.profiles.activate(&cli.command)?;
+    dispatch(cli.command, cli.profiles)
 }
 
 // CLI construction and execution have independent stack requirements in
 // Windows debug builds. Release the parser's frame before dispatch.
 #[inline(never)]
-fn dispatch(command: Command) -> Result<()> {
+fn dispatch(command: Command, profiles: profiles::Selection) -> Result<()> {
     match command {
+        Command::Profiles(inputs) => inputs.run()?,
         Command::Inventory(inputs) => inputs.run()?,
         Command::QcCatalog(action) => action.run()?,
         Command::QcMeter(action) => action.run()?,
         Command::Audio(action) => action.run()?,
-        Command::Source(action) => action.run()?,
+        Command::Source(action) => action.run(profiles)?,
         Command::Tone(action) => action.run()?,
         Command::Models { qc, h90, capture } => {
             let target = capture.as_deref().map(archive::checked).transpose()?;
@@ -1242,7 +1251,7 @@ fn dispatch(command: Command) -> Result<()> {
                 )?)?
             );
         }
-        Command::McpConfig { inputs, format } => println!("{}", inputs.config(format)?),
+        Command::McpConfig { inputs, format } => println!("{}", inputs.config(format, profiles)?),
         Command::Mcp(inputs) => serve_mcp(inputs)?,
     }
     Ok(())

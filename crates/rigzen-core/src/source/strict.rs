@@ -8,7 +8,7 @@ use serde::{
 use serde_json::{Map, Value};
 use std::fmt;
 
-pub(super) struct Unique(pub Value);
+pub(crate) struct Unique(pub Value);
 
 struct Read;
 

@@ -2,7 +2,7 @@
 //! rounded display strings, edit markers, playlist positions or labels alone.
 use super::{Program, edit, effects, sysex::Working};
 use serde::Serialize;
-mod native_controls;
+pub(super) mod native_controls;
 pub(in crate::h90) mod performance;
 pub(in crate::h90) use native_controls::{
     legacy_field, legacy_knobs, live_variant, menu, native_controls, object_menus,

@@ -276,6 +276,10 @@ impl Builder {
     pub(super) fn catalog(&mut self, book: &Catalog) -> Result<()> {
         self.chains(&book.tone_models(None)?)?;
         let summary = book.summary();
+        self.scopes.insert(
+            "qc".into(),
+            profile::hash(&(&summary["sha256"], book.inventory_scope()?))?,
+        );
         let mut cells = 0;
         let mut live = 0;
         let mut scenes = 0;

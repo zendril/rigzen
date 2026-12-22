@@ -31,6 +31,7 @@ fn candidates(api: &HidApi) -> impl Iterator<Item = &DeviceInfo> {
 }
 
 pub(super) fn count() -> Result<usize> {
+    rigzen_core::device_profile::require_live()?;
     let api = HidApi::new()?;
     Ok(candidates(&api).count())
 }
@@ -162,6 +163,7 @@ pub(crate) fn exclusive_session<T: Send>(
     // Windows can report no interface immediately after closing a write
     // handle. Refresh enumeration only, before opening a handle or sending
     // any request. Never retry a connection, protocol operation or write.
+    rigzen_core::device_profile::require_live()?;
     let mut api = HidApi::new()?;
     refresh_if_absent(
         |refresh| {

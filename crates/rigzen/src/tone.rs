@@ -633,10 +633,9 @@ impl Action {
                         h90::format::EXAMPLE
                     };
                     h90::Patch::parse(s.as_bytes())?;
-                    s
+                    s.to_owned()
                 } else {
-                    Tone::parse(tone::EXAMPLE.as_bytes())?;
-                    tone::EXAMPLE
+                    tone::example()?
                 };
                 if let Some(p) = out {
                     write_new(&p, text.as_bytes())?;

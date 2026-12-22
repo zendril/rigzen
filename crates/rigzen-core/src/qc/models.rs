@@ -35,7 +35,7 @@ pub(crate) enum LiveEdit {
     Both,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Condition {
     pub key: &'static str,
@@ -104,6 +104,35 @@ pub(crate) struct Control {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replay_shared_pitch: bool,
 }
+
+fn symbol(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+// Display hints remain opaque to the encoder. Keep their historical JSON
+// shape while rejecting commands, nested documents and unknown fields.
+fn display_hint(value: &Value) -> bool {
+    let Some(fields) = value.as_object() else {
+        return false;
+    };
+    fields.contains_key("min")
+        && fields.contains_key("max")
+        && fields.contains_key("unit")
+        && fields.iter().all(|(name, v)| match name.as_str() {
+            "min" | "max" => v.is_number() || v.as_str().is_some_and(symbol),
+            "skew" => v.as_f64().is_some_and(|n| n > 0.) || v.as_str().is_some_and(symbol),
+            "steps" => v
+                .as_u64()
+                .is_some_and(|n| (2..=u64::from(u32::MAX)).contains(&n)),
+            "integer_display" => v.is_boolean(),
+            "unit" | "min_label" => v.is_string(),
+            _ => false,
+        })
+}
+
 impl Control {
     pub fn replay_shared(&self) -> bool {
         self.replay_shared_level || self.replay_shared_pitch
@@ -274,7 +303,7 @@ impl Control {
             } => {
                 ensure!(
                     !reason.is_empty()
-                        && unverified_display.as_ref().is_none_or(Value::is_object)
+                        && unverified_display.as_ref().is_none_or(display_hint)
                         && (!empty_string || *reason == "asset_reference"),
                     "invalid protected control"
                 );
@@ -314,7 +343,7 @@ impl Control {
 
 /// Successful operation types on Windows with the registry firmware.
 /// Historical observations only. Never consult these to authorize an edit.
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Readback {
     pub insert: bool,
@@ -394,7 +423,7 @@ struct Layout {
     controls: Vec<Control>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Tempo {
     pub id: u32,
@@ -444,10 +473,7 @@ impl Book {
         let mut constants = BTreeMap::new();
         for c in self.constants {
             ensure!(
-                !c.name.is_empty()
-                    && c.name
-                        .bytes()
-                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+                symbol(c.name)
                     && c.value.is_finite()
                     && c.unit.is_none_or(|u| !u.trim().is_empty())
                     && constants.insert(c.name, (c.unit, c.value)).is_none(),
@@ -558,9 +584,97 @@ impl Book {
     }
 }
 
+impl Registry {
+    pub(super) fn parse(json: &'static str) -> Result<Self> {
+        serde_json::from_str::<Book>(json)
+            .context("invalid QC model declarations")?
+            .validate()
+    }
+
+    pub(super) fn fields(&self, id: u32) -> Option<&[Control]> {
+        self.layouts
+            .get(&self.models.get(&id)?.layout)
+            .map(Vec::as_slice)
+    }
+
+    // A missing registration would silently fall back to generated controls.
+    // Retain each original role and check grants by model and field, even
+    // when several models share a layout. New models start read-only.
+    pub(super) fn check_profile(
+        &self,
+        reviewed: &Self,
+        rules: &super::profile::Rules,
+    ) -> Result<()> {
+        for (&layout, fields) in &self.layouts {
+            let mut keys = BTreeSet::new();
+            ensure!(
+                (0..=fields.len()).all(|i| keys.insert(rules.setting_key(fields, i))),
+                "ambiguous QC control key in layout {layout}"
+            );
+        }
+        ensure!(
+            self.tempo == reviewed.tempo
+                && self.roles == reviewed.roles
+                && reviewed
+                    .models
+                    .keys()
+                    .all(|id| self.models.contains_key(id)),
+            "missing QC registration or changed lane or tempo layout"
+        );
+        for (&id, m) in &self.models {
+            let old = reviewed.models.get(&id);
+            ensure!(
+                m.bypass_index
+                    .is_none_or(|index| old.and_then(|r| r.bypass_index) == Some(index))
+                    && (!m.tone_mic_menu || old.is_some_and(|r| r.tone_mic_menu))
+                    && (!m.tone_mic_session || old.is_some_and(|r| r.tone_mic_session))
+                    && m.tone_mic_db.is_none_or(|[lo, hi]| old
+                        .and_then(|r| r.tone_mic_db)
+                        .is_some_and(|[min, max]| min <= lo && hi <= max))
+                    && m.readback
+                        .as_ref()
+                        .is_none_or(|r| old.and_then(|m| m.readback.as_ref()) == Some(r)),
+                "unreviewed QC model permissions or readbacks for {id}"
+            );
+            let previous = reviewed.fields(id);
+            let fields = self.fields(id).context("missing QC layout")?;
+            for (i, c) in fields.iter().enumerate() {
+                let original = previous.and_then(|f| f.get(i));
+                if !c.build
+                    && !c.replay_shared()
+                    && !c.switch_edit(false)
+                    && !matches!(c.domain, Domain::Mic)
+                {
+                    continue;
+                }
+                ensure!(
+                    original.is_some_and(|r| {
+                        std::mem::discriminant(&c.domain) == std::mem::discriminant(&r.domain)
+                            && c.condition == r.condition
+                            && c.range().is_none_or(|new| {
+                                r.range()
+                                    .is_some_and(|old| new.min >= old.min && new.max <= old.max)
+                            })
+                            && (!c.build || r.build)
+                            && (!c.tone_gate || r.tone_gate)
+                            && (!c.replay_shared_level || r.replay_shared_level)
+                            && (!c.replay_shared_pitch || r.replay_shared_pitch)
+                            && [false, true].into_iter().all(|scene| {
+                                (!c.live(scene) || r.live(scene))
+                                    && (!c.switch_edit(scene) || r.switch_edit(scene))
+                            })
+                    }),
+                    "unreviewed QC operation on model {id} field {i}"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(crate) static BOOK: LazyLock<Registry> = LazyLock::new(|| {
-    let b: Book = serde_json::from_str(include_str!("models.json")).expect("embedded QC registry");
-    b.validate().expect("invalid QC registry")
+    Registry::parse(crate::device_profile::section("qc", "models"))
+        .expect("validated QC model declarations")
 });
 
 /// Resolve only symbols with reviewed values for this exact firmware.
@@ -582,7 +696,7 @@ pub(crate) fn lane(role: Role) -> u32 {
     BOOK.roles[&role]
 }
 pub(crate) fn fields(id: u32) -> Option<&'static [Control]> {
-    Some(&BOOK.layouts[&model(id)?.layout])
+    BOOK.fields(id)
 }
 pub(crate) fn control(id: u32, index: usize) -> Option<&'static Control> {
     fields(id)?.get(index)
@@ -591,7 +705,7 @@ pub(crate) fn control(id: u32, index: usize) -> Option<&'static Control> {
 /// tone permissions are narrower and checked against the actual catalog.
 pub(crate) fn mic_level(id: u32, index: usize) -> Option<Range> {
     let m = model(id)?;
-    if BOOK.firmware != "4.1.0"
+    if BOOK.firmware != crate::firmware::COROS
         || !matches!(m.layout, 12025 | 12079 | 32078)
         || !matches!(index, 2 | 10)
     {

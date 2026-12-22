@@ -147,22 +147,21 @@ pub(super) fn domain(category: u32, i: usize, p: &Parameter) -> Option<Domain<'_
     if category != 27 {
         return Domain::draft_control(p);
     }
-    let count = match (i, p.name.as_str(), p.kind.as_str()) {
+    if matches!(
+        (i, p.name.as_str(), p.kind.as_str()),
         (8, "PLAYBACK LEVEL", "float")
-        | (9, "OVERDUB LEVEL", "float")
-        | (10, "HIGH PASS", "float")
-        | (11, "LOW PASS", "float")
-        | (12, "THRESHOLD", "float") => return Domain::parse(p),
-        (13, "RECORD MODE", "switch")
-        | (14, "OVERDUB MODE", "switch")
-        | (15, "DUPLICATE MODE", "switch")
-        | (16, "PUNCH MODE", "switch")
-        | (21, "METRONOME MUTE", "toggleButton") => 2,
-        (18, "QUANTIZE", "rotarySwitch") => 10,
-        (20, "PRE ROLL", "rotarySwitch") => 4,
-        (22, "REC. LENGTH", "rotarySwitch") => 33,
-        _ => return None,
-    };
+            | (9, "OVERDUB LEVEL", "float")
+            | (10, "HIGH PASS", "float")
+            | (11, "LOW PASS", "float")
+            | (12, "THRESHOLD", "float")
+    ) {
+        return Domain::parse(p);
+    }
+    let expected = RULES
+        .looper_menus
+        .iter()
+        .find(|m| m.index == i && m.name == p.name && m.kind == p.kind)?;
+    let count = expected.labels.split(',').count();
     if ["linkedSceneMode", "toggleOn", "toggleOff"]
         .iter()
         .any(|&k| p.fields.contains_key(k))
@@ -178,6 +177,7 @@ pub(super) fn domain(category: u32, i: usize, p: &Parameter) -> Option<Domain<'_
 // selecting a different chord, MIDI channel or combination of selectors.
 const VOICING: usize = 49;
 const MIDI: usize = 50;
+#[cfg(test)]
 const BIG_UNISON: &str = "Other¤Big Unison (8-8-R-8-8)";
 
 pub(super) fn member(id: u32, i: usize) -> bool {
@@ -253,11 +253,12 @@ pub(super) fn groups<'a>(
     if (id, category, params.len()) != (18012, 18, 56) {
         return vec![];
     }
+    let voicing = &RULES.multivoicer;
     [VOICING, MIDI]
         .into_iter()
         .filter_map(|index| {
             let (name, count, initial, target, label) = if index == VOICING {
-                ("VOICING", 27, 26, 25, BIG_UNISON)
+                ("VOICING", 27, 26, 25, voicing.voicing)
             } else {
                 ("MIDI CH", 18, 0, 1, "1")
             };
@@ -301,11 +302,10 @@ pub(super) fn groups<'a>(
                     {
                         return None;
                     }
-                    let from = [18, 16, 18, 21][voice];
-                    let to = [21, 0, 7, 28][voice];
-                    if choices[from] != ["+5th", "+3rd", "+5th", "+8th"][voice]
-                        || choices[to] != ["+8th", "-15th", "-8th", "+15th"][voice]
-                    {
+                    let interval = &voicing.intervals[voice];
+                    let (from, start) = interval.initial;
+                    let (to, target) = interval.selected;
+                    if choices.get(from)? != &start || choices.get(to)? != &target {
                         return None;
                     }
                     (from, to)

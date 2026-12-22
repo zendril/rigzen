@@ -86,10 +86,7 @@ impl<'a> Domain<'a> {
         let field = |name: &str| p.fields.get(name).map(String::as_str);
         if !matches!(field("hidden"), None | Some("false"))
             || !matches!(field("dynamic"), None | Some("false"))
-            || matches!(
-                p.name.trim().to_ascii_lowercase().as_str(),
-                "plugin mode" | "grid mode" | "bypass"
-            )
+            || crate::qc::profile::RULES.protected(&p.name)
         {
             return None;
         }
@@ -99,7 +96,9 @@ impl<'a> Domain<'a> {
             return None;
         }
         let skew = match field("skew") {
-            None | Some("LIN_SKEW") => 1.,
+            None | Some("LIN_SKEW") => {
+                crate::qc::models::constant(crate::firmware::COROS, "LIN_SKEW")?
+            }
             Some(s) => number(s).filter(|v| *v > 0. && v.recip().is_finite())?,
         };
         let steps = match field("steps") {

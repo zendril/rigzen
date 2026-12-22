@@ -29,6 +29,31 @@ pub use simulation::Simulation;
 
 pub const EXAMPLE: &str = include_str!("tone/example.yaml");
 
+/// Keep the stock example byte-for-byte unless a model label changed.
+pub fn example() -> Result<String> {
+    let mut doc: Value = crate::source::change_document(EXAMPLE.as_bytes())?;
+    let mut changed = false;
+    for block in doc["blocks"]
+        .as_object_mut()
+        .context("missing example blocks")?
+        .values_mut()
+    {
+        let id = serde_json::from_value(block["id"].clone())?;
+        let name = models::model(id).context("missing example model")?.name;
+        if block["model"] != name {
+            block["model"] = name.into();
+            changed = true;
+        }
+    }
+    let text = if changed {
+        serde_saphyr::to_string(&doc)?
+    } else {
+        EXAMPLE.to_owned()
+    };
+    Tone::parse(text.as_bytes())?;
+    Ok(text)
+}
+
 type Controls = BTreeMap<String, Value>;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]

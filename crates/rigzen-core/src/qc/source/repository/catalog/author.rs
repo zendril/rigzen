@@ -3,7 +3,10 @@
 use super::{Catalog, Index, dependencies, domain::Domain};
 use crate::{
     firmware::COROS,
-    qc::models::{self, Role},
+    qc::{
+        models::{self, Role},
+        profile::RULES,
+    },
 };
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -104,8 +107,8 @@ fn fields(index: &Index, id: u32) -> std::result::Result<Spec<'_>, &'static str>
     }
     // The output equalizer is never a grid block, even if a declaration
     // drops its visibility flag or supplies literal numeric limits.
-    if id == 4004 {
-        return Err("output_equalizer");
+    if let Some(reason) = RULES.excluded(id) {
+        return Err(reason);
     }
     match category {
         14 if params
@@ -145,7 +148,8 @@ fn fields(index: &Index, id: u32) -> std::result::Result<Spec<'_>, &'static str>
             });
         }
         // Visible 4.1.0 grid categories only. No inferred role for a new category.
-        0..=9 | 12 | 13 | 16 | 18 | 21 | 24 | 26 | 27 | 30 | 32 | 33 => (),
+        13 | 27 => (),
+        _ if RULES.ordinary_categories.contains(&category) => (),
         _ => return Err("unsupported_category"),
     }
     if models::model(id).is_some() {
@@ -415,6 +419,26 @@ impl Catalog {
 
     pub(crate) fn draft_sha(&self) -> &str {
         &self.0.sha256
+    }
+
+    // Offline comparison only. Do not import scene trials, menus, device
+    // evidence or session permissions from either firmware.
+    pub(in crate::qc) fn migration_spec(&self, id: u32) -> Result<Spec<'_>> {
+        fields(&self.0.definitions, id).map_err(|reason| {
+            anyhow::anyhow!("QC catalog model {id} unavailable for migration: {reason}")
+        })
+    }
+
+    pub(crate) fn migration_model(&self, id: u32) -> Result<Value> {
+        let index = &self.0.definitions;
+        let mut row = self.migration_spec(id)?.row(id, Some(index))?;
+        let model = &index.models[&id];
+        let mut parents = Vec::new();
+        row["parameters"] = json!(index.layout(id, &mut parents)?);
+        row["parents"] = json!(parents);
+        row["metadata"] = json!(model.metadata);
+        row["category"] = json!(index.categories[&model.category]);
+        Ok(row)
     }
 
     fn classify(&self, id: u32) -> std::result::Result<Spec<'_>, &'static str> {

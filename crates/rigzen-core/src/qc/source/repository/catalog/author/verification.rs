@@ -186,11 +186,7 @@ impl Catalog {
             );
         ensure!(
             spec.role == Role::Cell
-                && (special
-                    || matches!(
-                        spec.category,
-                        0..=9 | 12 | 16 | 18 | 21 | 24 | 26 | 30 | 32 | 33
-                    )),
+                && (special || RULES.ordinary_categories.contains(&spec.category)),
             "model {id} requires external routing, a transport or an asset"
         );
         let index = &self.0.definitions;

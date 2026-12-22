@@ -67,6 +67,7 @@ pub(super) fn monitor(name: Option<&str>, seconds: u8) -> Result<serde_json::Val
         })?
         .1);
     }
+    rigzen_core::device_profile::require_live()?;
     let input = MidiInput::new("Rigzen monitor")?;
     let names = input
         .ports()
@@ -94,6 +95,7 @@ fn monitor_input<T>(
     observe: impl FnOnce(&(dyn Fn() -> Result<()> + Sync)) -> Result<T>,
 ) -> Result<(T, serde_json::Value)> {
     use rigzen_core::monitor::Recorder;
+    rigzen_core::device_profile::require_live()?;
     let mut input = MidiInput::new("Rigzen monitor")?;
     let ports = input.ports();
     let names = ports
@@ -148,6 +150,7 @@ struct Ports {
 
 impl Ports {
     fn discover() -> Result<Self> {
+        rigzen_core::device_profile::require_live()?;
         let input = MidiInput::new("Rigzen receive")?;
         let output = MidiOutput::new("Rigzen query")?;
         let mut sources = Vec::new();

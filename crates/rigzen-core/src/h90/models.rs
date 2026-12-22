@@ -1,6 +1,10 @@
 //! One reviewed description for decoding, comparisons, source mapping and
 //! target binding. No user-supplied file can expand the transport allowlist.
-use super::{Program, edit::Field};
+use super::{
+    Program,
+    edit::Field,
+    profile::{self, text},
+};
 #[path = "input.rs"]
 mod input;
 use crate::{firmware, recipe::Layout};
@@ -176,8 +180,7 @@ pub(crate) struct Book {
 }
 
 pub(crate) static BOOK: LazyLock<Book> = LazyLock::new(|| {
-    let data: Book =
-        serde_json::from_str(include_str!("models.json")).expect("embedded H90 model data");
+    let data: Book = profile::active("models");
     data.validate().expect("invalid H90 model data");
     data
 });
@@ -186,20 +189,29 @@ pub(crate) static BOOK: LazyLock<Book> = LazyLock::new(|| {
 pub(crate) fn registry() -> serde_json::Value {
     // Ensure the same typed validation has run even for a catalog-only query.
     LazyLock::force(&BOOK);
-    serde_json::from_str(include_str!("models.json")).expect("validated H90 registry")
+    profile::active("models")
 }
 
 impl Book {
-    fn validate(&self) -> Result<()> {
+    pub(super) fn validate(&self) -> Result<()> {
         ensure!(
-            self.version == 1 && self.firmware == firmware::H90 && self.thru.code == 0,
+            self.version == 1
+                && self.firmware == firmware::H90
+                && self.thru.code == 0
+                && self.thru.name == "Thru"
+                && text(self.thru.label)
+                && !self.settings.is_empty()
+                && !self.layouts.is_empty()
+                && ["Room", "Spring", "Rotary"]
+                    .iter()
+                    .all(|n| self.named(n).is_some()),
             "unsupported H90 registry version"
         );
         let mut keys = BTreeSet::new();
         let mut properties = BTreeSet::new();
         for spec in &self.settings {
             ensure!(
-                !spec.key.is_empty()
+                text(spec.key)
                     && keys.insert(spec.key)
                     && (spec.program.is_some() || spec.side.is_some()),
                 "invalid H90 setting"
@@ -212,9 +224,9 @@ impl Book {
                     step,
                 } => {
                     ensure!(
-                        !unit.is_empty()
-                            && min.is_finite()
-                            && max.is_finite()
+                        text(unit)
+                            && (*min as f32).is_finite()
+                            && (*max as f32).is_finite()
                             && min < max
                             && step.is_finite()
                             && *step > 0.,
@@ -226,7 +238,7 @@ impl Book {
                 SettingDomain::Choice { choices } => {
                     ensure!(
                         !choices.is_empty()
-                            && choices.iter().all(|v| !v.is_empty())
+                            && choices.iter().all(|v| text(v))
                             && choices.iter().collect::<BTreeSet<_>>().len() == choices.len(),
                         "invalid H90 setting choices"
                     );
@@ -251,25 +263,29 @@ impl Book {
         let mut products = BTreeSet::new();
         for m in &self.algorithms {
             ensure!(
-                !m.name.is_empty()
-                    && !m.product.is_empty()
-                    && !m.version.is_empty()
+                text(m.name)
+                    && text(m.product)
+                    && text(m.version)
                     && names.insert(m.name)
                     && codes.insert(m.code)
                     && products.insert(m.product),
                 "ambiguous H90 algorithm"
             );
             let mut controls = BTreeSet::new();
+            let mut labels = BTreeSet::new();
             ensure!(
                 !m.controls.is_empty() && !m.mappings.is_empty(),
                 "incomplete H90 descriptor"
             );
             for c in &m.controls {
                 ensure!(
-                    !c.key.is_empty()
+                    text(c.key)
+                        && text(c.name)
+                        && text(c.unit)
                         && controls.insert(c.key)
-                        && c.min.is_finite()
-                        && c.max.is_finite()
+                        && labels.insert(c.name)
+                        && (c.min as f32).is_finite()
+                        && (c.max as f32).is_finite()
                         && c.min < c.max
                         && c.choices
                             .iter()
@@ -336,6 +352,7 @@ impl Book {
             for t in &m.mappings {
                 ensure!(
                     controls.contains(t.key)
+                        && (1..=10).contains(&t.knob)
                         && knobs.insert(t.knob)
                         && keys.insert(t.key)
                         && ((t.kind == Kind::Midi) != t.editable_cc.is_empty())
@@ -360,7 +377,12 @@ impl Book {
         for layout in &self.layouts {
             ensure!(
                 routes.insert(layout.effects)
-                    && layout.effects[0] != self.thru.name
+                    && layout.effects
+                        == match layout.recipe {
+                            Layout::RoomV3 => ["Room", self.thru.name],
+                            Layout::SpringV3 => ["Spring", self.thru.name],
+                            Layout::RotarySpringV3 => ["Rotary", "Spring"],
+                        }
                     && layout.effects.iter().all(|s| names.contains(s))
                     && layout
                         .create
@@ -399,6 +421,67 @@ impl Book {
                 "H90 series trial requires independent reviewed profiles on each side"
             );
         }
+        Ok(())
+    }
+
+    /// A profile can withdraw an observation. Adding a Windows result or
+    /// a trial permission requires independent review in the engine.
+    pub(super) fn check_evidence(&self, reviewed: &Self) -> Result<()> {
+        let same_effect = |name: &str| {
+            if name == self.thru.name {
+                return self.thru.label == reviewed.thru.label
+                    && self.thru.class == reviewed.thru.class;
+            }
+            self.named(name)
+                .zip(reviewed.named(name))
+                .is_some_and(|(a, b)| {
+                    (a.code, a.class, a.product, a.version)
+                        == (b.code, b.class, b.product, b.version)
+                })
+        };
+        for model in &self.algorithms {
+            if let Some(t) = &model.working_mix_trial {
+                let known = reviewed
+                    .named(model.name)
+                    .and_then(|m| m.working_mix_trial.as_ref())
+                    .context("unreviewed H90 Mix trial")?;
+                ensure!(
+                    same_effect(model.name)
+                        && (t.side, t.control, t.whole_percent)
+                            == (known.side, known.control, known.whole_percent)
+                        && t.verified_percent
+                            .iter()
+                            .all(|n| known.verified_percent.contains(n)),
+                    "unreviewed H90 Mix trial or readback"
+                );
+            }
+        }
+        for shape in &self.layouts {
+            let known = reviewed
+                .layouts
+                .iter()
+                .find(|s| s.effects == shape.effects)
+                .context("unreviewed H90 layout")?;
+            let subset = |routes: &[&str], accepted: &[&str]| {
+                routes.iter().all(|r| accepted.contains(r))
+                    && routes.iter().collect::<BTreeSet<_>>().len() == routes.len()
+            };
+            ensure!(
+                subset(&shape.working_readback, &known.working_readback)
+                    && subset(&shape.creation_readback, &known.creation_readback)
+                    && subset(&shape.create, &known.create)
+                    && (!shape.source_routing_edit || known.source_routing_edit)
+                    && (shape.working_readback.is_empty()
+                        || shape.effects.into_iter().all(same_effect)),
+                "unreviewed H90 layout permission or readback"
+            );
+        }
+        ensure!(
+            self.series_creation_trials
+                .iter()
+                .all(|pair| reviewed.series_creation_trials.contains(pair)),
+            "unreviewed H90 series creation trial"
+        );
         Ok(())
     }
 

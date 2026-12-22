@@ -13,6 +13,7 @@ mod observations;
 mod patch;
 mod performance;
 mod preset;
+pub(crate) mod profile;
 pub(crate) mod source;
 pub mod sweep;
 pub use preset::MidiMessage;

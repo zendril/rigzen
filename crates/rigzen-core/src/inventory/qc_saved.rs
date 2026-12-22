@@ -96,6 +96,10 @@ impl Builder {
                 json!({"save_example":n,"model_id":id,"working_settings_match":true}),
             ));
         }
+        self.scopes.insert(
+            format!("qc/saved/{n:02}"),
+            profile::hash(&(id, reads, unit, declarations))?,
+        );
         scope.unit.get_or_insert_with(|| unit.to_owned());
         scope.saves.insert(id.to_owned());
         scope.observations.insert(reads.to_owned());

@@ -15,10 +15,7 @@ mod compatibility;
 mod tests;
 
 pub(super) fn unit(unit: &str) -> &str {
-    match unit {
-        "knob" | "position" | "ratio" | "bipolar" | "pan" | "balance" => "",
-        _ => unit,
-    }
+    crate::qc::profile::RULES.unit(unit)
 }
 
 // Number of declared display positions, when present. Do not derive a

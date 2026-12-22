@@ -657,14 +657,15 @@ impl Selection {
         }
     }
 
-    fn config(&self, format: ConfigFormat) -> Result<String> {
+    fn config(&self, format: ConfigFormat, profiles: crate::profiles::Selection) -> Result<String> {
         self.open()?;
         let path = std::path::absolute(&self.source)?;
-        let mut args = vec![
-            "source".into(),
+        let mut args = profiles.config_args()?;
+        args.extend([
+            "source".to_string(),
             "mcp".into(),
             path.to_str().context("MCP paths must be UTF-8")?.to_owned(),
-        ];
+        ]);
         if let Some(preset) = &self.preset {
             args.push(format!("--preset={preset}"));
         }
@@ -885,7 +886,7 @@ fn emit(path: Option<PathBuf>, bytes: &[u8]) -> Result<()> {
 }
 
 impl Action {
-    pub fn run(self) -> Result<()> {
+    pub fn run(self, profiles: crate::profiles::Selection) -> Result<()> {
         let (source, dir, create) = match self {
             Self::Capabilities(args) => {
                 let report = if args.collection {
@@ -1114,7 +1115,7 @@ impl Action {
                 h90_working,
             } => return serve(selection, h90_working),
             Self::McpConfig { selection, format } => {
-                println!("{}", selection.config(format)?);
+                println!("{}", selection.config(format, profiles)?);
                 return Ok(());
             }
             Self::Install(action) => return action.run(),

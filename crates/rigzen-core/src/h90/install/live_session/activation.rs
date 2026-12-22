@@ -1,6 +1,7 @@
 //! A stored amount and the selector that makes it effective are separate.
 //! Read the selector from the current side on every discovery and request.
 use super::*;
+use crate::h90::profile::{LIVE, Selector};
 use wire_live::Row;
 
 pub(super) struct Activation<'a> {
@@ -57,22 +58,16 @@ impl Activation<'_> {
     }
 }
 
-const PHASER: &str = "Oscillator,Envelope,Manual,Osc + Env,Osc + Man,Env + Man,All";
-const FLANGER: &str = "Oscillator,Manual,Envelope,Osc + Man,Osc + Env,Man + Env,All";
-
-fn observed<'a>(
-    rows: &'a [Row],
-    address: [u32; 3],
-    algorithm: &str,
-    selector: &str,
-) -> Option<(&'a str, f64)> {
+fn observed<'a>(rows: &'a [Row], address: [u32; 3], rule: &Selector) -> Option<(&'a str, f64)> {
+    let (algorithm, selector) = (rule.algorithm, rule.selector);
     let row = rows.iter().find(|row| row.address == address)?;
     let labels = match (algorithm, selector, row.object.as_str()) {
         ("Stutter", "Trigger Mode", _) if live_targets::stutter::selector(row) => {
             return Some((row.choices.get(row.value as usize)?, f64::from(row.value)));
         }
-        ("Instant Phaser", "Source", "Source-obj") => PHASER,
-        ("Instant Flanger", "Source", "msrc-obj") => FLANGER,
+        ("Instant Phaser", "Source", "Source-obj") | ("Instant Flanger", "Source", "msrc-obj") => {
+            rule.read_only_choices?
+        }
         _ => crate::h90::comparison::menu(algorithm, address[2], &row.object, selector)?,
     };
     if row.name != selector
@@ -102,44 +97,25 @@ impl LiveSession {
         rows: &'a [Row],
     ) -> Option<Activation<'a>> {
         let algorithm = target.algorithm.as_str();
-        let (selector, index, any_of): (_, _, &'static [&'static str]) =
-            match (algorithm, target.control.as_str()) {
-                ("SP2016 Reverb", "Low Freq" | "Low Gain" | "High Freq" | "High Gain") => (
-                    "ReverbType",
-                    1,
-                    &["Vntg St Room", "Vntg Room", "Mdrn St Room", "Mdrn Room"],
-                ),
-                ("Instant Phaser", "Manual") => {
-                    ("Source", 1, &["Manual", "Osc + Man", "Env + Man", "All"])
-                }
-                ("Instant Flanger", "Manual") => {
-                    ("Source", 1, &["Manual", "Osc + Man", "Man + Env", "All"])
-                }
-                ("Instant Phaser", "Env Thresh") => {
-                    ("Source", 1, &["Envelope", "Osc + Env", "Env + Man", "All"])
-                }
-                ("Instant Flanger", "Env Thresh") => {
-                    ("Source", 1, &["Envelope", "Osc + Env", "Man + Env", "All"])
-                }
-                ("MicroPitch", "Mod Rate") => ("Shape", 6, &["LFO"]),
-                ("Stutter", "Chance") => ("Trigger Mode", 3, &["Chance"]),
-                ("Stutter", "Env Sens") => ("Trigger Mode", 3, &["Envelope"]),
-                ("VocalShift", "Quant Error") => ("Quant", 4, &["on"]),
-                // Attack has independently round-tripped. The Gate mode is
-                // not a verified menu on this layout, so activity is unknown.
-                ("HotSawz", "Attack") => {
-                    return Some(Activation {
-                        selector: "Gate",
-                        any_of: &["Cutoff", "Volume", "Pitch", "Depth"],
-                        current: None,
-                        ordinal: None,
-                        independent: true,
-                        trial: false,
-                    });
-                }
-                _ => return None,
-            };
-        let address = [target.address[0], 6, index];
+        // Attack has independently round-tripped. The Gate mode is
+        // not a verified menu on this layout, so activity is unknown.
+        if (algorithm, target.control.as_str()) == ("HotSawz", "Attack") {
+            return Some(Activation {
+                selector: "Gate",
+                any_of: &["Cutoff", "Volume", "Pitch", "Depth"],
+                current: None,
+                ordinal: None,
+                independent: true,
+                trial: false,
+            });
+        }
+        let (rule, any_of) = LIVE
+            .activation
+            .iter()
+            .filter(|r| r.algorithm == algorithm)
+            .find_map(|rule| Some((rule, rule.controls.get(target.control.as_str())?)))?;
+        let selector = rule.selector;
+        let address = [target.address[0], 6, rule.index];
         let known = self.targets.iter().any(|s| {
             s.address == address
                 && s.algorithm == algorithm
@@ -155,7 +131,7 @@ impl LiveSession {
                     && matches!(s["reason"].as_str(), Some("assigned" | "unverified_choice"))
             });
         let (current, ordinal) = known
-            .then(|| observed(rows, address, algorithm, selector))
+            .then(|| observed(rows, address, rule))
             .flatten()
             .unzip();
         // Independent changes and exact reversals were observed in these
@@ -181,6 +157,9 @@ impl LiveSession {
 #[cfg(test)]
 mod tests {
     use super::super::tests::Rig;
+
+    const PHASER: &str = "Oscillator,Envelope,Manual,Osc + Env,Osc + Man,Env + Man,All";
+    const FLANGER: &str = "Oscillator,Manual,Envelope,Osc + Man,Osc + Env,Man + Env,All";
     use super::*;
 
     fn menu(name: &str, key: &str, index: u32, labels: &str) -> Row {

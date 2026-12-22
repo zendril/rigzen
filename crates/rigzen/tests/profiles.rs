@@ -1,4 +1,6 @@
 //! Only generated archives. These tests exercise the built executable, including stdio.
+#[path = "profiles/device.rs"]
+mod device;
 #[path = "../../rigzen-core/tests/support/h90.rs"]
 mod h90;
 #[path = "../../rigzen-core/tests/support/qc.rs"]

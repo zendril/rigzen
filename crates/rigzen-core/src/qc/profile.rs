@@ -1,0 +1,320 @@
+//! Firmware-specific declarations shared by discovery, drafts and trials.
+//! Only the built-in profile can establish the scope of a reviewed operation.
+//! Validation is independent of the active process profile.
+use super::{
+    assets::Kind,
+    models::{Control, Registry},
+};
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
+
+const MODELS: &str = include_str!("models.json");
+const CATALOG_RULES: &str = include_str!("catalog_rules.json");
+
+pub(crate) const DEFAULTS: &[(&str, &str)] =
+    &[("models", MODELS), ("catalog_rules", CATALOG_RULES)];
+
+pub(crate) fn validate(sections: &BTreeMap<String, &'static str>) -> Result<()> {
+    ensure!(
+        sections.len() == DEFAULTS.len(),
+        "unexpected QC profile sections"
+    );
+    let models = sections.get("models").context("missing QC models")?;
+    let rules = sections
+        .get("catalog_rules")
+        .context("missing QC catalog rules")?;
+    let rules: Rules = serde_json::from_str(rules).context("invalid QC catalog rules")?;
+    rules.validate(&serde_json::from_str(CATALOG_RULES)?)?;
+    Registry::parse(models)?.check_profile(&Registry::parse(MODELS)?, &rules)
+}
+
+pub(super) static RULES: LazyLock<Rules> = LazyLock::new(|| {
+    serde_json::from_str(crate::device_profile::section("qc", "catalog_rules"))
+        .expect("validated QC catalog rules")
+});
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Rules {
+    version: u8,
+    firmware: &'static str,
+    pub ordinary_categories: Vec<u32>,
+    excluded_models: Vec<Exclusion>,
+    protected_controls: Vec<&'static str>,
+    implicit_units: Vec<&'static str>,
+    pub asset_loaders: Vec<Loader>,
+    external_io: Vec<ExternalIo>,
+    pub parametric_eq: ParametricEq,
+    pub looper_menus: [Menu; 8],
+    pub multivoicer: Multivoicer,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Exclusion {
+    id: u32,
+    reason: &'static str,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Loader {
+    pub id: u32,
+    pub kind: Kind,
+    pub channels: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExternalIo {
+    id: u32,
+    name: &'static str,
+    sends: Vec<u8>,
+    returns: Vec<u8>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ParametricEq {
+    pub min_symbol: &'static str,
+    pub max_symbol: &'static str,
+    pub min_db: f64,
+    pub max_db: f64,
+    pub steps: u32,
+    pub increment_db: f64,
+    pub models: Vec<EqModel>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EqModel {
+    pub id: u32,
+    pub name: &'static str,
+    pub bands: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Menu {
+    pub index: usize,
+    pub name: &'static str,
+    pub kind: &'static str,
+    pub default: u8,
+    pub labels: &'static str,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Multivoicer {
+    pub voicing: &'static str,
+    pub interval_indices: [usize; 4],
+    pub active_indices: [usize; 4],
+    pub intervals: [Interval; 4],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'static"))]
+pub(super) struct Interval {
+    pub initial: (usize, &'static str),
+    pub selected: (usize, &'static str),
+}
+
+fn label(s: &str) -> bool {
+    !s.is_empty()
+        && s.trim() == s
+        && s.len() <= 128
+        && !s.contains(',')
+        && !s.chars().any(char::is_control)
+}
+
+fn unique<T: Ord>(items: impl IntoIterator<Item = T>) -> bool {
+    let mut seen = BTreeSet::new();
+    items.into_iter().all(|item| seen.insert(item))
+}
+
+impl Rules {
+    fn validate(&self, reviewed: &Self) -> Result<()> {
+        ensure!(
+            self.version == 1 && self.firmware == crate::firmware::COROS,
+            "unsupported QC catalog rules version or firmware"
+        );
+        // Offline profiles may restrict the catalog further. They cannot
+        // turn a protected control or special category into a scalar edit.
+        ensure!(
+            !self.ordinary_categories.is_empty()
+                && unique(&self.ordinary_categories)
+                && self
+                    .ordinary_categories
+                    .iter()
+                    .all(|c| reviewed.ordinary_categories.contains(c))
+                && unique(self.excluded_models.iter().map(|m| m.id))
+                && self.excluded_models.iter().all(|m| m.id > 0
+                    && label(m.reason)
+                    && m.reason
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b == b'_'))
+                && reviewed
+                    .excluded_models
+                    .iter()
+                    .all(|m| self.excluded_models.contains(m))
+                && unique(&self.protected_controls)
+                && self
+                    .protected_controls
+                    .iter()
+                    .all(|s| label(s) && *s == s.to_ascii_lowercase())
+                && reviewed
+                    .protected_controls
+                    .iter()
+                    .all(|s| self.protected_controls.contains(s)),
+            "invalid QC catalog categories or exclusions"
+        );
+        ensure!(
+            unique(&self.implicit_units)
+                && self
+                    .implicit_units
+                    .iter()
+                    .all(|u| reviewed.implicit_units.contains(u)),
+            "invalid QC implicit units"
+        );
+        // File generation, channel count and physical jack assignments must
+        // still agree with the fixed encoders and the reviewed device.
+        ensure!(
+            self.asset_loaders == reviewed.asset_loaders
+                && unique(self.asset_loaders.iter().map(|l| l.id))
+                && self
+                    .asset_loaders
+                    .iter()
+                    .all(|l| l.channels == 1 || (l.kind == Kind::Ir && l.channels == 2)),
+            "unreviewed QC asset loader"
+        );
+        ensure!(
+            self.external_io.len() == reviewed.external_io.len()
+                && unique(self.external_io.iter().map(|j| j.name))
+                && self
+                    .external_io
+                    .iter()
+                    .zip(&reviewed.external_io)
+                    .all(|(j, r)| label(j.name)
+                        && (j.id, &j.sends, &j.returns) == (r.id, &r.sends, &r.returns)),
+            "invalid QC external jack layout"
+        );
+        let eq = &self.parametric_eq;
+        let reference = &reviewed.parametric_eq;
+        ensure!(
+            eq.min_symbol == reference.min_symbol
+                && eq.max_symbol == reference.max_symbol
+                && eq.min_db >= reference.min_db
+                && eq.max_db <= reference.max_db
+                && eq.min_db < 0.
+                && eq.max_db == -eq.min_db
+                && (3..=reference.steps).contains(&eq.steps)
+                && eq.steps % 2 == 1
+                && eq.increment_db >= reference.increment_db
+                && eq.increment_db * f64::from(eq.steps - 1) == eq.max_db - eq.min_db
+                && eq.models.len() == reference.models.len()
+                && unique(eq.models.iter().map(|m| m.name))
+                && eq
+                    .models
+                    .iter()
+                    .zip(&reference.models)
+                    .all(|(m, r)| label(m.name) && (m.id, m.bands) == (r.id, r.bands)),
+            "invalid QC parametric EQ scale or model layout"
+        );
+        ensure!(
+            unique(self.looper_menus.iter().map(|m| m.name)),
+            "duplicate QC looper menu"
+        );
+        for (menu, original) in self.looper_menus.iter().zip(&reviewed.looper_menus) {
+            let labels: Vec<_> = menu.labels.split(',').map(str::trim).collect();
+            ensure!(
+                menu.index == original.index
+                    && menu.kind == original.kind
+                    && menu.default == original.default
+                    && label(menu.name)
+                    && labels.len() == original.labels.split(',').count()
+                    && labels.iter().all(|s| label(s))
+                    && unique(&labels)
+                    && usize::from(menu.default) < labels.len(),
+                "invalid QC looper menu at {}",
+                menu.index
+            );
+        }
+        let v = &self.multivoicer;
+        let old = &reviewed.multivoicer;
+        ensure!(
+            v.active_indices == old.active_indices
+                && v.interval_indices == old.interval_indices
+                && label(v.voicing)
+                && v.voicing != "Off"
+                && v.intervals
+                    .iter()
+                    .zip(&old.intervals)
+                    .all(|(pair, original)| pair.initial.0 == original.initial.0
+                        && pair.selected.0 == original.selected.0
+                        && label(pair.initial.1)
+                        && label(pair.selected.1)
+                        && pair.initial.1 != pair.selected.1),
+            "invalid QC Multivoicer group"
+        );
+        Ok(())
+    }
+
+    pub fn excluded(&self, id: u32) -> Option<&'static str> {
+        self.excluded_models
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| m.reason)
+    }
+
+    pub fn protected(&self, name: &str) -> bool {
+        self.protected_controls
+            .iter()
+            .any(|s| name.trim().eq_ignore_ascii_case(s))
+    }
+
+    pub fn unit<'a>(&self, unit: &'a str) -> &'a str {
+        if self.implicit_units.contains(&unit) {
+            ""
+        } else {
+            unit
+        }
+    }
+
+    // Validation and authoring must render the same keys. A native trailer
+    // is present after the named controls even for a fully known layout.
+    pub fn setting_key(&self, fields: &[Control], index: usize) -> String {
+        let Some(c) = fields.get(index) else {
+            return format!("native [{index}]");
+        };
+        let mut key = c.name.to_owned();
+        if fields.iter().filter(|p| p.name == c.name).count() > 1 {
+            key.push_str(&format!(" [{index}]"));
+        }
+        if let Some(r) = c.range().filter(|r| !self.unit(r.unit).is_empty()) {
+            key.push_str(&format!(" ({})", r.unit));
+        }
+        key
+    }
+
+    pub fn loader(&self, id: u32) -> Result<&Loader> {
+        self.asset_loaders
+            .iter()
+            .find(|l| l.id == id)
+            .with_context(|| format!("model {id} has no known local asset selector"))
+    }
+
+    pub fn external_jacks(&self, id: u32, name: &str) -> Option<(&[u8], &[u8])> {
+        let model = self
+            .external_io
+            .iter()
+            .find(|m| m.id == id && m.name == name)?;
+        Some((&model.sends, &model.returns))
+    }
+}
+
+#[cfg(test)]
+mod tests;

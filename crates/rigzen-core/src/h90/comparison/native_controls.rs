@@ -1,8 +1,14 @@
 //! Read-only comparison of effect knobs in an independently identified
 //! native program and working reply. It cannot produce parameter writes.
 use super::{Program, Working, checked_control};
-use crate::h90::{builder::Effect, models::BOOK, source::PropertyValue, sysex::Control};
-use anyhow::{Result, ensure};
+use crate::h90::{
+    builder::Effect,
+    models::{BOOK, Book},
+    profile::{self, text},
+    source::PropertyValue,
+    sysex::Control,
+};
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
@@ -22,41 +28,95 @@ const GROUP: u32 = 6;
 /// An absent saved field is explicitly unresolved, never a zero.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Profiles {
+pub(in crate::h90) struct Profiles {
     version: u8,
     firmware: String,
-    effects: BTreeMap<String, Layout>,
+    pub(in crate::h90) effects: BTreeMap<String, Layout>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Layout {
-    code: u32,
-    product: Option<String>,
-    version: Option<String>,
-    controls: Vec<Knob>,
+pub(in crate::h90) struct Layout {
+    pub(in crate::h90) code: u32,
+    pub(in crate::h90) product: Option<String>,
+    pub(in crate::h90) version: Option<String>,
+    pub(in crate::h90) controls: Vec<Knob>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Knob {
-    object: String,
-    key: Option<String>,
-    kind: Kind,
-    saved: Option<String>,
+pub(in crate::h90) struct Knob {
+    pub(in crate::h90) object: String,
+    pub(in crate::h90) key: Option<String>,
+    pub(in crate::h90) kind: Kind,
+    pub(in crate::h90) saved: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Kind {
+pub(in crate::h90) enum Kind {
     Float,
     Integer,
 }
 
-static PROFILES: LazyLock<Profiles> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("native_controls/profiles.json"))
-        .expect("invalid H90 comparison profiles")
-});
+static PROFILES: LazyLock<Profiles> = LazyLock::new(|| profile::active("native_profiles"));
+
+impl Profiles {
+    pub(in crate::h90) fn validate(&self, book: &Book) -> Result<()> {
+        ensure!(
+            self.version == 1 && self.firmware == crate::firmware::H90 && !self.effects.is_empty(),
+            "unsupported H90 native profile"
+        );
+        for (name, layout) in &self.effects {
+            ensure!(
+                text(name)
+                    && name != book.thru.name
+                    && book.code(layout.code).is_none()
+                    && (1..=36).contains(&layout.controls.len())
+                    && layout.product.is_some() == layout.version.is_some()
+                    && layout.product.as_deref().is_none_or(text)
+                    && layout.version.as_deref().is_none_or(text),
+                "invalid H90 native layout for {name}"
+            );
+            let mut objects = BTreeSet::new();
+            let mut keys = BTreeSet::new();
+            let mut saved = BTreeSet::new();
+            for row in &layout.controls {
+                ensure!(
+                    text(&row.object)
+                        && objects.insert(&row.object)
+                        && row
+                            .key
+                            .as_deref()
+                            .is_some_and(|key| text(key) && keys.insert(key)),
+                    "missing or ambiguous H90 working identity in {name}"
+                );
+                let Some(key) = row.saved.as_deref() else {
+                    continue;
+                };
+                // Unmapped fields stay unresolved. Never derive a saved key from
+                // a working knob number or an unrelated JSON property.
+                let matched = if layout.product.is_none() {
+                    key == row.object
+                } else {
+                    row.key.as_deref() == Some(key)
+                        || row.object.strip_suffix("-obj") == Some(key)
+                        || (matches!(
+                            name.as_str(),
+                            "CrushStation" | "EQ Compressor" | "PitchFuzz" | "Sculpt"
+                        ) && row.object == "threshold-obj"
+                            && row.key.as_deref() == Some("threshold")
+                            && key == "gthr")
+                };
+                ensure!(
+                    text(key) && saved.insert(key) && matched,
+                    "invalid or duplicate H90 saved key in {name}"
+                );
+            }
+        }
+        Ok(())
+    }
+}
 
 /// Use only with a complete layout accepted by legacy_knobs. The index
 /// binds an independently reviewed numeric range to its exact saved key.
@@ -177,6 +237,16 @@ pub(in crate::h90) fn legacy_knobs(
 }
 
 impl Layout {
+    pub(in crate::h90) fn knob(&self, number: u8, key: &str) -> bool {
+        (1..=10).contains(&number)
+            && self.controls.iter().any(|row| {
+                row.object == format!("tjknobs-knob{number}")
+                    && row.kind == Kind::Float
+                    && row.key.as_deref() == Some(key)
+                    && row.saved.as_deref() == Some(key)
+            })
+    }
+
     fn matches(&self, effect: &Effect, fields: Option<&Map<String, Value>>, name: &str) -> bool {
         self.code == effect.code && self.matches_fields(effect, fields, name)
     }
@@ -310,7 +380,10 @@ pub(in crate::h90) fn live_variant(
     if (name, bank, effect.code) != ("Tape Echo", 1, 5964546) {
         return Ok(None);
     }
-    let layout = &PROFILES.effects[name];
+    let layout = PROFILES
+        .effects
+        .get(name)
+        .context("missing H90 legacy control layout")?;
     ensure!(
         PROFILES.version == 1
             && PROFILES.firmware == crate::firmware::H90

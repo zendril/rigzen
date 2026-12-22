@@ -556,8 +556,10 @@ impl Server {
         }
         Ok(reply(
             tone::discover_with_mics(q.id, self.catalog.as_deref(), &self.mics).map(|mut data| {
-                if q.id.is_none() {
-                    data["example_yaml"] = tone::EXAMPLE.into();
+                if q.id.is_none()
+                    && let Ok(example) = tone::example()
+                {
+                    data["example_yaml"] = example.into();
                 }
                 data
             }),

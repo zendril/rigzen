@@ -1,0 +1,286 @@
+use super::*;
+use rigzen_core::device_profile::{DeviceProfile, embedded};
+
+fn put(f: &Fixture, name: &str, p: &DeviceProfile) {
+    fs::write(f.0.join(name), serde_json::to_vec(p).unwrap()).unwrap();
+}
+
+#[test]
+fn both_device_registries_are_selected_at_startup() {
+    let f = Fixture::empty();
+    let mut qc = embedded("qc").unwrap();
+    qc.sections.get_mut("models").unwrap()["models"][0]["name"] = json!("Synthetic Drive");
+    qc.sections.get_mut("models").unwrap()["layouts"][0]["controls"][0]["domain"]["max"] = json!(9);
+    let mut h = embedded("h90").unwrap();
+    h.sections.get_mut("models").unwrap()["algorithms"][0]["initial"]["mmix"] = json!(31.125);
+    put(&f, "q.json", &qc);
+    put(&f, "h.json", &h);
+    let flags = ["--device-profile", "q.json", "--device-profile", "h.json"];
+    let run = |args: &[&str]| f.json(&[&flags[..], args].concat());
+    let p = run(&["profiles", "status"]);
+    assert_eq!(p["profiles"][0]["sha256"], qc.sha256());
+    assert_eq!(p["profiles"][1]["sha256"], h.sha256());
+    assert!(
+        run(&["tone", "models", "8"])
+            .to_string()
+            .contains("Synthetic Drive")
+    );
+    assert!(
+        run(&["models", "--h90", "Room"])
+            .to_string()
+            .contains("31.125")
+    );
+    assert!(!f.ok(&["tone", "models", "8"]).contains("Synthetic Drive"));
+    f.fail(
+        &[
+            "--device-profile",
+            "q.json",
+            "--device-profile",
+            "q.json",
+            "profiles",
+            "status",
+        ],
+        "duplicate device",
+    );
+    // Inventory never opens a device and must not grant unreviewed tables historical evidence.
+    f.fail(&["--device-profile", "q.json", "inventory"], "offline only");
+    let receipt = run(&["profiles", "export", "qc", "--active", "--out", "new.json"]);
+    assert_eq!(receipt["profile_sha256"], qc.sha256());
+    assert_eq!(
+        receipt["file_sha256"],
+        digest(&fs::read(f.0.join("new.json")).unwrap())
+    );
+    f.fail(
+        &["profiles", "export", "qc", "--out", "new.json"],
+        "without overwriting",
+    );
+    f.ok(&["profiles", "validate", "new.json", "--out", "summary.json"]);
+    assert_eq!(get(&f.0.join("summary.json"))["sha256"], qc.sha256());
+    f.fail(
+        &["--device-profile", "summary.json", "profiles", "status"],
+        "invalid device profile",
+    );
+    let config = run(&["mcp-config", "--demo"]);
+    let paths = &config["mcpServers"]["rigzen"]["args"];
+    assert_eq!(paths[0], "--device-profile");
+    assert!(Path::new(paths[1].as_str().unwrap()).is_absolute());
+}
+
+#[test]
+fn assistant_keeps_the_validated_snapshot_without_path_or_write_tools() {
+    let f = Fixture::empty();
+    f.ok(&["profiles", "export", "qc", "--out", "q.json"]);
+    let flags = ["--device-profile", "q.json", "profiles", "status"];
+    let expected = f.json(&flags);
+    let mut child = f
+        .command(&flags)
+        .arg("--mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut send = |msg: Value| {
+        writeln!(input, "{msg}").unwrap();
+        if msg.get("id").is_none() {
+            return Value::Null;
+        }
+        let answer: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        assert_eq!(answer["id"], msg["id"]);
+        answer["result"].clone()
+    };
+    send(
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}),
+    );
+    send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    fs::write(f.0.join("q.json"), b"invalid after startup").unwrap();
+    let list = send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}));
+    assert_eq!(list["tools"].as_array().unwrap().len(), 2);
+    for (i, name) in ["profile_status", "profile_report"].iter().enumerate() {
+        let call = |id: usize, args: Value| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":args}});
+        assert_eq!(
+            send(call(3 + 2 * i, json!({})))["structuredContent"],
+            expected
+        );
+        assert_eq!(
+            send(call(4 + 2 * i, json!({"path":"any"})))["isError"],
+            true
+        );
+    }
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    f.fail(&flags, "invalid device profile");
+}
+
+#[test]
+fn migration_never_writes_without_approval_and_rejects_stale_input() {
+    let f = Fixture::empty();
+    let mut q = embedded("qc").unwrap();
+    put(&f, "old.json", &q);
+    q.revision += 1;
+    put(&f, "new.json", &q);
+    let tone = "format: rigzen.tone\nversion: 1\nname: Demo\nblocks: {R1C1: {id: 16005, controls: {\"LEVEL (dB)\": 3}}}\n";
+    fs::write(f.0.join("in.yaml"), tone).unwrap();
+    let flags = [
+        "profiles", "migrate", "--from", "old.json", "--to", "new.json", "--tone", "in.yaml",
+    ];
+    let preview = f.json(&flags);
+    assert_eq!(preview["device_writes"], 0);
+    assert_eq!(preview["to_sha256"], q.sha256());
+    let write = [
+        &flags[..],
+        &[
+            "--write-yaml",
+            "out.yaml",
+            "--approve",
+            preview["review_sha256"].as_str().unwrap(),
+        ],
+    ]
+    .concat();
+    assert!(!f.0.join("out.yaml").exists());
+    f.ok(&write);
+    assert_eq!(
+        fs::read_to_string(f.0.join("out.yaml")).unwrap(),
+        preview["yaml"]
+    );
+    f.fail(&write, "without overwriting");
+    assert_eq!(fs::read_to_string(f.0.join("in.yaml")).unwrap(), tone);
+    fs::write(f.0.join("in.yaml"), tone.replace("Demo", "Change")).unwrap();
+    f.fail(&write, "approval mismatch");
+}
+
+#[test]
+fn verified_update_restart_and_rollback_are_independent_for_each_device() {
+    let f = Fixture::empty();
+    let mut q = embedded("qc").unwrap();
+    let h = embedded("h90").unwrap();
+    put(&f, "first", &q);
+    put(&f, "other", &h);
+    let install = |file: &str, p: &DeviceProfile| {
+        f.json(&[
+            "profiles",
+            "install",
+            file,
+            "--store",
+            "data",
+            "--expect-sha256",
+            &p.sha256(),
+        ])
+    };
+    let load = || f.json(&["--profile-dir", "data", "profiles", "status"]);
+    let previous = q.sha256();
+    install("first", &q);
+    install("other", &h);
+    assert_eq!(load()["profiles"][0]["sha256"], previous);
+    q.revision += 1;
+    q.sections.get_mut("models").unwrap()["models"][0]["name"] = json!("Synthetic Drive");
+    let labels = &mut q.sections.get_mut("models").unwrap()["models"];
+    labels
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|m| m["id"] == 16005)
+        .unwrap()["name"] = json!("Synthetic Gain");
+    put(&f, "new", &q);
+    let result = install("new", &q);
+    assert_eq!(result["status"], "installed");
+    assert!(
+        f.ok(&["--profile-dir", "data", "tone", "example"])
+            .contains("Synthetic Gain")
+    );
+    assert_eq!(result["previous_sha256"], previous);
+    assert_eq!(load()["profiles"][0]["sha256"], q.sha256());
+    assert!(
+        f.ok(&["--profile-dir", "data", "tone", "models", "8"])
+            .contains("Synthetic Drive")
+    );
+    assert!(
+        !f.command(&[
+            "profiles",
+            "rollback",
+            "qc",
+            "--store",
+            "data",
+            "--current-sha256",
+            &previous
+        ])
+        .output()
+        .unwrap()
+        .status
+        .success()
+    );
+    assert_eq!(load()["profiles"][0]["sha256"], q.sha256());
+    f.ok(&[
+        "profiles",
+        "rollback",
+        "qc",
+        "--store",
+        "data",
+        "--current-sha256",
+        &q.sha256(),
+    ]);
+    let active = load();
+    assert_eq!(active["profiles"][0]["sha256"], previous);
+    assert_eq!(active["profiles"][1]["sha256"], h.sha256());
+    assert!(
+        !f.ok(&["--profile-dir", "data", "tone", "models", "8"])
+            .contains("Synthetic Drive")
+    );
+    fs::write(f.0.join(format!("data/{}.json", h.sha256())), b"{}").unwrap();
+    assert!(
+        !f.command(&["--profile-dir", "data", "profiles", "status"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn pending_candidate_can_inform_offline_migration_but_cannot_be_selected() {
+    for (device, fw, tone) in [
+        ("qc", "4.2.0", rigzen_core::tone::EXAMPLE),
+        ("h90", "1.13.4.0", rigzen_core::h90::tone::EXAMPLE),
+    ] {
+        let f = Fixture::empty();
+        put(&f, "old", &embedded(device).unwrap());
+        fs::write(f.0.join("tone.yaml"), tone).unwrap();
+        f.ok(&[
+            "profiles",
+            "candidate",
+            "--from",
+            "old",
+            "--firmware",
+            fw,
+            "--out",
+            "review",
+        ]);
+        let report = get(&f.0.join("review"));
+        assert_eq!(report["review_status"], "pending");
+        let diff = f.json(&["profiles", "diff", "--from", "old", "--to", "review"]);
+        assert_eq!(diff["target"]["firmware"], fw);
+        assert_eq!(diff["target"]["sha256"], report["target"]["sha256"]);
+        let migrate = f.json(&[
+            "profiles",
+            "migrate",
+            "--from",
+            "old",
+            "--to",
+            "review",
+            "--tone",
+            "tone.yaml",
+        ]);
+        assert_eq!(migrate["status"], "unchanged");
+        assert_eq!(migrate["to_sha256"], diff["target"]["sha256"]);
+        f.fail(
+            &["--device-profile", "review", "profiles", "status"],
+            "invalid device profile",
+        );
+        save(&f.0.join("proposed"), report["candidate"].clone());
+        f.fail(
+            &["--device-profile", "proposed", "profiles", "status"],
+            "offline comparison",
+        );
+    }
+}

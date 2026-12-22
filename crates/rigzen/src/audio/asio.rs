@@ -41,6 +41,7 @@ fn eligible(name: &str) -> bool {
 }
 
 pub(super) fn drivers() -> Result<Vec<Driver>> {
+    rigzen_core::device_profile::require_live()?;
     let installed = azo::driver::Metadata::enumerate()
         .context("cannot read installed ASIO drivers. Install the Neural DSP Quad Cortex driver")?;
     Ok(installed
@@ -84,6 +85,7 @@ impl Driver {
             "QC check expired before opening ASIO"
         );
         // Never fall back to a default device or iterate over open drivers.
+        rigzen_core::device_profile::require_live()?;
         let host = cpal::host_from_id(HostId::AsioNew)?;
         let device = host
             .device_by_id(&self.id)

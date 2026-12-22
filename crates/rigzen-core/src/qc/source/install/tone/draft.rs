@@ -127,9 +127,26 @@ impl Draft {
     // Validate a checkpoint against the catalog before interpreting its
     // numbers. Its digest covers the original integer/decimal representation.
     fn parse_stored(bytes: &[u8], catalog: &Catalog) -> Result<Self> {
+        Self::parse_checked(bytes, catalog, false)
+    }
+
+    // Reuse the complete draft validator on proposed declaration sets.
+    // The result cannot be used to create a session or a device plan.
+    pub(crate) fn validate_migration(bytes: &[u8], catalog: &Catalog) -> Result<()> {
+        Self::parse_checked(bytes, catalog, true).map(drop)
+    }
+
+    fn parse_checked(bytes: &[u8], catalog: &Catalog, migration: bool) -> Result<Self> {
+        let lookup = |id| {
+            if migration {
+                catalog.migration_spec(id)
+            } else {
+                catalog.spec(id)
+            }
+        };
         let mut signal = vec![];
         let mut doc = Document::validate(bytes, |at, b| {
-            let spec = catalog.spec(b.id)?;
+            let spec = lookup(b.id)?;
             ensure!(spec.role == Role::Cell, "{} is not a QC grid cell", b.id);
             ensure!(
                 b.model.as_deref().is_none_or(|s| s == spec.name),
@@ -202,7 +219,7 @@ impl Draft {
             );
         }
         for at in doc.lanes.keys() {
-            catalog.spec(doc.lane(at)?)?;
+            lookup(doc.lane(at)?)?;
         }
         for (upper, p) in doc.splits() {
             for s in SCENES {

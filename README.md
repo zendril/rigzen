@@ -101,6 +101,8 @@ Repeat `--qc` for other captures or add `--reference-qc earlier.pb` to check an 
 
 ## Look up supported controls
 
+Run `rigzen profiles status` to see the active [QC and H90 device profiles](docs/device-profiles.md). Export, validate, install or roll back support data offline. Preview firmware changes and tone migrations before switching profiles. A running CLI or MCP session keeps its original selection.
+
 [Discover QC controls by firmware](docs/qc-catalog.md) from a private target archive. `rigzen qc-catalog import --capture qc-target --out private/catalog.json` creates a reusable snapshot. Search it with `rigzen qc-catalog show private/catalog.json --search Plate`, compare releases with `qc-catalog diff`, or start `rigzen tone mcp --catalog private/catalog.json`. Ask the assistant to find a model with `tone_catalog` and check its supported settings with `tone_models`. Catalog entries include unreviewed models. Licenses and installed assets remain unknown.
 
 Use `rigzen source capabilities rig.yaml --compact` or `rigzen source capabilities collection.json --collection --compact` to [see exactly which controls can be edited and built](docs/install.md#check-the-controls-in-one-sound). Omit `--compact` for control-level details and previous operation readbacks.

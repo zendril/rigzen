@@ -1,6 +1,7 @@
 //! Offline scalar edits on a pinned native example. A display domain, a
 //! matching spelling alone or a directory position cannot authorize a knob.
 use super::*;
+use crate::h90::comparison::native_controls::Kind as NativeKind;
 use crate::h90::{
     Buffer,
     builder::{Assignment as Record, Object},
@@ -42,10 +43,114 @@ enum Profile {
     },
 }
 
-static PROFILES: LazyLock<BTreeMap<String, Profile>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("native_controls.json"))
-        .expect("invalid native H90 control profiles")
-});
+static PROFILES: LazyLock<BTreeMap<String, Profile>> =
+    LazyLock::new(|| crate::h90::profile::active("native_controls"));
+
+pub(super) fn validate_profile(
+    input: Sections<'_>,
+    catalog: &Catalog,
+    displays: &BTreeMap<String, display::Display>,
+) -> Result<()> {
+    let profiles = input.read::<BTreeMap<String, Profile>>("native_controls")?;
+    ensure!(!profiles.is_empty(), "empty H90 native controls");
+    for (name, profile) in &profiles {
+        let layout = catalog
+            .native
+            .effects
+            .get(name)
+            .context("missing H90 native layout")?;
+        let display = displays.get(name).context("missing H90 display layout")?;
+        let (codes, keys) =
+            match profile {
+                Profile::Objects {
+                    codes,
+                    objects,
+                    tempo_independent,
+                } => {
+                    let menus = catalog
+                        .live
+                        .menus
+                        .iter()
+                        .filter(|m| m.algorithm == name)
+                        .map(|m| m.label)
+                        .collect::<BTreeSet<_>>();
+                    ensure!(
+                        layout.product.is_none()
+                            && codes.contains(&layout.code)
+                            && objects.iter().all(|(label, key)| key.ends_with("-obj")
+                                && !menus.contains(label.as_str()))
+                            && tempo_independent
+                                .iter()
+                                .all(|k| objects.contains_key(k) || menus.contains(k.as_str())),
+                        "invalid H90 object controls for {name}"
+                    );
+                    (codes, objects)
+                }
+                Profile::Json {
+                    codes,
+                    product,
+                    version,
+                    fields,
+                    expression,
+                    hot_switch_2,
+                    integer_tokens,
+                } => {
+                    // Different saved revisions can share the same product and fields
+                    // without having the working comparison's exact algorithm code.
+                    ensure!(
+                        layout.product.as_ref() == Some(product)
+                            && layout.version.as_ref() == Some(version)
+                            && codes
+                                .iter()
+                                .all(|&c| c != 0 && catalog.book.code(c).is_none())
+                            && integer_tokens
+                                .iter()
+                                .all(|key| fields.values().any(|v| v == key))
+                            && expression.iter().chain(hot_switch_2).all(|(number, key)| {
+                                number
+                                    .parse::<u8>()
+                                    .is_ok_and(|i| i.to_string() == *number && layout.knob(i, key))
+                            }),
+                        "invalid H90 saved control identities for {name}"
+                    );
+                    (codes, fields)
+                }
+            };
+        let mut saved = BTreeSet::new();
+        ensure!(
+            !codes.is_empty()
+                && codes.iter().collect::<BTreeSet<_>>().len() == codes.len()
+                && !keys.is_empty(),
+            "invalid H90 native effect codes or controls for {name}"
+        );
+        for (label, key) in keys {
+            ensure!(
+                saved.insert(key)
+                    && layout
+                        .controls
+                        .iter()
+                        .any(|r| r.kind == NativeKind::Float && r.saved.as_ref() == Some(key))
+                    && unconditional(display, label),
+                "invalid H90 native numeric binding {name}.{label}"
+            );
+        }
+    }
+    for (name, extra) in input.read::<BTreeMap<String, display::Display>>("display_objects")? {
+        ensure!(
+            matches!(profiles.get(&name),Some(Profile::Objects{objects,..})
+            if extra.controls.keys().all(|label|objects.contains_key(label))),
+            "missing H90 object bindings in {name}"
+        );
+    }
+    legacy::validate_profile(input, catalog, displays, &profiles)
+}
+
+fn unconditional(display: &display::Display, label: &str) -> bool {
+    matches!(
+        display.controls.get(label),
+        Some(Domain::Number { requires: None, .. } | Domain::Values { .. })
+    )
+}
 
 #[derive(Clone, Copy)]
 enum Range {
