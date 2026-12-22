@@ -116,6 +116,33 @@ fn malformed_sections_and_dangling_cross_references_are_rejected() {
     reject("domains", |v| v[0]["index"] = json!(1));
     reject("domains", |v| v[0]["widget"] = json!(19));
     reject("domains", |v| v[0]["command"] = json!("unknown"));
+    reject("domains", |v| {
+        let probe = v
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["probe"] == "time")
+            .unwrap();
+        probe["min"] = json!(0);
+    });
+    reject("domains", |v| {
+        let probe = v
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["probe"] == "time")
+            .unwrap();
+        probe["probe"] = json!("legacy");
+    });
+    reject("menus", |v| {
+        let probe = v
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["exercise_only"] == true)
+            .unwrap();
+        probe["choices"] = json!("First,Second,Third");
+    });
     reject("menus", |v| v[0]["choices"] = json!("x,x"));
     reject("menus", |v| v[0]["index"] = json!(0));
     reject("activation", |v| {
@@ -144,4 +171,30 @@ fn changing_a_profile_cannot_claim_new_trials_or_readbacks() {
     });
     reject(|m| m["layouts"][0]["creation_readback"] = json!(["series", "series"]));
     reject(|m| m["series_creation_trials"] = json!([["Spring", "Spring"]]));
+}
+
+#[test]
+fn guarded_positions_require_the_matching_firmware_key_and_live_rule() {
+    for (key, value) in [
+        ("guarded_save", json!("Head2Div-obj")),
+        ("replay_only", json!(true)),
+        ("display_input", json!(true)),
+    ] {
+        let mut files = defaults();
+        change(&mut files, "domains", |v| {
+            let target = v
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|r| r["guarded_save"] == "Head1Div-obj")
+                .unwrap();
+            target[key] = value;
+        });
+        assert!(validate(&files).is_err());
+    }
+    let mut files = defaults();
+    change(&mut files, "native_profiles", |v| {
+        v["firmware"] = json!("different")
+    });
+    assert!(validate(&files).is_err());
 }

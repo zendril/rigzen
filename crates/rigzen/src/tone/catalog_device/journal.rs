@@ -392,11 +392,11 @@ impl<'a> Journal<'a> {
         // Validate the whole revision before even opening the explicit live preview.
         let cached = session.preview_cached(draft, self.catalog)?;
         let extends = session.needs_extension(draft);
-        if session.changes_routing(draft) || cached["sidechain"]["changes_source"] == true {
-            ensure!(
-                permissions.allow_routing && permissions.allow_inserts,
-                "a QC routing change requires --allow-routing and --allow-inserts"
-            );
+        if session.changes_routing(draft)
+            || cached["requires_routing_approval"] == true
+            || cached["sidechain"]["changes_source"] == true
+        {
+            permissions.require_routing()?;
         }
         if session.changes_existing_block(draft) {
             ensure!(
@@ -420,6 +420,9 @@ impl<'a> Journal<'a> {
         let same = session.current().working_grid() == actual.working_grid()
             && session.status()?["definition_id"] == draft.id()?;
         let update = session.preview(draft, self.catalog, actual)?;
+        if update.review()["requires_routing_approval"] == true {
+            permissions.require_routing()?;
+        }
         update.require_safe_adoption(&cached)?;
         Ok(Change::Settings(Box::new(update), same))
     }

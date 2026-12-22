@@ -1,70 +1,19 @@
 //! Separate test points for legacy display knobs. These bounds identify
 //! the widget. They do not define an input range, a label mapping or a
 //! text-entry command. Never test feedback, transport or controller sources.
-use super::{Row, Target, Value, matched};
+use super::{Effect, Row, Target, Value, live_knob::Sample, matched};
+use crate::h90::profile::{LIVE, ProbeKind};
 use std::collections::BTreeMap;
 
 pub(in crate::h90::install) struct Trial {
     pub target: Target,
     pub position: f32,
+    pub standalone: bool,
+    pub replay_only: bool,
 }
 
-// Like the numeric registry, each row extends the firmware-specific
-// comparison profile, which pins the product, version, object and saved key.
-// Exclude selectors even when they have a numeric position. Some change
-// routing (pre/post), a waveform, a scale or an entire sequence.
-const KNOBS: &[(&str, u32, &str, f32, f32)] = &[
-    ("Band Delay", 1, "Delay Mix", 0., 100.),
-    ("CrushStation", 4, "Octaves", 0., 400.),
-    ("Crystals", 1, "Pitch Mix", 0., 100.),
-    ("Diatonic", 1, "Pitch Mix", 0., 100.),
-    ("Diatonic", 2, "Pitch A", 0., 29.),
-    ("Diatonic", 3, "Pitch B", 0., 29.),
-    ("Digital Delay", 1, "Delay Mix", 0., 100.),
-    ("DualVerb", 1, "A/B Mix", 0., 103.),
-    ("DualVerb", 9, "Resonance", 0., 40.),
-    ("Ducked Delay", 1, "Delay Mix", 0., 100.),
-    ("Ducked Delay", 6, "Ratio", 2., 10.),
-    ("EQ Compressor", 7, "Treble", -12., 12.),
-    ("Filter Pong", 1, "Delay Mix", 0., 100.),
-    ("H910 H949", 1, "Pitch Mix", 0., 100.),
-    ("HarModulator", 1, "Pitch Mix", 0., 100.),
-    ("HarModulator", 2, "Pitch A", 0., 72.),
-    ("HarModulator", 3, "Pitch B", 0., 72.),
-    ("HarPeggiator", 1, "Arp Mix", 0., 100.),
-    ("Harmadillo", 4, "X-Overlap", 0., 200.),
-    ("Harmadillo", 6, "Env Depth", 0., 200.),
-    ("Harmadillo", 7, "Env Rate", 0., 200.),
-    ("Harmadillo", 8, "Env X-Over", 0., 200.),
-    ("HotSawz", 2, "Cutoff", 0., 1.),
-    ("MicroPitch", 1, "Pitch Mix", 0., 100.),
-    ("Mod Delay", 1, "Delay Mix", 0., 100.),
-    ("MultiTap", 1, "Delay Mix", 0., 100.),
-    ("Octaver", 2, "Oct-Fuzz Mix", 0., 100.),
-    ("PitchFlex", 5, "Toe A", 0., 49.),
-    ("PitchFlex", 6, "Toe B", 0., 49.),
-    ("PitchFuzz", 3, "Pitch A", 0., 51.),
-    ("PitchFuzz", 4, "Pitch B", 0., 51.),
-    ("PitchFuzz", 5, "Pitch C", 0., 51.),
-    ("Quadravox", 1, "Pitch Mix", 0., 100.),
-    ("Quadravox", 2, "Pitch A", 0., 29.),
-    ("Resonator", 6, "Note 1", 0., 36.),
-    ("Resonator", 7, "Note 2", 0., 36.),
-    ("Resonator", 8, "Note 3", 0., 36.),
-    ("Resonator", 9, "Note 4", 0., 36.),
-    ("Reverse", 1, "Delay Mix", 0., 100.),
-    ("RingMod", 2, "Pitch", -1200., 1200.),
-    ("Room", 4, "Reflection", 0., 100.),
-    ("Rotary", 2, "Rot/Hrn Mix", 0., 198.),
-    ("Sculpt", 1, "Band Mix", 0., 100.),
-    ("Sculpt", 8, "Env Filter", 0., 99.),
-    ("Synthonizer", 1, "Vox Mix", 0., 100.),
-    ("Synthonizer", 6, "Attack A", 0., 20.),
-    ("Synthonizer", 7, "Attack B", 0., 10.),
-    ("TremoloVerb", 5, "Stereo Depth", 0., 200.),
-    ("TriceraChorus", 7, "Detune", 0., 640.),
-    ("Vintage Delay", 1, "Delay Mix", 0., 100.),
-];
+// The firmware profile pins the object, saved key and any exact
+// widget bounds observed on the original position trials.
 
 pub(super) fn proposal(
     algorithm: &str,
@@ -73,17 +22,24 @@ pub(super) fn proposal(
     fields: &BTreeMap<&str, &str>,
 ) -> Option<f32> {
     let position = row.position?;
-    let tested = if position >= 0.5 { 0.25 } else { 0.75 };
     let resolution = row.resolution?;
+    let tested = test_point(position, resolution)?;
     let checked = matched(row, controls)?;
     let saved_key = checked["key"].as_str()?;
-    let key = (
-        algorithm,
-        row.address[2],
-        row.name.as_str(),
-        row.min,
-        row.max,
-    );
+    let saved = checked["saved"].as_f64()?;
+    // The comparison independently decodes the original decimal token.
+    // A precision match must really round to the identical working bits.
+    // Never accept a tolerance or write the rounded number into the file.
+    let same = match checked["status"].as_str()? {
+        "exact" => saved.to_bits() == f64::from(row.value).to_bits(),
+        "precision" => {
+            checked["scalar_status"] == "precision"
+                && saved != f64::from(row.value)
+                && (saved as f32).to_bits() == row.value.to_bits()
+        }
+        _ => false,
+    };
+    let rule = LIVE.position_rule(algorithm, row.address[2], &row.name)?;
     if algorithm == "TremoloVerb"
         && row.address[2] == 5
         && (row.object != "tjknobs-knob3"
@@ -93,7 +49,10 @@ pub(super) fn proposal(
     {
         return None;
     }
-    if !KNOBS.contains(&key)
+    if rule.probe != ProbeKind::Legacy
+        || rule
+            .bounds
+            .is_some_and(|bounds| bounds != [row.min, row.max])
         || row.widget != 31
         || !row.legacy_position
         || !row.float
@@ -104,10 +63,7 @@ pub(super) fn proposal(
             .display
             .as_ref()
             .is_some_and(|s| !s.is_empty() && !s.chars().any(char::is_control))
-        || !(resolution > 0. && resolution <= 1.)
-        || (tested / resolution).round() * resolution != tested
-        || checked["status"] != "exact"
-        || checked["saved"].as_f64()?.to_bits() != f64::from(row.value).to_bits()
+        || !same
         || !checked["linked"].as_object()?.is_empty()
         || fields.get(saved_key)? != &row.object.as_str()
         || controls.iter().filter(|r| r["key"] == saved_key).count() != 1
@@ -125,4 +81,112 @@ pub(super) fn proposal(
         return None;
     }
     Some(tested)
+}
+
+fn quarter(position: f32) -> f32 {
+    if position >= 0.5 { 0.25 } else { 0.75 }
+}
+
+fn test_point(position: f32, resolution: f32) -> Option<f32> {
+    if !(resolution > 0. && resolution <= 1.) {
+        return None;
+    }
+    let aligned = |p: f32| (p / resolution).round() * resolution == p;
+    let original = quarter(position);
+    if aligned(original) {
+        return Some(original);
+    }
+    // Discrete native controls may have no exact quarter position. Require
+    // the recorded start and the next interior point on the declared grid.
+    if !aligned(position) || resolution > 0.25 {
+        return None;
+    }
+    let tick = (position / resolution).round();
+    let target = if position >= 0.5 {
+        tick - 1.
+    } else {
+        tick + 1.
+    } * resolution;
+    (target > 0. && target < 1. && target != position && aligned(target)).then_some(target)
+}
+
+pub(super) fn standalone(algorithm: &str, row: &Row, controls: &[Value], tested: f32) -> bool {
+    LIVE.position_rule(algorithm, row.address[2], &row.name)
+        .is_none_or(|rule| rule.bounds.is_none())
+        || row.position.is_none_or(|p| tested != quarter(p))
+        || matched(row, controls).is_none_or(|check| check["status"] != "exact")
+}
+
+// Object effects store a second typed value beside their scalar. Confirm
+// both from the original file and the clean working sample. Unsynced timing
+// must have a real, independently stored subdivision. An absent subdivision
+// cannot be treated as zero.
+pub(super) fn object(
+    algorithm: &str,
+    row: &Row,
+    controls: &[Value],
+    effect: &Effect,
+    sample: &Sample,
+) -> Option<f32> {
+    let checked = matched(row, controls)?;
+    let linked = checked["linked"].as_object()?;
+    let position = row.position?;
+    if row.tempo
+        || !row.float
+        || !row.choices.is_empty()
+        || !crate::h90::comparison::native_controls::object_float(
+            algorithm,
+            effect,
+            row.address[2],
+            &row.object,
+        )
+        || effect.assignments.iter().any(|a| a.target == row.object)
+        || !row.object.ends_with("-obj")
+        || checked["key"] != row.object
+        || checked["status"] != "exact"
+        || checked["saved"].as_f64()?.to_bits() != f64::from(row.value).to_bits()
+        || controls.iter().filter(|r| r["key"] == row.object).count() != 1
+        || linked.len() != 1
+        || sample.row.address != row.address
+        || sample.row.object != row.object
+    {
+        return None;
+    }
+    let mut objects = effect.objects.iter().filter(|o| o.name == row.object);
+    let [(0, 1, scalar), (id, kind, word)] = objects.next()?.properties.as_slice() else {
+        return None;
+    };
+    if *scalar != row.value.to_bits() || objects.next().is_some() {
+        return None;
+    }
+    let (label, expected) = match (
+        LIVE.position(algorithm, row.address[2], &row.name)?,
+        row.widget,
+        *id,
+        *kind,
+    ) {
+        (ProbeKind::Object, 31, 1, 1) if *word == position.to_bits() => {
+            ("position", f64::from(position))
+        }
+        (ProbeKind::Time, 42, 2, 3) if *word <= 31 && sample.time_subdivision() == Some(*word) => {
+            ("subdivision", f64::from(*word))
+        }
+        _ => return None,
+    };
+    let pair = linked.get(label)?;
+    if pair["status"] != "exact"
+        || pair["saved"].as_f64()? != expected
+        || pair["working"].as_f64()? != expected
+        || !sample.position_shape()
+    {
+        return None;
+    }
+    // A small interior step on the explicitly normalized position axis.
+    // Do not infer a scalar, display unit or translation for the test point.
+    let ticks = (position * 32.).round();
+    Some(if position >= 0.5 {
+        (ticks - 1.) / 32.
+    } else {
+        (ticks + 1.) / 32.
+    })
 }

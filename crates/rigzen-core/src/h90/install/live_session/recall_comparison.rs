@@ -70,13 +70,49 @@ impl LiveSaved<'_> {
         // Never suppress the exact failure if an optional new proposal cannot
         // be validated against the original pinned definition.
         let alternative = self.alternative(library, &properties).ok();
+        let recovery = self.recovery(&reads, &properties);
         report["recall_comparison"] = json!({
+            "recovery":recovery,
             "reads":reads, "properties":properties, "alternate_audition":alternative,
             "saved_program_unchanged":true, "independent_reads_proven":false,
             "recall_cause_verified":false, "recall_verified":false
         });
         report["device_writes"] = 0.into();
         Ok(report)
+    }
+
+    fn recovery(&self, reads: &[Value], properties: &[Value]) -> Option<Value> {
+        let [p] = properties else {
+            return None;
+        };
+        let address: Address = serde_json::from_value(p["address"].clone()).ok()?;
+        if self.names.get(address[0] as usize)? == "VocalShift" && address[1..] == [6, 14] {
+            return checked_delay(reads, p);
+        }
+        let (target, requested) = self
+            .session
+            .changed_settings()
+            .ok()?
+            .into_iter()
+            .find(|(t, _)| t.address == address)?;
+        let warning = recall_checks::precision(target, requested)?;
+        if p["field"] != "scalar"
+            || p["pattern"] != "repeated"
+            || p["position_unchanged"] != true
+            || p["display_unchanged"] != true
+            || p["saved_scalar"] != p["auditioned_scalar"]
+            || !p["observed"]
+                .as_array()?
+                .iter()
+                .all(|v| *v == warning["rescaled"])
+            || !p["adjacent_float"].as_array()?.iter().all(|v| *v == true)
+        {
+            return None;
+        }
+        Some(
+            json!({"finding":"matches_single_precision_position_roundtrip",
+            "first_recall_verified":false,"check":warning,"automatic_retry":false}),
+        )
     }
 
     fn properties(&self, reads: &[Value], report: &Value) -> Result<Vec<Value>> {
@@ -192,6 +228,39 @@ impl LiveSaved<'_> {
     }
 }
 
+/// Isolate the one unstored, inactive subdivision. Require an unchanged
+/// saved value, active controls and edited targets on every selection.
+/// Later matches are separate observations, never a repaired first recall.
+fn checked_delay(reads: &[Value], p: &Value) -> Option<Value> {
+    if p["object"] != "DelayC-obj"
+        || p["control"] != "Delay C"
+        || p["edited"] != false
+        || p["field"] != "subdivision"
+        || p["tempo_sync"] != false
+        || p["saved_subdivision_present"] != false
+        || p["scalar_unchanged"] != true
+        || p["position_unchanged"] != true
+        || p["display_unchanged"] != true
+        || !p["saved_scalar"].is_number()
+        || p["saved_scalar"] != p["auditioned_scalar"]
+        || reads.len() < 2
+        || reads[0]["auditioned_controls_match"] != false
+        || !reads.iter().all(|r| r["edited_targets_match"] == true)
+    {
+        return None;
+    }
+    let exact = reads
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter_map(|(i, r)| (r["auditioned_controls_match"] == true).then_some(i + 1))
+        .collect::<Vec<_>>();
+    Some(json!({"finding":"isolated_inactive_unstored_subdivision",
+        "first_recall_verified":false,"later_exact_selections":exact,
+        "automatically_reselected":false,"stored_correction_available":false,
+        "requires_separate_selection_review":true}))
+}
+
 struct Series {
     before: Value,
     values: Vec<Value>,
@@ -267,4 +336,31 @@ fn exact_property_patterns_keep_signed_zeros_and_dormant_subdivisions() -> Resul
     assert_eq!(linked.pattern(), "intermittent");
     assert_eq!(linked.values, [json!(5), json!(7)]);
     Ok(())
+}
+
+#[test]
+fn unchanged_inactive_delay_can_isolate_but_never_verify_a_failed_selection() {
+    let p = json!({"object":"DelayC-obj","control":"Delay C","edited":false,
+        "field":"subdivision","tempo_sync":false,"saved_subdivision_present":false,
+        "scalar_unchanged":true,"position_unchanged":true,"display_unchanged":true,
+        "saved_scalar":17.,"auditioned_scalar":17.});
+    let reads = [
+        json!({"edited_targets_match":true,"auditioned_controls_match":false}),
+        json!({"edited_targets_match":true,"auditioned_controls_match":true}),
+    ];
+    let diagnosis = checked_delay(&reads, &p).unwrap();
+    assert_eq!(diagnosis["first_recall_verified"], false);
+    assert_eq!(diagnosis["later_exact_selections"], json!([2]));
+    for key in [
+        "edited",
+        "tempo_sync",
+        "saved_subdivision_present",
+        "scalar_unchanged",
+        "position_unchanged",
+        "display_unchanged",
+    ] {
+        let mut changed = p.clone();
+        changed[key] = json!(!p[key].as_bool().unwrap());
+        assert!(checked_delay(&reads, &changed).is_none());
+    }
 }

@@ -104,6 +104,7 @@ pub struct Builder {
     rows: Vec<Row>,
     qc: Option<Value>,
     qc_scope: Option<qc_saved::Scope>,
+    direct: profile::qualification::Direct,
     h90: Option<Value>,
     library_id: Option<String>,
     selections: BTreeSet<String>,
@@ -114,6 +115,8 @@ pub struct Builder {
 
 #[derive(Serialize)]
 pub struct Inventory {
+    #[serde(skip)]
+    direct: profile::qualification::Direct,
     // Pseudonymous input bindings only. The original inventory format is unchanged.
     #[serde(skip)]
     scopes: BTreeMap<String, String>,
@@ -203,7 +206,15 @@ impl Builder {
         self.example(&report, pair, &proof)?;
         self.scopes.insert(
             format!("h90/{:02}", self.selections.len()),
-            profile::hash(&(&key, &report["selection_id"]))?,
+            profile::hash(&(
+                &key,
+                &report["selection_id"],
+                session.inventory_revision(),
+                history
+                    .iter()
+                    .map(|s| s.inventory_revision())
+                    .collect::<Vec<_>>(),
+            ))?,
         );
         if self.h90.is_none() {
             self.library(library)?;
@@ -328,6 +339,7 @@ impl Builder {
         });
         Ok(Inventory {
             scopes: self.scopes,
+            direct: self.direct,
             header,
             rows: self.rows,
         })

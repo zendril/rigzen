@@ -33,6 +33,67 @@ impl Extended {
 }
 
 impl Probe {
+    /// One reversible step in an ordinary extended domain. The caller
+    /// separately checks the profile, prerequisites and trial evidence.
+    pub(super) fn extended_parameter(
+        index: usize,
+        key: String,
+        mode: Option<String>,
+        p: &crate::qc::source::repository::Parameter,
+        domain: &Domain<'_>,
+    ) -> Option<Self> {
+        let declared = p
+            .default
+            .as_deref()?
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())?;
+        let (labels, base) = match domain {
+            Domain::Switch => (vec![json!(false), json!(true)], 0),
+            Domain::Choice { choices, base } => (choices.iter().map(|v| json!(v)).collect(), *base),
+            Domain::Continuous {
+                min,
+                max,
+                integer,
+                unit,
+                curve: Curve::Power { .. },
+                ..
+            } if mode.is_some() && matches!(p.kind.as_str(), "float" | "fader") => {
+                let delta = if *integer { 1. } else { (max - min) / 100. };
+                let display = if declared - delta > *min {
+                    declared - delta
+                } else {
+                    declared + delta
+                };
+                if display <= *min || display >= *max {
+                    return None;
+                }
+                let expected = domain.validate(&json!(declared)).ok()?? as f32;
+                let target = domain.validate(&json!(display)).ok()?? as f32;
+                return (expected != target).then(|| Self {
+                    gate: None,
+                    second_gate: None,
+                    index,
+                    key,
+                    unit: unit.to_string(),
+                    declared,
+                    display,
+                    expected,
+                    measured_start: None,
+                    target,
+                    extended: Some(Extended {
+                        labels: vec![],
+                        mode,
+                        from: json!(declared),
+                        to: json!(display),
+                    }),
+                });
+            }
+            _ => return None,
+        };
+        Self::choice(index, key, labels, mode, declared, base)
+    }
+
     pub(super) fn choice(
         index: usize,
         key: String,
@@ -57,6 +118,7 @@ impl Probe {
         let to = labels[target].clone();
         Some(Self {
             gate: None,
+            second_gate: None,
             index,
             key,
             unit: if from.is_boolean() {
@@ -150,10 +212,9 @@ impl Catalog {
                     continue;
                 };
                 let (key, mode) = if let Some(fields) = &spec.fields {
-                    let Some(f) = fields
-                        .iter()
-                        .find(|f| f.index == index && f.draft_only.is_none())
-                    else {
+                    let Some(f) = fields.iter().find(|f| {
+                        f.index == index && f.requires_all.is_empty() && f.draft_only.is_none()
+                    }) else {
                         continue;
                     };
                     (
@@ -176,68 +237,7 @@ impl Catalog {
                     }
                     (crate::qc::source::author::setting_key(id, index), None)
                 };
-                let Some(declared) = p
-                    .default
-                    .as_deref()
-                    .and_then(|v| v.parse::<f64>().ok())
-                    .filter(|v| v.is_finite())
-                else {
-                    continue;
-                };
-                let (labels, base) = match &domain {
-                    Domain::Switch => (vec![json!(false), json!(true)], 0),
-                    Domain::Choice { choices, base } => {
-                        (choices.iter().map(|v| json!(v)).collect(), *base)
-                    }
-                    Domain::Continuous {
-                        min,
-                        max,
-                        integer,
-                        unit,
-                        curve: Curve::Power { .. },
-                        ..
-                    } if mode.is_some() && matches!(p.kind.as_str(), "float" | "fader") => {
-                        let delta = if *integer { 1. } else { (max - min) / 100. };
-                        let display = if declared - delta > *min {
-                            declared - delta
-                        } else {
-                            declared + delta
-                        };
-                        if display <= *min || display >= *max {
-                            continue;
-                        }
-                        let (Ok(Some(raw)), Ok(Some(to))) = (
-                            domain.validate(&json!(declared)),
-                            domain.validate(&json!(display)),
-                        ) else {
-                            continue;
-                        };
-                        if raw as f32 != to as f32 {
-                            probes.push(Probe {
-                                gate: None,
-                                index,
-                                key,
-                                unit: unit.to_string(),
-                                declared,
-                                display,
-                                expected: raw as f32,
-                                measured_start: None,
-                                target: to as f32,
-                                extended: Some(Extended {
-                                    labels: vec![],
-                                    mode,
-                                    from: json!(declared),
-                                    to: json!(display),
-                                }),
-                            });
-                        }
-                        continue;
-                    }
-                    _ => continue,
-                };
-                if let Some(choice) = Probe::choice(index, key, labels, mode, declared, base) {
-                    probes.push(choice);
-                }
+                probes.extend(Probe::extended_parameter(index, key, mode, p, &domain));
             }
         }
         let modes: BTreeSet<_> = probes

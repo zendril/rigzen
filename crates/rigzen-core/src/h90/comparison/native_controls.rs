@@ -129,6 +129,32 @@ pub(in crate::h90) fn legacy_field(
     (row.saved.as_deref() == Some(key)).then_some((&row.object, row.kind == Kind::Integer))
 }
 
+/// A timed or measured object must match its registered layout, including
+/// the algorithm code. Named objects do not all use the same code.
+pub(in crate::h90) fn object_float(name: &str, effect: &Effect, index: u32, object: &str) -> bool {
+    PROFILES.effects.get(name).is_some_and(|layout| {
+        effect.payload.is_none()
+            && layout.matches(effect, None, name)
+            && layout.controls.get(index as usize).is_some_and(|field| {
+                field.kind == Kind::Float
+                    && field.object == object
+                    && field.saved.as_deref() == Some(object)
+            })
+    })
+}
+
+/// An exercise-only selector is deliberately absent from object_menus.
+/// A saved draft can reproduce only one of the reviewed ordinal pairs.
+pub(in crate::h90) fn guarded_object(
+    name: &str,
+    effect: &Effect,
+    index: u32,
+) -> Option<&'static str> {
+    let layout = PROFILES.effects.get(name)?;
+    (effect.payload.is_none() && effect.code == 0 && layout.matches(effect, None, name))
+        .then(|| PROFILES.menu_object(name, index))?
+}
+
 /// Read-only object identities for a fully identified legacy payload.
 /// The offline editor applies separate side, domain and controller gates.
 pub(in crate::h90) fn legacy_knobs(
@@ -195,14 +221,26 @@ pub(in crate::h90) fn legacy_knobs(
         }
         if (row.object.as_str(), key, saved) == ("Quant-obj", "Quant", "Quant")
             && row.kind == Kind::Integer
-            // Only Diatonic also has a saved, explicit decimal zero.
-            // An absent Quant field is not evidence for an Off value.
-            && (value == 1.0 || name == "Diatonic" && value == 0.0 && fields[saved].is_f64())
+            // Only explicit decimal zeroes can be edited as Off. Missing
+            // legacy values do not establish an unused switch.
+            && (value == 1.0 || matches!(name, "Diatonic" | "Quadravox") && value == 0.0 && fields[saved].is_f64())
         {
             continue;
         }
         if row.kind != Kind::Float {
             return None;
+        }
+        if name == "UltraTap"
+            && matches!(
+                (row.object.as_str(), key, saved),
+                ("fdbk-obj", "feedback", "fdbk")
+                    | ("pedal-obj", "Manual Chop", "pedal")
+                    | ("wdth-obj", "width", "wdth")
+            )
+            && !fields.contains_key(key)
+            && !fields.contains_key(&row.object)
+        {
+            continue;
         }
         if (name, row.object.as_str(), key, saved)
             == ("TriceraChorus", "envr-obj", "envrate", "envr")

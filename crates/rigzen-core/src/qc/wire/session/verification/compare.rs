@@ -113,27 +113,76 @@ pub(in crate::qc) fn route(
     Ok(())
 }
 
+/// The lower lane going away must still be the exact blank lane, except
+/// for its approved ports and the sole block and mask being removed.
+/// For a split, compare the original upper mixer and splitters too.
+pub(in crate::qc) fn check_retiring_lane(
+    blank: &[u8],
+    data: &[u8],
+    lane: usize,
+    column: usize,
+) -> Result<()> {
+    ensure!(matches!(lane, 1..=3) && column < 8, "invalid QC retirement");
+    for (tag, item) in [(11, 5), (18, 1)] {
+        let omit = |t, i| (tag == 11 && matches!(t, 1 | 2)) || (t == item && i == column);
+        ensure!(
+            unchanged_except(blank, row(blank, tag, lane)?, omit)?
+                == unchanged_except(data, row(data, tag, lane)?, omit)?,
+            "QC retiring lane contains other models, masks or settings"
+        );
+    }
+    if lane == 2 {
+        // Unlink requires all of R4 to be untouched.
+        for tag in [11, 18] {
+            ensure!(
+                blank[row(blank, tag, 3)?] == data[row(data, tag, 3)?],
+                "cannot unlink with an edited fourth QC row"
+            );
+        }
+    } else {
+        let omit = |t, _| matches!(t, 1 | 2 | 5 | 6);
+        ensure!(
+            unchanged_except(blank, row(blank, 11, lane - 1)?, omit)?
+                == unchanged_except(data, row(data, 11, lane - 1)?, omit)?,
+            "restore QC lane and mixer settings before collapsing the split"
+        );
+    }
+    Ok(())
+}
+
 pub(in crate::qc) fn unchanged_outside_cells(
     before: &[u8],
     after: &[u8],
     lane: usize,
     columns: &[usize],
 ) -> Result<()> {
+    let cells = columns.iter().map(|&c| (lane, c)).collect::<Vec<_>>();
+    unchanged_except_cells(before, after, &cells)
+}
+
+pub(super) fn unchanged_except_cells(
+    before: &[u8],
+    after: &[u8],
+    cells: &[(usize, usize)],
+) -> Result<()> {
     // The QC owns DSP layout codes. No other metadata may move.
-    let layout = |tag, i| matches!(tag, 20 | 21) || (matches!(tag, 11 | 18) && i == lane);
+    let touched = |i| cells.iter().any(|&(r, _)| r == i);
+    let layout = |tag, i| matches!(tag, 20 | 21) || (matches!(tag, 11 | 18) && touched(i));
     ensure!(
         unchanged_except(before, 0..before.len(), layout)?
             == unchanged_except(after, 0..after.len(), layout)?,
         "structural change affected unrelated QC lanes or metadata"
     );
-    for (tag, item) in [(11, 5), (18, 1)] {
-        let a = row(before, tag, lane)?;
-        let b = row(after, tag, lane)?;
-        let skip = |t, i| t == item && columns.contains(&i);
-        ensure!(
-            unchanged_except(before, a, skip)? == unchanged_except(after, b, skip)?,
-            "structural change affected neighbors or routing"
-        );
+    for lane in (0..4).filter(|&i| touched(i)) {
+        for (tag, item) in [(11, 5), (18, 1)] {
+            let a = row(before, tag, lane)?;
+            let b = row(after, tag, lane)?;
+            let skip = |t, i| t == item && cells.contains(&(lane, i));
+            ensure!(
+                unchanged_except(before, a, skip)? == unchanged_except(after, b, skip)?,
+                "structural change affected neighbors or routing"
+            );
+        }
     }
     Ok(())
 }
@@ -229,7 +278,7 @@ pub(in crate::qc) fn check_bypass_address(
         number(data, &cell, 1)? == u64::from(trial.id)
             && number(data, &cell, 7)? == 0
             && number(data, &cell, 8)? == 0
-            && params.len() == trial.bypass_index()?
+            && params.len() == trial.measured_bypass_index()?
             && data[params[trial.count].clone()] == trailer.encode_to_vec()
             && expression.len() <= 1
             && messages(&cell, 4)?.is_empty(),
@@ -500,6 +549,20 @@ pub(in crate::qc) fn mixer_table(
     let mixers = messages(&fields(data, row(data, 11, usize::from(lane))?)?, 8)?;
     ensure!(mixers.len() == 1, "expected one row {} QC mixer", lane + 1);
     numeric_field(data, mixers[0].clone(), model, index, assigned)
+}
+
+/// A single addressed stereo request also changes the simple splitter.
+/// Keep both addresses private to the stereo checks.
+pub(super) fn stereo_tables(data: &[u8]) -> Result<[NumericTable; 2]> {
+    let lane = fields(data, row(data, 11, 2)?)?;
+    let selector = |tag, model| -> Result<NumericTable> {
+        let records = messages(&lane, tag)?;
+        ensure!(records.len() == 1, "expected one QC splitter {model}");
+        let table = numeric_field(data, records[0].clone(), model, 1, false)?;
+        table.require_shared(data)?;
+        Ok(table)
+    };
+    Ok([selector(7, 10002)?, selector(12, 10004)?])
 }
 
 fn numeric_field(

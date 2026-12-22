@@ -202,7 +202,7 @@ impl<T: Transport> Run<'_, '_, T> {
             )?;
             anyhow::bail!("unexpected shared QC bypass readback");
         }
-        if self.plan.review()["version"] == 9
+        if matches!(self.plan.review()["version"].as_u64(), Some(9 | 12))
             && self.plan.review()["format"] == "rigzen.qc.verification"
         {
             (self.journal)(
@@ -370,6 +370,11 @@ impl<T: Transport> Run<'_, '_, T> {
                 "QC model {} inserted bypassed, stopping before the shared bypass test",
                 t.id
             );
+            ensure!(
+                self.plan.review()["version"] != 12 || from,
+                "QC model {} inserted active, stopping before the approved bypassed-insertion trial",
+                t.id
+            );
             let (to, reversed) = compare::bypass(&edited, 0, t.id)?;
             ensure!(
                 from != to && reversed == grid,
@@ -475,7 +480,9 @@ pub fn verify_models<T: Transport>(
                     run.trial_step(task, position, grid, dirty)
                 })?
                 .0
-            } else if plan.review()["format"] == scene_control::FORMAT {
+            } else if plan.review()["format"] == scene_control::FORMAT
+                || plan.review()["format"] == scene_control::TWO_SWITCH
+            {
                 scene_control::exercise(&plan, |task, position, grid, dirty| {
                     run.trial_step(task, position, grid, dirty)
                 })?

@@ -3,6 +3,7 @@
 use super::*;
 use crate::device_profile::{self, DeviceProfile};
 mod bindings;
+pub mod qualification;
 #[cfg(test)]
 mod tests;
 

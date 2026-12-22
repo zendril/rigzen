@@ -99,7 +99,12 @@ pub(super) fn check(trials: &[Trial]) -> Result<Value> {
         if t.bypass_test {
             let mask = &mut grid.bypass[2].columns[0];
             mask.scene_mode = Some(false);
-            mask.scenes = vec![crate::qc::preset::Flag { bypass: false }; 8];
+            mask.scenes = vec![
+                crate::qc::preset::Flag {
+                    bypass: t.bypass.unwrap_or(false)
+                };
+                8
+            ];
         }
         let baseline = grid.encode_to_vec();
         compare::inserted(&empty, &baseline, t)?;

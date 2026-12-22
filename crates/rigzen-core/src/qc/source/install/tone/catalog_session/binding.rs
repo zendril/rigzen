@@ -10,6 +10,7 @@ use super::*;
 pub(super) struct Slot(u8);
 
 impl Slot {
+    pub const STEREO: Self = Self(u8::MAX - 3);
     pub const FIRST_MIXER: Self = Self(u8::MAX - 2);
     pub const MIXER: Self = Self(u8::MAX - 1);
     pub const GLOBAL: Self = Self(u8::MAX);
@@ -75,6 +76,14 @@ impl Binding {
         ensure!(
             draft.doc.blocks.values().all(|b| b.sidechain.is_none()),
             "place and verify the QC blocks first, without an explicit sidechain"
+        );
+        ensure!(
+            draft
+                .doc
+                .lanes
+                .get(stereo::AT)
+                .is_none_or(|lane| lane[stereo::KEY] == "Normal"),
+            "start a QC stereo session with the explicit shared Normal selector"
         );
         Self::checked(draft, catalog, purpose)
     }
@@ -153,7 +162,8 @@ impl Binding {
         sidechain::continuation(&self.draft, draft, catalog, purpose)?;
         let next = Self::checked(draft, catalog, purpose)?;
         ensure!(
-            !self.draft.changes_routing(&next.draft)
+            self.stereo() == next.stereo()
+                && !self.draft.changes_routing(&next.draft)
                 && next.grid() == self.grid()
                 && next.draft.doc.name == self.draft.doc.name
                 && next.draft.doc.catalog_sha256 == self.draft.doc.catalog_sha256
@@ -211,6 +221,7 @@ impl Binding {
     pub fn inspect(&self, bytes: &[u8], insertion: bool) -> Result<Settings> {
         let controls = sidechain::inspection(&self.draft, bytes)?;
         let mut values = self.inspect_columns(&controls, insertion, |_| true)?;
+        self.inspect_stereo(bytes, insertion, &mut values)?;
         if !insertion {
             self.check_branches(bytes, false)?;
         }
@@ -263,6 +274,14 @@ impl Binding {
                 && (insertion || !self.assigned(&(column, Key::Bypass(None))))
             {
                 let value = compare::bypass_at(bytes, row, c, block.id)?.0;
+                let scope = &self.controls[&column];
+                if insertion && (scope.inserted_bypassed || scope.generated_scene_bypass.is_some())
+                {
+                    ensure!(
+                        value == scope.inserted_bypassed,
+                        "QC insertion bypass differs from the approved initial state"
+                    );
+                }
                 values.insert((column, Key::Bypass(None)), Raw::Bypass(value));
             }
             for probe in &block.probes {
@@ -312,6 +331,7 @@ impl Binding {
             }
             (Key::Bypass(_), Raw::Bypass(value)) => json!(value),
             (Key::Label(_), Raw::Label(name)) => json!(name),
+            (Key::Stereo, Raw::Stereo(split)) => json!(stereo::label(*split)),
             (Key::File(_), Raw::File(file)) => json!(file.as_ref().map(Selection::name)),
             (Key::Mic(_), Raw::Mic(key)) => json!({"key":key}),
             (Key::Multivoicer, Raw::Multivoicer(active)) => {
@@ -340,6 +360,7 @@ impl Binding {
             }
             let block = &mut result[at(*column)];
             match key {
+                Key::Stereo => *block = json!({"id":stereo::ID,"controls":{(stereo::KEY):display}}),
                 Key::Numeric(k, None) => block["controls"][k] = display,
                 Key::Numeric(k, Some(s)) => block["controls"][k][s.to_string()] = display,
                 Key::Bypass(None) => block["bypass"] = display,
@@ -389,6 +410,7 @@ impl Binding {
                     json!(self.controls[column].numeric[name].unit)
                 };
             }
+            Key::Stereo => row["control"] = stereo::KEY.into(),
             Key::Bypass(_) => row["control"] = "bypass".into(),
             Key::Mic(i) => row["control"] = setting_key(self.blocks[column].id, *i).into(),
             Key::Multivoicer => {
@@ -426,6 +448,13 @@ impl Binding {
             }
             if let (Key::Label(scene), Raw::Label(label)) = (key, raw) {
                 doc.scenes.insert(*scene, label.clone());
+                continue;
+            }
+            if let (Key::Stereo, Raw::Stereo(split)) = (key, raw) {
+                doc.lanes
+                    .entry(stereo::AT.into())
+                    .or_default()
+                    .insert(stereo::KEY.into(), json!(stereo::label(*split)));
                 continue;
             }
             if column.is_mixer()
@@ -478,7 +507,7 @@ impl Binding {
                     self.coupled
                         .adopt(*column, &mut block.controls, active.as_deref());
                 }
-                Key::Label(_) => anyhow::bail!("invalid manual QC label"),
+                Key::Stereo | Key::Label(_) => anyhow::bail!("invalid manual QC lane or label"),
             }
         }
         let proposal = Draft::parse(&serde_json::to_vec(&doc)?, catalog)?;
@@ -492,6 +521,9 @@ impl Binding {
 }
 
 pub(super) fn at(slot: Slot) -> String {
+    if slot == Slot::STEREO {
+        return stereo::AT.into();
+    }
     if slot.is_mixer() {
         return format!("R{}.mixer", slot.row() + 1);
     }

@@ -141,6 +141,9 @@ impl Start {
             review["routing_changes"] = json!(routing);
             draft.describe_route(&mut review)?;
         }
+        if bound.stereo() {
+            review["stereo"] = stereo::scope(true);
+        }
         review["start_id"] = digest(&serde_json::to_vec(&review)?).into();
         Ok(Self {
             review,

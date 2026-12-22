@@ -8,6 +8,8 @@ enum Edit {
     Insert { at: String, block: Block },
     Move { at: String, to: String },
     Remove { at: String },
+    Collapse { at: String },
+    Unlink { at: String },
     Replace { at: String, block: Block },
 }
 
@@ -28,6 +30,9 @@ impl Edit {
                     .remove(at)
                     .context("choose an existing QC model to move")?;
                 cells.insert(to.clone(), old);
+            }
+            Self::Collapse { at } | Self::Unlink { at } => {
+                doc.retire(at, matches!(self, Self::Unlink { .. }))?;
             }
             Self::Remove { at } => {
                 cells
@@ -152,7 +157,13 @@ impl Draft {
         &self,
         catalog: &Catalog,
     ) -> BTreeSet<crate::qc::wire::StructuralTest> {
-        if self.doc.splits().next().is_some() {
+        if self
+            .doc
+            .lanes
+            .contains_key(super::super::catalog_session::stereo::AT)
+        {
+            BTreeSet::new()
+        } else if self.doc.splits().next().is_some() {
             catalog.verified_parallel_structural_operations()
         } else {
             catalog.verified_structural_operations().clone()

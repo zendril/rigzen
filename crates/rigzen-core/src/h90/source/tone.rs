@@ -105,16 +105,24 @@ struct Bank {
 // Preserve human-readable choices in the author's YAML. Resolve them
 // through the exact same registry as numeric input at the device boundary.
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 enum ControlValue {
     Number(f64),
     Label(String),
+    /// An exact saved-file comparison. This is never a numeric input
+    /// domain or evidence of a working movement on its own.
+    Measured {
+        measured: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        position: Option<f64>,
+    },
 }
 
 impl ControlValue {
     fn number(&self, field: &crate::h90::edit::Field) -> Result<f64> {
         match self {
             Self::Number(n) => Ok(*n),
+            Self::Measured { .. } => anyhow::bail!("expected an ordinary H90 setting"),
             Self::Label(text) => {
                 let labels = field
                     .labels
@@ -135,6 +143,12 @@ enum Assignment {
     Hot { hot_switch: u8, end: f64 },
     Pedal { expression: [f64; 2] },
     Cc { midi_cc: u8, range: [f64; 2] },
+    // Native operations refer to the pinned library effect. An omitted
+    // declaration never deletes its original assignment.
+    Add { add: Box<Assignment> },
+    Remove { remove: bool },
+    Restore { restore: bool },
+    RemoveAll { remove_all: bool },
 }
 
 fn quantize(value: f64) -> Scalar {
@@ -326,7 +340,20 @@ impl Bank {
                 let mut named = BTreeMap::new();
                 for f in &model.controls {
                     if let Some(a) = spec.get(f.key) {
-                        a.resolve(model, side, f.key)?;
+                        if draft && self.reference.is_some() {
+                            match a {
+                                Assignment::Add { add } => {
+                                    add.resolve(model, side, f.key)?;
+                                }
+                                Assignment::Remove { remove: true }
+                                | Assignment::Restore { restore: true } => (),
+                                _ => {
+                                    a.resolve(model, side, f.key)?;
+                                }
+                            }
+                        } else {
+                            a.resolve(model, side, f.key)?;
+                        }
                         named.insert(f.name.to_owned(), (*a).clone());
                     }
                 }
@@ -717,62 +744,69 @@ impl Tone {
                     "use H90 side A or B or a declared program, settings or assignments location"
                 ),
             };
-            let Some(model) = BOOK.named(&bank.algorithm) else {
+            let native_sense = bank.algorithm == "Rotary"
+                && at == "A"
+                && edit.control == "Mod Sense"
+                && bank.reference.is_some();
+            let model = BOOK.named(&bank.algorithm).filter(|_| !native_sense);
+            let (key, label) = if let Some(model) = model {
+                let field = model.control_by_name(&edit.control)?;
+                (field.key, field.name)
+            } else {
                 ensure!(
                     self.format == draft::FORMAT
                         && (matches!(at, "A" | "B") || bank.reference.is_some()),
                     "no reviewed H90 profile for {at}"
                 );
-                ensure!(
-                    seen.insert((at, edit.control.as_str())),
-                    "repeated H90 control {at}.{} in the same revision",
-                    edit.control
-                );
-                if matches!(at, "a.assignments" | "b.assignments") {
-                    // Only a pinned native example can supply the matching
-                    // record, kind, object and independently stored endpoints.
-                    let value = serde_json::from_value(edit.value.clone())
-                        .context("expected an existing H90 assignment")?;
-                    bank.assignments
-                        .get_or_insert_default()
-                        .insert(edit.control.clone(), value);
-                } else if edit.value == json!({"remove":true}) {
-                    ensure!(
-                        bank.controls.remove(&edit.control).is_some(),
-                        "no draft control to remove at {at}.{}",
-                        edit.control
-                    );
-                } else {
-                    let value = serde_json::from_value(edit.value.clone())
-                        .context("use a numeric value or an exact H90 choice label")?;
-                    bank.controls.insert(edit.control.clone(), value);
-                }
-                // Validate the resulting group together, including mode constraints.
-                continue;
+                (edit.control.as_str(), edit.control.as_str())
             };
-            let field = model.control_by_name(&edit.control)?;
             ensure!(
-                seen.insert((at, field.key)),
-                "repeated H90 control {at}.{} in the same revision",
-                field.name
+                seen.insert((at, key)),
+                "repeated H90 control {at}.{label} in the same revision"
             );
             if matches!(at, "a.assignments" | "b.assignments") {
                 let assignments = bank.assignments.get_or_insert_default();
-                if edit.value == json!({"remove":true}) {
+                if edit.value == json!({"remove":true}) && bank.reference.is_none() {
                     ensure!(
-                        assignments.remove(field.name).is_some(),
-                        "no assignment to remove at {at}.{}",
-                        field.name
+                        assignments.remove(label).is_some(),
+                        "no assignment to remove at {at}.{label}"
                     );
                 } else {
                     let value = serde_json::from_value(edit.value.clone())
                         .context("expected a supported H90 assignment")?;
-                    assignments.insert(field.name.into(), value);
+                    if bank.reference.is_some()
+                        && matches!(value, Assignment::Restore { restore: true })
+                        && matches!(
+                            assignments.get(label),
+                            Some(
+                                Assignment::Remove { remove: true }
+                                    | Assignment::RemoveAll { remove_all: true }
+                            )
+                        )
+                    {
+                        // A knob made editable by removing its controller belongs to
+                        // that removal. Restore the reference value with the mapping.
+                        // Reserve the knob so neither edit order can hide a conflict.
+                        let side = if at == "a.assignments" { "A" } else { "B" };
+                        ensure!(
+                            seen.insert((side, key)),
+                            "cannot restore the assignment and change {side}.{label} together"
+                        );
+                        bank.controls.remove(label);
+                    }
+                    assignments.insert(label.into(), value);
                 }
+            } else if (model.is_none() || bank.reference.is_some())
+                && edit.value == json!({"remove":true})
+            {
+                ensure!(
+                    bank.controls.remove(label).is_some(),
+                    "no H90 draft override to remove at {at}.{label}"
+                );
             } else {
                 let change: ControlValue = serde_json::from_value(edit.value.clone())
                     .context("use a numeric value or an exact H90 choice label")?;
-                bank.controls.insert(field.name.into(), change);
+                bank.controls.insert(label.into(), change);
             }
         }
         Ok(revised)

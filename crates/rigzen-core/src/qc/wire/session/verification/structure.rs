@@ -1,4 +1,4 @@
-//! One addressed, same-row change on a verified QC chain. No raw
+//! One addressed, independently verified change on a verified QC chain. No raw
 //! transport parameters come from the caller. See docs/qc-chain.md for
 //! the published wire reference and the separate firmware evidence gate.
 use super::{compare as native, *};
@@ -12,6 +12,7 @@ use serde::Deserialize;
 mod exercise;
 mod packet;
 mod replay;
+pub(in crate::qc) mod stereo;
 pub(super) use exercise::{exercise, review};
 pub(in crate::qc) use replay::Completion;
 pub(super) use replay::replay;
@@ -24,20 +25,29 @@ pub enum StructuralTest {
     Remove,
     Replace,
     Move,
+    Transfer,
+    Collapse,
+    Stereo,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub(in crate::qc) enum Change {
     Move { from: u8, to: u8, id: u32 },
+    // Exchange with an empty cell on the other branch of this same split.
+    Transfer { from: u8, to: u8, id: u32 },
     Remove { column: u8, id: u32 },
     Replace { column: u8, before: u32, after: u32 },
 }
 
 impl Change {
+    pub(in crate::qc) fn target_row(self, row: u8) -> u8 {
+        row ^ u8::from(matches!(self, Self::Transfer { .. }))
+    }
     pub(in crate::qc) fn kind(self) -> StructuralTest {
         match self {
             Self::Move { .. } => StructuralTest::Move,
+            Self::Transfer { .. } => StructuralTest::Transfer,
             Self::Remove { .. } => StructuralTest::Remove,
             Self::Replace { .. } => StructuralTest::Replace,
         }
@@ -211,6 +221,22 @@ impl Scope<'_> {
                 eligible(&p, row, to, 0)?;
                 (from, id)
             }
+            Change::Transfer { from, to, id } => {
+                let points = match self {
+                    Self::Serial => None,
+                    Self::DisconnectedPair => Some(&PAIR),
+                    Self::Routed { splits, .. } => splits[usize::from(row / 2)].as_ref(),
+                }
+                .context("a QC transfer needs an existing split")?;
+                ensure!(
+                    [from, to]
+                        .iter()
+                        .all(|c| (points.split..=points.mix).contains(&i32::from(*c))),
+                    "keep the QC transfer inside one split"
+                );
+                eligible(&p, row ^ 1, to, 0)?;
+                (from, id)
+            }
             Change::Remove { column, id } => {
                 self.vacancy(before, &p, row, column)?;
                 (column, id)
@@ -264,14 +290,15 @@ impl Scope<'_> {
             "QC replacement trial mismatch"
         );
         match change {
-            Change::Move { from, to, id } => {
+            Change::Move { from, to, id } | Change::Transfer { from, to, id } => {
+                let dest = change.target_row(row);
                 eligible(&p, row, from, 0)?;
-                eligible(&p, row, to, id)?;
-                let (a, b) = (from as usize, to as usize);
-                native::unchanged_outside_cells(before, after, r, &[a, b])?;
+                eligible(&p, dest, to, id)?;
+                let (d, a, b) = (usize::from(dest), from as usize, to as usize);
+                native::unchanged_except_cells(before, after, &[(r, a), (d, b)])?;
                 ensure!(
-                    native::cell_at(before, r, a)? == native::cell_at(after, r, b)?
-                        && native::cell_at(before, r, b)? == native::cell_at(after, r, a)?,
+                    native::cell_at(before, r, a)? == native::cell_at(after, d, b)?
+                        && native::cell_at(before, d, b)? == native::cell_at(after, r, a)?,
                     "QC move changed the model, empty cell or bypass state"
                 );
             }

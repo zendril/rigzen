@@ -27,6 +27,38 @@ pub(super) fn gaps(rows: &[Row]) -> Value {
         "position_trial":positions,"editable_without_save_probe":saves})
 }
 
+// Expose supported actions without copying the player's endpoints or CCs.
+fn assignment_operations(options: &Value) -> Value {
+    let mut actions: Vec<_> = ["add", "remove", "remove_all", "restore"]
+        .into_iter()
+        .filter(|&key| options[key] == true)
+        .collect();
+    if options.get("current").is_some() {
+        actions.push("replace");
+    }
+    if !options["setting_after_removal"].is_null() {
+        actions.push("set_after_removal");
+    }
+    json!(actions)
+}
+
+#[test]
+fn assignment_actions_keep_endpoint_values_private() {
+    assert_eq!(
+        assignment_operations(&json!({"add":true,"restore":true})),
+        json!(["add", "restore"])
+    );
+    assert_eq!(
+        assignment_operations(&json!({"remove":false,"remove_all":true,
+        "restore":true,"setting_after_removal":{"max":75}})),
+        json!(["remove_all", "restore", "set_after_removal"])
+    );
+    assert_eq!(
+        assignment_operations(&json!({"current":[0.3,0.4],"remove":true})),
+        json!(["remove", "replace"])
+    );
+}
+
 impl Builder {
     pub(super) fn library(&mut self, library: &Library) -> Result<()> {
         let lib = library.summary();
@@ -68,14 +100,30 @@ impl Builder {
                 for (group, kind) in [
                     ("editable_controls", "h90_native_control"),
                     ("editable_assignments", "h90_assignment"),
+                    ("addable_assignments", "h90_assignment"),
                 ] {
-                    for (label, _) in choice[group]
+                    for (label, options) in choice[group]
                         .as_object()
                         .context("missing H90 library group")?
                     {
-                        self.rows.push(Row::new(format!("h90/library/{name}/{n}/{group}/{label}"),kind,name,label,
-                            Stages {understand:Supported,author:Supported,scene:NotApplicable,..Stages::default()},
-                            "example_authoring",json!({"example":n+1,"side":choice["side"],"usable_on":choice["usable_on"]})));
+                        let mut evidence = json!({"example":n+1,"side":choice["side"],"usable_on":choice["usable_on"]});
+                        if kind == "h90_assignment" {
+                            evidence["operations"] = assignment_operations(options);
+                        }
+                        self.rows.push(Row::new(
+                            format!("h90/library/{name}/{n}/{group}/{label}"),
+                            kind,
+                            name,
+                            label,
+                            Stages {
+                                understand: Supported,
+                                author: Supported,
+                                scene: NotApplicable,
+                                ..Stages::default()
+                            },
+                            "example_authoring",
+                            evidence,
+                        ));
                     }
                 }
             }
@@ -144,6 +192,19 @@ impl Builder {
                             .is_some_and(|v| v.len() >= 2),
                     "missing restricted H90 values"
                 );
+                if knob
+                    && limited
+                    && let Some(binding) = profile::qualification::measured::key(
+                        selection,
+                        addr,
+                        &row["measured_points"],
+                    )
+                {
+                    self.scopes.insert(
+                        format!("h90/points/h90/{n:02}/{label}/{section}/{key}"),
+                        binding,
+                    );
+                }
                 let stages = Stages {
                     understand: if limited {
                         Partial

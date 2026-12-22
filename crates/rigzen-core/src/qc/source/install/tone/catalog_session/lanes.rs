@@ -60,14 +60,15 @@ pub(super) fn bind(
             .doc
             .lanes
             .keys()
-            .all(|k| matches!(k.as_str(), "R1.mixer" | "R3.mixer")),
-        "connected catalog lanes support only mixers on declared parallel paths"
+            .all(|k| matches!(k.as_str(), "R1.mixer" | "R3.mixer" | stereo::AT)),
+        "unsupported connected QC lane"
     );
     let mut requested = Settings::new();
     if !draft.doc.routed() {
         return Ok(requested);
     }
     catalog.check_linked_declarations(draft.doc.splits().next().is_some())?;
+    stereo::bind(draft, catalog, &mut requested)?;
     for (r, _) in draft.doc.splits() {
         let slot = Slot::mixer(r);
         if let Some(overrides) = draft.doc.lanes.get(&binding::at(slot)) {
@@ -114,7 +115,9 @@ fn bind_mixer(
 
 impl Binding {
     pub(super) fn model(&self, slot: Slot) -> u32 {
-        if slot.is_mixer() {
+        if slot == Slot::STEREO {
+            stereo::ID
+        } else if slot.is_mixer() {
             id()
         } else {
             self.blocks[&slot].id

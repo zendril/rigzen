@@ -8,6 +8,7 @@ fn verified() -> Result<Catalog> {
     trial.probes.clear();
     trial.bypass_test = true;
     c.record_scene_bypass(&digest, &unit, &trial)?;
+    c.record_inserted_bypass(37, false);
     let proof = Measurement {
         bypass: true,
         defaults: [(LEVEL.into(), json!({"index":0,"insertion_normalized":0.25}))].into(),
@@ -19,6 +20,21 @@ fn verified() -> Result<Catalog> {
 
 fn base(c: &Catalog) -> Result<Draft> {
     draft(c, json!({"R1C3":{"id":37}}))
+}
+
+#[test]
+fn generated_active_scene_bypass_rejects_a_bypassed_insertion() -> Result<()> {
+    let c = verified()?;
+    let draft = base(&c)?.revise(&c, "R1C3", "bypass", Some('B'), json!(true))?;
+    let bound = Binding::new(&draft, &c, Purpose::Working)?;
+    let inserted = rehearsal::inserted(&bound)?;
+    bound.inspect(&inserted, true)?;
+    let mut wrong = Preset::decode(inserted.as_slice())?;
+    for mask in &mut wrong.bypass[0].columns[2].scenes {
+        mask.bypass = true;
+    }
+    assert!(bound.inspect(&wrong.encode_to_vec(), true).is_err());
+    Ok(())
 }
 
 #[test]

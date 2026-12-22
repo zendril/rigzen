@@ -141,6 +141,14 @@ pub(super) struct Permissions {
 }
 
 impl Permissions {
+    fn require_routing(self) -> Result<()> {
+        ensure!(
+            self.allow_routing && self.allow_inserts,
+            "a QC routing change requires --allow-routing and --allow-inserts"
+        );
+        Ok(())
+    }
+
     // The CLI operator reviews each exact preview. MCP grants are fixed
     // when launching the server, before any assistant request.
     const REVIEWED: Self = Self {
@@ -248,7 +256,8 @@ impl Editor {
         data["device_access"] = false.into();
         data["permits_save"] = false.into();
         data["permits_discard"] = false.into();
-        data["permits_insertions"] = self.permissions.allow_inserts.into();
+        let fixed_stereo = data.get("stereo").is_some();
+        data["permits_insertions"] = (self.permissions.allow_inserts && !fixed_stereo).into();
         data["permits_routing"] =
             (self.permissions.allow_inserts && self.permissions.allow_routing).into();
         let verified = self.current.verified_structural_operations(&self.catalog);

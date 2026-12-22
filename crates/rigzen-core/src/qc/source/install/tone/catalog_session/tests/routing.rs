@@ -4,6 +4,7 @@ use super::*;
 use crate::qc::{preset::Split, source::repository::tests::routing_catalog};
 
 mod advanced;
+mod stereo;
 mod structure;
 mod swaps;
 

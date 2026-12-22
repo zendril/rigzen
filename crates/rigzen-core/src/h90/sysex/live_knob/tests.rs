@@ -248,6 +248,56 @@ fn room(mix: f32, marker: Option<u8>, cc: Option<u8>) -> Result<Vec<u8>> {
 }
 
 #[test]
+fn stopped_timing_position_rejects_every_other_property_and_any_larger_error() -> Result<()> {
+    let scalar = |v: f32| Property::Float(v.to_bits());
+    let text = |s: &str| Property::Text(Some(s.into()));
+    let at = [1, 6, 3];
+    let original = Fields::from([
+        (-65536, text("Rate")),
+        (-65526, text("rate-obj")),
+        (-65535, scalar(0.)),
+        (-65534, scalar(10.)),
+        (-65533, scalar(0.02)),
+        (-65522, scalar(0.)),
+        (-65521, scalar(1.)),
+        (-65520, Property::Integer(42)),
+        (0, scalar(2.)),
+        (1, scalar(0.25)),
+        (2, Property::Integer(3)),
+        (3, text(" 2 Hz")),
+        (4, Property::Integer(0)),
+    ]);
+    let start = Sample::read(at, &original)?;
+    let mut stopped = original.clone();
+    stopped.insert(0, scalar(2f32.next_down()));
+    let check = |fields: &Fields| stopped_timing_pair(&start, &Sample::read(at, fields)?);
+    check(&stopped)?;
+    assert!(time_position(at, &mut original.clone(), &mut stopped.clone()).is_err());
+    for (k, v) in [
+        (0, scalar(2.)),
+        (0, scalar(2f32.next_up())),
+        (0, scalar(2f32.next_down().next_down())),
+        (1, scalar(0.25f32.next_down())),
+        (2, Property::Integer(4)),
+        (3, text("2 Hz")),
+        (4, Property::Integer(1)),
+        (-65526, text("other-obj")),
+        (-65533, scalar(0.1)),
+        (5, Property::Integer(0)),
+    ] {
+        let mut changed = stopped.clone();
+        changed.insert(k, v);
+        assert!(check(&changed).is_err());
+    }
+    for key in stopped.keys() {
+        let mut missing = stopped.clone();
+        missing.remove(key);
+        assert!(check(&missing).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn stopped_pre_delay_is_an_exact_exception_and_never_a_normal_live_change() -> Result<()> {
     let scalar = |value: f32| Property::Float(value.to_bits());
     let text = |s: &str| Property::Text(Some(s.to_owned()));
@@ -615,4 +665,120 @@ fn live_feedback_requires_independent_working_read_and_corresponding_marker() ->
     assert!(feedback(&events, &after, at, 17.).is_err());
     assert!(feedback(&events, &after, [1, 6, 0], 16.).is_err());
     Ok(())
+}
+
+#[test]
+fn measured_time_requires_the_normalized_axis_and_preserves_the_subdivision() -> Result<()> {
+    let scalar = |v: f32| Property::Float(v.to_bits());
+    let text = |v: &str| Property::Text(Some(v.into()));
+    let at = [0, 6, 2];
+    let sample = |value: f32, position: f32, display: &str| {
+        Fields::from([
+            (-65536, text("Time")),
+            (-65526, text("delay-obj")),
+            (-65520, Property::Integer(42)),
+            (-65535, scalar(1.)),
+            (-65534, scalar(100.)),
+            (-65533, scalar(1.)),
+            (-65522, scalar(0.)),
+            (-65521, scalar(1.)),
+            (0, scalar(value)),
+            (1, scalar(position)),
+            (2, Property::Integer(7)),
+            (3, text(display)),
+            (4, Property::Integer(0)),
+        ])
+    };
+    let start = sample(15., 0.5, "15 ms");
+    let stop = sample(13., 0.46875, "13 ms");
+    let compare =
+        |mut a: Fields, mut b: Fields| time_position(at, &mut a, &mut b).is_ok() && a == b;
+    assert!(compare(start.clone(), stop.clone()));
+    assert!(compare(stop.clone(), start.clone()));
+    // A time can move below the precision of the display. The unchanged
+    // label is acceptable only for observing a pending point or its return.
+    let rounded = sample(14.99, 0.499, "15 ms");
+    assert!(compare(start.clone(), rounded.clone()));
+    assert!(compare(rounded, start.clone()));
+    assert!(check_target(at, &mut start.clone(), &mut stop.clone(), 13.).is_err());
+    for (key, value) in [
+        (2, Property::Integer(8)),
+        (4, Property::Integer(1)),
+        (5, Property::Integer(0)),
+        (0, scalar(15.)),
+        (1, scalar(0.5)),
+        (3, text("bad\nlabel")),
+        (-65521, scalar(2.)),
+        (-65522, Property::Integer(0)),
+        (-65526, text("other-obj")),
+    ] {
+        let mut bad = stop.clone();
+        bad.insert(key, value);
+        assert!(!compare(start.clone(), bad));
+    }
+    for key in [2, 4, -65521, -65522] {
+        let mut bad = start.clone();
+        bad.remove(&key);
+        assert!(!compare(bad, stop.clone()));
+    }
+    Ok(())
+}
+
+impl Sample {
+    pub(in crate::h90) fn timing_point(
+        at: Address,
+        label: &str,
+        key: &str,
+        value: f32,
+        position: f32,
+        subdivision: u32,
+    ) -> Result<Self> {
+        let scalar = |v: f32| Property::Float(v.to_bits());
+        let text = |s: &str| Property::Text(Some(s.into()));
+        Self::read(
+            at,
+            &Fields::from([
+                (-65536, text(label)),
+                (-65526, text(key)),
+                (-65520, Property::Integer(42)),
+                (-65535, scalar(1.)),
+                (-65534, scalar(10.)),
+                (-65533, scalar(1.)),
+                (-65522, scalar(0.)),
+                (-65521, scalar(1.)),
+                (0, scalar(value)),
+                (1, scalar(position)),
+                (2, Property::Integer(subdivision)),
+                (3, text(&format!("{value}"))),
+                (4, Property::Integer(0)),
+            ]),
+        )
+    }
+}
+
+impl Sample {
+    pub(in crate::h90) fn measured_point(
+        at: Address,
+        label: &str,
+        key: &str,
+        value: f32,
+        position: f32,
+    ) -> Result<Self> {
+        let mut fields = Self::timing_point(at, label, key, value, position, 0)?.properties;
+        fields.insert(-65520, Property::Integer(31));
+        fields.insert(2, Property::Text(Some(value.to_string())));
+        fields.remove(&3);
+        fields.remove(&4);
+        if key.starts_with("tjknobs-knob") {
+            fields.extend([
+                (-65532, Property::Float(3f32.to_bits())),
+                (-65531, Property::Text(Some("Raw".into()))),
+                (-65518, Property::Integer(2)),
+                (-65515, Property::Text(Some("Effect".into()))),
+                (-65514, Property::Integer(1)),
+                (3, Property::Text(Some(label.into()))),
+            ]);
+        }
+        Self::read(at, &fields)
+    }
 }

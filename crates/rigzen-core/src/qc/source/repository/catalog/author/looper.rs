@@ -71,7 +71,17 @@ impl Catalog {
             } else {
                 self.extended_trial(id)?
             };
-            if models::model(id).is_some_and(|m| m.tone_mic_menu)
+            if self.cabinet_verified(id) {
+                for p in self.cabinet_trial(id)?.probes {
+                    if !t
+                        .probes
+                        .iter()
+                        .any(|q| q.index == p.index && q.key == p.key)
+                    {
+                        t.probes.push(p);
+                    }
+                }
+            } else if models::model(id).is_some_and(|m| m.tone_mic_menu)
                 && self
                     .1
                     .get(&id)
@@ -79,6 +89,7 @@ impl Catalog {
             {
                 t.probes.extend(self.mic_bypass_trial(id)?.probes);
             }
+            self.extend_two_switch_session(&mut t)?;
             Ok(t)
         }
     }

@@ -1,12 +1,14 @@
 //! Reviewed live changes on a single, independently recalled native program.
-//! Paths come from the operator, never from a previous receipt or an MCP edit.
+//! The operator supplies paths. A repeated selection can additionally
+//! reference checked sibling journals through its local continuation record.
 use crate::{archive, h90_factory, read, rig_install};
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 use rigzen_core::h90::{
     factory::Library,
     install::{
-        LiveRequest, LiveRevision, LiveSession, LiveTone, RecallObservation, RestoredLibrary,
+        ClosedLibraryReturn, LiveRequest, LiveRevision, LiveSession, LiveTone, RecallObservation,
+        RestoredLibrary,
     },
     tone::{NativeDraft, NativeLibrary},
 };
@@ -14,9 +16,9 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 mod mcp;
 mod save;
-pub(crate) use save::{RecordedSave, Save};
+pub(crate) use save::{RecordedSave, Save, recorded};
 
-const MAX_HISTORY: usize = 128;
+pub(crate) const MAX_HISTORY: usize = 128;
 
 #[derive(Args)]
 pub(crate) struct Edit {
@@ -30,7 +32,7 @@ pub(crate) struct Edit {
     /// Up to 128 verified revisions, earliest first. The final entry is reserved for restoration.
     #[arg(long)]
     history: Vec<PathBuf>,
-    /// JSON array of changes with side, control and numeric value. Without changes, list controls.
+    /// JSON changes with side, control and value (number or one of the exact display_choices).
     #[arg(long, conflicts_with_all = ["restore", "verify", "revision"])]
     changes: Option<String>,
     /// YAML or JSON document with an operation and a list of changes.
@@ -84,7 +86,7 @@ pub(crate) fn step_name(index: usize, part: &str) -> String {
     format!("step-{index:03}-{part}.syx")
 }
 
-fn replay(session: &mut LiveSession, dir: &Path) -> Result<Value> {
+fn replay(session: &mut LiveSession, dir: &Path, strict: bool) -> Result<Value> {
     ensure!(
         dir.symlink_metadata()?.is_dir(),
         "expected H90 revision folder"
@@ -107,7 +109,7 @@ fn replay(session: &mut LiveSession, dir: &Path) -> Result<Value> {
     let review: Value = serde_json::from_slice(&bytes)?;
     let request: LiveRequest = serde_json::from_value(review["request"].clone())?;
     let mut plan = session.replay_plan(&request, &bytes)?;
-    if matches!(request, LiveRequest::ExercisePositions { .. }) {
+    if strict || matches!(request, LiveRequest::ExercisePositions { .. }) {
         delivery_marker(dir, &review)?;
     }
     let recorded = crate::h90_library_create::result_recorded(dir)?;
@@ -224,6 +226,10 @@ fn replay(session: &mut LiveSession, dir: &Path) -> Result<Value> {
         }
         return plan.interrupted(session, after);
     }
+    ensure!(
+        !strict || std::fs::read_dir(dir)?.count() == expected.len() + 1,
+        "unexpected H90 revision journal members"
+    );
     let report = plan.finish(session, after)?;
     ensure!(
         archive::member(dir, "result.json")? == serde_json::to_vec_pretty(&report)?,
@@ -238,14 +244,49 @@ fn resume(
     selection: &Path,
     history: &[PathBuf],
 ) -> Result<LiveSession> {
+    let prior = crate::h90_select::previous(draft, first, selection)?;
     ensure!(history.len() <= MAX_HISTORY, "too many H90 revisions");
     let clean = archive::checked(&selection.join("after"))?.working_observation()?;
-    let mut session = draft.live_session(first, clean)?;
+    let mut session = draft.audition_session(first, clean, prior.as_ref())?;
     for (i, root) in history.iter().enumerate() {
-        replay(&mut session, root)
+        replay(&mut session, root, prior.is_some())
             .with_context(|| format!("invalid H90 history at revision {}", i + 1))?;
     }
     Ok(session)
+}
+
+/// A return may follow an interrupted position movement only after the
+/// retained repeat and both full reads were checked, then a complete
+/// separate restoration. Never promote a partial or discarded exercise.
+pub(crate) fn prior_restoration(
+    draft: &NativeDraft,
+    first: &RecallObservation,
+    selection: &Path,
+    history: &[PathBuf],
+    previous: Option<&ClosedLibraryReturn>,
+) -> Result<Option<RestoredLibrary>> {
+    if history.is_empty() {
+        return Ok(None);
+    }
+    ensure!(history.len() <= MAX_HISTORY, "too many prior H90 revisions");
+    let clean = archive::checked(&selection.join("after"))?.working_observation()?;
+    let mut session = draft.audition_session(first, clean, previous)?;
+    let mut needs_restore = false;
+    for dir in history {
+        let complete = crate::h90_library_create::result_recorded(dir)?;
+        let checked = replay(&mut session, dir, true)?;
+        ensure!(
+            !needs_restore || complete && checked["request"]["operation"] == "restore",
+            "missing completed H90 restoration after a stopped position"
+        );
+        needs_restore = !complete;
+        ensure!(
+            complete || checked["rechecked_position_probe"].is_object(),
+            "incomplete H90 revision cannot support another audition"
+        );
+    }
+    ensure!(!needs_restore, "unfinished H90 position recovery");
+    Ok(Some(session.restored()?))
 }
 
 pub(crate) fn restored(
@@ -254,6 +295,12 @@ pub(crate) fn restored(
     selection: &Path,
     history: &[PathBuf],
 ) -> Result<RestoredLibrary> {
+    if let Some((dir, prior)) = history.split_last()
+        && let Some(review) = interrupted_position_review(dir)?
+    {
+        let session = resume(draft, first, selection, &[])?;
+        return Ok(position_return(session, selection, prior, dir, &review)?.1);
+    }
     if let [dir] = history
         && let Some(review) = interrupted_delay_review(dir)?
     {
@@ -261,6 +308,99 @@ pub(crate) fn restored(
         return Ok(delay_return(session, dir, &review)?.1);
     }
     resume(draft, first, selection, history)?.restored()
+}
+
+// A stopped two-step timing movement is never usable history. Inspect the
+// retained witnesses only for an offline report or a guarded discard.
+struct PositionJournal {
+    review: Vec<u8>,
+    delivery: Vec<u8>,
+}
+
+fn interrupted_position_review(dir: &Path) -> Result<Option<PositionJournal>> {
+    if !dir.join("recheck").try_exists()? || !dir.join(step_name(2, "snapshot")).try_exists()? {
+        return Ok(None);
+    }
+    let raw = archive::member(dir, "review.json")?;
+    let review: Value = serde_json::from_slice(&raw)?;
+    if review["request"]["operation"] != "exercise_positions" || review["edit_count"] != 2 {
+        return Ok(None);
+    }
+    ensure!(
+        dir.symlink_metadata()?.is_dir()
+            && !crate::h90_library_create::result_recorded(dir)?
+            && std::fs::read_dir(dir)?.count() == 8,
+        "expected one stopped H90 position pair, forward repeat and two full reads"
+    );
+    Ok(Some(PositionJournal {
+        review: raw,
+        delivery: delivery_marker(dir, &review)?,
+    }))
+}
+
+// Only inspect a freshly replayed report. This is local to an audited
+// discard and cannot supply a receipt for another audition or a save.
+fn fully_reversed_position(report: &Value) -> bool {
+    let proof = &report["verification"];
+    report["request"]["operation"] == "exercise_positions"
+        && report["reconstructed_from_observations"] == true
+        && report["require_restoration"] == true
+        && report["edit_count"] == 2
+        && report["interrupted_after"] == 2
+        && proof["working_restored"] == true
+        && proof["zero_write_repeats"] == 1
+        && proof["saved_programs_unchanged"] == 99
+        && proof["steps"]
+            .as_array()
+            .is_some_and(|steps| steps.len() == 2 && steps.iter().all(|s| s["verified"] == true))
+}
+
+fn position_return(
+    mut session: LiveSession,
+    selection: &Path,
+    history: &[PathBuf],
+    dir: &Path,
+    journal: &PositionJournal,
+) -> Result<(Value, RestoredLibrary)> {
+    ensure!(history.len() < MAX_HISTORY, "too many H90 revisions");
+    crate::h90_select::position_origin(selection, history, dir)?;
+    for prior in history {
+        let recorded = crate::h90_library_create::result_recorded(prior)?;
+        let checked = replay(&mut session, prior, true)?;
+        if !recorded {
+            // The final inventory may have failed after the exact reversal.
+            // Require every original witness plus the separate full read.
+            // This prior movement cannot add a measured control to the session.
+            ensure!(
+                fully_reversed_position(&checked)
+                    && archive::member(prior, &step_name(1, "snapshot"))?
+                        == archive::member(prior, &step_name(1, "repeat"))?
+                    && archive::member(prior, &step_name(2, "snapshot"))?
+                        == archive::member(&prior.join("after"), "snapshot.syx")?,
+                "stopped H90 position requires complete prior revisions"
+            );
+        }
+    }
+    let step = |index, part| archive::member(dir, &step_name(index, part));
+    let stopped = step(2, "snapshot")?;
+    for folder in ["after", "recheck"] {
+        ensure!(
+            archive::member(&dir.join(folder), "snapshot.syx")? == stopped,
+            "stopped H90 position differs from an independent read"
+        );
+    }
+    session.interrupted_position_return(
+        &journal.review,
+        &journal.delivery,
+        [
+            &step(1, "events")?,
+            &step(1, "snapshot")?,
+            &step(1, "repeat")?,
+        ],
+        [&step(2, "events")?, &stopped],
+        archive::checked(&dir.join("after"))?.working_observation()?,
+        archive::checked(&dir.join("recheck"))?.working_observation()?,
+    )
 }
 
 // For an interrupted ordinary exercise, retain the original forward
@@ -281,17 +421,19 @@ fn check_retained_probe(dir: &Path, review: &Value, original: &[u8]) -> Result<(
     Ok(())
 }
 
-fn delivery_marker(dir: &Path, review: &Value) -> Result<()> {
+fn delivery_marker(dir: &Path, review: &Value) -> Result<Vec<u8>> {
     let id = review["edit_id"].as_str().context("missing H90 edit ID")?;
     let parent = dir.parent().context("missing H90 journal parent")?;
     ensure!(
-        id.len() == 64
-            && id.bytes().all(|b| b.is_ascii_hexdigit())
-            && archive::member(parent, &format!("h90-live-{id}.attempt.json"))?
-                == crate::DELIVERY_INTENT,
+        id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
         "invalid H90 delivery marker"
     );
-    Ok(())
+    let bytes = archive::member(parent, &format!("h90-live-{id}.attempt.json"))?;
+    ensure!(
+        bytes == crate::DELIVERY_INTENT,
+        "invalid H90 delivery marker"
+    );
+    Ok(bytes)
 }
 
 // This exceptional journal cannot become a usable live history. It may
@@ -451,6 +593,15 @@ impl Edit {
 
     pub(crate) fn run(self) -> Result<Value> {
         let source = read(&self.source)?;
+        if let Some(dir) = &self.verify
+            && let Some(review) = interrupted_position_review(dir)?
+        {
+            let (session, _) = open(&source, &self.library, &self.selection, &[])?;
+            let mut report =
+                position_return(session, &self.selection, &self.history, dir, &review)?.0;
+            report["offline_verification"] = true.into();
+            return Ok(report);
+        }
         let (mut session, library) = open(&source, &self.library, &self.selection, &self.history)?;
         if let Some(dir) = self.refresh {
             return refresh(&mut session, self.history.len(), &dir);
@@ -461,7 +612,11 @@ impl Edit {
             {
                 delay_return(session, &dir, &review)?.0
             } else {
-                replay(&mut session, &dir)?
+                replay(
+                    &mut session,
+                    &dir,
+                    crate::h90_select::has_previous(&self.selection)?,
+                )?
             };
             report["offline_verification"] = true.into();
             return Ok(report);
@@ -482,7 +637,10 @@ impl Edit {
         } else if let Some(path) = self.revision {
             LiveRequest::parse(&read(&path)?)?
         } else if let Some(s) = self.changes {
-            let changes = serde_json::from_str(&s)?;
+            let changes = mcp::live_changes(
+                serde_json::from_str(&s)?,
+                (!self.exercise).then_some(&session),
+            )?;
             if self.exercise {
                 LiveRequest::Exercise { changes }
             } else {
@@ -520,6 +678,87 @@ mod tests {
     use super::{LiveRequest, MAX_HISTORY, check_history};
     use crate::Cli;
     use clap::Parser;
+
+    #[test]
+    fn discard_accepts_only_a_fully_reversed_prior_position_without_a_receipt() {
+        let report = serde_json::json!({
+            "request":{"operation":"exercise_positions"},
+            "reconstructed_from_observations":true,
+            "require_restoration":true, "interrupted_after":2, "edit_count":2,
+            "verification":{"steps":[{"verified":true},{"verified":true}],
+                "working_restored":true, "saved_programs_unchanged":99, "zero_write_repeats":1}
+        });
+        assert!(super::fully_reversed_position(&report));
+        for field in [
+            "/request/operation",
+            "/reconstructed_from_observations",
+            "/require_restoration",
+            "/interrupted_after",
+            "/edit_count",
+            "/verification/steps/0/verified",
+            "/verification/steps/1/verified",
+            "/verification/working_restored",
+            "/verification/saved_programs_unchanged",
+            "/verification/zero_write_repeats",
+        ] {
+            let mut partial = report.clone();
+            *partial.pointer_mut(field).unwrap() = false.into();
+            assert!(!super::fully_reversed_position(&partial), "{field}");
+        }
+    }
+
+    #[test]
+    fn stopped_position_needs_original_complete_journal_and_delivery_claim() -> anyhow::Result<()> {
+        use std::{
+            fs,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+        let root = std::env::temp_dir().join(format!(
+            "rigzen-stopped-position-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+        ));
+        let edit = root.join("stopped");
+        fs::create_dir_all(edit.join("after"))?;
+        fs::create_dir(edit.join("recheck"))?;
+        let id = "d".repeat(64);
+        let marker = root.join(format!("h90-live-{id}.attempt.json"));
+        let raw = serde_json::to_vec(&serde_json::json!({
+            "edit_id":id,"edit_count":2,"request":{"operation":"exercise_positions","changes":[{}]}
+        }))?;
+        fs::write(edit.join("review.json"), &raw)?;
+        let check = || super::interrupted_position_review(&edit);
+        for (n, part) in [
+            (1, "events"),
+            (1, "snapshot"),
+            (2, "events"),
+            (2, "snapshot"),
+        ] {
+            fs::write(edit.join(super::step_name(n, part)), b"synthetic")?;
+        }
+        assert!(check().is_err());
+        fs::write(edit.join(super::step_name(1, "repeat")), b"synthetic")?;
+        assert!(check().is_err());
+        for invalid in [
+            b"".as_slice(),
+            b"unconfirmed",
+            br#"{"automatic_retry":true}"#,
+        ] {
+            fs::write(&marker, invalid)?;
+            assert!(check().is_err());
+        }
+        fs::write(&marker, crate::DELIVERY_INTENT)?;
+        let valid = check()?.unwrap();
+        assert_eq!(valid.review, raw);
+        assert_eq!(valid.delivery, crate::DELIVERY_INTENT);
+        fs::write(edit.join("result.json"), b"{}")?;
+        assert!(check().is_err());
+        fs::remove_file(edit.join("result.json"))?;
+        fs::write(edit.join(super::step_name(2, "repeat")), b"unexpected")?;
+        assert!(check().is_err());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
 
     #[test]
     fn interrupted_delay_requires_only_the_original_members_and_delivery_marker()

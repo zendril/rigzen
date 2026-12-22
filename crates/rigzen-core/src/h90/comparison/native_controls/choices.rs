@@ -46,7 +46,11 @@ pub(in crate::h90) fn object_menus(
 ) -> impl Iterator<Item = (&'static str, &'static str, &'static str)> + '_ {
     LIVE.menus.iter().filter_map(move |m| {
         let (name, i, label, options) = (m.algorithm, m.index, m.label, m.choices);
-        if name != algorithm || PROFILES.version != 1 || PROFILES.firmware != crate::firmware::H90 {
+        if m.exercise_only
+            || name != algorithm
+            || PROFILES.version != 1
+            || PROFILES.firmware != crate::firmware::H90
+        {
             return None;
         }
         let layout = PROFILES.effects.get(name)?;
@@ -61,7 +65,7 @@ pub(in crate::h90) fn object_menus(
 #[test]
 fn registered_menus_bind_unique_integer_controls_and_ordered_labels() {
     let mut addresses = std::collections::BTreeSet::new();
-    assert_eq!(LIVE.menus.len(), 82);
+    assert_eq!(LIVE.menus.iter().filter(|m| !m.exercise_only).count(), 82);
     for m in &LIVE.menus {
         let (name, i, label, labels) = (m.algorithm, m.index, m.label, m.choices);
         let object = match (name, i) {

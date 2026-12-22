@@ -33,6 +33,11 @@ struct Layout {
     /// with either tempo flag set never offers the ordinary fields.
     #[serde(default)]
     independent: BTreeMap<String, u32>,
+    #[serde(default)]
+    measured: BTreeMap<String, u32>,
+    /// Unresolved companion fields. Never eligible for an ordinary save.
+    #[serde(default)]
+    test_only: BTreeMap<String, u32>,
     /// Saved decimal token to working integer index and label. Require
     /// both the exact payload layout and the reviewed ordered menu.
     #[serde(default)]
@@ -75,6 +80,7 @@ pub(super) fn validate_profile(
                     && ids.iter().collect::<BTreeSet<_>>().len() == ids.len()
                     && ids.iter().all(|&id| match key.as_str() {
                         HOT => id == 2,
+                        INPUT => id == 3 && !p.test_only.is_empty(),
                         OUTPUT => matches!(id, 3 | 5),
                         _ => id <= 5 && float(key),
                     }),
@@ -82,9 +88,9 @@ pub(super) fn validate_profile(
             );
         }
         ensure!(
-            p.preserved_switch
-                .iter()
-                .all(|k| p.controllers.contains_key(k))
+            p.preserved_switch.iter().all(|k| !p.test_only.is_empty()
+                || p.controllers.contains_key(k)
+                || p.independent.contains_key(k))
                 && p.preserved_switch
                     .iter()
                     .chain(&p.preserved_expression)
@@ -99,11 +105,12 @@ pub(super) fn validate_profile(
                 && keys.insert(key.to_owned())
                 && !p.controllers.contains_key(key)
                 && !p.selectors.contains_key(key)
-                && !p
-                    .preserved_expression
-                    .iter()
-                    .chain(&p.preserved_switch)
-                    .any(|k| k == key)
+                && (p.independent.contains_key(key)
+                    || !p
+                        .preserved_expression
+                        .iter()
+                        .chain(&p.preserved_switch)
+                        .any(|k| k == key))
         };
         for (label, key) in &p.fields {
             let domain = if name == "Rotary" {
@@ -134,6 +141,18 @@ pub(super) fn validate_profile(
                 "invalid H90 independent numeric control {name}.{key}"
             );
         }
+        for (key, &index) in &p.measured {
+            let (label, _) = measured(name, index, key).context("unknown H90 measured scalar")?;
+            ensure!(
+                !p.tempo_mode
+                    && !p.payload_sync
+                    && layout.controls.get(index as usize).is_some_and(|r| r.kind
+                        == NativeKind::Float
+                        && r.saved.as_ref() == Some(key))
+                    && editable(label, key),
+                "invalid measured H90 control {name}.{key}"
+            );
+        }
         for (key, (index, label)) in &p.menus {
             ensure!(
                 catalog.live.menu(name, *index, label).is_some()
@@ -144,7 +163,24 @@ pub(super) fn validate_profile(
                 "invalid H90 legacy menu {name}.{label}"
             );
         }
-        ensure!(!keys.is_empty(), "empty H90 legacy control set in {name}");
+        ensure!(
+            keys.is_empty() != p.test_only.is_empty(),
+            "ambiguous H90 legacy control set in {name}"
+        );
+        for (key, &index) in &p.test_only {
+            ensure!(
+                !p.controllers.contains_key(key)
+                    && !p.selectors.contains_key(key)
+                    && layout.controls.get(index as usize).is_some_and(|r| r.kind
+                        == NativeKind::Float
+                        && r.saved.as_ref() == Some(key))
+                    && catalog
+                        .live
+                        .numeric(name, index)
+                        .is_some_and(|d| d.widget == 31),
+                "invalid H90 taper test control {name}.{key}"
+            );
+        }
         if let Some(Profile::Json { fields, codes, .. }) = profiles.get(name)
             && codes.contains(&p.code)
         {
@@ -152,7 +188,11 @@ pub(super) fn validate_profile(
                 fields
                     .iter()
                     .all(|(label, key)| p.fields.get(label) == Some(key)
-                        || p.preserved_expression.contains(key)),
+                        || p.preserved_expression.contains(key)
+                        || p.independent.get(key).is_some_and(|i| catalog
+                            .live
+                            .numeric(name, *i)
+                            .is_some_and(|d| d.label == label))),
                 "conflicting H90 saved bindings for {name}"
             );
         }
@@ -161,6 +201,7 @@ pub(super) fn validate_profile(
 }
 
 const HOT: &str = "alg-hotknob-obj";
+const INPUT: &str = "alg-in-gain-obj";
 const OUTPUT: &str = "alg-out-gain-obj";
 
 /// This Rotary layout has a different algorithm code and modulation
@@ -183,7 +224,7 @@ pub(super) fn range(name: &str, label: &str, key: &str) -> Option<Range> {
     Some(Range::Display(DISPLAY.get(name)?.controls.get(label)?))
 }
 
-fn source(record: &Record) -> Option<u8> {
+pub(super) fn controller_header(record: &Record) -> Option<u8> {
     let b = &record.data;
     let id = b[4];
     let class = match id {
@@ -191,23 +232,64 @@ fn source(record: &Record) -> Option<u8> {
         3..=5 => 5,
         _ => return None,
     };
+    (b[..16] == [0, 0, 3, 0, id, 0, 0, 0, 255, 255, 255, 255, 0, class, 0, 0]
+        && b[16..20] == 0_f32.to_le_bytes()
+        && b[20..24] == 1_f32.to_le_bytes())
+    .then_some(id)
+}
+
+pub(super) fn source(record: &Record) -> Option<u8> {
+    let b = &record.data;
+    let id = controller_header(record)?;
     let (ok, range) = match record.target.as_str() {
         HOT => (record.kind == 0 && id == 2, 0.0..=1.0),
-        OUTPUT => (record.kind == 0 && matches!(id, 3 | 5), -60.0..=12.0),
+        INPUT | OUTPUT => (record.kind == 0 && matches!(id, 3 | 5), -60.0..=12.0),
         _ => (record.kind == 1, 0.0..=1.0),
     };
-    (ok && b[..16] == [0, 0, 3, 0, id, 0, 0, 0, 255, 255, 255, 255, 0, class, 0, 0]
-        && b[16..20] == 0_f32.to_le_bytes()
-        && b[20..24] == 1_f32.to_le_bytes()
-        && b[24..]
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .all(|n| range.contains(&f32::from_le_bytes(*n))))
+    (ok && b[24..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|n| range.contains(&f32::from_le_bytes(*n))))
     .then_some(id)
 }
 
 type Candidate = (&'static str, &'static str, Range);
+
+/// These are direct saved decimal fields. Admit only the exact other
+/// scalar observed in a repeat and reversal. Never infer an operating
+/// range from the linear position widget or its text.
+fn measured(name: &str, index: u32, key: &str) -> Option<(&'static str, Range)> {
+    let (label, min, max, tested) = match (name, index, key) {
+        ("Octaver", 2, "fzmx") => ("Oct-Fuzz Mix", 0., 100., 75.),
+        ("Sculpt", 1, "bdmx") => ("Band Mix", 0., 100., 25.),
+        ("TremoloVerb", 5, "dpth") => ("Stereo Depth", 0., 200., 50.),
+        ("Synthonizer", 6, "acka") => ("Attack A", 0., 20., 15.),
+        ("Synthonizer", 7, "ackb") => ("Attack B", 0., 10., 7.5),
+        ("RingMod", 2, "dpth") => ("Pitch", -1200., 1200., 600.),
+        ("CrushStation", 4, "octv") => ("Octaves", 0., 400., 100.),
+        ("HarModulator", 2, "pcha") => ("Pitch A", 0., 72., 18.),
+        ("HarModulator", 3, "pchb") => ("Pitch B", 0., 72., 18.),
+        _ => return None,
+    };
+    Some((label, Range::Measured { min, max, tested }))
+}
+
+/// Only after keys() verified the full controller layout and both
+/// endpoint tokens. An assignment to this object always disqualifies it.
+pub(super) fn preserved(name: &str, key: &str, field: &str) -> bool {
+    let Some(p) = LAYOUTS.get(name) else {
+        return false;
+    };
+    if !p.independent.contains_key(key) || p.controllers.contains_key(key) {
+        return false;
+    }
+    match field.strip_prefix(key) {
+        Some("_start_exp" | "_end_exp") => p.preserved_expression.iter().any(|k| k == key),
+        Some("_hot_switch") => p.preserved_switch.iter().any(|k| k == key),
+        _ => false,
+    }
+}
 
 impl Effect {
     /// Independent legacy fields on a checked controller layout. This is
@@ -220,6 +302,7 @@ impl Effect {
     ) -> Option<BTreeMap<&'static str, &'static str>> {
         let profile = LAYOUTS.get(name)?;
         if profile.tempo_mode
+            || !profile.test_only.is_empty()
             || profile.payload_sync
             || fields.values().any(|v| v.is_object() || v.is_array())
         {
@@ -259,6 +342,10 @@ impl Layout {
             if integer || !matches!(widget, 1 | 31) {
                 return None;
             }
+            if (name, index, key.as_str()) == ("Sculpt", 7, "pspk") {
+                result.push((label, key, Range::Points([-100., 100.], unit)));
+                continue;
+            }
             result.push((
                 label,
                 key,
@@ -269,6 +356,10 @@ impl Layout {
                     whole: widget == 31,
                 },
             ));
+        }
+        for (key, &index) in &self.measured {
+            let (label, range) = measured(name, index, key)?;
+            result.push((label, key, range));
         }
         for (key, (index, label)) in &self.menus {
             let (object, true) = legacy_field(name, *index, key)? else {
@@ -301,6 +392,7 @@ pub(super) fn keys(
     let objects = legacy_knobs(name, effect, fields)?;
     let candidates = profile.candidates(name)?;
     let editable = |key: &str| candidates.iter().any(|&(_, field, _)| field == key);
+
     for (key, &selector) in &profile.selectors {
         if !objects.contains_key(key.as_str())
             || fields.get(key)?.as_f64()? != f64::from(selector)
@@ -313,7 +405,7 @@ pub(super) fn keys(
     // disappears. Require all observed mirrors and never edit their targets.
     let raw = std::str::from_utf8(effect.payload.as_deref()?).ok()?;
     let mirror = |key: &str, suffix: &str| {
-        if !objects.contains_key(key) || editable(key) {
+        if !objects.contains_key(key) || editable(key) && !profile.independent.contains_key(key) {
             return None;
         }
         let field = format!("{key}_{suffix}");
@@ -327,21 +419,25 @@ pub(super) fn keys(
         mirror(key, "end_exp")?;
     }
     for key in &profile.preserved_switch {
-        profile.controllers.get(key)?;
+        if profile.test_only.is_empty() && !profile.independent.contains_key(key) {
+            profile.controllers.get(key)?;
+        }
         mirror(key, "hot_switch")?;
     }
     let mut expected = BTreeSet::new();
     for (key, ids) in &profile.controllers {
         let target = match key.as_str() {
             HOT => HOT,
-            OUTPUT => {
-                let PropertyValue::Float(gain) = effect.properties.get(&1)?.scalar else {
+            INPUT | OUTPUT => {
+                let PropertyValue::Float(gain) =
+                    effect.properties.get(&u32::from(key == OUTPUT))?.scalar
+                else {
                     return None;
                 };
                 if !(-60.0..=12.0).contains(&gain) {
                     return None;
                 }
-                OUTPUT
+                if key == INPUT { INPUT } else { OUTPUT }
             }
             _ => *objects.get(key.as_str())?,
         };
@@ -369,12 +465,94 @@ pub(super) fn keys(
                 return None;
             }
         } else if !objects.contains_key(key) {
-            let &index = profile.independent.get(key)?;
-            let (object, _) = legacy_field(name, index, key)?;
-            if (key, object) != ("gthr", "threshold-obj") || fields.contains_key("threshold") {
+            let alias = match (name, key) {
+                ("PitchFlex", "pedal") => "Manual Shift",
+                ("UltraTap", "fdbk") => "feedback",
+                ("UltraTap", "wdth") => "width",
+                (_, "gthr")
+                    if legacy_field(name, *profile.independent.get(key)?, key)?.0
+                        == "threshold-obj" =>
+                {
+                    "threshold"
+                }
+                _ => return None,
+            };
+            if fields.contains_key(alias)
+                || fields.contains_key(&format!("{alias}-obj"))
+                || fields.contains_key(&format!("{key}-obj"))
+            {
                 return None;
             }
+        } else if fields.contains_key(objects[key]) {
+            return None;
         }
     }
     expected.is_empty().then_some(candidates)
+}
+
+impl Effect {
+    /// Private copy for a single explicit offline hypothesis. This does not
+    /// produce a NativeDraft or enter editable_controls. Verify the complete
+    /// decimal layout, every companion and all controller records first.
+    pub(in crate::h90) fn preserved_taper_test(
+        &mut self,
+        name: &str,
+        side: char,
+        index: u32,
+        next: f32,
+    ) -> Option<&'static str> {
+        let layout = LAYOUTS.get(name)?;
+        let (key, _) = layout.test_only.iter().find(|(_, i)| **i == index)?;
+        let (_, _, _, 31, min, max, _) = numeric_domain(name, index)? else {
+            return None;
+        };
+        if !(min..=max).contains(&next) || next.fract() != 0. {
+            return None;
+        }
+        let raw = self.payload.as_deref()?;
+        let fields = Buffer::algorithm(raw).ok()?;
+        if !keys(name, side, self, &fields)?.is_empty()
+            || fields.values().any(|v| v.is_object() || v.is_array())
+            || !self.objects.is_empty()
+        {
+            return None;
+        }
+        let objects = legacy_knobs(name, self, &fields)?;
+        let source = std::str::from_utf8(raw).ok()?;
+        let token = |k: &str| {
+            number_token(source, k).ok()?;
+            let v = fields.get(k)?;
+            let n = v.as_f64()?;
+            (v.is_f64() && (n == 0. || n as f32 != 0.) && (-100.0..=12000.0).contains(&n))
+                .then_some(n as f32)
+        };
+        for (&k, &object) in &objects {
+            let taper = format!("{k}_denormalized_pretaper");
+            token(&taper)?;
+            token(k)?;
+            if fields.contains_key(object) {
+                return None;
+            }
+            let prefix = format!("{}_", k.trim_end_matches('_'));
+            for field in fields
+                .keys()
+                .filter(|f| f.as_str() != k && f.starts_with(&prefix))
+            {
+                if field != &taper
+                    && !(layout.preserved_expression.iter().any(|v| v == k)
+                        && matches!(field.strip_prefix(k), Some("_start_exp" | "_end_exp")))
+                    && !(layout.preserved_switch.iter().any(|v| v == k)
+                        && field.strip_prefix(k) == Some("_hot_switch"))
+                {
+                    return None;
+                }
+            }
+        }
+        let previous = token(key)?;
+        if !(min..=max).contains(&previous) || previous == next {
+            return None;
+        }
+        replace_number(self.payload.as_mut()?, key, json!(f64::from(next))).ok()?;
+        Some(key)
+    }
 }

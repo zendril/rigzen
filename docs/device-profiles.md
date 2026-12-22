@@ -87,6 +87,26 @@ Each case has a repeatable ID, a scope digest and a next trial or blocker. The q
 
 Use `--kind`, `--search`, `--stage`, `--state` and `--offset` to page through 40 cases at a time. Counts cover the device. The queue follows the page. Use `--all` without filters for a complete local export. With `--mcp`, `profile_report` returns the startup result and accepts page filters on test plans. `profile_status` reports the fixed selection. The server accepts no paths or operations that install, roll back, write tones or access hardware.
 
+## Qualify a specific operation
+
+Use this workflow when a change fits an existing operation on the same firmware. Start with the smallest private [inventory manifest](inventory.md) containing the original evidence. Every approval replays those inputs. A new proposal rebuilds direct QC requests and H90 display requests from the current evidence. For a QC, include the target catalog and the relevant isolated trials. This example generates requests for additional scalar controls on a verified preset copy.
+
+```sh
+rigzen profiles qualify qc --manifest private/inputs.json --propose --out private/pending.json
+rigzen --device-profile private/pending.json profiles qualify qc --manifest private/inputs.json
+rigzen --device-profile private/pending.json --qualify-with private/inputs.json --qualification-sha256 <review-sha256> profiles status
+```
+
+Review the model IDs, control indices and shared or active-scene scopes. Remove unwanted entries from `direct_trials` before running the second command. Use the same selection and qualification flags on the subsequent `qc-edit` command. Each edit still requires the verified copy, the matching QC identity, a fresh plan and approval. Direct requests cannot unlock insertion, saves, routing or assigned controls. A scene request needs a separate scene trial. A newly qualified block must retain the tested parameter count, both sidechain flags clear and all eight values for the selected parameter. Approval covers the ordered trial plans and journals. Changing this evidence requires a new review. The checks reject changed ranges, mismatched units, selector dependencies and scales that fail endpoint or inverse conversion checks.
+
+For an H90 with a completed two-point legacy knob exercise, use the same qualification sequence with `h90`. The proposal sets `display_input` on eligible position rules. It includes no private displays or values. Each request needs two different measured displays, an exact primary reversal and an independent native round trip. An additional history can document a reversal but cannot enable display input. The approved session must reproduce the same selection, address and both measured points. It then offers `display_choices` for [ordinary revisions](h90-native.md#refine-a-recalled-sound).
+
+You can also supply a revised H90 profile and run `profiles qualify h90 --manifest private/inputs.json`. A new direct numeric working domain requires an independently registered saved object. A new saved object mapping requires the existing working domain. Both need a previously reviewed numeric control with the same label, scale, step and units, an unchanged native layout, matching display bounds, a reversed working exercise and an independent native round trip. A mapping cannot establish its own counterpart. The result makes no physical save or recall claim.
+
+The report is available read-only with `--mcp`. Only a higher revision with every requested operation qualified and every other binding reviewed receives a `review_sha256`. The digest binds both profiles and the evidence scope. A saved report cannot replace the original journals. Select one pending profile per process. The CLI rechecks the digest before allowing live commands. Any fresh hardware action still has its own approval and device checks.
+
+On the tested archives, replay qualified 123 shared controls on verified QC copies for CorOS 4.1.0 and 16 H90 measured display pairs for firmware 1.13.3.91. These counts describe the specific proposals and their evidence. The checks ran offline. Rebuild proposals from your own observations for a different device or library.
+
 ## Migrate a private tone
 
 ```sh

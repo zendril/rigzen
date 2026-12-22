@@ -1,5 +1,6 @@
 use super::*;
 use crate::tone::Draft;
+mod measured;
 
 fn trial() -> Result<VerificationPlan> {
     VerificationPlan::scene_batch(start(false)?, 8, &[37], "bypass", Default::default())

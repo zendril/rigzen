@@ -5,6 +5,8 @@ use super::*;
 use qc::catalog_mic;
 use std::collections::BTreeMap;
 
+mod cabinet;
+
 const MODEL: u32 = 12079;
 const SWITCH_CAB: u32 = 12033;
 const DEFAULT: &str = "Series_Example_A";
@@ -72,6 +74,7 @@ struct Cabinet<'a> {
     inner: Receiver,
     fault: Option<(usize, Fault)>,
     switches: bool,
+    scalars: Option<u32>,
 }
 
 impl<'a> Cabinet<'a> {
@@ -81,6 +84,7 @@ impl<'a> Cabinet<'a> {
             inner: Receiver::new(Failure::None, false)?,
             fault: None,
             switches: false,
+            scalars: None,
         })
     }
 
@@ -91,7 +95,9 @@ impl<'a> Cabinet<'a> {
         let grid = &mut self.inner.grid;
         if n == 1 {
             let mut model = vec![8];
-            let id = if self.switches { SWITCH_CAB } else { MODEL };
+            let id = self
+                .scalars
+                .unwrap_or(if self.switches { SWITCH_CAB } else { MODEL });
             prost::encoding::encode_varint(id.into(), &mut model);
             model.extend([40, 0]);
             let row = [bytes(42, &model), vec![112, 2]].concat();
@@ -99,15 +105,21 @@ impl<'a> Cabinet<'a> {
             let mut origin = Preset::decode(self.sample.cabinet.as_slice())?;
             grid.chains[2].models[0] = origin.chains[0].models.remove(1);
             grid.bypass[2].columns[0] = origin.bypass[0].columns.remove(1);
-            if self.switches {
+            if let Some(id) = self.scalars {
+                cabinet::insert(&mut grid.chains[2].models[0], id);
+            } else if self.switches {
                 for i in [0, 8] {
                     grid.chains[2].models[0].params[i]
                         .param_values
                         .fill(ParamValue::from_float(0.));
                 }
             }
-        } else if self.switches {
-            let (index, value) = [(0, 1f32), (0, 0.), (8, 1.), (8, 0.)][n - 2];
+        } else if self.switches || self.scalars.is_some() {
+            let (index, value) = if let Some(id) = self.scalars {
+                cabinet::write(id, n - 2)
+            } else {
+                [(0, 1f32), (0, 0.), (8, 1.), (8, 0.)][n - 2]
+            };
             assert_eq!(&body[..11], &[26, 19, 90, 17, 42, 13, 18, 9, 42, 5, 21]);
             assert_eq!(&body[11..15], &value.to_le_bytes());
             assert_eq!(&body[15..], &[48, index as u8, 40, 0, 112, 2]);
@@ -182,7 +194,9 @@ struct Archive {
 
 impl Archive {
     fn run(&mut self, board: &mut Cabinet<'_>) -> Result<Value> {
-        let plan = if board.switches {
+        let plan = if let Some(id) = board.scalars {
+            VerificationPlan::cabinet(board.sample.source()?, 8, &[id], Isolation::default())?
+        } else if board.switches {
             VerificationPlan::mic_bypass(
                 board.sample.source()?,
                 8,

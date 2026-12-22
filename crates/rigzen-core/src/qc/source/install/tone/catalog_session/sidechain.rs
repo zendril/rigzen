@@ -4,6 +4,7 @@
 use super::*;
 use crate::qc::{
     edit::{fields, float_span, messages, number},
+    models::{self, Role},
     preset::{Param, Preset},
 };
 use prost::{Message, encoding::WireType};
@@ -30,18 +31,53 @@ const FIXED: [&str; 14] = [
     "USB input 7/8",
 ];
 
+// The measured selector has exactly one dynamic entry. Its value does
+// not depend on the source model or the number of vacant cells. Admit
+// only a known insertable effect whose own catalog has no sidechain.
+fn source_model(id: u32) -> bool {
+    models::model(id).is_some_and(|model| {
+        model.role == Role::Cell
+            && model.readback.as_ref().is_some_and(|r| r.insert)
+            && !matches!(id,13000..=13008|14000|14001|27000|29001..=29008)
+    })
+}
+fn source_allowed(catalog: &Catalog, id: u32) -> bool {
+    source_model(id)
+        && catalog.sidechain_control(id).is_none()
+        && catalog
+            .trial(id)
+            .is_ok_and(|trial| !trial.plugin && trial.assets.is_empty())
+}
+
 pub(in crate::qc) fn scope(catalog: &Catalog, id: u32) -> Option<Value> {
     if id != MODEL {
         return None;
     }
     let (index, labels) = catalog.sidechain_control(id)?;
-    (index == PARAM && labels.contains(&"R1C1") && catalog.trial(10).is_ok()).then(|| {
-        json!({
-            "source_model":10,"source":"R1C1","at":"R1C3","block_count":2,"existing_session_only":true,
-            "choices":["R1C1","Off"],"requires_matched_dynamic_menu":true,
-            "separate_revision":true,"standalone_trial":false
-        })
-    })
+    let cells = (1..=7)
+        .map(|n| format!("R1C{n}"))
+        .filter(|at| labels.contains(&at.as_str()))
+        .collect::<Vec<_>>();
+    let models = models::all()
+        .map(|m| m.id)
+        .filter(|&id| source_allowed(catalog, id))
+        .collect::<Vec<_>>();
+    if index != PARAM || cells.is_empty() || models.is_empty() {
+        return None;
+    }
+    let mut scope = json!({
+        "block_count":2,"existing_session_only":true,"source_models":models,"source_cells":cells,
+        "sink":"model 5018 in a later column of row 1",
+        "choices":["sole upstream cell","Off"],"requires_matched_dynamic_menu":true,
+        "separate_revision":true,"standalone_trial":false
+    });
+    // Keep the existing verified example in the discovery response.
+    if models.contains(&10) && labels.contains(&"R1C1") {
+        scope["source_model"] = 10.into();
+        scope["source"] = "R1C1".into();
+        scope["at"] = "R1C3".into();
+    }
+    Some(scope)
 }
 
 pub(in crate::qc::source::install::tone) fn candidate(draft: &Draft) -> bool {
@@ -63,6 +99,7 @@ pub(super) fn explicit(draft: &Draft) -> bool {
 #[derive(Clone, Copy)]
 pub(super) struct Link {
     source: u8,
+    source_model: u32,
     sink: u8,
     enabled: bool,
 }
@@ -84,15 +121,19 @@ impl Link {
         ensure!(
             cells.next().is_none()
                 && !draft.doc.routed()
-                && (sr, sc, tr, tc) == (0, 0, 0, 2)
-                && source.id == 10
+                && sr == 0
+                && tr == 0
+                && sc < tc
+                && source_model(source.id)
+                && source.assets.is_empty()
                 && source.sidechain.is_none()
                 && sink.id == MODEL
                 && (target == from || target == "Off"),
-            "connected QC sidechain requires R1C1 model 10 and R1C3 model 5018 only. Choose R1C1 or Off"
+            "connected QC sidechain requires two row 1 blocks. Choose the earlier supported model or Off on model 5018"
         );
         Ok(Some(Self {
             source: sc.try_into()?,
+            source_model: source.id,
             sink: tc.try_into()?,
             enabled: target == from,
         }))
@@ -155,13 +196,17 @@ impl Link {
             sink.params.len() == 9,
             "unexpected QC sidechain field count"
         );
-        let enabled = menu(&sink.params[PARAM], &self.source_address())?;
+        let enabled = menu(
+            &sink.params[PARAM],
+            &self.source_address(),
+            self.source_model,
+        )?;
         for (i, row) in grid.chains.iter().enumerate() {
             for (j, b) in row.models.iter().enumerate() {
                 let source = i == 0 && j == usize::from(self.source);
                 let sink = i == 0 && j == usize::from(self.sink);
                 let expected = if source {
-                    10
+                    self.source_model
                 } else if sink {
                     MODEL
                 } else {
@@ -184,7 +229,7 @@ impl Link {
         let source = fields(data, cells[usize::from(self.source)].clone())?;
         let target = fields(data, cells[usize::from(self.sink)].clone())?;
         ensure!(
-            number(data, &source, 1)? == 10
+            number(data, &source, 1)? == u64::from(self.source_model)
                 && number(data, &target, 1)? == u64::from(MODEL)
                 && number(data, &source, 7)? == 0
                 && number(data, &target, 8)? == 0,
@@ -241,7 +286,7 @@ fn shared_selector(data: &[u8], selector: Range<usize>) -> Result<Vec<Range<usiz
     Ok(leaves)
 }
 
-fn menu(p: &Param, address: &str) -> Result<bool> {
+fn menu(p: &Param, address: &str, model: u32) -> Result<bool> {
     ensure!(
         !p.scene_mode
             && p.expression == Some(0)
@@ -249,7 +294,7 @@ fn menu(p: &Param, address: &str) -> Result<bool> {
             && p.expression_max == Some(1.0)
             && p.dynamic_steps.len() == 15
             && p.dynamic_steps[..14] == FIXED
-            && crate::qc::models::model(10).is_some_and(|m| p.dynamic_steps[14] == m.name)
+            && models::model(model).is_some_and(|m| p.dynamic_steps[14] == m.name)
             && p.dynamic_icons.len() == 15
             && p.dynamic_icons.iter().all(|name| !name.is_empty())
             && p.dynamic_metadata.len() == 15
@@ -319,6 +364,7 @@ pub(super) fn continuation(
     ensure!(
         matches!(purpose, Purpose::Working)
             && index == PARAM
+            && source_allowed(catalog, link.source_model)
             && labels.contains(&link.source_address().as_str()),
         "sidechain requires the matching declared source and an existing connected QC session"
     );

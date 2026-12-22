@@ -1,6 +1,6 @@
 # Select an upstream sidechain on a verified grid
 
-The verified connected layout is exactly two blocks. Put model 10 at R1C1 and model 5018 at R1C3. Start a [catalog session](qc-catalog.md) without any sidechain declaration and verify the placement. The original catalog session and trial evidence stay in use.
+Start with exactly two blocks on row 1. Put a supported source earlier than model 5018. Check `source_models` and `source_cells` in the catalog session scope, then verify that the live selector actually offers this block. The examples below use model 10 at R1C1 and model 5018 at R1C3. Start a [catalog session](qc-catalog.md) without any sidechain declaration and verify the placement. Keep the original catalog session and trial evidence throughout.
 
 ```yaml
 format: rigzen.tone
@@ -29,3 +29,5 @@ A sidechain is a working-only edit in this layout. To save a regular tone or cha
 ## Connected result
 
 On a full-size QC with CorOS 4.1.0, a Windows trial selected R1C1 in one request. The working grid changed exactly the R1C1 source flag, the R1C3 sink flag and all eight shared selector values. Repeating the selection needed zero writes. A separate Off revision restored the original working bytes exactly. Its repeat also needed zero writes. Audio and recall of an active sidechain remain unverified.
+
+A second working session selected R1C2 for a sink at R1C4 after removing a split and unlinking the lower rows. Rigzen verified the source selection and Off on the same grid. Both repeated previews requested zero changes. The test ended with a verified discard and no save.

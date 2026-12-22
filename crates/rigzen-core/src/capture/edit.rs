@@ -112,6 +112,13 @@ pub fn plan_qc_edit(
     ensure!(copy.working_copy_observed, "select the verified QC copy");
     let state = endpoint(&baseline.state)?;
     let (checked_us, identity_sha256) = identity(&baseline)?;
+    let device = baseline
+        .state
+        .binding
+        .as_ref()
+        .context("missing QC binding")?
+        .device
+        .clone();
     let section = recipe.qc.as_ref().context("expected a QC recipe")?;
     ensure!(recipe.h90.is_none(), "provide QC controls only");
     let rig = Rig::from_captures(vec![baseline], None, None)?;
@@ -129,7 +136,7 @@ pub fn plan_qc_edit(
     let pair = staged.files.remove(&Device::Qc).context("no QC change")?;
     let mut before_sha256 = digest(&pair.original);
     let mut steps = VecDeque::new();
-    let values = scalars(&pair, &plan.differences, state.active_scene)?;
+    let values = scalars(&pair, &plan.differences, state.active_scene, &device)?;
     for (i, (d, v)) in plan.differences.iter().zip(values).enumerate() {
         let setting = &d.setting;
         let legacy = total == 1 && v.model == 16005;

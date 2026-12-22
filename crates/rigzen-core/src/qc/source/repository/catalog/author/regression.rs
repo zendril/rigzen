@@ -158,6 +158,7 @@ impl Catalog {
         let base = initial(self, cases)?;
         let detail = self.tone_models(Some(case.id))?;
         let info = &detail["models"][0]["catalog_session"];
+        let controls = self.session_controls(&self.trial(case.id)?)?;
         let keys = info["extended_keys"]
             .as_array()
             .context("missing extended discovery")?;
@@ -184,16 +185,23 @@ impl Catalog {
                 parsed.id()? == next.id()?,
                 "typed QC revision changed in YAML"
             );
+            // Changing a time or note may require flipping either or both
+            // switches. Each switch already in the requested mode costs zero.
+            let field = controls
+                .numeric
+                .get(key.as_str().context("invalid extended key")?)
+                .context("missing verified extended control")?;
+            let requests = 1 + field.modes().filter(|(_, start, end)| start != end).count();
             let result = catalog_session::rehearse(self, &base, &parsed)?;
             ensure!(
                 result["working_scope_checked"] == true
                     && result["device_access"] == false
-                    && result["revision_requests"]
-                        .as_u64()
-                        .is_some_and(|n| (1..=2).contains(&n))
+                    && result["device_writes"] == 0
+                    && result["revision_requests"] == requests
                     && result["repeat_requests"] == 0
                     && result["collateral_rejected"] == true,
-                "extended control failed to converge on {key}"
+                "extended control failed to converge on {key}, expected {requests} requests and got {}",
+                result["revision_requests"]
             );
         }
         Ok(keys.len())

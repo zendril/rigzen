@@ -6,7 +6,7 @@ use super::{
     *,
 };
 use crate::h90::{
-    install::{RecallObservation, RestoredLibrary, ReturnEvidence},
+    install::{ClosedLibraryReturn, RecallObservation, RestoredLibrary, ReturnEvidence},
     sysex::live_knob as wire_live,
     tone::NativeDraft,
 };
@@ -20,6 +20,8 @@ mod definition;
 pub use definition::LiveTone;
 #[path = "live_session/interrupted_delay.rs"]
 mod interrupted_delay;
+#[path = "live_session/interrupted_position.rs"]
+mod interrupted_position;
 #[path = "live_session/positions.rs"]
 mod positions;
 use positions::Expected;
@@ -44,8 +46,8 @@ pub struct LiveSession {
     trials: Vec<live_targets::Trial>,
     pending_position: Option<Target>,
     // Only a complete, standalone exercise on this selection can open
-    // either side's restricted Stutter trigger menu for working edits.
-    tested_triggers: [bool; 2],
+    // a restricted selector for working edits at its exact address.
+    tested_menus: BTreeSet<[u32; 3]>,
     read_only: Vec<Value>,
     manual: refresh::Manual,
     // Inventory evidence only. Never consulted when authorizing a change.
@@ -164,8 +166,17 @@ impl NativeDraft {
         selection: &RecallObservation,
         clean: WorkingObservation,
     ) -> Result<LiveSession> {
+        self.audition_session(selection, clean, None)
+    }
+
+    pub fn audition_session(
+        &self,
+        selection: &RecallObservation,
+        clean: WorkingObservation,
+        previous: Option<&ClosedLibraryReturn>,
+    ) -> Result<LiveSession> {
         let recalled = self
-            .library_selection(&selection.before, clean.slot)?
+            .library_audition(&selection.before, clean.slot, previous)?
             .verify(selection)?;
         ensure!(
             selection.after.fingerprint()? == clean.inventory.fingerprint()?
@@ -205,7 +216,7 @@ impl NativeDraft {
             targets,
             trials,
             pending_position: None,
-            tested_triggers: [false; 2],
+            tested_menus: BTreeSet::new(),
             read_only,
             manual: refresh::Manual::default(),
             exercised: reversals::Reversals::default(),
@@ -236,6 +247,10 @@ impl LiveSession {
         ))?))
     }
 
+    pub(crate) fn inventory_revision(&self) -> &str {
+        &self.chain
+    }
+
     pub(crate) fn inventory_pair(&self) -> Result<[&str; 2]> {
         if self.chain != self.selection {
             self.restored()
@@ -249,10 +264,70 @@ impl LiveSession {
         ])
     }
 
+    /// Match the exact label on a pair that passed a selection-bound
+    /// qualification. The ordinary plan, conflict and reversal checks
+    /// still run on the corresponding measured scalar.
+    pub fn display_value(&self, side: char, control: &str, label: &str) -> Result<f64> {
+        ensure!(
+            !self.restore_only,
+            "restore the interrupted H90 change first"
+        );
+        let report = self.controls()?;
+        let item = report["controls"]
+            .as_array()
+            .context("missing H90 controls")?
+            .iter()
+            .find(|v| v["side"] == json!(side) && v["control"] == control)
+            .context("unknown or protected H90 control")?;
+        ensure!(
+            item["display_choices"]
+                .as_array()
+                .is_some_and(|choices| choices.iter().any(|s| s == label)),
+            "expected an exact qualified H90 display choice"
+        );
+        let point = item["measured_points"]
+            .as_array()
+            .context("unmeasured H90 display")?
+            .iter()
+            .find(|p| p["display"] == label)
+            .context("unmeasured H90 choice")?;
+        point["value"].as_f64().context("missing H90 point value")
+    }
+
     pub fn controls(&self) -> Result<Value> {
         let rows = wire_live::readback_rows(&self.current.working_data, self.restore_only)?;
         let mut controls = vec![];
         let mut read_only = self.read_only.clone();
+        for trial in self
+            .trials
+            .iter()
+            .filter(|t| t.standalone && !t.replay_only)
+        {
+            let t = &trial.target;
+            let item = read_only
+                .iter_mut()
+                .find(|r| r["address"] == json!(t.address))
+                .context("missing H90 position candidate")?;
+            item["standalone_trial"] = true.into();
+            let active = if let Some(condition) = self.activation(t, &rows) {
+                item["activation"] = condition.describe();
+                if !condition.editable() {
+                    item["reason"] = "requires_selector".into();
+                }
+                condition.editable()
+            } else {
+                true
+            };
+            if !active
+                || self.restore_only
+                || !self.manual.is_empty()
+                || wire_live::same(&self.baseline, &self.current.working_data).is_err()
+            {
+                item.as_object_mut()
+                    .context("invalid position candidate")?
+                    .remove("position_trial");
+            }
+        }
         for t in &self.targets {
             let mut item = serde_json::to_value(t)?;
             item["original"] = json!(t.current);
@@ -276,7 +351,7 @@ impl LiveSession {
             {
                 item["current_label"] = json!(row.name);
             }
-            if t.stutter_trigger() && !self.trigger_available(t, row, &mut item) {
+            if t.guarded_choice() && !self.trigger_available(t, row, &mut item) {
                 read_only.push(item);
                 continue;
             }
@@ -303,6 +378,17 @@ impl LiveSession {
                 item["measured_points"] = json!(points.each_ref().map(|sample| {
                     json!({"value":sample.row.value,"display":sample.row.display,"position":sample.row.position})
                 }));
+                if !self.restore_only
+                    && !self.manual.protects(t)
+                    && crate::inventory::profile::qualification::measured::approved(
+                        &self.selection,
+                        t.address,
+                        &item["measured_points"],
+                    )
+                {
+                    item["display_choices"] =
+                        json!(points.each_ref().map(|sample| &sample.row.display));
+                }
             }
             controls.push(item);
         }
@@ -332,7 +418,7 @@ impl LiveSession {
         let rows = wire_live::rows(&self.current.working_data)?;
         let mut changes = Vec::new();
         for target in self.targets.iter().filter(|t| t.address[1] == 6) {
-            if target.stutter_trigger() {
+            if target.guarded_choice() {
                 continue;
             }
             if self
@@ -449,7 +535,7 @@ impl LiveSession {
                     "keep MicroPitch Shape separate from Mod Rate"
                 );
             }
-            if target.stutter_trigger() {
+            if target.guarded_choice() {
                 self.check_trigger(target, row, &rows, request, &steps)?;
             }
             if recorded.is_none()
@@ -545,7 +631,7 @@ impl LiveSession {
                 }
             }
             LiveRequest::ExercisePositions { changes } => {
-                self.schedule_positions(changes, &mut steps, &mut summary)?;
+                self.schedule_positions(changes, &mut steps, &mut summary, recorded.is_some())?;
             }
         }
         ensure!(steps.len() <= 128, "H90 request exceeds 128 steps");
@@ -749,7 +835,7 @@ impl LiveRevision {
             let actual = &points[1].row;
             if actual.position != Some(*position) || actual.display == points[0].row.display {
                 // Stop delivery on any disagreement. Only a separate offline
-                // replay with all three properties confirmed and repeated can
+                // replay with all changed properties confirmed and repeated can
                 // identify the pending point for a new reversal review.
                 ensure!(
                     !self.authorized && step.request.is_none() && step.repeat,
@@ -824,6 +910,17 @@ impl LiveRevision {
         );
         let pending =
             self.steps[self.verified - 1].repeat || self.review.get("position_residue").is_some();
+        // A timing movement below the display resolution has no independent
+        // label notification. The ordinary one-read prefix must not bypass
+        // the retained repeat, exact requested position and both full reads.
+        if self.measurements.last().is_some_and(|[start, stop]| {
+            start.row.widget == 42 && start.row.display == stop.row.display
+        }) {
+            ensure!(
+                self.review["rechecked_position_probe"].is_object(),
+                "a stopped H90 timing position with unchanged display requires both complete reads"
+            );
+        }
         self.review["interrupted_after"] = self.verified.into();
         self.review["reconstructed_from_observations"] = true.into();
         self.steps.truncate(self.verified);

@@ -27,6 +27,8 @@ pub(crate) struct Probe {
     pub(super) extended: Option<super::extended::Extended>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::qc) gate: Option<Gate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::qc) second_gate: Option<Gate>,
 }
 #[derive(Serialize)]
 pub(crate) struct Trial {
@@ -51,6 +53,24 @@ impl Trial {
         ensure!(
             models::model(self.id).is_none() && (1..127).contains(&self.count),
             "unsupported QC scene bypass address"
+        );
+        Ok(self.count + 1)
+    }
+
+    /// For an otherwise registered block, admit the adjacent address
+    /// only via the two separately checked catalog trials. This does not
+    /// change the registry's standalone or existing-preset permissions.
+    pub(in crate::qc) fn measured_bypass_index(&self) -> Result<usize> {
+        let Some(model) = models::model(self.id) else {
+            return self.bypass_index();
+        };
+        ensure!(
+            model.bypass_index.is_none()
+                && model.role == Role::Cell
+                && model.readback.as_ref().is_some_and(|r| r.insert)
+                && (1..127).contains(&self.count)
+                && models::fields(self.id).is_some_and(|fields| fields.len() == self.count),
+            "unexpected registered QC bypass layout"
         );
         Ok(self.count + 1)
     }
@@ -242,10 +262,12 @@ impl Catalog {
                 continue;
             };
             let key = if let Some(fields) = &spec.fields {
-                let Some(f) = fields
-                    .iter()
-                    .find(|f| f.index == i && f.requires.is_none() && f.draft_only.is_none())
-                else {
+                let Some(f) = fields.iter().find(|f| {
+                    f.index == i
+                        && f.requires.is_none()
+                        && f.requires_all.is_empty()
+                        && f.draft_only.is_none()
+                }) else {
                     continue;
                 };
                 f.key.clone()
@@ -309,6 +331,7 @@ impl Catalog {
             probes.push(Probe {
                 extended: None,
                 gate: None,
+                second_gate: None,
                 index: i,
                 key,
                 unit: unit.to_owned(),

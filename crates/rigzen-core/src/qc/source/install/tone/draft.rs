@@ -184,6 +184,7 @@ impl Draft {
             if spec.category == 13 {
                 row["external_io_required"] = true.into();
             }
+            let cabinet = spec.take_cabinet_settings(&mut b.controls)?;
             if spec.generated() {
                 spec.bind(at, &mut b.controls, &mut row)?;
             } else {
@@ -200,8 +201,9 @@ impl Draft {
                     }
                 }
                 conditions::bind(at, b)?;
-                verify_controls(at, b.id, &b.controls, true)?;
+                verify_controls(at, b.id, &b.controls, (!migration).then_some(catalog))?;
             }
+            b.controls.extend(cabinet);
             signal.push(row);
             Ok(())
         })?;
@@ -219,7 +221,15 @@ impl Draft {
             );
         }
         for at in doc.lanes.keys() {
-            lookup(doc.lane(at)?)?;
+            if at == super::catalog_session::stereo::AT {
+                ensure!(
+                    !migration,
+                    "QC stereo trials are specific to the verified firmware"
+                );
+                catalog.check_linked_declarations(true)?;
+            } else {
+                lookup(doc.lane(at)?)?;
+            }
         }
         for (upper, p) in doc.splits() {
             for s in SCENES {
@@ -486,7 +496,11 @@ impl DraftGrid {
                 "different QC library for this simulation"
             );
             if old.changes_routing(next) {
-                old.check_route_revision(next)?;
+                if old.doc.blocks.len() > next.doc.blocks.len() {
+                    old.check_retirement(next)?;
+                } else {
+                    old.check_route_revision(next)?;
+                }
                 report["routing_change"] = json!({"before":old.route(),"after":next.route(),
                     "previous_parallel":old.doc.parallel, "previous_parallel_r1":old.doc.parallel_r1});
             }

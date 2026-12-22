@@ -68,6 +68,7 @@ pub(super) fn number(data: &[u8], fields: &[Field], tag: u32) -> Result<u64> {
 
 struct Param {
     model: u64,
+    block: Range<usize>,
     position: Option<(usize, usize, usize)>,
     span: Range<usize>,
 }
@@ -91,6 +92,7 @@ fn addresses(data: &[u8]) -> Result<BTreeMap<String, Param>> {
                 } else {
                     format!("R{}.{lane}[{n}]", row + 1)
                 };
+                let extent = block.clone();
                 let block = fields(data, block)?;
                 let model = number(data, &block, 1)?;
                 for (i, span) in messages(&block, 2)?.into_iter().enumerate() {
@@ -100,6 +102,7 @@ fn addresses(data: &[u8]) -> Result<BTreeMap<String, Param>> {
                         Param {
                             model,
                             position,
+                            block: extent.clone(),
                             span,
                         },
                     );
@@ -137,12 +140,29 @@ pub(super) fn supported(model: u32, index: usize, scene: bool) -> bool {
     super::models::control(model, index).is_some_and(|c| c.live(scene))
 }
 
+// A direct trial proves the inserted block with its extra native field and
+// all eight scene values. Older static bindings have their own layouts.
+fn require_trial_shape(data: &[u8], param: &Param, values: usize) -> Result<()> {
+    let block = fields(data, param.block.clone())?;
+    let registered = super::models::fields(u32::try_from(param.model)?)
+        .context("missing qualified QC layout")?;
+    ensure!(
+        values == 8
+            && messages(&block, 2)?.len() == registered.len() + 1
+            && number(data, &block, 7)? == 0
+            && number(data, &block, 8)? == 0,
+        "QC block differs from the qualified control layout"
+    );
+    Ok(())
+}
+
 // Derive each intermediate grid directly from the staged float spans.
 // A single send can only target the active scene or a uniform static table.
 pub(crate) fn scalars(
     pair: &crate::stage::Pair,
     changes: &[Difference],
     active: char,
+    device: &str,
 ) -> Result<Vec<Scalar>> {
     let data = &pair.original;
     ensure!(data.len() == pair.candidate.len(), "QC grid size changed");
@@ -157,10 +177,14 @@ pub(crate) fn scalars(
         let (row, col, index) = param.position.context("live edits require a grid model")?;
         let model = u32::try_from(param.model)?;
         let scene = setting.scene.is_some();
+        let registered = supported(model, index, scene);
         ensure!(
             row < 4
                 && col < 8
-                && supported(model, index, scene)
+                && (registered
+                    || crate::inventory::profile::qualification::direct(
+                        device, model, index, scene
+                    ))
                 && super::catalog::range(model, index).is_some(),
             "unsupported live QC control"
         );
@@ -177,6 +201,9 @@ pub(crate) fn scalars(
             "expression, dynamic or ambiguous QC parameter"
         );
         let values = messages(&table, 5)?;
+        if !registered {
+            require_trial_shape(data, param, values.len())?;
+        }
         ensure!(
             values.len() == 8 || (!scene && values.len() == 1),
             "invalid QC value table"
@@ -300,4 +327,42 @@ pub(crate) fn render(source: &Snapshot, changes: &[&Difference]) -> Result<Vec<u
         "QC candidate differs outside the approved changes"
     );
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prost::encoding::{encode_key, encode_varint};
+
+    #[test]
+    fn direct_trials_require_the_measured_block_and_all_eight_values() {
+        let check = |width: usize, values, flag| {
+            let mut data = Vec::new();
+            encode_key(1, WireType::Varint, &mut data);
+            encode_varint(8, &mut data);
+            for _ in 0..width {
+                encode_key(2, WireType::LengthDelimited, &mut data);
+                encode_varint(0, &mut data);
+            }
+            if let Some(tag) = flag {
+                encode_key(tag, WireType::Varint, &mut data);
+                encode_varint(1, &mut data);
+            }
+            let param = Param {
+                model: 8,
+                position: Some((0, 0, 0)),
+                block: 0..data.len(),
+                span: 0..0,
+            };
+            require_trial_shape(&data, &param, values)
+        };
+        assert!(check(8, 8, None).is_ok());
+        for width in [1, 7, 9] {
+            assert!(check(width, 8, None).is_err());
+        }
+        assert!(check(8, 1, None).is_err());
+        for tag in [7, 8] {
+            assert!(check(8, 8, Some(tag)).is_err());
+        }
+    }
 }

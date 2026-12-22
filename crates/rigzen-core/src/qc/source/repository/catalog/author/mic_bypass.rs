@@ -5,7 +5,7 @@ use super::{super::super::Parameter, verification::Probe, *};
 
 pub(super) const KEYS: [&str; 2] = ["MIC BYPASS [0]", "MIC BYPASS [8]"];
 
-fn declared(p: &Parameter) -> bool {
+pub(super) fn declared(p: &Parameter) -> bool {
     p.name == "bypass"
         && p.kind == "switch"
         && p.replace.is_none()

@@ -30,6 +30,29 @@
     {"id":13007,"name":"Return 1/2","sends":[],"returns":[1,2]},
     {"id":13008,"name":"FX Loop 1/2","sends":[1,2],"returns":[1,2]}
   ],
+  "cabinet": {
+    "mic_bypass_indices": [0, 8],
+    "mic_level_indices": [2, 10],
+    "level_defaults": {"12001":[0.305,0.37]},
+    "min_symbol": "MIN_CABSIM_DB",
+    "max_symbol": "MAX_CABSIM_DB",
+    "skew": 4.9594844,
+    "working_db": [-6, 0],
+    "room_switches": [
+      {
+        "parameters": 28, "left": 19, "right": 21,
+        "mic_only_scenes": {
+          "indices": [20, 22],
+          "labels": ["ROOM L LEVEL", "ROOM R LEVEL"],
+          "kind": "float",
+          "default": "-24.0",
+          "fields": {"max":"12","min":"-60","skew":"1","toggleOff":"","toggleStep":"0","units":"dB"}
+        }
+      },
+      {"parameters": 31, "left": 24, "right": 26}
+    ],
+    "ir_size": {"index":20,"name":"SIZE","kind":"rotarySwitch","default":1,"labels":"Small,Med,Large"}
+  },
   "parametric_eq": {
     "min_symbol": "MIN_EQ_DB",
     "max_symbol": "MAX_EQ_DB",

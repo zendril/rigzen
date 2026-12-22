@@ -14,7 +14,7 @@ pub struct Chain {
     /// Include private QC model trials in control and default checks.
     #[arg(long)]
     evidence: Vec<PathBuf>,
-    /// One YAML or JSON object with operation (insert, move, remove or replace), at, and optional to or block.
+    /// One YAML or JSON object with operation (insert, move, remove, replace, collapse or unlink), at, and optional to or block.
     #[arg(long)]
     edit: String,
     /// Print only the requested revised YAML. Never overwrites the source.

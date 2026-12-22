@@ -31,6 +31,8 @@ pub(super) use sidechain::candidate as sidechain_candidate;
 pub(in crate::qc) use sidechain::{require_no_sidechain, scope as sidechain_scope};
 mod scenes;
 mod sidechain;
+pub(super) mod stereo;
+pub(in crate::qc) use stereo::scope as stereo_scope;
 mod start;
 #[cfg(test)]
 mod tests;
@@ -145,6 +147,9 @@ impl Session {
         }
         sidechain::status(draft, self.current.working_grid(), &mut result)?;
         self.bound.pin_mic_scope(&mut result)?;
+        if self.bound.stereo() {
+            result["stereo"] = stereo::scope(true);
+        }
         Ok(result)
     }
 
@@ -242,6 +247,14 @@ impl Session {
     /// Saving and leaving a dirty trial are separate guarded operations.
     /// Both need an independently verified, reconciled definition.
     pub fn into_save(
+        self,
+        draft: &Draft,
+    ) -> Result<(VacantGrid, VacantGrid, Value, Option<AssetLibrary>)> {
+        ensure!(!self.bound.stereo(), "QC stereo control is working-only");
+        self.into_discard(draft)
+    }
+
+    pub(in crate::qc) fn into_discard(
         self,
         draft: &Draft,
     ) -> Result<(VacantGrid, VacantGrid, Value, Option<AssetLibrary>)> {

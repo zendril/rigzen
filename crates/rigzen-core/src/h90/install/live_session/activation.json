@@ -12,6 +12,7 @@
     "algorithm":"Instant Phaser","selector":"Source","index":1,
     "read_only_choices":"Oscillator,Envelope,Manual,Osc + Env,Osc + Man,Env + Man,All",
     "controls":{
+      "LFO Rate":["Oscillator","Osc + Env","Osc + Man","All"],
       "Manual":["Manual","Osc + Man","Env + Man","All"],
       "Env Thresh":["Envelope","Osc + Env","Env + Man","All"]
     }
@@ -20,6 +21,7 @@
     "algorithm":"Instant Flanger","selector":"Source","index":1,
     "read_only_choices":"Oscillator,Manual,Envelope,Osc + Man,Osc + Env,Man + Env,All",
     "controls":{
+      "LFO Rate":["Oscillator","Osc + Man","Osc + Env","All"],
       "Manual":["Manual","Osc + Man","Man + Env","All"],
       "Env Thresh":["Envelope","Osc + Env","Man + Env","All"]
     }
@@ -35,5 +37,13 @@
   {
     "algorithm":"VocalShift","selector":"Quant","index":4,
     "controls":{"Quant Error":["on"]}
+  },
+  {
+    "algorithm":"Aggravate","selector":"Pump Control","index":11,
+    "controls":{"Pump Rate":["Pump Rate"]}
+  },
+  {
+    "algorithm":"PolyFlex","selector":"Auto Engage","index":14,
+    "controls":{"AE Hold Time":["On"]}
   }
 ]

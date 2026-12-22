@@ -52,7 +52,7 @@ impl CatalogDiscard {
     ) -> Result<Self> {
         // The same exact-definition and manual-edit checks as persistence
         // apply before we can propose losing any unsaved settings.
-        let (baseline, trial, _, library) = session.into_save(draft)?;
+        let (baseline, trial, _, library) = session.into_discard(draft)?;
         Self::review_trial(baseline, trial, draft.id()?, library, isolation)
     }
 

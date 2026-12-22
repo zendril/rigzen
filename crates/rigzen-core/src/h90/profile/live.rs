@@ -26,6 +26,45 @@ pub(in crate::h90) struct Menu {
     pub index: u32,
     pub label: &'static str,
     pub choices: &'static str,
+    /// A complete, standalone exercise on this selection is required.
+    #[serde(default)]
+    pub exercise_only: bool,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::h90) enum ProbeKind {
+    Legacy,
+    Object,
+    Time,
+}
+
+/// This identifies a candidate for a single normalized position probe.
+/// It does not declare any input syntax, conversion or writable domain.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::h90) struct Position {
+    pub algorithm: &'static str,
+    pub index: u32,
+    pub label: &'static str,
+    pub probe: ProbeKind,
+    // The exact saved key may be projected only from a completed
+    // exercise on this selection. Never a general numeric domain.
+    pub guarded_save: Option<&'static str>,
+    // Exact legacy widget identity. These are never a writable interval.
+    pub bounds: Option<[f32; 2]>,
+    #[serde(default)]
+    pub display_input: bool,
+    // A nonexact return withdraws the trial while retaining its decoder.
+    #[serde(default)]
+    pub replay_only: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, bound(deserialize = "'de: 'static"))]
+enum Rule {
+    Numeric(Numeric),
+    Position(Position),
 }
 
 #[derive(Deserialize)]
@@ -41,6 +80,7 @@ pub(in crate::h90) struct Selector {
 
 pub(in crate::h90) struct Live {
     pub domains: Vec<Numeric>,
+    pub positions: Vec<Position>,
     pub menus: Vec<Menu>,
     pub activation: Vec<Selector>,
 }
@@ -55,8 +95,17 @@ fn ordered_choices(choices: &str) -> bool {
 
 impl Live {
     pub(super) fn read(input: Sections<'_>) -> Result<Self> {
+        let mut domains = vec![];
+        let mut positions = vec![];
+        for rule in input.read::<Vec<Rule>>("domains")? {
+            match rule {
+                Rule::Numeric(row) => domains.push(row),
+                Rule::Position(row) => positions.push(row),
+            }
+        }
         Ok(Self {
-            domains: input.read("domains")?,
+            domains,
+            positions,
             menus: input.read("menus")?,
             activation: input.read("activation")?,
         })
@@ -66,6 +115,32 @@ impl Live {
         self.domains
             .iter()
             .find(|d| (d.algorithm, d.index) == (name, index))
+    }
+
+    pub(in crate::h90) fn position_rule(
+        &self,
+        name: &str,
+        index: u32,
+        label: &str,
+    ) -> Option<&Position> {
+        self.positions
+            .iter()
+            .find(|p| (p.algorithm, p.index, p.label) == (name, index, label))
+    }
+
+    pub(in crate::h90) fn position(
+        &self,
+        name: &str,
+        index: u32,
+        label: &str,
+    ) -> Option<ProbeKind> {
+        self.position_rule(name, index, label).map(|p| p.probe)
+    }
+
+    pub(in crate::h90) fn guarded_menu(&self, name: &str, index: u32, label: &str) -> bool {
+        self.menus
+            .iter()
+            .any(|m| m.exercise_only && (m.algorithm, m.index, m.label) == (name, index, label))
     }
 
     pub(in crate::h90) fn menu(&self, name: &str, index: u32, label: &str) -> Option<&'static str> {
@@ -123,6 +198,63 @@ impl Live {
                 "H90 numeric domain has no matching native control for {name}.{label}"
             );
         }
+        for p in &self.positions {
+            let (name, index, label) = (p.algorithm, p.index, p.label);
+            ensure!(
+                addresses.insert((name, index))
+                    && labels.insert((name, label))
+                    && text(label)
+                    && p.bounds.is_none_or(|[low, high]| {
+                        p.probe == ProbeKind::Legacy
+                            && low.is_finite()
+                            && high.is_finite()
+                            && low < high
+                    })
+                    && (!p.display_input || p.probe == ProbeKind::Legacy && !p.replay_only)
+                    && p.guarded_save.is_none_or(|key| {
+                        !p.display_input
+                            && !p.replay_only
+                            && native.effects.get(name).is_some_and(|layout| {
+                                let mut matches = layout
+                                    .controls
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(_, r)| r.saved.as_deref() == Some(key));
+                                matches.next().is_some_and(|(i, r)| {
+                                    i == index as usize
+                                        && (p.probe == ProbeKind::Legacy || r.object == key)
+                                }) && matches.next().is_none()
+                            })
+                    })
+                    && native.effects.get(name).map_or_else(
+                        || {
+                            // A standalone library layout may also have a legacy knob.
+                            book.named(name)
+                                .and_then(|m| m.controls.get(index as usize))
+                                .is_some_and(|f| {
+                                    p.probe == ProbeKind::Legacy
+                                        && f.working_switch.is_none()
+                                        && f.name == label
+                                        && p.bounds == Some([f.min as f32, f.max as f32])
+                                })
+                        },
+                        |layout| {
+                            let legacy = p.probe == ProbeKind::Legacy;
+                            layout.product.is_some() == legacy
+                                && layout.controls.get(index as usize).is_some_and(|row| {
+                                    row.kind == Kind::Float
+                                        && row.saved.is_some()
+                                        && if legacy {
+                                            row.object.starts_with("tjknobs-knob")
+                                        } else {
+                                            row.object.ends_with("-obj")
+                                        }
+                                })
+                        }
+                    ),
+                "invalid or ambiguous H90 position probe {name}.{label}"
+            );
+        }
         for m in &self.menus {
             let (name, index, label) = (m.algorithm, m.index, m.label);
             ensure!(
@@ -130,7 +262,13 @@ impl Live {
                     && labels.insert((name, label))
                     && text(label)
                     && ordered_choices(m.choices)
-                    && native.menu_object(name, index).is_some(),
+                    && native.menu_object(name, index).is_some()
+                    && (!m.exercise_only
+                        || (m.choices.split(',').count() == 2
+                            && native
+                                .effects
+                                .get(name)
+                                .is_some_and(|l| l.product.is_none()))),
                 "invalid or ambiguous H90 menu {name}.{label}"
             );
             if let Some(model) = book.named(name) {
@@ -180,10 +318,14 @@ impl Live {
                 let mut unique = BTreeSet::new();
                 ensure!(
                     dependents.insert((name, label))
-                        && self
+                        && (self
                             .domains
                             .iter()
                             .any(|d| (d.algorithm, d.label) == (name, label))
+                            || self
+                                .positions
+                                .iter()
+                                .any(|p| (p.algorithm, p.label) == (name, label)))
                         && !any_of.is_empty()
                         && any_of
                             .iter()

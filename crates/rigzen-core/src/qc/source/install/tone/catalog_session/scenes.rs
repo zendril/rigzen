@@ -57,7 +57,26 @@ impl Assignment {
                 .numeric
                 .get(name)
                 .with_context(|| format!("unverified scene control {id} {name}"))?;
-            if scale.scene_switch(id) {
+            if name == "SYNC"
+                && models::model(id).is_none()
+                && scope
+                    .numeric
+                    .values()
+                    .any(|field| field.modes().any(|(key, _, _)| key == "SYNC"))
+            {
+                let children = scope
+                    .sync_children
+                    .as_ref()
+                    .context("missing independent QC SYNC reversal")?;
+                ensure!(
+                    scale.scene_switch(id)
+                        && children
+                            .iter()
+                            .all(|child| !block.controls.contains_key(child)),
+                    "scene SYNC keeps both shared settings at their measured values"
+                );
+            }
+            if scale.scene_switch(id) || scale.scene_choice() {
                 let mut values = BTreeMap::new();
                 for (scene, value) in map {
                     let position = scale.scene_switch_value(id, value)?;
@@ -66,10 +85,13 @@ impl Assignment {
                 controls.insert(name, values);
                 continue;
             }
-            if let Some((mode, required)) = scale.mode() {
+            if scale.modes().next().is_some() {
                 ensure!(
                     scale.scene_dependent(scope)
-                        && block.controls.get(mode) == Some(&scope.numeric[mode].value(required)),
+                        && scale
+                            .modes()
+                            .all(|(mode, _, required)| block.controls.get(mode)
+                                == Some(&scope.numeric[mode].value(required))),
                     "unverified QC scene dependent or changed shared parent {id} {name}"
                 );
             } else {
@@ -91,7 +113,10 @@ impl Assignment {
         // Normalize all overrides on the model together. Each scene
         // requires at most one catalog layout and registry comparison.
         for (scene, values) in scenes {
-            let requested = if values.keys().any(|key| scope.numeric[key].mode().is_some()) {
+            let requested = if values.keys().any(|key| {
+                scope.numeric[key].modes().next().is_some()
+                    || scope.numeric[key].scene_mic_level(id)
+            }) {
                 let mut all = catalog.trial(id)?;
                 catalog.bind_session_values(&mut all, scope, &values)?;
                 all.probes.retain(|p| values.contains_key(&p.key));
@@ -142,19 +167,83 @@ impl Assignment {
         }
     }
 
-    /// A shared parent may never be reassigned or changed to make a scene
-    /// control available. Check manual drift even on zero-write revisions.
+    /// Prior to the first assignment, a verified activation may move a
+    /// parent from its exact measured default. Later revisions keep every
+    /// required parent shared and fixed, including zero-write revisions.
+    pub(super) fn activate(
+        &self,
+        bound: &Binding,
+        defaults: &Settings,
+        old: &Settings,
+        actual: &Settings,
+        requested: &Settings,
+    ) -> Result<bool> {
+        let Some(name) = self.control.as_ref().filter(|_| !self.column.is_mixer()) else {
+            return Ok(false);
+        };
+        let scope = &bound.controls[&self.column];
+        let scale = &scope.numeric[name];
+        let mut activate = false;
+        if name == "SYNC"
+            && let Some(children) = &scope.sync_children
+        {
+            // Never convert a changed shared mode into an assignment or
+            // silently discard an earlier time, rate or note override.
+            for key in children {
+                let address = (self.column, Key::Numeric(key.clone(), None));
+                let value = scope.numeric[key]
+                    .observed
+                    .context("unmeasured QC SYNC setting")?;
+                ensure!(
+                    [old, actual, requested, defaults]
+                        .iter()
+                        .all(|s| s.get(&address) == Some(&Raw::Number(value.to_bits()))),
+                    "restore shared {key} before using scene SYNC"
+                );
+            }
+            let shared = self.key(None);
+            if let Some(prior) = old.get(&shared) {
+                let expected = Raw::Number(scale.declared.to_bits());
+                ensure!(
+                    *prior == expected && actual.get(&shared) == Some(&expected),
+                    "restore the measured shared SYNC value before assigning scenes"
+                );
+            }
+        }
+        for (mode, initial, active) in scale.modes() {
+            let key = (self.column, Key::Numeric(mode.to_owned(), None));
+            let required = Raw::Number(active.to_bits());
+            ensure!(
+                scale.scene_dependent(scope)
+                    && requested.get(&key) == Some(&required)
+                    && defaults.get(&key) == Some(&Raw::Number(initial.to_bits()))
+                    && old.get(&key) == actual.get(&key),
+                "QC scene assignment needs unchanged shared parent {mode}"
+            );
+            if actual.get(&key) != Some(&required) {
+                ensure!(
+                    old.contains_key(&self.key(None)) && defaults.get(&key) == actual.get(&key),
+                    "QC scene control {name} needs unchanged shared parent {mode} at {}",
+                    binding::at(self.column)
+                );
+                activate = true;
+            }
+        }
+        Ok(activate)
+    }
+
     pub(super) fn fixed_parent(&self, bound: &Binding, state: &Settings) -> Result<()> {
         if !self.column.is_mixer()
             && let Some(name) = &self.control
-            && let Some((mode, active)) = bound.controls[&self.column].numeric[name].mode()
         {
-            let key = (self.column, Key::Numeric(mode.to_owned(), None));
-            ensure!(
-                state.get(&key) == Some(&Raw::Number(active.to_bits())),
-                "QC scene control {name} needs unchanged shared parent {mode} at {}",
-                binding::at(self.column)
-            );
+            for (mode, _, active) in bound.controls[&self.column].numeric[name].modes() {
+                let key = (self.column, Key::Numeric(mode.to_owned(), None));
+                ensure!(
+                    state.get(&key) == Some(&Raw::Number(active.to_bits())),
+                    "QC scene control {name} needs unchanged shared parent {mode} at {}",
+                    binding::at(self.column)
+                );
+            }
         }
         Ok(())
     }
@@ -177,7 +266,7 @@ impl Assignment {
         let id = bound.blocks[&c].id;
         if let Some(name) = &self.control {
             let scale = &bound.controls[&c].numeric[name];
-            require_shared_parent(bound, c, name, data)?;
+            require_shared_parent(bound, c, name, data, false)?;
             let table = compare::numeric_table(
                 data,
                 usize::from(c.row()),
@@ -279,9 +368,41 @@ pub(super) fn operation(bound: &Binding, address @ (column, key): &Addressed) ->
     })
 }
 
-fn require_shared_parent(bound: &Binding, column: Slot, name: &str, data: &[u8]) -> Result<()> {
+fn require_shared_parent(
+    bound: &Binding,
+    column: Slot,
+    name: &str,
+    data: &[u8],
+    insertion: bool,
+) -> Result<()> {
     let scope = &bound.controls[&column];
-    if let Some((mode, expected)) = scope.numeric[name].mode() {
+    let scale = &scope.numeric[name];
+    if name == "SYNC"
+        && let Some(children) = &scope.sync_children
+    {
+        for key in children {
+            let child = &scope.numeric[key];
+            let table = compare::numeric_table(
+                data,
+                column.row().into(),
+                column.column().into(),
+                bound.model(column),
+                child.index,
+                false,
+            )?;
+            table.require_shared(data)?;
+            ensure!(
+                child.observed.map(f32::to_bits) == Some(table.values[0].to_bits()),
+                "shared QC SYNC setting {key} changed"
+            );
+        }
+    }
+    for (mode, initial, active) in scale.modes() {
+        ensure!(
+            scale.scene_dependent(scope),
+            "unverified QC scene prerequisite"
+        );
+        let expected = if insertion { initial } else { active };
         let parent = compare::numeric_table(
             data,
             usize::from(column.row()),
@@ -299,16 +420,32 @@ fn require_shared_parent(bound: &Binding, column: Slot, name: &str, data: &[u8])
     Ok(())
 }
 
-pub(super) fn assign(
+pub(super) fn assign(bound: &Binding, address: &Addressed, data: &[u8]) -> Result<Vec<u8>> {
+    project_assignment(bound, address, data, false)
+}
+
+/// Before any mode edit, verify the native assignment address and the
+/// exact measured shared insertion scope. This projection is discarded.
+/// Actual assignment and every later read require the active mode.
+pub(super) fn check_inserted(bound: &Binding, table: &Assignment, data: &[u8]) -> Result<()> {
+    project_assignment(bound, &table.key(None), data, true).map(|_| ())
+}
+
+fn project_assignment(
     bound: &Binding,
     address @ (column, key): &Addressed,
     data: &[u8],
+    insertion: bool,
 ) -> Result<Vec<u8>> {
     let op = operation(bound, address)?;
     let model = bound.model(*column);
     // Check the same native address, trailer and expression requirements
     // as registered tones before projecting the exact changed bytes.
-    if models::model(model).is_some() {
+    let measured_bypass =
+        matches!(key, Key::Bypass(None)) && bound.controls[column].generated_scene_bypass.is_some();
+    let measured_field = !column.is_mixer()
+        && matches!(key,Key::Numeric(name,None) if bound.controls[column].numeric[name].measured_scene_field(model));
+    if models::model(model).is_some() && !measured_bypass && !measured_field {
         ensure!(
             crate::qc::source::install::checkpoint::apply(
                 &mut crate::qc::decode_binary(data)?,
@@ -324,7 +461,8 @@ pub(super) fn assign(
             Key::Bypass(None) => {
                 let trial = &bound.blocks[column];
                 ensure!(
-                    bound.controls[column].generated_scene_bypass == Some(trial.bypass_index()?),
+                    bound.controls[column].generated_scene_bypass
+                        == Some(trial.measured_bypass_index()?),
                     "untested QC scene bypass address"
                 );
                 compare::check_bypass_address(data, column.row().into(), column.column(), trial)?;
@@ -338,7 +476,7 @@ pub(super) fn assign(
             let table = if column.is_mixer() {
                 compare::mixer_table(data, column.row(), model, index, false)?
             } else {
-                require_shared_parent(bound, *column, name, data)?;
+                require_shared_parent(bound, *column, name, data, insertion)?;
                 compare::numeric_table(
                     data,
                     usize::from(column.row()),

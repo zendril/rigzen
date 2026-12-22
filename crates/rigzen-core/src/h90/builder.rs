@@ -17,8 +17,8 @@ pub(super) use audit::evidence as encoding_evidence;
 pub(super) use audit::with_lf;
 #[cfg(test)]
 pub(super) use working_tests::{
-    knob_events, mix_events, performance_example, tempo_event, working_example, working_recall,
-    working_values,
+    TimingSample, knob_events, mix_events, performance_example, tempo_event, working_example,
+    working_recall, working_values,
 };
 
 impl Assignment {

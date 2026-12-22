@@ -108,20 +108,79 @@ fn no_active_sidechains(grid: &Preset) -> bool {
     })
 }
 
-impl Binding {
-    pub(super) fn structure_scope<'a>(
-        &self,
+pub(super) struct Layout {
+    ports: [(u32, u32); 4],
+    splits: [Option<Split>; 2],
+}
+
+impl Layout {
+    pub(super) fn of(bound: &Binding) -> Option<Self> {
+        let doc = &bound.draft.doc;
+        doc.routed().then(|| Self {
+            ports: doc.layout().ports(),
+            splits: [0, 2].map(|r| doc.split_at(r).map(|p| p.points())),
+        })
+    }
+
+    pub(super) fn scope<'a>(
+        prior: Option<&Self>,
         vacant: &'a [u8],
     ) -> wire::catalog_structure::Scope<'a> {
-        let doc = &self.draft.doc;
-        if doc.routed() {
-            wire::catalog_structure::Scope::Routed {
-                ports: doc.layout().ports(),
-                splits: [0, 2].map(|row| doc.split_at(row).map(|p| p.points())),
+        match prior {
+            Some(layout) => wire::catalog_structure::Scope::Routed {
+                ports: layout.ports,
+                splits: layout.splits.clone(),
                 vacant,
-            }
+            },
+            None => wire::catalog_structure::Scope::Serial,
+        }
+    }
+}
+
+impl Binding {
+    pub(super) fn retirement(
+        &self,
+        next: &Binding,
+        slot: Slot,
+        bytes: &[u8],
+        blank: &[u8],
+    ) -> Result<Vec<Action>> {
+        self.draft.check_retirement(&next.draft)?;
+        ensure!(
+            self.routes(bytes, Some(self))?.is_empty(),
+            "unreviewed previous QC route"
+        );
+        self.check_branches(bytes, false)?;
+        compare::check_retiring_lane(blank, bytes, slot.row().into(), slot.column().into())?;
+        let mut source = grid(bytes)?;
+        ensure!(
+            source
+                .chains
+                .iter()
+                .enumerate()
+                .all(
+                    |(r, lane)| lane.models.iter().enumerate().all(|(c, b)| b.hash
+                        == self
+                            .blocks
+                            .get(&Slot::cell(r as u8, c as u8))
+                            .map_or(0, |m| m.id))
+                ),
+            "QC grid contains an unreviewed model"
+        );
+        if slot.row() == 2 {
+            // Reconnect the first output before disconnecting the unused input.
+            let mut reverse =
+                compute::connect_ports(ports(&source), next.draft.doc.layout().ports())?;
+            ensure!(reverse.len() == 2, "expected a linked QC pair");
+            reverse.reverse();
+            Ok(reverse)
         } else {
-            wire::catalog_structure::Scope::Serial
+            let row = slot.row() - 1;
+            centered(&mut source, usize::from(row))?;
+            Ok(vec![Action::Split {
+                row,
+                points: Split { split: -1, mix: -1 },
+            }])
         }
     }
 
@@ -167,6 +226,9 @@ impl Binding {
                     .context("keep both branches of each QC split")?
                     .points();
                 if old.is_none() {
+                    if self.stereo() && row == 2 {
+                        wire::catalog_structure::stereo::normal(bytes)?;
+                    }
                     self.read_mixer(Slot::mixer(row), bytes, true, &mut Settings::new())?;
                 }
                 centered(&mut source, index)?;

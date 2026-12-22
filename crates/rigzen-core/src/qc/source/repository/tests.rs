@@ -133,6 +133,14 @@ pub(crate) fn independent_switch_catalog() -> Vec<u8> {
     )
 }
 
+pub(crate) const SYNC_XML: &str = concat!(
+    r#"<?xml version="1.0" ?><Models><Category id="6" name="Test"><Model id="6001" name="Synthetic">"#,
+    r#"<Parameter defaultValue="0" max="1" min="0" name="SYNC" stepNames="Off,On" steps="2" type="switch"/>"#,
+    r#"<Parameter defaultValue="8" max="9" min="7" name="SYNC NOTE" stepNames="1/8,1/4,1/2" steps="3" toggleOn="0" type="rotarySwitch" units=""/>"#,
+    r#"<Parameter defaultValue="500" max="1000" min="0" name="DELAY TIME" toggleOff="0" type="float" units="ms"/>"#,
+    r#"<Parameter defaultValue="0" hidden="true" max="1" min="0" name="Unused" steps="2" type="switch"/></Model></Category></Models>"#
+);
+
 pub(crate) fn extended_catalog() -> Vec<u8> {
     zip(
         &member(&xml(concat!(
@@ -489,7 +497,7 @@ pub(crate) fn cabinet_switches(grid: &[u8]) -> Vec<u8> {
     synthetic_repo(&example_xml(grid, "token", false, "", true))
 }
 
-fn example_xml(
+pub(crate) fn example_xml(
     grid: &[u8],
     blob: &str,
     omit_tempo: bool,

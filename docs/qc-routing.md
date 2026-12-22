@@ -79,6 +79,36 @@ rigzen tone adjust private/tone.yaml --catalog private/catalog.json --at R1.para
 
 For MCP, use `tone_adjust` with `{"at":"R1.parallel","control":"merge","value":6}`. Choose `R3.parallel` to revise the downstream pair. To move both endpoints together, edit the complete YAML or use two adjustments in one request. Rigzen validates the resulting spans and sends one routing request per changed pair after approval. It checks the previous and new endpoints and rejects changes to other lanes, mixer settings, cells or metadata apart from device-managed DSP layout codes. An identical revision needs no routing requests.
 
+## Switch the row 3 stereo selector
+
+The shared `STEREO` selector is available in a restricted, unsaved catalog session. First complete the [disconnected stereo trial](qc-structure.md#verify-a-path-change) on the same unit. Keep its entire journal. A partial readback, a different unit or a trial of another operation cannot establish eligibility.
+
+```yaml
+format: rigzen.tone
+version: 1
+name: Stereo Trial
+parallel: {split: 2, merge: 5}
+blocks:
+  R3C3: {id: 10}
+  R4C3: {id: 10}
+lanes:
+  R3.combined_splitter: {STEREO: Normal}
+```
+
+Use the exact endpoints and two active, unassigned model 10 blocks shown above on rows 3 and 4. Keep those rows otherwise empty. There can be no other split, sidechain or scene assignment on a lane control. The two blocks must remain active in every scene. Row 1 can carry ordinary supported blocks. Check any additional model evidence separately.
+
+```sh
+rigzen tone models 10004 --catalog private/catalog.json --evidence private/stereo
+rigzen tone check private/tone.yaml --catalog private/catalog.json --evidence private/stereo
+rigzen tone adjust private/tone.yaml --catalog private/catalog.json --evidence private/stereo --at R3.combined_splitter --control STEREO --value Split --yaml
+```
+
+The commands above run offline. Inspect `catalog_session.same_unit_trial_loaded`. The last command prints a proposal and leaves the file unchanged. For a connected trial, start with the explicit `Normal` value using the [catalog session procedure](qc-catalog.md#edit-a-connected-catalog-tone). Include the evidence on every call. Keep the existing blocks and route fixed. Change the shared value to `Split` in the same definition. Preview and approve this revision separately. An attached assistant needs `--allow-inserts --allow-routing` and may use `tone_adjust` with `{"at":"R3.combined_splitter","control":"STEREO","value":"Split"}`. In this session those flags permit the selector change while insertions and structural edits remain unavailable.
+
+Each direction takes one selector request. The readback must match all eight values on each of the two mirrored selectors and preserve every other byte. An exact repeat sends no request. To reverse the change, preview and approve `Normal`. A matching manual change can be adopted without rewriting it. Inconsistent tables or unexpected changes stop the revision. Use the separate discard review when finished. Saving and reopening this experimental setting remain unavailable.
+
+On a full-size QC running CorOS 4.1.0, the disconnected trial verified both mirrored tables. A connected session then placed both blocks, changed Normal to Split and returned to Normal. Each selector change took one grid request. All three subsequent previews requested zero changes. Discard returned to the original blank and preserved all 256 directory entries. Audio and saved recall of this setting remain untested.
+
 ## Plan external loops and sidechains
 
 Use `tone_models` with the private catalog to inspect a send, return or FX Loop. The `external_io` section lists the physical sends and returns on the recognized full-size models. For example, model 13008 uses both sends and both returns. A catalog block such as `R4C4: {id: 13008, controls: {"MIX (%)": 70}}` places that stereo loop on branch B if column 4 is inside the row 3 split. Only use keys supported by your evidence. Check `shared_jacks` in the draft preview for multiple blocks that reference the same jack. The editor cannot check external cables, levels, feedback, device selection or sound.
@@ -104,7 +134,7 @@ Preview each revision with `tone preview` and the same `--device --session` opti
 
 An attached assistant needs both `--allow-inserts` and `--allow-routing` at launch to add a link or split or change either endpoint, even with no insertions. Adding blocks on an existing path requires only the insertion grant. Adjusting the current balance requires neither grant. For example, ask `tone_adjust` for `{"at":"R3.mixer","control":"LEVEL B (dB)","value":-7}`. Review it before applying.
 
-Moving, replacing or removing blocks remains limited to [single-row sessions](qc-chain.md). Connected catalog sessions exclude other port pairs, input and output control edits, more than one split per pair, alternate splitter modes and removing a split or link. The standalone workflow without `--catalog` retains its original fixed row 3 split. Offline checks cannot establish DSP headroom, audible levels or compatibility with a particular live grid.
+Moving, replacing or removing blocks remains limited to [single-row sessions](qc-chain.md). Connected catalog sessions exclude other port pairs, input and output control edits, more than one split per pair, splitter modes outside the [restricted stereo trial](#switch-the-row-3-stereo-selector) and unverified route changes. The standalone workflow without `--catalog` retains its original fixed row 3 split. Offline checks cannot establish DSP headroom, audible levels or compatibility with a particular live grid.
 
 A second Windows trial started with three drive blocks across rows 1 and 2, then added another three on a linked split across rows 3 and 4. Moving both merge points one column took two requests and preserved all six blocks. Rigzen changed the first mixer on A, the second on B and one drive gain on B. Repeating the revision took zero requests. The test used an unsaved grid. Discarding that grid and selecting the original preset restored the starting grid and all 256 directory records.
 

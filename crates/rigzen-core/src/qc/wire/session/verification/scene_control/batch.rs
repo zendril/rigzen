@@ -56,6 +56,37 @@ impl VerificationPlan {
         )
     }
 
+    /// Select only controls with prior shared proof, bound to the same
+    /// device and exact initial settings on execution and replay.
+    pub fn shared_scene_batch(
+        source: VacantGrid,
+        spare: u8,
+        ids: &[u32],
+        kind: &str,
+        isolation: Isolation,
+        measurements: &Catalog,
+    ) -> Result<Self> {
+        ensure!(
+            matches!(kind, "shared-bypass" | "shared" | "activated" | "sync"),
+            "unsupported shared QC scene batch"
+        );
+        let profile = if kind == "shared" && ids.iter().all(|&id| measurements.cabinet_verified(id))
+        {
+            "cabinet"
+        } else {
+            kind
+        };
+        Self::build_scene_batch(
+            source,
+            spare,
+            ids,
+            profile,
+            isolation,
+            Some(measurements),
+            8,
+        )
+    }
+
     fn build_scene_batch(
         source: VacantGrid,
         spare: u8,
@@ -73,10 +104,21 @@ impl VerificationPlan {
             matches!(
                 (kind, measured.is_some()),
                 ("numeric" | "switches" | "all" | "bypass", false)
-                    | ("dependent" | "measured", true)
+                    | (
+                        "dependent"
+                            | "measured"
+                            | "shared-bypass"
+                            | "shared"
+                            | "activated"
+                            | "sync"
+                            | "cabinet",
+                        true
+                    )
             ),
             "unknown scene batch"
         );
+        let cabinet = kind == "cabinet";
+        let kind = if cabinet { "shared" } else { kind };
         let mut plan = if kind == "bypass" {
             // Reuse v9's shared prerequisites. A scene batch additionally
             // requires generated models, including on evidence replay.
@@ -96,8 +138,27 @@ impl VerificationPlan {
         let mut details = Vec::new();
         for trial in &mut plan.trials {
             let spec = catalog.spec(trial.id)?;
+            if kind == "shared-bypass" {
+                let book = measured.context("missing shared evidence")?;
+                ensure!(
+                    !matches!(spec.category, 13 | 14 | 27 | 29)
+                        && spec.assets.is_none()
+                        && !matches!(trial.id,13000..=13008 | 14000 | 14001 | 27000 | 29001..=29008),
+                    "use an ordinary QC model for shared bypass assignment"
+                );
+                let start = book.measured_bypass_start(trial.id)?;
+                trial.probes.clear();
+                trial.bypass_test = true;
+                trial.bypass = Some(start);
+                let mut detail = bypass::review(trial)?;
+                detail["initial_bypassed"] = start.into();
+                details.push(detail);
+                controls += 1;
+                continue;
+            }
             ensure!(
-                spec.generated() && !matches!(spec.category, 13 | 14 | 27 | 29),
+                kind == "shared"
+                    || (spec.generated() && !matches!(spec.category, 13 | 14 | 27 | 29)),
                 "use ordinary generated QC models for a scene batch"
             );
             if kind == "bypass" {
@@ -107,10 +168,20 @@ impl VerificationPlan {
             }
             let mut details_for_trial = json!({"model":trial.id, "plugin":trial.plugin});
             if let Some(book) = measured {
-                if kind == "measured" {
+                if cabinet {
+                    book.cabinet_scene_probes(trial)?;
+                } else if kind == "shared" {
+                    book.shared_scene_probes(trial)?;
+                } else if kind == "measured" {
                     book.measured_scene_probes(trial)?;
                 } else {
-                    let (children, approval) = book.dependent_scene_probes(trial.id)?;
+                    let (children, approval) = if kind == "sync" {
+                        book.sync_scene_probes(trial.id)?
+                    } else if kind == "activated" {
+                        book.activated_scene_probes(trial.id)?
+                    } else {
+                        book.dependent_scene_probes(trial.id)?
+                    };
                     trial.probes = children;
                     details_for_trial["shared_v6_plan"] = approval.into();
                 }
@@ -128,7 +199,12 @@ impl VerificationPlan {
                 "no eligible {kind} scene controls on {}",
                 trial.id
             );
-            controls += trial.probes.len();
+            let count = if kind == "sync" {
+                1
+            } else {
+                trial.probes.len()
+            };
+            controls += count;
             ensure!(controls <= 192, "use fewer models per scene batch");
             let mut grid = rehearse::blank();
             let blank = grid.encode_to_vec();
@@ -142,14 +218,26 @@ impl VerificationPlan {
             grid.chains[2].models[0] = block;
             let insertion = grid.encode_to_vec();
             compare::inserted(&blank, &insertion, trial)?;
-            changes(trial, insertion, |task, old, _| {
+            changes(trial, insertion, kind, |task, old, _| {
                 task.packet(u64::MAX, old)?;
                 Ok(())
             })?;
-            details_for_trial["controls"] = json!(trial.probes);
+            details_for_trial["controls"] = json!(trial.probes[..count]);
+            if kind == "sync" {
+                details_for_trial["preserve_shared"] =
+                    json!(trial.probes[1..].iter().map(|p| {
+                    json!({"index":p.index,"key":p.key,"measured_start":p.measured_start})
+                }).collect::<Vec<_>>());
+            }
             details.push(details_for_trial);
         }
-        let version = if kind == "bypass" {
+        let version = if kind == "sync" {
+            16
+        } else if matches!(kind, "shared" | "activated") {
+            13
+        } else if kind == "shared-bypass" {
+            12
+        } else if kind == "bypass" {
             4
         } else if plan.trials.iter().any(Trial::has_band_gains) {
             3
@@ -166,16 +254,47 @@ impl VerificationPlan {
             "saved_preset_writes":0,"port_writes":0,"audio_playback":false,"looper_transport":false,
             "method":"Assign each listed setting, change A and reverse it. Check all scenes after each request. Clear the isolated block via the other blank and return to the clean start."
         });
-        if kind == "bypass" {
+        if matches!(kind, "bypass" | "shared-bypass") {
             review["method"] = json!(
                 "Assign block bypass to scenes, invert A alone and restore it. Check the entire grid after every request. Clear each temporary assignment through the other blank and return to the clean start."
             );
+            if kind == "shared-bypass" {
+                review["requires_shared_reversal"] = true.into();
+                review["requires_matching_initial_bypass"] = true.into();
+            }
             review["bypass_assignments"] = ids.len().into();
             review["bypass_writes"] = (2 * ids.len()).into();
+        } else if cabinet {
+            review["cabinet_scope"] = true.into();
+            review["requires_shared_reversal"] = true.into();
+            review["asset_selection"] = false.into();
+            review["method"] = json!(
+                "Require the exact v11 cabinet or IR loader reversal. Assign only independent measured controls. Change and restore A, preserving the other seven scenes and all selectors, paths and file names. Clear the assignment through the other verified blank."
+            );
+        } else if kind == "shared" {
+            review["requires_shared_reversal"] = true.into();
+            review["asset_selection"] = false.into();
+            review["method"] = json!(
+                "Require the exact measured insertion and shared reversal for each static choice, reviewed switch or loader number. Assign one setting at a time, change only scene A and reverse it. No file or mode dependency changes."
+            );
         } else if kind == "measured" {
             review["measured_numeric"] = true.into();
             review["method"] = json!(
                 "Require all measured insertion values. Assign each numeric setting, repeat its verified shared step on A and reverse it. Check every scene and return through the other blank."
+            );
+        } else if kind == "sync" {
+            review["requires_shared_reversal"] = true.into();
+            review["asset_selection"] = false.into();
+            review["shared_parent_writes"] = 0.into();
+            review["shared_child_writes"] = 0.into();
+            review["method"] = json!(
+                "Require the same complete v6 trial for SYNC, the note and the time or rate. Verify all three shared insertion values. Assign only SYNC, invert A and restore it. Check both shared settings, all other scenes and every unrelated byte after each request. Return through the other verified blank."
+            );
+        } else if kind == "activated" {
+            review["grid_requests"] = (ids.len() + 5 * controls).into();
+            review["shared_parent_writes"] = (2 * controls).into();
+            review["method"] = json!(
+                "Verify each measured v6 parent and child. Activate the shared parent, assign only its child, change scene A, reverse that change and restore the parent. Check all scenes after every step and return to the initial clean blank."
             );
         } else if kind == "dependent" {
             review["fixed_shared_parent"] = true.into();
@@ -190,24 +309,28 @@ impl VerificationPlan {
 fn changes(
     trial: &Trial,
     mut grid: Vec<u8>,
+    kind: &str,
     mut check: impl FnMut(Step, &[u8], &[u8]) -> Result<()>,
 ) -> Result<Vec<u8>> {
     if trial.bypass_test {
         return bypass::cycle(trial, &grid, check);
     }
+    let activate = kind == "activated";
     // Validate the whole group before sending the first assignment.
     for p in &trial.probes {
         let table = compare::numeric_table(&grid, 2, 0, trial.id, p.index, false)?;
         if p.measured_start.is_some() {
             table.require_shared(&grid)?;
         }
-        if let Some(gate) = &p.gate {
+        if kind != "sync"
+            && let Some(gate) = &p.gate
+        {
             let parent = compare::numeric_table(&grid, 2, 0, trial.id, gate.index, false)?;
             parent.require_shared(&grid)?;
             ensure!(
                 gate.index != p.index
-                    && gate.initial.to_bits() == gate.required.to_bits()
-                    && parent.values[0].to_bits() == gate.required.to_bits()
+                    && (gate.initial.to_bits() != gate.required.to_bits()) == activate
+                    && parent.values[0].to_bits() == gate.initial.to_bits()
                     && p.measured_start.map(f32::to_bits) == Some(table.values[0].to_bits()),
                 "QC dependent scene trial requires unchanged shared parent and child values"
             );
@@ -222,9 +345,56 @@ fn changes(
             p.key
         );
     }
-    for p in &trial.probes {
+    // A sync trial carries two read-only dependencies after the switch.
+    // Neither dependency gets a packet or a scene receipt.
+    let edits = if kind == "sync" {
+        ensure!(trial.probes.len() == 3, "missing QC SYNC insertion checks");
+        &trial.probes[..1]
+    } else {
+        &trial.probes[..]
+    };
+    for p in edits {
+        let gate = if activate {
+            let gate = p
+                .gate
+                .as_ref()
+                .context("missing scene activation requirement")?;
+            let (from, changed) = compare::scalar(&grid, trial.id, gate.index, gate.required)?;
+            ensure!(
+                from.to_bits() == gate.initial.to_bits(),
+                "changed QC parent before activation"
+            );
+            check(
+                Step::SharedParent {
+                    index: gate.index,
+                    bits: gate.required.to_bits(),
+                },
+                &grid,
+                &changed,
+            )?;
+            grid = changed;
+            Some(gate)
+        } else {
+            None
+        };
         grid = cycle(trial.id, p.index, p.target, &grid, &mut check)
             .with_context(|| format!("scene trial {} {}", trial.id, p.key))?;
+        if let Some(gate) = gate {
+            let (from, restored) = compare::scalar(&grid, trial.id, gate.index, gate.initial)?;
+            ensure!(
+                from.to_bits() == gate.required.to_bits(),
+                "changed QC parent before reversal"
+            );
+            check(
+                Step::SharedParent {
+                    index: gate.index,
+                    bits: gate.initial.to_bits(),
+                },
+                &grid,
+                &restored,
+            )?;
+            grid = restored;
+        }
     }
     Ok(grid)
 }
@@ -238,10 +408,13 @@ pub(super) fn exercise(
     let mut grid = plan.source.working_grid().to_vec();
     let mut alternate = None;
     let mut verified = Vec::new();
+    let kind = plan.review()["kind"]
+        .as_str()
+        .context("missing QC scene trial kind")?;
     for trial in &plan.trials {
         let inserted = execute(Step::Insert { model: trial.id }, at, &grid, false)?;
         compare::inserted(&grid, &inserted, trial)?;
-        let assigned = changes(trial, inserted, |task, old, expected| {
+        let assigned = changes(trial, inserted, kind, |task, old, expected| {
             ensure!(
                 execute(task, at, old, true)? == expected,
                 "QC scene trial changed an unexpected value or scope"
@@ -257,14 +430,16 @@ pub(super) fn exercise(
                 grid == plan.source.working_grid(),
                 "scene batch clean start changed"
             );
-        } else if trial.bypass_test {
+        } else if trial.bypass_test || kind == "sync" {
             ensure!(
                 *alternate.get_or_insert_with(|| grid.clone()) == grid,
-                "scene bypass trial alternate blank changed"
+                "QC scene trial alternate blank changed"
             );
         }
         verified.push(if trial.bypass_test {
-            json!({"model":trial.id,"keys":["bypass"],"assignment_index":trial.bypass_index()?})
+            json!({"model":trial.id,"keys":["bypass"],"assignment_index":trial.measured_bypass_index()?})
+        } else if kind == "sync" {
+            json!({"model":trial.id,"keys":["SYNC"],"shared_dependencies_preserved":2})
         } else {
             json!({"model":trial.id,"keys":trial.probes.iter().map(|p|&p.key).collect::<Vec<_>>()})
         });
@@ -300,9 +475,20 @@ pub(super) fn replay(
     // V2 never assigned the symbolic gain addresses. Reconstruct its
     // original scope before checking the approval and every receipt.
     let profile = if preview["version"] == 2 { 4 } else { 8 };
-    let measured = matches!(kind, "dependent" | "measured").then_some(&*catalog);
+    let measured = matches!(
+        kind,
+        "dependent" | "measured" | "shared-bypass" | "shared" | "activated" | "sync"
+    )
+    .then_some(&*catalog);
+    // Original v13 approvals must replay with their original scope even
+    // when the caller supplies newer v11 evidence for the same models.
+    let scope = if kind == "shared" && preview["cabinet_scope"] == true {
+        "cabinet"
+    } else {
+        kind
+    };
     let plan = VerificationPlan::build_scene_batch(
-        source, spare, &ids, kind, isolation, measured, profile,
+        source, spare, &ids, scope, isolation, measured, profile,
     )?;
     let digest = catalog.target_sha()?;
     ensure!(
@@ -315,6 +501,10 @@ pub(super) fn replay(
     })?;
     log.finish(result)?;
     for trial in &plan.trials {
+        if kind == "sync" {
+            catalog.record_sync_scene(&digest, plan.source.device(), trial)?;
+            continue;
+        }
         if trial.bypass_test {
             catalog.record_scene_bypass(&digest, plan.source.device(), trial)?;
         }

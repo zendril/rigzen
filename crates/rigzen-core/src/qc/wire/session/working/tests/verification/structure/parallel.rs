@@ -99,3 +99,37 @@ fn split_trial_stops_before_more_writes_on_any_affected_or_unrelated_change() ->
     }
     Ok(())
 }
+
+#[test]
+fn transfer_and_collapse_are_distinct_parallel_only_proofs() -> Result<()> {
+    for (kind, base, count) in [(Transfer, Move, 9), (Collapse, Remove, 5)] {
+        assert!(preview(kind).is_err());
+        let pair = preview_pair(kind)?;
+        let review = pair.review();
+        let mut proof = Archive::default();
+        let mut device = board(kind)?;
+        assert_eq!(proof.run(&mut device)?["clean_blank"], true);
+        assert_eq!(device.receiver.edits, count);
+        let empty = || qc::Catalog::from_target(&structure_catalog());
+        let mut catalog = proof.replay(empty()?, review)?;
+        assert!(catalog.verified_parallel_structural_operations().is_empty());
+        let mut serial = Archive::default();
+        serial.run(&mut Board::new(base)?)?;
+        catalog = serial.replay(catalog, preview(base)?.review())?;
+        assert!(catalog.verified_parallel_structural_operations().is_empty());
+        let mut split = Archive::default();
+        split.run(&mut board(base)?)?;
+        catalog = split.replay(catalog, preview_pair(base)?.review())?;
+        assert_eq!(
+            catalog.verified_parallel_structural_operations(),
+            [kind, base].into()
+        );
+        assert_eq!(catalog.verified_structural_operations(), &[base].into());
+        let mut forged = review.clone();
+        forged["operation"] = json!(base);
+        assert!(proof.replay(empty()?, &forged).is_err());
+        proof.events.pop();
+        assert!(proof.replay(empty()?, review).is_err());
+    }
+    Ok(())
+}

@@ -93,6 +93,16 @@ impl<'a> LibraryCreation<'a> {
         );
         ensure!(library.profile() == profile, "H90 library target changed");
         let draft = NativeLibrary::new(library)?.compile(source, None)?;
+        // Opening an accepted definition for an exact saved comparison
+        // gives no authority to stage a selector in an ordinary import.
+        ensure!(
+            !draft.guarded_selector || live.is_some(),
+            "a guarded H90 selector requires an exercised working selection and live save"
+        );
+        ensure!(
+            !draft.guarded_position || live.is_some(),
+            "a measured H90 point requires an exercised working selection and live save"
+        );
         let name = draft.program.name.trim().to_lowercase();
         ensure!(
             !name.is_empty()
@@ -160,6 +170,9 @@ impl<'a> LibraryCreation<'a> {
             "auto_retry":false,"auto_recall":false,"device_access":false,
             "hardware_verified":false,"saved":false,"recall_verified":false
         });
+        if let Some(actions) = draft.report.get("assignment_actions") {
+            preview["assignment_actions"] = actions.clone();
+        }
         if let Some(session) = live {
             preview["format"] = "rigzen.h90.live-save".into();
             preview["operation"] = "save_working_edit_to_inactive_init".into();
@@ -322,6 +335,9 @@ impl<'a> LibraryCreation<'a> {
             self.live.is_some() && muted && confirm_init && self.preview["save_id"] == id,
             "confirm isolated monitoring, the exact H90 save approval and the inactive INIT"
         );
+        self.live
+            .context("expected an accepted H90 live save")?
+            .check_new_save()?;
         Ok(LibraryPermit(self))
     }
 
@@ -439,6 +455,7 @@ impl Delivery for Simulation {
 
 #[cfg(test)]
 mod tests {
+    mod audition;
     mod live_save;
     use super::*;
     use crate::h90::{

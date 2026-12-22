@@ -31,6 +31,14 @@ Check `save_projection.recall_checks` even when the draft round-trips. A `positi
 
 A control can have a successful offline probe and a separate `save_restriction`. For MicroPitch Shape, the alternate label on the rate control prevents binding the same controls after a fresh selection. The projection stays `working_only` until Shape returns to LFO. The automatic test skips that selector and any Flanger probe with a rounding warning. Check `save_coverage.omitted_from_trial` for these exceptions.
 
+Some controls require a standalone edit after a successful exercise in the current selection. For Pump Control, Auto Engage and Retrig Src, use the offered selector exercise. For the measured times on Wormhole and SP2016 Reverb, use the offered position trial with tempo sync off. The original and edited points must keep the same dormant zero subdivision. After a complete reversal, preview just the one change and check its projection. A fresh selection needs fresh evidence. The combined trial omits these controls.
+
+The same standalone rule applies to the measured Compressor on Sculpt, Treble and Compressor on EQ Compressor, Sustain on CrushStation, Toe A and Toe B on PitchFlex, Head 1–4 Div on Head Space and the unsynced Instant Flanger LFO Rate. Each requires a complete position exercise on the current selection, including the repeat and exact return. Use the offered point only. Restore all other changes before saving. A missing or nonzero stored timing subdivision blocks this save.
+
+The private saved definition retains the exact `measured` scalar and includes `position` only for fields that store both. Keep both fields unchanged. Reopening that definition can compare the saved file for recall. It cannot authorize another import or supply exercise evidence. The original working display and position must still match on recall, including on effects that store only the scalar.
+
+Stutter Trigger Mode requires a separate working revision. Its `dependent_amounts` restriction allows unrelated changes in the same saved program if Chance and Env Sens both stay at their original values.
+
 ### Prepare a repeatable save trial
 
 Immediately after recall, `save_coverage.test_revision` can supply a combined trial for eligible knobs. Check `save_coverage.test_sides` for each effect's contribution. A side without a qualifying knob may receive a small input gain reduction. With `no_automatic_change`, that side is absent from the trial. Review its editable controls individually. Automatic proposals never change bypass. A null proposal means no combined trial was prepared. Inspect every suggested change and isolate monitoring before any physical test.
@@ -110,6 +118,10 @@ For each of the five programs, auditioning the accepted YAML again required zero
 
 On 38 recalled examples from firmware 1.13.3.91, all 286 previously successful effect-knob probes still passed. The native writer also encoded and reversed 83 of the 126 earlier working controls that lacked a save path, plus 13 of 14 newly editable controls. That gives **382 of 426** ordinary edits with one successful probe on those examples. The other 44 still lacked an independent saved field. One of the 382 successful probes was MicroPitch Shape. Its label dependency still blocks saving the live edit. Session-specific measurements are counted separately.
 
+A later profile check on the same 38 examples added 49 successful independent save probes. The 14 measured knobs and one restricted selector in those histories bring that set to **431 of 441**. The other ten controls have an extra saved taper field. A working-only preview may report a `preserved_taper_test` after testing a scalar change and preserving that field byte for byte on a copy. The additional value might override the change on the pedal. Rigzen excludes these cases from automatic proposals and ordinary saves.
+
+After the [additional exercises](h90-native.md#additional-verified-timing-and-menu-controls), **455 of 470** editable knobs passed an offline save probe on the same 38 examples. This includes 11 more measured endpoints whose private definitions are bound to the exact pinned reference. Of the 15 remaining readings, ten have the extra taper field described above. Five have a nonzero inactive subdivision, covering PolySynth Freeze Rel and LFO Rate, PolyFlex Flex Time and Return Time, and Sticky Tape Flange Length. All 15 stay working-only. Rigzen still blocks a live save with the MicroPitch label change or a change to Flanger Speed Mod 55 even when the field itself can be encoded.
+
 The probes verify one change and an exact return on a copy. The complete proposed revision has its own `save_projection`. Only a verified creation followed by a separate successful recall establishes persistence of that specific audition on the pedal.
 
 ### Broader live-save trials
@@ -119,7 +131,7 @@ Including the four two-effect programs above, 38 additional saves covered the ot
 The accepted YAML for each of the 38 saves requested zero further edits. Every new program occupied a separate verified INIT position. Save readback preserved each source and all 97 other positions. All 38 returns matched the original working program. The tests used no Looper transport actions.
 
 - **36 of 38** matched the complete audition on the first recall. The other two passed the separate selection, identity and playlist checks. The strict comparison reported the following differences.
-- **VocalShift and Bouquet Delay** matched all four requested changes. An unrelated Delay C subdivision differed with sync off. An independent selection from the saved YAML after a clean return matched all auditioned controls, including that subdivision.
+- **VocalShift and Bouquet Delay** matched all four requested changes. An inactive VocalShift Delay C subdivision differed with sync off. An independent selection from the saved YAML after a clean return matched all auditioned controls, including that subdivision.
 - **Prism Shift and Flanger** recalled a Speed Mod value one single-precision step above the requested 55. The display and position matched. The difference persisted on an independent selection. A different trial changing Arp Order and Depth Mod while leaving Speed Mod alone passed exact recall.
 
 These checks compare the accepted working controls with the returned program. The separate saved-knob report can still show inherited discrepancies on controls that were never edited. A later match does not replace a failed comparison. See [how to inspect a difference](#inspect-differences-after-a-recall).
@@ -132,6 +144,8 @@ Two further creations used independent INIT positions. Both accepted definitions
 - **Glitch and H910 H949** matched 13 Glitch adjustments and the H910 H949 Mix setting. The first playlist read after import stopped on a checksum error. The original delivery marker, notification, candidate and a fresh full read verified the save without sending another import. The inventory records the reconstructed save verification separately. The later recall had its own notifications and full readback.
 
 A third observation of each earlier save left its program bytes unchanged. The inactive Delay C subdivision read 1, 2 and 2 across the three selections. Its auditioned subdivision was 2. The 28 ms value, position and display matched every time. Speed Mod returned 55.000003814697266 on all three selections with its position and display unchanged.
+
+Use `--compare-recall` on the recorded trial to inspect differences and recovery guidance. Rigzen blocks a new live save that changes Flanger Speed Mod to 55. To try 54, explicitly request the new value and review the revised tone. The original result stays in the inventory. The inactive VocalShift subdivision also remains a reported difference.
 
 The [inventory](inventory.md) replayed 41 H90 working saves including the Hall trial. All 41 saved files passed verification. **39 of 41** first recalls matched the complete audition. Of 188 edited settings, 176 belonged to exact recalls. Another 11 matched in the two programs with differences. The remaining edited setting was Speed Mod at 55. Each entry describes one observed example. These results do not establish general recall for every knob or an audible difference.
 

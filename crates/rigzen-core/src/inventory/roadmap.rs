@@ -38,9 +38,9 @@ pub(super) fn areas(rows: &[Row]) -> Value {
          "metric":"Editable knobs including restricted values","count":editable(rows),
          "next":"Exercise exact domains, positions and menu labels. Establish linked, synced and ambiguous values independently.","test":"isolated_device"},
         {"id":"h90_performance","area":"H90 performance and assignments","status":"partial","source":"docs/h90-native.md",
-         "player":"Preserve assigned knobs and revise a single controller range.",
-         "scope":"Existing assignment edits depend on the example. A matching saved record leaves pedal response open.",
-         "metric":"Editable assignment choices on library examples","count":assignment_choices(rows),
+         "player":"Add, change or remove a controller mapping and preserve the other assignments.",
+         "scope":"Each example lists the supported draft operations. A matching saved record leaves pedal response open.",
+         "metric":"Assignment targets on library examples","count":assignment_choices(rows),
          "next":"Check mapping edits and preserved assignments after recall. Measure physical expression and HotSwitch behavior with a controller.","test":"physical_controller"},
         {"id":"persistence","area":"Save, recall, reopen and manage","status":"partial","source":"docs/h90-live-save.md",
          "player":"Keep an audition, switch away, recall and resume editing without losing manual changes.",
@@ -68,7 +68,7 @@ pub(super) fn areas(rows: &[Row]) -> Value {
     areas
 }
 
-// Only editable assignment choices are listed. A denominator covering all
+// Only editable or addable assignment choices are listed. A denominator covering all
 // possible mappings is unavailable, so this can only be an absolute count.
 fn assignment_choices(rows: &[Row]) -> Value {
     if !rows.iter().any(|r| r.kind == "h90_algorithm") {

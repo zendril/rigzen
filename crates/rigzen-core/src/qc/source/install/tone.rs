@@ -266,7 +266,12 @@ pub fn discover_with_mics(
     )
 }
 
-fn verify_controls(at: &str, id: u32, controls: &Controls, catalog_block: bool) -> Result<()> {
+fn verify_controls(
+    at: &str,
+    id: u32,
+    controls: &Controls,
+    catalog_block: Option<&crate::qc::Catalog>,
+) -> Result<()> {
     let fields = models::fields(id).context("unregistered QC model")?;
     for (key, v) in controls {
         if mics::selector(id, key).is_some() {
@@ -286,8 +291,13 @@ fn verify_controls(at: &str, id: u32, controls: &Controls, catalog_block: bool) 
                     "unknown {at} control {key:?}. See tone models {id} for exact keys and units"
                 )
             })?;
+        let measured_switch = v.is_object()
+            && c.build
+            && c.condition.is_none()
+            && c.switch_edit(false)
+            && catalog_block.is_some_and(|book| book.scene_trial(id, index));
         ensure!(
-            supports(c, v.is_object()),
+            supports(c, v.is_object()) || measured_switch,
             "protected or unsupported {at} control {key:?} for this scope"
         );
         let check = |x: &Value| -> Result<()> {
@@ -304,8 +314,10 @@ fn verify_controls(at: &str, id: u32, controls: &Controls, catalog_block: bool) 
                 // restore the last override without dropping the assignment.
                 ensure!(
                     !map.is_empty()
-                        || (catalog_block
-                            && (c.range().is_some() || models::scene_switch(id, index))),
+                        || (catalog_block.is_some()
+                            && (c.range().is_some()
+                                || models::scene_switch(id, index)
+                                || measured_switch)),
                     "empty scene table at {at} {key}"
                 );
                 for (letter, value) in map {
@@ -330,6 +342,7 @@ impl Document {
             "R3.output" if self.linked() => Role::Output,
             "R1.mixer" if self.parallel_r1.is_some() => Role::Mixer,
             "R3.mixer" if self.parallel.is_some() => Role::Mixer,
+            catalog_session::stereo::AT if self.parallel.is_some() => Role::CombinedSplitter,
             _ => anyhow::bail!(
                 "use R1.input, the final output or the mixer on a declared parallel route"
             ),
@@ -420,7 +433,11 @@ impl Document {
             }
         }
         for (at, c) in &doc.lanes {
-            verify_controls(at, doc.lane(at)?, c, false)?;
+            if at == catalog_session::stereo::AT {
+                catalog_session::stereo::validate(&doc)?;
+            } else {
+                verify_controls(at, doc.lane(at)?, c, None)?;
+            }
         }
         Ok(doc)
     }
@@ -607,10 +624,11 @@ impl Tone {
             );
             mics.bind(at, b)?;
             conditions::bind(at, b)?;
-            verify_controls(at, b.id, &b.controls, false)
+            verify_controls(at, b.id, &b.controls, None)
         })?;
         ensure!(
             doc.catalog_sha256.is_none()
+                && !doc.lanes.contains_key(catalog_session::stereo::AT)
                 && doc.parallel_r1.is_none()
                 && doc.blocks.values().all(|b| b.sidechain.is_none()),
             "a catalog draft, row 1 split or sidechain requires --catalog"

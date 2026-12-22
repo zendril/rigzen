@@ -48,6 +48,7 @@ pub(super) struct Rules {
     implicit_units: Vec<&'static str>,
     pub asset_loaders: Vec<Loader>,
     external_io: Vec<ExternalIo>,
+    pub cabinet: Cabinet,
     pub parametric_eq: ParametricEq,
     pub looper_menus: [Menu; 8],
     pub multivoicer: Multivoicer,
@@ -97,7 +98,72 @@ pub(super) struct EqModel {
     pub bands: usize,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Cabinet {
+    pub mic_bypass_indices: [usize; 2],
+    pub mic_level_indices: [usize; 2],
+    pub level_defaults: BTreeMap<u32, [f32; 2]>,
+    pub min_symbol: &'static str,
+    pub max_symbol: &'static str,
+    pub skew: f64,
+    pub working_db: [i8; 2],
+    pub room_switches: [RoomSwitches; 2],
+    pub ir_size: Menu,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'static"))]
+pub(super) struct RoomSwitches {
+    pub parameters: usize,
+    pub left: usize,
+    pub right: usize,
+    pub mic_only_scenes: Option<RoomLevelPair>,
+}
+
+// A reviewed exclusion for both channels. Attribute strings are compared
+// verbatim against the resolved declaration, including empty values.
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RoomLevelPair {
+    pub indices: [usize; 2],
+    pub labels: [&'static str; 2],
+    pub kind: &'static str,
+    pub default: &'static str,
+    pub fields: BTreeMap<String, String>,
+}
+
+impl RoomSwitches {
+    fn valid_scene_exclusion(&self) -> bool {
+        let Some(pair) = &self.mic_only_scenes else {
+            return true;
+        };
+        let switches = [self.left, self.right];
+        unique(switches.into_iter().chain(pair.indices))
+            && switches
+                .into_iter()
+                .zip(pair.indices)
+                .all(|(switch, level)| {
+                    switch.checked_add(1) == Some(level) && level < self.parameters
+                })
+            && unique(pair.labels)
+            && pair.labels.into_iter().all(label)
+            && pair.kind == "float"
+            && pair.default.parse::<f64>().is_ok_and(f64::is_finite)
+            && pair.fields.keys().map(String::as_str).eq([
+                "max",
+                "min",
+                "skew",
+                "toggleOff",
+                "toggleStep",
+                "units",
+            ])
+            && pair.fields["toggleOff"].is_empty()
+            && pair.fields["toggleStep"] == "0"
+    }
+}
+
+#[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Menu {
     pub index: usize,
@@ -179,6 +245,15 @@ impl Rules {
                     .iter()
                     .all(|u| reviewed.implicit_units.contains(u)),
             "invalid QC implicit units"
+        );
+        ensure!(
+            self.cabinet == reviewed.cabinet
+                && self
+                    .cabinet
+                    .room_switches
+                    .iter()
+                    .all(RoomSwitches::valid_scene_exclusion),
+            "unreviewed QC cabinet addresses, scene exclusions or level scale"
         );
         // File generation, channel count and physical jack assignments must
         // still agree with the fixed encoders and the reviewed device.

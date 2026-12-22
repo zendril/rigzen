@@ -148,7 +148,11 @@ impl Permit {
     }
 
     pub(crate) fn request(&self, id: u64) -> Result<(u16, Vec<u8>)> {
-        self.next()?.request(&self.phase.bound, id, self.completed)
+        let step = self.next()?;
+        if matches!(step, Step::Edit((Slot::STEREO, Key::Stereo), _)) {
+            step.project(&self.phase.bound, self.current().working_grid())?;
+        }
+        step.request(&self.phase.bound, id, self.completed)
     }
 
     pub(crate) fn accept(&mut self, observation: VacantGrid) -> Result<()> {

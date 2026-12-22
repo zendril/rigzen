@@ -2,12 +2,14 @@
 //! the exact full grid after each step, including all seven untouched scenes.
 mod batch;
 mod bypass;
+mod two_switch;
 use super::{strict::Action, *};
 use crate::qc::{
     Catalog,
     source::install::{catalog_assign, catalog_scalar, isolated_bypass, test_insertion},
     wire::GRID,
 };
+pub(super) use two_switch::TWO_SWITCH;
 
 pub(super) const FORMAT: &str = "rigzen.qc.scene-control";
 #[derive(Clone, Copy, Serialize)]
@@ -16,6 +18,8 @@ pub(super) enum Step {
     Insert { model: u32 },
     Assign { index: usize },
     SceneA { index: usize, bits: u32 },
+    SharedParent { index: usize, bits: u32 },
+    SharedChild { index: usize, bits: u32 },
     AssignBypass { index: usize },
     BypassA { model: u32, bypassed: bool },
     Select { position: u8 },
@@ -39,7 +43,9 @@ impl Action for Step {
                     catalog_assign(id, 2, 0, index)?
                 }
                 Self::BypassA { model, bypassed } => isolated_bypass(id, 0, model, bypassed)?,
-                Self::SceneA { index, bits } => {
+                Self::SceneA { index, bits }
+                | Self::SharedChild { index, bits }
+                | Self::SharedParent { index, bits } => {
                     catalog_scalar(id, 2, 0, index, f32::from_bits(bits))?
                 }
                 Self::Select { .. } => anyhow::bail!("unexpected selection in scene trial"),
@@ -118,7 +124,13 @@ pub(super) fn exercise(
     plan: &VerificationPlan,
     mut execute: impl FnMut(Step, u8, &[u8], bool) -> Result<Vec<u8>>,
 ) -> Result<Value> {
-    if matches!(plan.review()["version"].as_u64(), Some(2..=4)) {
+    if plan.review()["format"] == TWO_SWITCH {
+        return two_switch::exercise(plan, execute).map(|(result, _)| result);
+    }
+    if matches!(
+        plan.review()["version"].as_u64(),
+        Some(2..=4 | 12 | 13 | 16)
+    ) {
         return batch::exercise(plan, execute);
     }
     let start = plan.source.position();
@@ -178,7 +190,14 @@ pub(super) fn replay(
     journal: &[u8],
     read: impl FnMut(usize) -> Result<Vec<u8>>,
 ) -> Result<()> {
-    if matches!(preview["version"].as_u64(), Some(2..=4)) {
+    if preview["format"] == TWO_SWITCH {
+        return two_switch::replay(catalog, source, preview, journal, read);
+    }
+    ensure!(
+        (preview["kind"] == "sync") == (preview["version"] == 16),
+        "QC SYNC requires an independent v16 scene trial"
+    );
+    if matches!(preview["version"].as_u64(), Some(2..=4 | 12 | 13 | 16)) {
         return batch::replay(catalog, source, preview, journal, read);
     }
     let model = serde_json::from_value(preview["model"].clone())?;

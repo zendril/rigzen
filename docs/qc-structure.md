@@ -20,6 +20,22 @@ The parallel plan includes nine working requests for movement or removal and fou
 
 Keep the parallel journal separate from the serial journal. Supply both directories as repeated `--evidence` arguments for the corresponding edit on a split grid. Each operation requires its own pair of proofs. Existing serial journals remain valid for a single row and linked serial rows.
 
+## Verify a path change
+
+Each of these operations has a separate preview, approval and journal. Use the same isolation and vacant-slot requirements as for other structural tests.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --parallel --structure transfer
+rigzen qc-catalog verify --capture private/blank --spare 8 --parallel --structure collapse
+rigzen qc-catalog verify --capture private/blank --spare 8 --parallel --structure stereo
+```
+
+The transfer trial moves a block to the opposite branch and back in each direction, preserving active neighbors. Collapse removes the final lower block and resets the split points. For a [connected change](qc-chain.md#move-between-branches-or-remove-a-route), include the matching structural evidence in the catalog session. Unlinking a serial row uses the serial removal proof and independent checks of both port changes.
+
+The stereo trial switches Normal to Split and back with active test blocks at R3C3 and R4C3. Each direction sends a single request to the row 3 combined splitter (10004). The readback must show the same change at parameter index 1 on that splitter and on the simple splitter (10002), across all eight scenes on both. Both selectors must start in Normal, shared and unassigned. Any disagreement, partial change or change to any other byte stops the trial before another request.
+
+Review the required mirror in the new preview and use its fresh plan ID. Earlier approvals and journals covering only the combined splitter cannot authorize or verify this trial. A complete matching reversal is one prerequisite for a [separately authorized working session](qc-routing.md#switch-the-row-3-stereo-selector). It grants no device access and makes no claim about the sound.
+
 ## Review and run
 
 Use the [QC model trial setup](qc-catalog.md) for the private capture and monitoring checks. Keep vendor editors closed, monitoring isolated, and the device untouched throughout. In this example the selected position is distinct from vacant slot 8. Substitute the actual alternate position and operation. Include the same isolation declarations on both calls.

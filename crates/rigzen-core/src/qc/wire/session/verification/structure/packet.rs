@@ -64,9 +64,10 @@ struct Models {
 }
 
 pub(super) fn encode(request: u64, row: u8, change: Change, preset: &Preset) -> (u16, Vec<u8>) {
+    let target_row = u32::from(change.target_row(row));
     let row = u32::from(row);
     let (action, column, model) = match change {
-        Change::Move { from, to, .. } => {
+        Change::Move { from, to, .. } | Change::Transfer { from, to, .. } => {
             let rows = preset
                 .chains
                 .iter()
@@ -79,7 +80,7 @@ pub(super) fn encode(request: u64, row: u8, change: Change, preset: &Preset) -> 
             let body = Relocation {
                 drop: DropCell {
                     source_row: row,
-                    target_row: row,
+                    target_row,
                     source_column: from.into(),
                     target_column: to.into(),
                     commit: true,

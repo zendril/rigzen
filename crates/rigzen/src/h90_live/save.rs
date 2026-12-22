@@ -159,7 +159,7 @@ fn check_selection(run: &Path, marker: &Path, slot: u8, log: &RecallObservation)
     Ok(receipt)
 }
 
-fn recorded(run: &Path, log: RecallObservation) -> Result<RecordedRecall> {
+pub(crate) fn recorded(run: &Path, log: RecallObservation) -> Result<RecordedRecall> {
     let after = run.join("after");
     Ok(RecordedRecall {
         log,

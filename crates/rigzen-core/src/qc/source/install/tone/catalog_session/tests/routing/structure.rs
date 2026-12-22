@@ -58,7 +58,10 @@ fn replay(
     assert_eq!(r["routing"], old.route());
     assert_eq!(r["routing_changes"], json!([]));
     assert_eq!(r["requires_structure_approval"], true);
-    assert_eq!(r["requires_routing_approval"], false);
+    assert_eq!(
+        r["requires_routing_approval"],
+        r["structural_change"]["across_branches"] == true
+    );
     assert_eq!(r["placement_requests"], 1);
     assert_eq!(r["selection_requests"], 0);
     assert!(make()?.authorize("wrong").is_err());
@@ -130,7 +133,15 @@ fn linked_primary_removal_uses_original_vacancy_when_other_primary_is_occupied()
     assert_eq!(state["working"]["R1C2"]["controls"][LEVEL], 0.);
     assert!(state["insertion_defaults"]["R3C2"].is_null());
     let unlink = draft(&f.cat, json!({"R1C2":{"id":37}}))?;
-    assert!(verified.preview_cached(&unlink, &f.cat).is_err());
+    let review = verified.preview_cached(&unlink, &f.cat)?;
+    assert_eq!(review["structural_change"]["operation"], "unlink");
+    assert_eq!(review["requires_routing_approval"], true);
+    assert_eq!(review["requires_structure_approval"], true);
+    assert_eq!(review["request_count"], 3);
+    assert_eq!(review["routing_changes"][0]["row"], 0);
+    assert_eq!(review["routing_changes"][1]["row"], 2);
+    let changed = unlink.revise(&f.cat, "R1C2", LEVEL, None, json!(-6))?;
+    assert!(verified.preview_cached(&changed, &f.cat).is_err());
     Ok(())
 }
 
@@ -334,3 +345,5 @@ fn edits_need_same_path_explicit_proof_and_surviving_native_masks_on_all_scenes(
     );
     Ok(())
 }
+
+mod retirement;

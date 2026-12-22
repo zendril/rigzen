@@ -67,6 +67,8 @@ pub struct NativeLibrary {
 /// caller outside the backend can inspect this offline result, never stage it.
 pub struct NativeDraft {
     profile: Arc<DeviceProfile>,
+    pub(in crate::h90) guarded_selector: bool,
+    pub(in crate::h90) guarded_position: bool,
     pub(in crate::h90) program: NativeProgram,
     pub(in crate::h90) names: [String; 2],
     pub(in crate::h90) report: Value,
@@ -205,10 +207,7 @@ impl Example {
                 effect.properties.insert(id, requested[&id].clone());
             }
         }
-        if !bank.controls.is_empty() {
-            native_edit::controls(&mut effect, side, bank, profile)?;
-        }
-        native_assignment::replace(&mut effect, side, bank)?;
+        native_assignment::revise(&mut effect, side, bank, profile)?;
         Ok(effect)
     }
 }
@@ -294,7 +293,23 @@ impl NativeLibrary {
         Ok(result)
     }
 
-    fn select(&self, side: char, bank: &mut Bank) -> Result<(Effect, usize)> {
+    fn select(&self, side: char, bank: &mut Bank) -> Result<(Effect, native_assignment::Changes)> {
+        if bank
+            .controls
+            .values()
+            .any(|v| matches!(v, ControlValue::Measured { .. }))
+        {
+            ensure!(
+                matches!(bank.reference, Some(Reference::Pinned(_))) && bank.assignments.is_none(),
+                "a measured H90 point requires a pinned reference and unchanged assignments"
+            );
+        }
+        if native_edit::guarded::requested(bank).is_some() {
+            ensure!(
+                matches!(bank.reference, Some(Reference::Pinned(_))),
+                "a guarded H90 selector requires a pinned reference"
+            );
+        }
         let options = self
             .examples
             .get(&bank.algorithm)
@@ -330,16 +345,11 @@ impl NativeLibrary {
         };
         bank.reference = Some(Reference::Pinned(example.reference.clone()));
         let effect = example.effect(side, bank, &self.profile)?;
-        let changed = effect
-            .assignments
-            .iter()
-            .zip(&example.effect.assignments)
-            .filter(|(old, new)| old != new)
-            .count();
+        let changed = native_assignment::changes(&example.effect, &effect);
         Ok((effect, changed))
     }
 
-    fn compose(&self, doc: &mut Tone) -> Result<(NativeProgram, [usize; 2])> {
+    fn compose(&self, doc: &mut Tone) -> Result<(NativeProgram, [native_assignment::Changes; 2])> {
         doc.validate_arrangement(&self.examples.keys().map(String::as_str).collect())?;
         let (a, changes_a) = self.select('A', &mut doc.a)?;
         let (b, changes_b) = match doc.b.as_mut() {
@@ -353,7 +363,7 @@ impl NativeLibrary {
                     objects: Vec::new(),
                     assignments: Vec::new(),
                 },
-                0,
+                native_assignment::Changes::default(),
             ),
         };
         Ok((
@@ -372,18 +382,29 @@ impl NativeLibrary {
         let mut doc: Tone = crate::source::change_document(bytes)?;
         let (original, _) = self.compose(&mut doc)?;
         let mut revised = match changes {
-            Some(edits) => {
-                ensure!(
-                    !edits.iter().any(|e| matches!(
-                        e.at.as_str(),
-                        "a.assignments" | "b.assignments"
-                    ) && e.value == json!({"remove":true})),
-                    "cannot remove a library assignment"
-                );
-                doc.apply_edits(edits)?
-            }
+            Some(edits) => doc.apply_edits(edits)?,
             None => doc.clone(),
         };
+        let guarded_selector = std::iter::once(&revised.a)
+            .chain(revised.b.as_ref())
+            .any(|b| native_edit::guarded::requested(b).is_some());
+        ensure!(
+            !guarded_selector || changes.is_none(),
+            "reopen the H90 selection and exercise its protected selector before editing"
+        );
+        let measured = |tone: &Tone| {
+            std::iter::once(&tone.a)
+                .chain(tone.b.as_ref())
+                .flat_map(|b| b.controls.values())
+                .filter(|v| matches!(v, ControlValue::Measured { .. }))
+                .count()
+        };
+        let guarded_position = measured(&doc) != 0;
+        ensure!(
+            measured(&doc) <= 1
+                && (changes.is_none() || !guarded_position && measured(&revised) == 0),
+            "a measured H90 point requires a separate exercised working selection"
+        );
         let (program, changed) = self.compose(&mut revised)?;
         let data = program.offline()?;
         let yaml = serde_saphyr::to_string(&revised)?;
@@ -399,17 +420,28 @@ impl NativeLibrary {
                 .as_ref()
                 .map_or_else(|| BOOK.thru.name.into(), |b| b.algorithm.clone()),
         ];
-        let preserved = [0, 1].map(|i| program.effects[i].assignments.len() - changed[i]);
-        let report = json!({"format":"rigzen.h90.draft.check","version":1,
+        let preserved = changed.map(|c| c.preserved);
+        let mut report = json!({"format":"rigzen.h90.draft.check","version":1,
             "definition":revised,"yaml":yaml,"valid":true,"changed":doc != revised,
             "native_changed":original != program,
             "native_sha256":digest(&data),"native_roundtrip_verified":true,
             "source":"private_library","defaults_verified":false,
-            "preserved_assignments":preserved,"changed_assignments":changed,
+            "preserved_assignments":preserved,"changed_assignments":changed.map(|c| c.total()),
             "eligible_for_review":false,"device_access":false,"device_write_allowed":false,
             "device_writes":0,"hardware_verified":false,"saved":false,"recall_verified":false});
+        if changed.iter().any(|c| c.structural()) {
+            report["assignment_actions"] = json!(changed);
+        }
+        if guarded_selector {
+            report["requires_live_selector_exercise"] = true.into();
+        }
+        if guarded_position {
+            report["requires_live_position_exercise"] = true.into();
+        }
         Ok(NativeDraft {
             profile: self.profile.clone(),
+            guarded_selector,
+            guarded_position,
             program,
             names,
             report,
@@ -543,7 +575,8 @@ impl NativeLibrary {
                 "bypass_editable":e.supports_bypass(),
                 "object_controls":e.effect.objects.len(),
                 "editable_controls":native_edit::available(name, e, &self.profile),
-                "editable_assignments":native_assignment::available(name, e),
+                "editable_assignments":native_assignment::available(name, e, &self.profile),
+                "addable_assignments":native_assignment::addable(name, e),
                 "json_payload":e.effect.payload.is_some(),
                 "tempo_sync_off":e.effect.properties[&4].scalar == PropertyValue::Integer(0),
                 "usable_on":(['A','B'].into_iter().filter(|s|e.usable(*s)).collect::<Vec<_>>())
@@ -552,7 +585,7 @@ impl NativeLibrary {
                 "examples":examples.len(),"A":sides[0],"B":sides[1],
                 "choices":choices,
                 "registered_controls":BOOK.named(name).is_some(),
-                "assignments":"preserved_unless_explicitly_replaced","unavailable_examples":self.unavailable.get(name).copied().unwrap_or(0)
+                "assignments":"preserved_unless_explicitly_edited","unavailable_examples":self.unavailable.get(name).copied().unwrap_or(0)
             }));
         }
         let unavailable = self

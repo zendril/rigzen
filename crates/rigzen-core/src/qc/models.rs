@@ -414,6 +414,17 @@ pub(crate) struct Model {
     pub tone_mic_db: Option<[i8; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub readback: Option<Readback>,
+    // Requests for a verified-copy edit only. These cannot add a live
+    // binding to the registry, insertion rules or a verification trial.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub direct_trials: Vec<DirectTrial>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DirectTrial {
+    pub index: usize,
+    pub scene: bool,
 }
 
 #[derive(Deserialize)]
@@ -561,6 +572,19 @@ impl Book {
                         && hi <= 0
                         && f64::from(hi) <= bound("MAX_CABSIM_DB")?,
                     "invalid shared cabinet mic level scope"
+                );
+            }
+            let mut trials = BTreeSet::new();
+            for trial in &m.direct_trials {
+                ensure!(
+                    m.role == Role::Cell
+                        && m.id != 16005
+                        && trials.insert((trial.index, trial.scene))
+                        && fields.get(trial.index).is_some_and(|c| c.build
+                            && c.condition.is_none()
+                            && !c.live(trial.scene)
+                            && c.range().is_some()),
+                    "expected a distinct new QC scalar request on a registered control"
                 );
             }
             if let Some(r) = &m.readback {

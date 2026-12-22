@@ -13,13 +13,16 @@ pub(super) enum Key {
     Numeric(String, Option<char>),
     Label(char),
     Multivoicer,
+    Stereo,
 }
 
 impl Key {
     pub(super) fn active_scene(&self) -> Option<char> {
         match self {
             Self::Bypass(s) | Self::Numeric(_, s) => *s,
-            Self::File(_) | Self::Mic(_) | Self::Label(_) | Self::Multivoicer => None,
+            Self::File(_) | Self::Mic(_) | Self::Label(_) | Self::Multivoicer | Self::Stereo => {
+                None
+            }
         }
     }
 }
@@ -32,6 +35,7 @@ pub(super) enum Raw {
     Number(u32),
     Label(String),
     Multivoicer(Option<String>),
+    Stereo(bool),
 }
 
 pub(super) type Addressed = (Slot, Key);
@@ -45,6 +49,8 @@ pub(super) enum Step {
     Structure {
         row: u8,
         vacant: Vec<u8>,
+        prior: Option<routing::Layout>,
+        retiring: bool,
         operation: wire::catalog_structure::Change,
         before: Vec<u8>,
     },
@@ -104,6 +110,19 @@ impl Step {
         let action = match self {
             Self::Multivoicer(change) => return change.request(bound, id),
             Self::Sidechain(link) => return link.request(id),
+            Self::Edit((Slot::STEREO, Key::Stereo), Raw::Stereo(split)) => {
+                return bound.stereo_packet(id, *split);
+            }
+            Self::Route(Action::Split { row, points }, Some(previous))
+                if (points.split, points.mix) == (-1, -1) =>
+            {
+                ensure!(
+                    (1..8).contains(&previous.split)
+                        && (previous.split + 1..8).contains(&previous.mix),
+                    "missing active QC split to clear"
+                );
+                return crate::qc::source::install::grid_requests::clear_split(id, *row);
+            }
             Self::Route(action, _) => return action.request(id, self.active_scene()),
             Self::Insert(column) => Action::Insert {
                 row: column.row(),
@@ -115,13 +134,17 @@ impl Step {
                 operation,
                 before,
                 vacant,
+                prior,
+                ..
             } => {
-                return bound
-                    .structure_scope(vacant)
+                return routing::Layout::scope(prior.as_ref(), vacant)
                     .request(id, *row, *operation, before);
             }
             Self::Assign((c, Key::Numeric(key, None)))
-                if !c.is_mixer() && crate::qc::models::model(bound.blocks[c].id).is_none() =>
+                if !c.is_mixer()
+                    && (crate::qc::models::model(bound.blocks[c].id).is_none()
+                        || bound.controls[c].numeric[key]
+                            .measured_scene_field(bound.blocks[c].id)) =>
             {
                 let index = bound.controls[c].numeric[key].index;
                 return Ok((
@@ -132,7 +155,7 @@ impl Step {
             Self::Assign((c, Key::Bypass(None)))
                 if bound.controls[c].generated_scene_bypass.is_some() =>
             {
-                let index = bound.blocks[c].bypass_index()?;
+                let index = bound.blocks[c].measured_bypass_index()?;
                 ensure!(
                     bound.controls[c].generated_scene_bypass == Some(index),
                     "untested QC scene bypass address"
@@ -186,7 +209,8 @@ impl Step {
                 }
             }
             Self::Edit((c, Key::Numeric(key, Some(scene))), Raw::Number(bits))
-                if crate::qc::models::model(bound.blocks[c].id).is_none() =>
+                if crate::qc::models::model(bound.blocks[c].id).is_none()
+                    || bound.controls[c].numeric[key].measured_scene_field(bound.blocks[c].id) =>
             {
                 ensure!(self.active_scene() == *scene, "wrong active QC scene");
                 let index = bound.controls[c].numeric[key].index;
@@ -237,6 +261,9 @@ impl Step {
         match self {
             Self::Multivoicer(change) => return change.project(bound, grid),
             Self::Sidechain(link) => return link.project(grid),
+            Self::Edit((Slot::STEREO, Key::Stereo), Raw::Stereo(split)) => {
+                return bound.project_stereo(grid, *split);
+            }
             Self::Select { .. } => return Ok(grid.to_vec()),
             Self::Assign(address) => return scenes::assign(bound, address, grid),
             Self::Microphone {
@@ -330,7 +357,7 @@ impl Step {
                 // unexpected defaults or cannot accept its assignments.
                 bound.inspect_columns(new, true, |column| column == *c)?;
                 for table in bound.assignments.iter().filter(|t| t.column == *c) {
-                    scenes::assign(bound, &table.key(None), new)?;
+                    scenes::check_inserted(bound, table, new)?;
                 }
                 Ok(())
             }
@@ -339,6 +366,8 @@ impl Step {
                 operation,
                 before,
                 vacant,
+                prior,
+                retiring,
             } => {
                 ensure!(
                     before == old,
@@ -350,10 +379,14 @@ impl Step {
                     }
                     _ => None,
                 };
-                bound
-                    .structure_scope(vacant)
-                    .compare(*row, *operation, old, new, replacement)?;
-                if bound.draft.doc.routed() {
+                routing::Layout::scope(prior.as_ref(), vacant).compare(
+                    *row,
+                    *operation,
+                    old,
+                    new,
+                    replacement,
+                )?;
+                if !retiring && bound.draft.doc.routed() {
                     ensure!(
                         bound.routes(new, Some(bound))?.is_empty(),
                         "QC routing changed after structural edit"
@@ -435,11 +468,10 @@ impl Delta {
         let mut actual = actual.clone();
         let mut steps = vec![];
         let mut assigned = vec![];
+        let mut after_activation = Vec::new();
         for table in &next.assignments {
-            for state in [defaults, &old, &actual, &requested] {
-                table.fixed_parent(next, state)?;
-            }
             let address = table.key(None);
+            let activate = table.activate(next, defaults, &old, &actual, &requested)?;
             if old.contains_key(&address) {
                 // Promote the prior and the observed values independently,
                 // so manual edits still participate in the three-way check.
@@ -454,7 +486,11 @@ impl Delta {
                 assigned.push(
                     json!({"at":binding::at(*column),"model":next.model(*column),"control":name}),
                 );
-                steps.push(Step::Assign(address));
+                if activate {
+                    after_activation.push(Step::Assign(address));
+                } else {
+                    steps.push(Step::Assign(address));
+                }
             }
         }
         ensure!(
@@ -504,8 +540,24 @@ impl Delta {
                 visits.push(scene);
                 active = scene;
             }
-            steps.extend(group);
+            if scene == 'A' && !after_activation.is_empty() {
+                // Keep order_modes' restore / mode / override sequence.
+                // The parent readback must precede any assignment of its
+                // child, which in turn must precede the first scene edit.
+                let (shared, rest): (Vec<_>, Vec<_>) = group
+                    .into_iter()
+                    .partition(|s| matches!(s, Step::Edit((_, Key::Numeric(_, None)), _)));
+                steps.extend(shared);
+                steps.append(&mut after_activation);
+                steps.extend(rest);
+            } else {
+                steps.extend(group);
+            }
         }
+        ensure!(
+            after_activation.is_empty(),
+            "missing approved QC parent activation"
+        );
         if active != 'A' {
             steps.push(Step::Select {
                 from: active,
@@ -525,6 +577,13 @@ impl Delta {
             "manual_changes":manual,"conflicts":conflicts,"pending_manual_changes":pending,
             "request_count":if can_apply {steps.len()} else {0},"working_sha256":digest(current),
             "before_sha256":digest(current),"saved":false,"includes_save":false,"working_only":true});
+        if steps
+            .iter()
+            .any(|step| matches!(step, Step::Edit((Slot::STEREO, Key::Stereo), _)))
+        {
+            review["requires_routing_approval"] = true.into();
+            review["stereo"] = stereo::scope(true);
+        }
         if let Some(sidechain) = sidechain {
             review["sidechain"] = sidechain;
         }

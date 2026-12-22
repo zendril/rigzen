@@ -295,6 +295,25 @@ rigzen qc-catalog verify --capture private/blank --spare 8 --id 4000,4001 --unve
 rigzen qc-catalog verify --capture private/blank --spare 8 --id 4000,4001 --scene-batch numeric
 ```
 
+### Verify cabinet levels and room controls
+
+Preview up to 16 cabinet or visible IR loader IDs. Use the [isolated procedure](#verify-individual-settings) for execution. The plan lists each independent index. Microphone level, microphone bypass and room settings depend on the exact model and insertion defaults. An empty loader exposes only a verified independent room parameter. The trial cannot choose a file or change the speaker or microphone menu.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --cabinet --id 12025
+rigzen qc-catalog verify --capture private/blank --spare 8 --scene-batch shared --id 12025 --evidence private/cabinet
+```
+
+Check `cabinet_scope` on the scene preview. Supply a completed cabinet journal for every requested model. Keep the shared and scene journals for later catalog sessions. Indexed keys such as `LEVEL [2] (dB)` and `LEVEL [10] (dB)` distinguish the two channels. An unrelated parameter with the same display name does not inherit permission.
+
+On CorOS 4.1.0, 15 isolated trials checked 800 shared settings. Of the 174 cabinets, 124 exposed four microphone controls each and 50 exposed two additional room switches. Four empty IR loaders supplied one size control each. Every trial returned to a clean blank with the directory unchanged. The tests made no asset selections, saves or audio comparisons.
+
+Comparing the same inventory before and after these trials added 704 shared keys. The others already had working evidence. Replaying previously checked factory menus on two cabinets added four selector addresses separately. A microphone level or bypass trial cannot establish a menu choice on another cabinet.
+
+The separate scene pass verified **796 distinct settings** in 53 complete trials. These covered both microphone levels and both bypasses on all 174 cabinets, left and right room switches on 48 cabinets and four IR size controls. The two other cabinets expose a different room layout. Their four room switches remain shared. Each trial changed A, preserved B through H, reversed the change and returned to a clean blank.
+
+Seven interrupted trials were excluded. Independent reads accounted for the temporary state before each return. Only complete trials with fresh approvals on clean grids supplied evidence. The starting working grid and all 256 directory records matched after the pass.
+
 ### Verify block and microphone bypass
 
 Use `--bypass-only` for ordinary numeric blocks. A registered block without a scene address needs a reviewed insertion and an overlapping numeric readback. The planner excludes external I/O, asset loaders and Looper X. Use the [inventory queue](inventory.md) to identify active insertions. If a fresh insertion is bypassed, the trial stops before sending the first bypass command. Review that grid before leaving it. An initial mask does not establish plugin ownership.
@@ -318,9 +337,20 @@ rigzen qc-catalog verify --capture private/blank --spare 8 --scene-batch bypass 
 
 The [isolated procedure](#verify-individual-settings) uses the disconnected row. The trial assigns the bypass address to scenes, changes A, checks that B through H remain untouched and reverses A. The clean blank removes the temporary assignment. Include both complete evidence folders with `tone models`, the editor and the inventory. Check `catalog_session.scene_bypass` before offering a map of scene letters. A missing reversal, mismatched address, unexpected output state or incomplete return cannot establish this scope.
 
-On the 4.1.0 full-size QC, 529 generated models passed a separate bypass assignment, change on A, preservation of B through H, reversal and clean return. Alongside ten models with registered scene addresses, **539 of 599** qualify for scene bypass. The 21 other models with shared bypass lack verified scene scope. These trials do not establish the result of switching every scene in every grid, saving the assignment or hearing the change.
+On the 4.1.0 full-size QC, 529 generated models initially passed a separate bypass assignment, change on A, preservation of B through H, reversal and clean return. The next 18 brought the generated total to 547. Alongside ten models with registered scene addresses, **557 of 599** qualify for scene bypass. Send 1, Send 2 and Send 1/2 have shared bypass only. These trials leave physical signal flow and saved recall for each model unverified.
 
 Two incomplete batches were excluded. A missing output-state response stopped one before a selection. A truncated readback stopped the other during a reversal. In both cases two independent readings matched the expected temporary state. A separate discard recovered the clean blank. Fresh smaller trials from verified blanks provided the complete evidence. The original preset and all 256 directory records matched after the sweep.
+
+### Verify bypass starting from a bypassed insertion
+
+Use `--inserted-bypass` only for a supported plugin that actually starts bypassed on all eight scenes. Rigzen checks the original masks before enabling and restoring the block. An eligible shared-only model can also use `--scene-batch shared-bypass` with its completed shared proof. Check the returned menu address and initial masks separately.
+
+On CorOS 4.1.0, two more batches established scene bypass for 18 blocks with shared evidence. Two separate plugin tests began with bypass active. The first enable request in each family produced no observable change. Neither was resent. Independent reads and a reviewed discard confirmed the clean return. These attempts establish no new bypass capability or license information for the 22 bypassed insertions.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --inserted-bypass --id 1188
+rigzen qc-catalog verify --capture private/blank --spare 8 --scene-batch shared-bypass --id 1188 --evidence private/shared
+```
 
 ### Verify a numeric setting by scene
 
@@ -349,6 +379,20 @@ Use the same isolation declarations on both verification commands. Each batch ac
 
 On CorOS 4.1.0, both drives passed three numeric controls each plus the BRIGHT and HI PEAK switches respectively. In a check without the shared switch journal, neither switch was available in the editor. Replaying the matching journal enabled both. A [parallel tone with a stereo loop](qc-routing.md#plan-external-loops-and-sidechains) subsequently passed a save and recall with both switches revised by scene. For choices under a shared parent and cabinets with measured defaults, use the [dependent and measured trials](qc-dependent-scenes.md).
 
+#### Switch between a fixed rate and a note by scene
+
+For a supported delay or modulation block, `--scene-batch sync` verifies the `SYNC` switch itself. Supply the completed shared trial from this QC that verified Off and On, the time or rate and the note division. The switch must have exactly two independent settings, one active in each mode. For example, preview the test for model 6001 offline.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 6001 --scene-batch sync --evidence private/parents
+```
+
+Check that the version 16 plan names only `SYNC` under `controls`. The two entries in `preserve_shared` must match the insertion readback. Use the [isolated test procedure](#verify-individual-settings) and approve this plan separately. Each test assigns the switch, inverts it on A and restores A. Check for `shared_dependencies_preserved` equal to two.
+
+For authoring, include the parent trial and completed scene trial together. Inspect `scene_sync.keep_shared_at_insertion`. Leave those two controls out of the definition. An existing override or a manual change to either setting must be resolved before the switch can be assigned to scenes. To edit the setting with a fixed mode instead, use a [dependent scene control](qc-dependent-scenes.md).
+
+Five connected batches verified 44 switches on CorOS 4.1.0. All 88 shared dependent settings stayed unchanged. Seventeen more shared Sync switches lacked a qualifying two-setting layout or a complete set of prior reversals. They remain unavailable for this type of assignment.
+
 #### Connected scene coverage on CorOS 4.1.0
 
 On a full-size QC, 77 completed batches verified 4,512 distinct model and control pairs across 553 models. Each test assigned the control to scenes, changed scene A, checked that B through H stayed unchanged and reversed the value. Every batch restored the original blank and preserved the entire preset directory.
@@ -362,6 +406,10 @@ On a full-size QC, 77 completed batches verified 4,512 distinct model and contro
 A model can appear in several rows. The last row includes 33 numeric settings and 33 choices. One interrupted assignment was excluded. Two fresh reads matched the expected assignment exactly. After a separate reviewed return to a clean blank, a new batch verified that group in full.
 
 The offline assistant exposed every verified control by name. These checks cover working edits on a disconnected row. They do not establish audio behavior or save and recall for every control.
+
+A subsequent pass on the same QC took the catalog from 4,680 to 5,042 working scene settings before the cabinet batches. The 362 additions included 227 previously shared settings, 85 controls in the required operating mode, six delay controls with two prerequisites and 44 Sync switches. For the six delay controls, each shared reversal preceded its separate scene test. The three models were 6025, 6026 and 6030. All groups restored their blank starting state and preserved the directory.
+
+The [cabinet and IR tests](#verify-cabinet-levels-and-room-controls) added 706 distinct scene settings. The other 90 already had scene evidence. In the combined inventory, 5,748 of the 5,840 shared control keys support scene changes. The remaining 92 are shared only. Four factory microphone selectors are counted separately, giving 5,844 editable parameter addresses across the 599 models.
 
 ### Test switches and dependent controls
 
@@ -378,6 +426,17 @@ rigzen tone models 6001 --catalog private/catalog.json --evidence private/number
 Use the same isolation declarations on both commands. Supply a model ID to limit scope. Omitting it includes **every eligible model**. A trial inserts one model on a disconnected row, checks all eight shared values, applies the proposed change, reads it back and reverses it exactly. Version 6 verifies the parent switch first. When needed it activates that mode, tests and restores the dependent value and restores the original switch. A missing or mismatched switch blocks the dependent test. Older trials check storage without requiring an active mode.
 
 Use exact labels such as `"1/8D"` for a synced delay subdivision, booleans for switches and display units for shared numbers. The normalized definition includes the required switch. Mutually exclusive settings in one revision fail validation. If a manual switch change conflicts with a requested dependent edit, inspect the manual change before continuing. An identical revision sends zero requests. The regression report separates `extended_candidates` from `rehearsed_extended_controls`.
+
+### Verify controls with more than one prerequisite
+
+For a single prerequisite, use `--scene-batch activated` with the complete shared trial. For a supported delay field with two required switches, first supply the trial that verified both switches and recorded the shared insertion. Test one child key per approval. A separate scene test requires that exact shared reversal on the same device.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 6025 --two-switch-shared "DELAY TIME R (ms)" --evidence private/parents
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 6025 --two-switch-scene "DELAY TIME R (ms)" --evidence private/parents --evidence private/shared
+```
+
+Rigzen checks both switches before each dependent write and restores the parents in reverse order. A changed parent, mismatched initial value or incomplete journal keeps the dependent operation blocked. The note and millisecond fields need separate checks.
 
 ### Check a tone and its revisions
 

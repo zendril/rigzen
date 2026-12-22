@@ -124,6 +124,19 @@ fn catalog_overrides_preserve_exclusions_and_special_addresses() {
     reject(|v| v["asset_loaders"][0]["kind"] = json!("capture_v2"));
     reject(|v| v["asset_loaders"][4]["channels"] = json!(1));
     reject(|v| v["external_io"][2]["returns"] = json!([2]));
+    reject(|v| {
+        let rooms = &mut v["cabinet"]["room_switches"];
+        rooms[1]["mic_only_scenes"] = rooms[0]["mic_only_scenes"].clone();
+    });
+    fn room(v: &mut Value) -> &mut Value {
+        &mut v["cabinet"]["room_switches"][0]["mic_only_scenes"]
+    }
+    reject(|v| *room(v) = Value::Null);
+    reject(|v| room(v)["indices"] = json!([2, 10]));
+    reject(|v| room(v)["labels"][0] = json!("Other level"));
+    reject(|v| room(v)["default"] = json!("-24"));
+    reject(|v| room(v)["fields"]["toggleOff"] = json!("0"));
+    reject(|v| room(v)["fields"]["toggleOn"] = json!(""));
     reject(|v| v["parametric_eq"]["increment_db"] = json!(0.01));
     reject(|v| v["parametric_eq"]["models"][0]["bands"] = json!(u64::MAX));
     reject(|v| v["looper_menus"][0]["index"] = json!(17));

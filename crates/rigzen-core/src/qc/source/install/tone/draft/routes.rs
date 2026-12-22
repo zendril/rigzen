@@ -133,6 +133,24 @@ impl Draft {
         self.doc.linked() != next.doc.linked() || !self.doc.splits().eq(next.doc.splits())
     }
 
+    // A retirement changes exactly one occupied address and its own route.
+    // A direct complete-definition revision follows the same rules as tone_chain.
+    pub(in crate::qc::source::install::tone) fn check_retirement(&self, next: &Self) -> Result<()> {
+        let at = self
+            .doc
+            .blocks
+            .keys()
+            .find(|k| !next.doc.blocks.contains_key(*k))
+            .context("choose one final QC block to remove with its route")?;
+        let mut expected = self.doc.clone();
+        expected.retire(at, self.doc.linked() && !next.doc.linked())?;
+        ensure!(
+            expected == next.doc && self.library == next.library,
+            "retire one QC route without changing other blocks or settings"
+        );
+        Ok(())
+    }
+
     pub(in crate::qc::source::install::tone) fn check_route_revision(
         &self,
         next: &Self,
@@ -188,6 +206,60 @@ impl Draft {
                 }
             }
         }
+        Ok(())
+    }
+}
+
+impl Document {
+    pub(in crate::qc::source::install::tone) fn retire(
+        &mut self,
+        at: &str,
+        unlink: bool,
+    ) -> Result<()> {
+        let (row, _) = grid_address(at)?;
+        ensure!(
+            self.blocks.contains_key(at) && self.blocks.len() > 1,
+            "choose an existing final QC block and keep at least one other block"
+        );
+        let prefix = format!("R{}C", row + 1);
+        ensure!(
+            self.blocks
+                .keys()
+                .filter(|key| key.starts_with(&prefix))
+                .count()
+                == 1,
+            "the retiring QC row must have exactly one model"
+        );
+        if unlink {
+            ensure!(
+                row == 2
+                    && self.parallel.is_none()
+                    && !self.blocks.keys().any(|k| k.starts_with("R4")),
+                "unlink only the last R3 model after collapsing its split"
+            );
+            ensure!(
+                !self
+                    .lanes
+                    .keys()
+                    .any(|key| key.starts_with("R3.") || key.starts_with("R4.")),
+                "keep the QC link while its lanes have explicit settings"
+            );
+        } else {
+            ensure!(
+                matches!(row, 1 | 3) && self.split_at((row - 1) as u8).is_some(),
+                "collapse only the last lower model on an existing QC split"
+            );
+            ensure!(
+                !self.lanes.contains_key(&format!("R{row}.mixer")),
+                "keep the QC split while its mixer has explicit settings"
+            );
+            if row == 1 {
+                self.parallel_r1 = None;
+            } else {
+                self.parallel = None;
+            }
+        }
+        self.blocks.remove(at);
         Ok(())
     }
 }

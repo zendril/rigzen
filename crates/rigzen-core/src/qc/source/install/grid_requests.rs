@@ -418,6 +418,30 @@ fn receive(ops: &mut [Operation], frame: &mut Exchange<'_>) -> Result<Value> {
 /// Encode one independently framed operation. No batch or arbitrary
 /// instruction bytes are accepted from the caller.
 pub(super) fn one(id: u64, scene: char, step: &super::action::Action) -> Result<(u16, Vec<u8>)> {
+    encode(id, scene, step, false)
+}
+
+// Clearing a split requires the prior checked branch and its own evidence.
+// A regular Action::Split must never implicitly erase one.
+pub(super) fn clear_split(id: u64, row: u8) -> Result<(u16, Vec<u8>)> {
+    ensure!(id > 0, "invalid QC message ID");
+    encode(
+        id,
+        'A',
+        &super::action::Action::Split {
+            row,
+            points: Split { split: -1, mix: -1 },
+        },
+        true,
+    )
+}
+
+fn encode(
+    id: u64,
+    scene: char,
+    step: &super::action::Action,
+    clearing: bool,
+) -> Result<(u16, Vec<u8>)> {
     use super::action::Action;
     let mut result = None;
     let mut frame = |command: u16, data: &[u8]| {
@@ -441,8 +465,9 @@ pub(super) fn one(id: u64, scene: char, step: &super::action::Action) -> Result<
         Action::Split { row, points } => {
             ensure!(
                 matches!(*row, 0 | 2)
-                    && (1..8).contains(&points.split)
-                    && (points.split + 1..8).contains(&points.mix),
+                    && (clearing
+                        || ((1..8).contains(&points.split)
+                            && (points.split + 1..8).contains(&points.mix))),
                 "unsupported QC split"
             );
             r.lane(

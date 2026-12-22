@@ -3,6 +3,9 @@
 use super::*;
 use std::collections::BTreeMap;
 mod bypass;
+mod shared;
+mod sync;
+mod two_switch;
 
 fn preview() -> Result<VerificationPlan> {
     VerificationPlan::scene_control(start(false)?, 8, 37, "Level (dB)", Isolation::default())

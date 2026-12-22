@@ -27,7 +27,7 @@ pub struct VerificationPlan {
 
 impl VerificationPlan {
     pub(super) fn records_scalar_grids(&self) -> bool {
-        matches!(self.review["version"].as_u64(), Some(6 | 7 | 9 | 10))
+        matches!(self.review["version"].as_u64(), Some(6 | 7 | 9..=12))
     }
     /// Separately approved reversible tests for switches, exact choices
     /// and controls with a single binary dependency. Never clear edits.
@@ -41,6 +41,16 @@ impl VerificationPlan {
         Self::for_schema(source, spare, ids, per_model, false, isolation, 6)
     }
 
+    /// Isolated shared mic levels, mic switches and visible room controls.
+    pub fn cabinet(
+        source: VacantGrid,
+        spare: u8,
+        ids: &[u32],
+        isolation: Isolation,
+    ) -> Result<Self> {
+        Self::for_schema(source, spare, ids, 0, false, isolation, 11)
+    }
+
     /// Verify both mic switches separately, with a reversal after each.
     pub fn mic_bypass(
         source: VacantGrid,
@@ -49,6 +59,17 @@ impl VerificationPlan {
         isolation: Isolation,
     ) -> Result<Self> {
         Self::for_schema(source, spare, &[id], 0, false, isolation, 10)
+    }
+
+    /// A separate approval for plugin blocks observed bypassed on insertion.
+    /// Require all eight flags set before briefly inverting and restoring them.
+    pub fn inserted_bypass(
+        source: VacantGrid,
+        spare: u8,
+        ids: &[u32],
+        isolation: Isolation,
+    ) -> Result<Self> {
+        Self::for_schema(source, spare, ids, 0, false, isolation, 12)
     }
 
     /// Exercise shared bypass on ordinary numeric blocks. Both
@@ -115,10 +136,11 @@ impl VerificationPlan {
         }
         let catalog = crate::qc::Catalog::from_target(raw)?;
         ensure!(
-            matches!(version, 1..=6 | 8..=10)
-                && (!matches!(version, 5 | 6 | 9 | 10) || !discard_existing)
+            matches!(version, 1..=6 | 8..=12)
+                && (!matches!(version, 5 | 6 | 9..=12) || !discard_existing)
                 && (version != 10 || (per_model == 0 && ids.len() == 1))
-                && (version != 9 || (per_model == 0 && (1..=16).contains(&ids.len()))),
+                && (!matches!(version, 9 | 11 | 12)
+                    || (per_model == 0 && (1..=16).contains(&ids.len()))),
             "unsupported QC trial"
         );
         let selected = if ids.is_empty() && matches!(version, 5 | 6) {
@@ -140,8 +162,19 @@ impl VerificationPlan {
         );
         let mut trials = vec![];
         for &id in &selected {
-            let mut trial = if version == 10 {
+            let mut trial = if version == 11 {
+                catalog.cabinet_trial(id)?
+            } else if version == 10 {
                 catalog.mic_bypass_trial(id)?
+            } else if version == 12 {
+                let mut t = catalog.ordinary_bypass_trial(id)?;
+                ensure!(
+                    t.plugin && catalog.spec(id)?.generated(),
+                    "use a generated QC plugin with a bypassed insertion"
+                );
+                // A bypass trial pins its required initial mask here.
+                t.bypass = Some(true);
+                t
             } else if version == 9 {
                 catalog.ordinary_bypass_trial(id)?
             } else {
@@ -181,9 +214,32 @@ impl VerificationPlan {
         if version == 6 {
             gated::review(&trials, &mut review)?;
         }
+        if version == 11 {
+            gated::review(&trials, &mut review)?;
+            review["method"] = json!(
+                "Check visible cabinet controls one at a time on a disconnected row. Read and reverse each shared mic level, mic bypass or room setting separately. No IR selection, grid mode, plugin mode or block bypass edits."
+            );
+            review["controls"] = json!(
+                trials
+                    .iter()
+                    .map(|t| json!({
+                        "id":t.id,
+                        "settings":t.probes.iter().map(|p| json!({
+                            "key":p.key,"index":p.index,"unit":p.unit,"test":p.tested_value()
+                        })).collect::<Vec<_>>()
+                    }))
+                    .collect::<Vec<_>>()
+            );
+        }
         if version == 10 {
             review["method"] = json!(
                 "Verify both microphone switches on a disconnected cabinet. Bypass one microphone at a time, check the grid and restore it before the next change."
+            );
+        }
+        if version == 12 {
+            review["initial_bypassed"] = true.into();
+            review["method"] = json!(
+                "Require a bypassed plugin insertion on the disconnected row. Enable it once across all eight scenes, check the full grid, restore the original bypass and return to the clean start. This does not establish a license or test audio."
             );
         }
         if version == 9 {
@@ -340,6 +396,7 @@ impl VerificationPlan {
             || self.review["format"] == coupled::FORMAT
             || self.review["format"] == looper::FORMAT
             || self.review["format"] == scene_control::FORMAT
+            || self.review["format"] == scene_control::TWO_SWITCH
     }
 
     pub(super) fn complete_trial(mut self, mut review: Value) -> Result<Self> {

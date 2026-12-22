@@ -1,4 +1,4 @@
-//! Advisory only. Re-encoding a program proves neither the working
+//! Re-encoding a program proves neither the working
 //! precision after a selection nor the state of an unstored subdivision.
 use super::*;
 
@@ -19,12 +19,35 @@ pub(super) fn precision(t: &Target, value: f32) -> Option<Value> {
     let position = value / t.max;
     let scaled = position * t.max;
     (scaled != value).then(|| {
+        let mut alternatives=Vec::new();
+        for increment in [-1.,1.] {
+            let mut v=value+increment;
+            while (t.min..=t.max).contains(&v) {
+                if v/t.max*t.max==v && t.validate_requested(f64::from(v)).is_ok() {
+                    alternatives.push(json!({"operation":"change","changes":[{"side":t.side,"control":t.control,"value":v}]}));
+                    break;
+                }
+                v+=increment;
+            }
+        }
         json!({
             "side":t.side, "control":t.control, "algorithm":t.algorithm,
             "check":"position_rounding", "requested":value, "position":position,
-            "rescaled":scaled, "recall_verified":false
+            "rescaled":scaled, "recall_verified":false,
+            "alternative_requests":alternatives,"requires_new_audition":true,
+            "known_nonexact_recall":value==55.
         })
     })
+}
+
+/// Reject a new persistent import of a known failed scalar. Replaying
+/// an old, independently captured failure never calls this guard.
+pub(super) fn check_new_save(t: &Target, v: f32) -> Result<()> {
+    ensure!(
+        v != 55. || precision(t, v).is_none(),
+        "Flanger Speed Mod 55 recalled one float step above the request. Audition a different value such as 54 before saving, or restore the control"
+    );
+    Ok(())
 }
 
 /// A working time control with an independent scalar can have no saved
@@ -74,12 +97,20 @@ mod tests {
         );
         assert_eq!(warning["recall_verified"], false);
         assert!(precision(&target, 54.).is_none());
+        assert_eq!(
+            warning["alternative_requests"][0]["changes"][0]["value"],
+            54.
+        );
+        assert_eq!(warning["requested"], 55.);
+        assert!(check_new_save(&target, 55.).is_err());
+        check_new_save(&target, 54.).unwrap();
         for n in 0..=99 {
             let v = n as f32;
             assert_eq!(precision(&target, v).is_some(), (v / 99.) * 99. != v);
         }
         target.algorithm = "Rotary".into();
         assert!(precision(&target, 55.).is_none());
+        check_new_save(&target, 55.).unwrap();
     }
 
     #[test]

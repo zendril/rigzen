@@ -5,6 +5,7 @@ use super::{CaptureStep, PairReceipt, Playlist};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 mod library;
+pub use library::ClosedLibraryReturn;
 mod scene;
 
 /// The supported installation profile uses channel one, PC zero for slot one.
@@ -193,6 +194,21 @@ impl<'a> Transition<'a> {
     }
 
     fn after(&self, now: &Playlist) -> Result<Value> {
+        if self.intent["discard_interrupted_position"] == true
+            || self.intent["return_after_incomplete_feedback"] == true
+        {
+            ensure!(
+                self.trial
+                    == Some(if self.intent["return_after_incomplete_feedback"] == true {
+                        TrialStep::LibraryReturn
+                    } else {
+                        TrialStep::ReviewedReturn
+                    })
+                    && now.edit_marker.is_none()
+                    && self.intent["library_save"]["clean_return_sha256"] == now.fingerprint()?,
+                "H90 return differs from the original clean program or playlist"
+            );
+        }
         if let Some(expected) = self.scene_target() {
             ensure!(
                 now.fingerprint()? == expected,
@@ -399,7 +415,9 @@ impl<'a> Selection<'a> {
             !matches!(
                 self.transition.trial,
                 Some(TrialStep::ReloadMatching | TrialStep::SavedEdit)
-            ) && self.preview["discard_interrupted_pre_delay"] != true,
+            ) && self.preview["discard_interrupted_pre_delay"] != true
+                && self.preview["discard_interrupted_position"] != true
+                && self.preview["return_after_incomplete_feedback"] != true,
             "leaving a marked H90 edit requires separate approval"
         );
         ensure!(
@@ -415,6 +433,29 @@ impl<'a> Selection<'a> {
             scene::require_pair(&result)?;
         }
         Ok(result)
+    }
+
+    /// A missing working notification can only support this one clean
+    /// departure after explicit review. Never retry the outward selection.
+    pub fn return_after_incomplete_feedback(
+        self,
+        id: &str,
+        muted: bool,
+        clean: bool,
+        isolated_map: bool,
+        send: impl FnOnce(RecallPermit<'_>) -> Result<Value>,
+    ) -> Result<Value> {
+        ensure!(
+            self.transition.trial == Some(TrialStep::LibraryReturn)
+                && self.preview["return_after_incomplete_feedback"] == true
+                && self.preview["outward_feedback_verified"] == false
+                && self.preview["selection_id"] == id
+                && muted
+                && clean
+                && isolated_map,
+            "review the H90 feedback failure and confirm clean, isolated and muted monitoring"
+        );
+        send(RecallPermit(&self.transition))
     }
 
     /// No other marked working state may use this departure. The review
@@ -433,6 +474,27 @@ impl<'a> Selection<'a> {
                 && muted
                 && isolated_map,
             "expected the isolated, muted and independently verified H90 pre-delay return"
+        );
+        send(RecallPermit(&self.transition))
+    }
+
+    /// Only a stopped unsynced timing position trial can request this
+    /// departure. No retry, ordinary selection or pre-delay consent applies.
+    pub fn discard_interrupted_position(
+        self,
+        id: &str,
+        muted: bool,
+        isolated_map: bool,
+        send: impl FnOnce(RecallPermit<'_>) -> Result<Value>,
+    ) -> Result<Value> {
+        ensure!(
+            self.transition.trial == Some(TrialStep::ReviewedReturn)
+                && self.preview["discard_interrupted_position"] == true
+                && self.preview["working_restored"] == false
+                && self.preview["selection_id"] == id
+                && muted
+                && isolated_map,
+            "expected the isolated, muted and independently verified H90 position discard"
         );
         send(RecallPermit(&self.transition))
     }
@@ -504,6 +566,21 @@ impl<'a> Selection<'a> {
             );
         }
         result["selection_id"] = self.preview["selection_id"].clone();
+        if self.preview["return_after_incomplete_feedback"] == true {
+            result["return_after_incomplete_feedback"] = true.into();
+            result["outward_feedback_verified"] = false.into();
+            result["outward_recall_verified"] = false.into();
+            result["outward_feedback_failure"] = self.preview["outward_feedback_failure"].clone();
+            result["clean_return_verified"] = true.into();
+            result["return_only"] = true.into();
+            result["working_edits_allowed"] = false.into();
+        }
+        if self.preview["discard_interrupted_position"] == true {
+            result["discard_interrupted_position"] = true.into();
+            result["working_restored"] = false.into();
+            result["exercise_verified"] = false.into();
+            result["clean_return_verified"] = true.into();
+        }
         result["source_sha256"] = self.preview["source_sha256"].clone();
         result["persistent_write"] = false.into();
         Ok(result)

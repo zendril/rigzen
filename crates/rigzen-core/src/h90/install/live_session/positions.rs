@@ -35,15 +35,17 @@ impl Expected {
         let (original, actual) = if tremolo_depth {
             wire_live::tremolo::observed(before, after, events, address)?
         } else {
-            let mut changes = wire_live::manual_changes(before, after)?;
-            ensure!(changes.len() == 1, "expected one H90 position change");
-            let pair = changes.pop().unwrap();
-            wire_live::position_feedback(events, after, &pair.1)?;
+            let pair = wire_live::position_observation(before, after, address)?;
+            if pair.0.row.widget == 42 && pair.0.row.display == pair.1.row.display {
+                wire_live::rounded_time_feedback(events, after, &pair.1)?;
+            } else {
+                wire_live::position_feedback(events, after, &pair.1)?;
+            }
             pair
         };
         let row = &actual.row;
         ensure!(
-            row.address == address && row.widget == 31 && !row.tempo,
+            row.address == address && matches!(row.widget, 31 | 42) && !row.tempo,
             "unexpected H90 position readback"
         );
 
@@ -68,6 +70,7 @@ impl LiveSession {
         let changes = changes.unwrap_or_else(|| {
             self.trials
                 .iter()
+                .filter(|t| !t.standalone && !t.replay_only)
                 .map(|t| LiveChange {
                     side: t.target.side,
                     control: t.target.control.clone(),
@@ -87,6 +90,7 @@ impl LiveSession {
         changes: &[LiveChange],
         steps: &mut Vec<Move>,
         summary: &mut Vec<Value>,
+        replay: bool,
     ) -> Result<()> {
         ensure!(
             (1..=64).contains(&changes.len()),
@@ -103,8 +107,19 @@ impl LiveSession {
                         && f64::from(trial.position) == change.value
                 })
                 .context("expected a listed H90 position trial")?;
+            ensure!(
+                replay || !trial.replay_only,
+                "this H90 position is available for replay only"
+            );
             let t = &trial.target;
             ensure!(used.insert(t.address), "duplicate H90 position trial");
+            if trial.standalone {
+                ensure!(changes.len() == 1, "exercise this H90 position alone");
+                let rows = wire_live::rows(&self.current.working_data)?;
+                if let Some(activation) = self.activation(t, &rows) {
+                    ensure!(activation.editable(), "inactive H90 timing selector");
+                }
+            }
             let baseline = Sample::original(&self.baseline, t.address)?;
             let start = baseline
                 .row
@@ -140,6 +155,23 @@ impl LiveSession {
 }
 
 impl LiveRevision {
+    // A complete notification and repeated snapshot can establish a
+    // movement below the display resolution. This grants recovery only
+    // when even the raw position agrees with the original proposal.
+    fn repeated_rounded_time(&self) -> bool {
+        let Some([a, b]) = self.measurements.last() else {
+            return false;
+        };
+        let Expected::ProbePosition(requested) = &self.steps[self.verified - 1].expected else {
+            return false;
+        };
+        self.review["probe_difference"]["requested_value_verified"] == false
+            && self.review["probe_difference"]["restoration_required"] == true
+            && a.row.widget == 42
+            && a.row.display == b.row.display
+            && b.row.position == Some(*requested)
+    }
+
     /// Recheck a stopped position change whose notification, snapshot and
     /// repeat survived. Both independent archives must match the last
     /// confirmed step. A stopped movement can only be restored.
@@ -155,12 +187,19 @@ impl LiveRevision {
                 && self.verified > 0
                 && self.verified < self.steps.len()
                 && self.steps[self.verified - 1].repeat
-                && self.evidence[self.verified - 1]["verified"] == true
+                && (self.evidence[self.verified - 1]["verified"] == true
+                    || self.repeated_rounded_time())
                 && self.evidence[self.verified - 1]["repeat_sha256"].is_string()
                 && self.steps.iter().all(|s| s.request.is_none()),
             "expected a confirmed forward H90 position with its repeat"
         );
         first.same_target(&second)?;
+        if self.repeated_rounded_time() {
+            ensure!(
+                first.inventory.fingerprint()? == second.inventory.fingerprint()?,
+                "the two full H90 timing position archives differ"
+            );
+        }
         ensure!(
             self.last == first.working_data && self.last == second.working_data,
             "position measurement differs from independent H90 reads"

@@ -76,7 +76,23 @@ impl LiveSession {
                         // label cannot yet be rebound on a fresh selection.
                         row["save_restriction"] = json!("dependent_label");
                         skipped.push(json!({"side":target.side,"control":target.control,"reason":"dependent_label"}));
+                    } else if target.guarded_choice()
+                        || target.measured_time()
+                        || target.measured_key().is_some()
+                    {
+                        // Stutter requires its own working revision but permits
+                        // unrelated saved edits when both amounts stay fixed.
+                        if target.stutter_trigger() {
+                            row["working_restriction"] = json!("standalone_revision");
+                            row["save_restriction"] = json!("dependent_amounts");
+                        } else {
+                            row["save_restriction"] = json!("standalone_revision");
+                        }
+                        skipped.push(json!({"side":target.side,"control":target.control,"reason":"standalone_revision"}));
                     } else if let Some(advice) = recall_checks::precision(target, value) {
+                        if advice["known_nonexact_recall"] == true {
+                            row["save_restriction"] = json!("known_nonexact_recall");
+                        }
                         row["recall_check"] = advice.clone();
                         skipped.push(advice);
                     } else if knob {
@@ -203,6 +219,9 @@ impl LiveSession {
                 .filter_map(|(t, v)| recall_checks::precision(t, *v))
                 .chain(self.read_only.iter().filter_map(recall_checks::subdivision))
                 .collect::<Vec<_>>();
+            if warnings.iter().any(|w| w["known_nonexact_recall"] == true) {
+                result["save_restriction"] = json!("known_nonexact_recall");
+            }
             if !warnings.is_empty() {
                 result["recall_checks"] = Value::Array(warnings);
             }
@@ -216,8 +235,44 @@ impl LiveSession {
             })
             .map(|(t, _)| json!({"side":t.side,"control":t.control}))
             .collect::<Vec<_>>();
-        Ok(json!({"status":"working_only","net_changes":net.len(),
-            "blocked_changes":blocked,"combination_only":blocked.is_empty()}))
+        let mut report = json!({"status":"working_only","net_changes":net.len(),
+            "blocked_changes":blocked,"combination_only":blocked.is_empty()});
+        // An explicit single change can investigate a preserved companion.
+        // This never runs as an automatic save probe, stages a file or
+        // releases a candidate to the native import path.
+        if let ([_], [(t, next)]) = (steps, net.as_slice())
+            && t.draft_control.is_none()
+            && t.mode == "display"
+            && let Ok(test) = self.taper_test(writer, t, *next)
+        {
+            report["preserved_taper_test"] = test;
+        }
+        Ok(report)
+    }
+
+    fn taper_test(&self, writer: &NativeLibrary, t: &Target, next: f32) -> Result<Value> {
+        let mut draft = writer.compile(&serde_json::to_vec(&self.source)?, None)?;
+        let [bank, 6, index] = t.address else {
+            anyhow::bail!("expected H90 knob")
+        };
+        let field = draft.program.effects[bank as usize]
+            .preserved_taper_test(&t.algorithm, t.side, index, next)
+            .context("no checked H90 taper layout")?;
+        let playlist = &self.current.inventory;
+        let profile = playlist.device_profile()?;
+        let ids = &playlist.entries[&self.current.slot].ids;
+        let bytes = draft.build_with(profile, ids)?;
+        draft.verify_saved(profile, &bytes, &bytes)?;
+        let checked = self.check_draft(&draft, &[(t, next)], Check::Proposed)?;
+        ensure!(
+            checked[0]["saved_field"] == field,
+            "different H90 taper field"
+        );
+        Ok(
+            json!({"scope":"offline_only","preserved_field":format!("{field}_denormalized_pretaper"),
+            "changed_scalar":checked[0],"unrelated_bytes_preserved":true,
+            "save_allowed":false,"hardware_verified":false,"recall_verified":false}),
+        )
     }
 }
 

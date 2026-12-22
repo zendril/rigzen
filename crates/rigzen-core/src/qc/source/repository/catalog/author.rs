@@ -12,6 +12,7 @@ use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+mod cabinet;
 mod coupled;
 mod eq;
 mod extended;
@@ -19,10 +20,31 @@ mod looper;
 mod mic_bypass;
 mod regression;
 mod routing;
+mod two_switch;
 mod verification;
 pub(crate) use verification::Trial;
 mod session;
 pub(in crate::qc) use session::SessionControls;
+
+// A scene link may be declared only by the other parameter, even one
+// hidden from the authoring surface. Neither endpoint is independent.
+fn linked_scene_fields(params: &[&super::super::Parameter]) -> Result<BTreeSet<usize>> {
+    let mut linked = BTreeSet::new();
+    for (i, param) in params.iter().enumerate() {
+        if let Some(list) = param.fields.get("linkedSceneMode") {
+            linked.insert(i);
+            for token in list.split(',') {
+                let index = token.parse::<usize>().context("invalid QC scene link")?;
+                ensure!(
+                    index < params.len() && token == index.to_string(),
+                    "ambiguous QC scene link"
+                );
+                linked.insert(index);
+            }
+        }
+    }
+    Ok(linked)
+}
 
 #[derive(Serialize)]
 struct Field<'a> {
@@ -53,6 +75,7 @@ pub(crate) struct Spec<'a> {
     pub(crate) plugins: BTreeSet<(u32, u32)>,
     pub(crate) assets: Option<Assets>,
     fields: Option<Vec<Field<'a>>>,
+    cabinet: Vec<Field<'a>>,
     coupled: Vec<coupled::Group<'a>>,
     pub(crate) category: u32,
 }
@@ -83,6 +106,7 @@ fn fields(index: &Index, id: u32) -> std::result::Result<Spec<'_>, &'static str>
         plugins: dependencies(index, id, &parents),
         assets: None,
         fields: None,
+        cabinet: vec![],
         coupled: vec![],
         category,
     };
@@ -308,7 +332,7 @@ impl Spec<'_> {
                                 0.
                             }
                         }
-                        None if field.requires.is_some() => {
+                        None if matches!(field.domain, Domain::Choice { .. }) => {
                             let Domain::Choice { choices, .. } = &field.domain else {
                                 anyhow::bail!("unsupported dependent QC scene setting")
                             };
@@ -361,6 +385,7 @@ impl Spec<'_> {
             }
             row
         };
+        self.describe_cabinet(&mut row)?;
         row["authoring"] = self.scope().into();
         row["category_id"] = self.category.into();
         row["plugin_dependencies"] = json!(self.plugins);
@@ -446,11 +471,39 @@ impl Catalog {
             return Err("unsupported_firmware");
         }
         let mut spec = fields(&self.0.definitions, id)?;
+        if self.cabinet_verified(id) {
+            let mut verified = self.cabinet_fields(id).map_err(|_| "invalid_cabinet")?;
+            // A visible IR size or room switch can already be a generated
+            // draft field with separate scene evidence. Keep that contract.
+            if let Some(fields) = &spec.fields {
+                verified.retain(|f| {
+                    !fields
+                        .iter()
+                        .any(|old| old.index == f.index && old.key == f.key)
+                });
+                if verified.iter().any(|f| {
+                    fields
+                        .iter()
+                        .any(|old| old.index == f.index || old.key == f.key)
+                }) {
+                    return Err("ambiguous_cabinet_key");
+                }
+            }
+            for field in &mut verified {
+                field.scenes = self.scene_trial(id, field.index);
+            }
+            spec.cabinet = verified;
+        }
         for group in &mut spec.coupled {
             group.reversal = self.multivoicer_restore_writes(group.selector);
         }
         if let Some(fields) = &mut spec.fields {
             for field in fields {
+                if field.draft_only == Some("multiple_switches")
+                    && self.two_switch_verified(id, field.index)
+                {
+                    field.draft_only = None;
+                }
                 field.scenes = field.draft_only.is_none()
                     && Self::coupled_settings(id, field.index).is_none()
                     && self.scene_trial(id, field.index);
@@ -532,10 +585,32 @@ impl Catalog {
             } else if spec.role == Role::Mixer && self.check_linked_declarations(true).is_ok() {
                 row["catalog_session"] = crate::tone::catalog_session::mixer_scope();
             }
+            if !spec.generated()
+                && let Some(controls) = row["controls"].as_array_mut()
+            {
+                for field in controls {
+                    if field["index"]
+                        .as_u64()
+                        .is_some_and(|i| self.scene_trial(key, i as usize))
+                    {
+                        field["scenes"] = true.into();
+                        field["scene_write_observed"] = true.into();
+                    }
+                }
+            }
             self.annotate(&mut row, key, id.is_some());
             Ok(row)
         };
-        let rows = if let Some(id) = id {
+        let combined = models::lane(Role::CombinedSplitter);
+        let stereo = || crate::tone::catalog_session::stereo_scope(self.stereo_verified());
+        let rows = if id == Some(combined) {
+            // Keep the splitter out of generic model and cell permissions.
+            self.check_linked_declarations(true)?;
+            vec![
+                json!({"id":combined,"scope":"lane","name":self.0.definitions.models[&combined].name,
+                "catalog_session":stereo()}),
+            ]
+        } else if let Some(id) = id {
             vec![row(id, self.spec(id)?)?]
         } else {
             self.0
@@ -560,6 +635,9 @@ impl Catalog {
             "linked_serial":self.check_linked_declarations(false).is_ok(),
             "linked_parallel":parallel,"parallel":parallel,"parallel_linked":parallel,"linked_dual_parallel":parallel,
             "scope":"matching connected route declarations only"});
+        if parallel {
+            report["routing"]["stereo"] = stereo();
+        }
         report["authoring"]["parallel"] = json!({"example":{"split":2,"merge":6},
             "columns":"one-based inclusive, 2 <= split < merge <= 8",
             "a":"row 3 within the split","b":"row 4 within the same span",
@@ -573,7 +651,7 @@ impl Catalog {
             "requires":"an active block in each branch in every scene",
             "mixer":{"at":"R1.mixer","id":models::lane(Role::Mixer)},
             "combine":"Use with parallel to split and mix twice in series. Use tone_adjust at R1.parallel or R3.parallel with split or merge to revise a shared endpoint."});
-        report["authoring"]["sidechain"] = "Offline drafts only. Set sidechain on a block to a declared source label or an earlier block in its signal path. Dynamic source menu changes require independent verification.".into();
+        report["authoring"]["sidechain"] = "Set sidechain to a declared source or an earlier block on its signal path. Connected edits require connected_scope and a matching observed menu. Other choices are offline only.".into();
         report["authoring"]["external_io"] = "Use the catalog send, return or FX Loop block ID. Review external_io and shared_jacks before connecting external devices.".into();
         self.observed_coverage(&mut report);
         report["verified_structural_operations"] = json!(self.verified_structural_operations());
@@ -581,9 +659,9 @@ impl Catalog {
             json!(self.verified_parallel_structural_operations());
         report["authoring"]["structure"] = json!({
             "linked_serial":"Check verified_structural_operations.",
-            "parallel":"For any split grid, check verified_parallel_structural_operations. A removal or replacement must leave another active block in that branch in every scene.",
-            "scope":"Change one unassigned block. Move only within the same row and branch or common section. Keep links, split endpoints, lane settings and other blocks unchanged.",
-            "connected":"Check permits_structure and verified_structural_operations in attached tone_status before requesting a fresh preview."
+            "parallel":"For any split grid, check verified_parallel_structural_operations. A transfer across branches, removal or replacement must leave another active block on the original branch in every scene.",
+            "scope":"Change one unassigned block. Move within one branch or common section. Moving between branches of a split needs transfer evidence. Collapse removes the last lower block and neutralizes its split. Unlink removes the last R3 block after a split is cleared. Retiring lanes must otherwise be untouched.",
+            "connected":"Check permits_structure and verified_structural_operations in attached tone_status before requesting a fresh preview. Transfer, collapse and unlink also require permits_routing."
         });
         if let Some(library) = self.library() {
             report["library"] = library.summary();

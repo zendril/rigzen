@@ -59,7 +59,17 @@ For a library control with `encoding: object_integer` and `domain.kind: choice`,
 
 The display profile marks numeric ranges obtained from H90 firmware 1.13.3.91 under `working_ranges`. For example, a compatible Hall reference can expose Mod Level, and a compatible Wormhole reference can expose Warp Bass. A unit of `raw` means to enter the number in the listed range without converting it to a percentage, time or gain. An observed range alone grants no permission to edit the working pedal.
 
-Check `editable_assignments` separately. A listed assignment allows a replacement of the same kind on the same target. Depending on the entry, you can set an expression range, a HotSwitch 2 endpoint or a listed MIDI CC and its range. Endpoints run from 0 to 1. Reversed expression ranges are valid. Adding, removing or reordering assignments is unsupported.
+Check `editable_assignments` and `addable_assignments` on the exact library example. An entry with a verified current source can support replacement of the same kind on the same target. Depending on the entry, you can set an expression range, a HotSwitch 2 endpoint or a listed MIDI CC and its range. Endpoints run from 0 to 1. Reversed expression ranges are valid. Preserve the order and bytes of every unrelated assignment.
+
+For a vacant target, check `kind` or `kinds` before choosing a source. For example, when Hall A lists Mix as an expression destination, add a reversed range with the following revision.
+
+```json
+[{"at":"a.assignments","control":"Mix","value":{"add":{"expression":[1,0.25]}}}]
+```
+
+For an assigned target, use `{"remove":true}` for one verified record or `{"remove_all":true}` for an explicitly listed group. A group must be removed as a unit. Where `setting_after_removal` gives a domain, you can set the knob in the same revision. Use `{"restore":true}` on the assignment to recover the reference. Restoring a removed mapping clears the knob override made possible by the removal. A simultaneous change to that knob is rejected in either order. Repeating the same draft change leaves the result unchanged. These operations revise a private draft. The live pedal still protects assigned knobs.
+
+On the 1.13.3.91 library, the offline inventory grew from 15 to 261 assignment targets. Of those, 199 allow individual removal, 55 allow group removal and seven allow addition. Replacement is available on 15 targets and 112 offer a knob change with removal. These actions can overlap. Check the exact example and side before offering a change.
 
 For example, a compatible Hall A can offer High Level expression and Size HotSwitch 2. Each replacement requires one matching controller record and matching endpoints in the effect payload. Rigzen rechecks both after changing the endpoints. A missing field, an additional assignment on that target or a different controller blocks the replacement. Editing the assignment leaves the assigned knob's value alone.
 
@@ -91,6 +101,10 @@ rigzen tone h90-regression --capture TARGET --h90-library LIBRARY --expect-algor
 ```
 
 The count excludes Thru. With a library, both the target directory and the native regression must meet the expected count. The regression builds each available side in a series pair, changes it to parallel, revises the mix and effect gain and checks a repeated revision. It simulates reassignment of program and effect IDs while checking the exact algorithm references and every preserved assignment. It also exercises supported control and assignment changes. This samples pairings and reports each side separately. The results establish local encoding and readback only. Pedal acceptance, recall and listening require independent evidence.
+
+The `native_library.assignments` totals count distinct replacement controls by algorithm and side. Use `by_example` to check all controller targets on each pinned reference. The regression tries every listed addition type, removes single records and complete groups, changes eligible knobs after removal and checks replacement endpoints. It repeats each revision and restores the exact native reference twice. When the first endpoint already matches a knob, the regression also tests the other endpoint.
+
+For the library with 261 targets, the regression verified 409 unchanged repeats and 409 exact restorations. It tested 12 ways to add a controller on seven vacant targets, 199 single removals, 55 group removals and 15 replacements. All 112 knobs offered after removal changed independently. The controller checks run on copies and send no device requests.
 
 ## Read the private library
 
@@ -146,6 +160,27 @@ rigzen h90-select pair.yaml --library LIBRARY --playlist CREATE/after --slot ORI
 
 An outward recall verifies program identity, both sides, routing and the unchanged playlist. Read `working.knobs` for per-control results. A precision match compares the saved number at the pedal's single-precision representation. Unmapped controls and differences stay visible. The `working.controller_records` check compares the side, target, source and endpoints. It cannot establish how an expression pedal or external MIDI controller behaves. The working editor checks each proposed control separately after recall.
 
+### Audition the same saved program again
+
+After a verified return to the original position, take a fresh clean playlist archive. It must match the return exactly. Keep the original selection, each ordered working journal and the return beside one another with their attempt records. Use the same draft, library and saved position. The following commands preview a new audition after an edit and its verified restoration, then verify the new selection once separately approved and delivered.
+
+```sh
+rigzen h90-select pair.yaml --library LIBRARY --playlist FRESH --slot N --after-return RETURN --previous-selection SELECT --previous-history EDIT --previous-history RESTORE
+rigzen h90-select pair.yaml --library LIBRARY --playlist FRESH --slot N --verify NEXT
+```
+
+Omit the history flags if there were no working revisions. Include every journal in order when there were changes or exercises. A stopped position test requires its checked repeat, two independent reads and a complete separate restoration. A discarded edit or uncertain delivery cannot start another audition.
+
+Review the new selection ID. To deliver that single Program Change, repeat the preview with `--execute --selection-id NEW_ID --muted --confirm-clean --confirm-pc-map --out NEXT` under the same isolation requirements. Use a new sibling folder. Keep its private `previous-audition.json` and the original journals intact. Rigzen replays earlier evidence when verifying, opening `h90-live --selection NEXT`, building an inventory or checking a profile. Start with no new history and repeat any required exercises. For the return use `--playlist FRESH --slot ORIGINAL --return-trial NEXT` and include only the new session's ordered `--live-history` entries. The chain supports up to 16 prior returns. Each prior return leads to just one new selection ID.
+
+If a repeated selection stops with a shortened working notification, **do not resend it or edit the selected program**. Keep all original evidence, including the failed events. If the pedal is still untouched and isolated, retain a separate fresh full archive in a sibling folder with `rigzen read h90 --playlist --target --out RECHECK`. Preview a return to the original position offline.
+
+```sh
+rigzen h90-select pair.yaml --library LIBRARY --playlist NEXT/before --slot ORIGINAL --return-trial NEXT --return-after-incomplete-feedback --recheck RECHECK
+```
+
+This requires a previously verified round trip with the same draft, slots and exact clean archives. The stopped selection must have its original attempt claim, no result and no edits. The working notification must fail its checksum with only internal omissions, and the property notification must match exactly. Both full reads must match the earlier clean destination, including all 99 saved files. Review the failed feedback and the new return ID. To approve that single return, repeat the preview with `--execute --selection-id RETURN_ID --muted --confirm-clean --confirm-pc-map --out BACK`. The two fresh checks must still match before delivery. Keep both one-shot claims and use `--verify BACK` on the preview command for offline verification. Even after an exact clean return, `outward_feedback_verified` and `outward_recall_verified` remain false. This recovery grants no edit, save, retry or further audition.
+
 Some knobs also store a position or rhythmic subdivision. Rigzen checks each stored field separately. For example, a knob can read 30 in both places while its saved position is 0.625 and its working position is 0.25. Its `scalar_status` is `exact`, its `linked.position.status` is `mismatch`, and the whole control counts as a mismatch. A missing position is `unmapped`. The `scalar_matches` and `linked_mismatches` totals can therefore include the same knob. These diagnostic results never enable a write.
 
 ## Refine a recalled sound
@@ -164,7 +199,7 @@ Check the exact spelling of Quant on each effect. The Diatonic and Quadravox men
 
 The `knobs` counts cover the observed effect-specific knobs on both sides. Check `read_only_controls` for the remaining knobs and any unavailable gain or bypass. Each entry includes a reason and assignment count. A mismatch also shows the saved value and linked fields when available. When a unique assigned target passes the library's source and endpoint checks, `assignment.current` shows the verified binding. Other assignments retain their count without guessing a source.
 
-Times and rates linked to rhythmic subdivisions remain read-only, even when the effect currently displays a number and tempo mode is off. A supervised SP2016 Reverb exercise returned the requested pre-delay and also changed a dormant subdivision. The exact comparison stopped the exercise before another edit. A displayed number alone cannot establish a reversible adjustment.
+Most times and rates linked to rhythmic subdivisions remain read-only. A few unsynced controls offer a [single position trial](#measure-a-legacy-display-knob) when the saved and working fields agree. Rigzen requires the dormant subdivision to stay unchanged. A supervised SP2016 Reverb exercise returned the requested pre-delay and also changed that subdivision. The comparison stopped the exercise before another edit.
 
 On older delay controls, Delay A, Delay B, Delay D and Rev Delay A in milliseconds require the saved effect, algorithm payload and working mode to agree that tempo sync is off. An unverified domain, controller mapping or missing saved field can block one knob while unrelated controls remain editable. Feedback and transport actions remain excluded. A read-only display or list of choices supplies no write permission.
 
@@ -249,6 +284,17 @@ The return requires its own approval as in [recall and return](#recall-and-retur
 
 For the stopped SP2016 Reverb pre-delay exercise only, an offline verifier can establish that the sole delivered probe changed the scalar, position, dormant subdivision and display. It requires the original intent and review, all four notification values, the exact snapshot and repeat, complete `after` and independent `recheck` reads, every saved file and the original clean selection. A conflicting observation or an additional delivery blocks this path. The result reports `exercise_verified: false` and `working_restored: false`. It cannot resume an edit or save the change. The only permitted operation is a separately reviewed return to the original slot with `--discard-interrupted-pre-delay` and a fresh matching inventory. Ordinary returns cannot use this flag.
 
+For a stopped unsynced timing exercise that moved out and back, keep both original notifications and snapshots, the forward repeat, the delivery claim and both complete reads in `STOPPED/after` and `STOPPED/recheck`. This check applies only to a withdrawn timing trial with an exactly confirmed forward display change, as observed on Bouquet Delay LFO Rate, Stutter Reverb Decay and Instant Phaser LFO Rate. The requested forward movement must match exactly. On reversal the normalized position, display, subdivision and all unrelated working data must be unchanged from the start. Only the next lower 32-bit floating-point scalar qualifies. All 99 saved programs must match.
+
+```text
+rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --verify STOPPED
+rigzen h90-select pair.yaml --library LIBRARY --playlist SELECT/before --slot ORIGINAL --return-trial SELECT --live-history STOPPED
+```
+
+For this discard only, a prior position exercise whose final receipt is missing can count as a completed reversal. Rigzen must verify the original claim, both notifications and snapshots, a byte-identical forward repeat and a separate full read matching the exact reversal. The reconstructed exercise cannot unlock a point for editing.
+
+Include any earlier complete revisions in order with `--history` for inspection and `--live-history` for the return. Keep the selection, revisions and new return journal beside their original attempt claims. Only after reviewing the discard, repeat the second command with `--execute --selection-id ID --muted --confirm-pc-map --discard-interrupted-position --out RETURN`. This sends one Program Change after two matching fresh checks. It must recall the exact original clean state. The stopped exercise remains unverified with `working_restored: false`. It cannot authorize a save, retry, further edit or new audition. Use `--verify RETURN` on the preview command to check the return offline.
+
 If the last playlist read failed after all control notifications, snapshots and required repeats were recorded, keep the journal intact. Only if both `EDIT/after` and `EDIT/result.json` are absent, the same pedal is still selected and no one else has edited it, collect the missing read with `rigzen read h90 --playlist --target --out EDIT/after`. Then run `rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --verify EDIT` offline. Check the observed step count, restoration result and saved files. Do not resend the edits or replace an existing observation.
 
 If a forward exercise stops after its notification and snapshot but before the unchanged repeat, keep the original snapshot and delivery marker. Collect the missing `EDIT/after` and a separate `EDIT/recheck` with the same full read command. Neither may replace an existing observation. For an ordinary exercise both full snapshots must reproduce the retained snapshot exactly. Verify offline and check `rechecked_probe` before proposing a separate restoration. An interrupted exercise cannot resume or supply a save.
@@ -290,15 +336,19 @@ rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --verify TEST
 rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --history TEST
 ```
 
-In MCP use `h90_preview` with `exercise_positions: true` and the same `changes` array. Omitting the array in either interface selects every available trial. The `value` in a trial is the proposed position. Rigzen reads the resulting scalar and label from the pedal. It checks all three fields in the notification and independent observation, reads again without another edit, then requires an exact return before testing the next knob.
+In MCP use `h90_preview` with `exercise_positions: true` and the same `changes` array. Omitting the array in either interface selects the trials eligible for a batch. For a standalone trial, pass only that control’s listed proposal. A replay-only position is unavailable for new trials. The `value` in a trial is the proposed position. Rigzen reads the resulting scalar and label from the pedal. It checks all three fields in the notification and independent observation, reads again without another edit, then requires an exact return before testing the next knob.
 
-After a complete exercise, keep its journal in the history of this selection. For `mode: measured_position`, choose one of the two `measured_points` by its display and pass its **raw value** to an ordinary change. The original value and tested value are the only allowed settings. Each readback must match the recorded value, position and display. These edits are working-only. A tone file alone cannot authorize them after a new recall. An interrupted exercise unlocks no controls.
+After a complete exercise, keep its journal in the history of this selection. For `mode: measured_position`, choose one of the two `measured_points` by its display and pass its numeric `value` to an ordinary change. The original value and tested value are the only allowed settings. Each readback must match the recorded value, position and display. Check `save_probe` and the complete save projection separately. A tone file alone cannot authorize a measured point after a new recall. An interrupted exercise unlocks no controls.
+
+If the [qualified profile](device-profiles.md#qualify-a-specific-operation) also lists `display_choices` on that control, the exact string from that list is a valid `value` in `--changes` and in an ordinary MCP `h90_preview` change. Rigzen looks up the corresponding measured number before generating the preview. It never parses, rounds or interpolates display text. Use numeric values in exercises, revision documents and saved tone definitions. A different selection or a missing measurement removes the display choices.
 
 On the tested TremoloVerb, Stereo Depth at position 1 has raw value 200 and displays 99. The tested position 0.25 has raw value 50 and displays 50 under the name Mono Depth. Use the original control name in the request. Rigzen checks both names, the raw value, the position and the full display text against the working observation and notification. Intermediate positions remain unavailable.
 
 If the last forward notification and a complete `TEST/after` survive but the repeat read is missing, a second full read can confirm the movement. With the same precautions, use `rigzen read h90 --playlist --target --out TEST/recheck` and verify the journal offline. Look for `rechecked_probe`. Both full reads must agree with each other, the original notification and any recorded snapshot. The session then allows only a separate restoration plan. Never remove or replace conflicting evidence.
 
 If a position trial stopped after retaining the original notification, snapshot and repeat, keep all three and the original delivery marker. An independent `TEST/recheck` alongside the original `TEST/after` must agree with the last confirmed position. Look for `rechecked_position_probe` in the offline verification and review only the restoration. A new complete exercise after restoration is required to establish the point for editing.
+
+A very small time change can move the scalar and position without changing the display. In a PolyFlex trial the pedal reported a 1 ms change while both values displayed as `0.00 s`. Rigzen stopped at the first movement. Two matching full reads and the retained repeat confirmed the exact proposed position and the unchanged label and subdivision. A separately approved reversal restored the working sound. The original selection and all 99 saved files matched on return. This trial earns no editable or saveable point. Both this AE Hold Time proposal and the earlier Bouquet Delay LFO Rate proposal are now available only for replay.
 
 If that separate one-step restoration stops without a receipt, keep its original notification, snapshot and complete `RESTORE/after`. A matching independent read in `RESTORE/recheck` allows offline verification with `--history TEST --verify RESTORE`. Check `rechecked_position_restore` and `verification.working_restored`. Only an exact return to the original working state qualifies. A reconstructed receipt never authorizes a new setting.
 
@@ -439,6 +489,16 @@ Exercises on 20 of those programs on firmware 1.13.3.91 covered 31 knobs. Fourte
 Together with the earlier trials these histories establish reversals for **443 of 911** knob readings. They expose **441** for editing on the verified selections. Of these, 424 use their listed domains and 17 have just two supported values. Starting again without the history leaves 426 immediately available. The extra 15 require successful exercises on that selection. A verified value change leaves the audible effect untested.
 
 The MicroPitch trial stopped before the repeat. Two complete reads reproduced the retained snapshot, including both changes from Mod Rate to Mod Sens. A separate review restored Shape and both labels. The depth trial on TremoloVerb stopped on a change from Stereo Depth to Mono Depth. After checking the original repeat and two full reads, a separate reversal restored the exact original. A new complete exercise confirmed both points. Neither stopped trial unlocked a position. The [inventory](inventory.md) keeps the reversal method with each control.
+
+### Additional verified timing and menu controls
+
+A later pass on the same 38 examples brought the total to **470 editable readings out of 911**, each with a verified adjustment and reversal. Of these, 40 offer only two measured points on that selection. Two additional controls have reversal evidence but stay inactive. Replay exposed no change to any saved program. The connected tests returned to the original working snapshot. This pass made no saves or listening comparisons.
+
+The inventory marks 427 of these 470 readings as supported and 43 as partial. The partial group includes the 40 measured pairs and three other restricted controls. Inspect the permitted values before proposing a revision. The remaining 441 of 911 readings stay read-only, including 217 assigned to controllers.
+
+The remaining four timing trials that Rigzen can propose have no confirmed edit permission on these examples. A selection notification was incomplete before either Quadravox+ trial. Stutter Length and PolySynth Attack returned to their original settings, but incomplete reads prevented a full receipt. The retained observations allowed a safe return without introducing an editable value.
+
+Three separate timing probes returned the same normalized position and display but a raw value one floating-point step lower. A fourth moved below the displayed precision. All four are withdrawn from new trials. The [recovery checks](#exercise-and-restore-controls) preserve those discrepancies.
 
 ### Working control results
 

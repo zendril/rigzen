@@ -30,9 +30,21 @@ pub struct Options {
     /// Only numeric controls without verified adjustment and reversal in the provided evidence.
     #[arg(long, requires="id", conflicts_with_all=["tone","per_model","discard_existing","clear_only","extended","structure","mic_map","scene_key"])]
     unverified: bool,
+    /// Reverse shared mic levels, mic switches and visible room controls on 1–16 exact models. No IR selection.
+    #[arg(long, requires="id", conflicts_with_all=["mic_bypass","two_switch_shared","two_switch_scene","bypass_only","per_model","tone","unverified","extended","discard_existing","clear_only","structure","parallel","mic_map","scene_key","scene_batch","coupled_selector","looper_menu","evidence","library","catalog","revision","restore_retained"])]
+    cabinet: bool,
     /// Test both mic bypass switches on one reviewed cabinet, restoring each separately.
     #[arg(long, requires="id", conflicts_with_all=["bypass_only","per_model","tone","unverified","extended","discard_existing","clear_only","structure","mic_map","scene_key","scene_batch","coupled_selector","looper_menu","evidence"])]
     mic_bypass: bool,
+    /// Enable and restore a bypassed plugin on a disconnected row. Require all eight initial bypass flags.
+    #[arg(long, requires="id", conflicts_with_all=["cabinet","bypass_only","mic_bypass","per_model","tone","unverified","extended","discard_existing","clear_only","structure","parallel","mic_map","scene_key","scene_batch","coupled_selector","looper_menu","evidence","library","catalog","revision","restore_retained"])]
+    inserted_bypass: bool,
+    /// Reverse one shared setting with two measured prerequisites from the same complete v6 trial.
+    #[arg(long, requires_all=["id","evidence"], conflicts_with_all=["bypass_only","mic_bypass","inserted_bypass","per_model","tone","unverified","extended","discard_existing","clear_only","structure","parallel","mic_map","scene_key","scene_batch","coupled_selector","looper_menu","library","catalog","revision","restore_retained","two_switch_scene"])]
+    two_switch_shared: Option<String>,
+    /// Assign one setting after both its v6 prerequisite trials and its v15 shared reversal.
+    #[arg(long, requires_all=["id","evidence"], conflicts_with_all=["bypass_only","mic_bypass","inserted_bypass","per_model","tone","unverified","extended","discard_existing","clear_only","structure","parallel","mic_map","scene_key","scene_batch","coupled_selector","looper_menu","library","catalog","revision","restore_retained","two_switch_shared"])]
+    two_switch_scene: Option<String>,
     /// Test and reverse only shared bypass on ordinary numeric models.
     #[arg(long, requires="id", conflicts_with_all=["per_model","tone","unverified","extended","discard_existing","clear_only","structure","mic_map","scene_key","scene_batch","coupled_selector","looper_menu","evidence"])]
     bypass_only: bool,
@@ -52,8 +64,8 @@ pub struct Options {
     /// Test and reverse each choice of one exact Looper X configuration menu on a clean isolated blank.
     #[arg(long,requires="id",conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only","mic_map","scene_key","unverified","evidence"])]
     looper_menu: Option<String>,
-    /// Verify structural edits on a disconnected test row using a fixed sequence.
-    #[arg(long, value_parser = ["remove","replace","move"], conflicts_with_all = ["tone","id","per_model","extended","discard_existing","clear_only","evidence"])]
+    /// Verify structural edits on a disconnected test row. Transfer, collapse and the stereo probe require --parallel.
+    #[arg(long, value_parser = ["remove","replace","move","transfer","collapse","stereo"], conflicts_with_all = ["tone","id","per_model","extended","discard_existing","clear_only","evidence"])]
     structure: Option<String>,
     /// Verify the chosen edit on both branches of a disconnected split.
     // Clap waives a requirement if a different option conflicts with it.
@@ -70,9 +82,9 @@ pub struct Options {
     /// Test assigning one ordinary catalog control to scenes, editing A and reversing it on an isolated row.
     #[arg(long,requires="id",conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only","mic_map"])]
     scene_key: Option<String>,
-    /// Isolate controls or block bypass on A. Dependent and measured controls require shared evidence.
-    #[arg(long, requires="id", value_parser=["numeric","switches","all","dependent","measured","bypass"],
-        requires_if("dependent","evidence"), requires_if("measured","evidence"),
+    /// Isolate controls or block bypass on A. Sync requires a complete shared trial of SYNC, note and time or rate.
+    #[arg(long, requires="id", value_parser=["numeric","switches","all","dependent","measured","bypass","shared-bypass","shared","activated","sync"],
+        requires_if("dependent","evidence"), requires_if("measured","evidence"), requires_if("shared-bypass","evidence"), requires_if("shared","evidence"), requires_if("activated","evidence"), requires_if("sync","evidence"),
         conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only","mic_map","scene_key","unverified","looper_menu"])]
     scene_batch: Option<String>,
     /// Maximum number of eligible controls to exercise per model. Zero includes all.
@@ -110,6 +122,14 @@ impl Options {
             !self.parallel || self.structure.is_some(),
             "--parallel requires a selected --structure operation"
         );
+        ensure!(
+            self.parallel
+                || !matches!(
+                    self.structure.as_deref(),
+                    Some("transfer" | "collapse" | "stereo")
+                ),
+            "transfer, collapse and stereo require --parallel"
+        );
         let backup = archive::checked(&self.capture)?;
         let isolation = Isolation {
             xlr_disconnected: self.xlr_disconnected,
@@ -120,10 +140,40 @@ impl Options {
             self.evidence.is_empty()
                 || self.tone.is_some()
                 || self.unverified
-                || matches!(self.scene_batch.as_deref(), Some("dependent" | "measured")),
-            "use --evidence with --tone, --unverified or a dependent or measured scene batch"
+                || self.two_switch_shared.is_some()
+                || self.two_switch_scene.is_some()
+                || matches!(
+                    self.scene_batch.as_deref(),
+                    Some(
+                        "dependent"
+                            | "measured"
+                            | "shared-bypass"
+                            | "shared"
+                            | "activated"
+                            | "sync"
+                    )
+                ),
+            "use --evidence with --tone, --unverified, a two-switch trial or a scene batch that requires shared evidence"
         );
-        let plan = if let Some(key) = self.coupled_selector {
+        let plan = if let Some(key) = self
+            .two_switch_shared
+            .as_deref()
+            .or(self.two_switch_scene.as_deref())
+        {
+            let [id] = self.id.as_slice() else {
+                anyhow::bail!("choose one QC two-switch model")
+            };
+            let book = with_evidence(Catalog::from_target(backup.qc_catalog()?)?, self.evidence)?;
+            VerificationPlan::two_switch(
+                backup.vacant()?,
+                self.spare,
+                *id,
+                key,
+                self.two_switch_scene.is_some(),
+                isolation,
+                &book,
+            )?
+        } else if let Some(key) = self.coupled_selector {
             let [id] = self.id.as_slice() else {
                 anyhow::bail!("choose only --id 18012 with --coupled-selector")
             };
@@ -152,11 +202,15 @@ impl Options {
                 anyhow::bail!("choose only --id 27000 with --looper-menu")
             };
             VerificationPlan::looper_menu(backup.vacant()?, self.spare, *id, &key, isolation)?
+        } else if self.cabinet {
+            VerificationPlan::cabinet(backup.vacant()?, self.spare, &self.id, isolation)?
         } else if self.mic_bypass {
             let [id] = self.id.as_slice() else {
                 anyhow::bail!("choose a single QC cabinet for --mic-bypass");
             };
             VerificationPlan::mic_bypass(backup.vacant()?, self.spare, *id, isolation)?
+        } else if self.inserted_bypass {
+            VerificationPlan::inserted_bypass(backup.vacant()?, self.spare, &self.id, isolation)?
         } else if self.bypass_only {
             VerificationPlan::bypass_only(backup.vacant()?, self.spare, &self.id, isolation)?
         } else if self.unverified {
@@ -196,10 +250,25 @@ impl Options {
                 VerificationPlan::structure(backup.vacant()?, self.spare, kind, isolation)?
             }
         } else if let Some(kind) = self.scene_batch {
-            if matches!(kind.as_str(), "dependent" | "measured") {
+            if matches!(
+                kind.as_str(),
+                "dependent" | "measured" | "shared-bypass" | "shared" | "activated" | "sync"
+            ) {
                 let book =
                     with_evidence(Catalog::from_target(backup.qc_catalog()?)?, self.evidence)?;
-                if kind == "measured" {
+                if matches!(
+                    kind.as_str(),
+                    "shared-bypass" | "shared" | "activated" | "sync"
+                ) {
+                    VerificationPlan::shared_scene_batch(
+                        backup.vacant()?,
+                        self.spare,
+                        &self.id,
+                        &kind,
+                        isolation,
+                        &book,
+                    )?
+                } else if kind == "measured" {
                     VerificationPlan::measured_scene_batch(
                         backup.vacant()?,
                         self.spare,

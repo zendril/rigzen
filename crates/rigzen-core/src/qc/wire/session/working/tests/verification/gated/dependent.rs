@@ -1,6 +1,7 @@
 //! A gate may be inspected, never assigned or changed by this trial.
 use super::*;
 
+mod activated;
 mod pair;
 
 fn plan(book: &qc::Catalog) -> Result<VerificationPlan> {

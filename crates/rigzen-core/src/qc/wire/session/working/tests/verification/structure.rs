@@ -2,7 +2,7 @@
 //! verification request encoder never supplies the synthetic response.
 use super::*;
 use crate::qc::{source::repository::tests::structure_catalog, wire::StructuralTest};
-use StructuralTest::{Move, Remove, Replace};
+use StructuralTest::{Collapse, Move, Remove, Replace, Transfer};
 mod parallel;
 mod proof;
 use std::collections::BTreeMap;
@@ -62,14 +62,30 @@ impl Board {
             self.receiver.grid.chains[2].split_control_points = vec![Split { split: 1, mix: 4 }];
             return Ok(());
         }
+        if self.kind == Collapse && count == 5 {
+            assert_eq!(request.action, 1);
+            assert!(request.id > 0);
+            let mut split = vec![8];
+            prost::encoding::encode_varint(u64::MAX, &mut split);
+            split.push(16);
+            prost::encoding::encode_varint(u64::MAX, &mut split);
+            assert_eq!(
+                &raw[request.encoded_len()..],
+                &bytes(26, &bytes(90, &[bytes(50, &split), vec![112, 2]].concat()))
+            );
+            self.receiver.grid.chains[2].split_control_points = vec![Split { split: -1, mix: -1 }];
+            return Ok(());
+        }
         let (id, row, col) = if self.parallel {
             match (self.kind, count) {
                 (_, 2) | (Replace, 7) => (16005, 2u8, 1u8),
+                (Collapse, 3) => (10, 3, 2),
+                (Collapse, 4) => (0, 3, 2),
                 (_, 3) | (Replace, 8) => (16005, 3, 1),
                 (Replace, 4 | 10) => (4003, 2, 2),
                 (Replace, 5 | 13) => (4003, 3, 2),
-                (Replace, 9 | 11) | (Move | Remove, 4) | (Remove, 6) => (10, 2, 2),
-                (Replace, 12 | 14) | (Move | Remove, 7) | (Remove, 9) => (10, 3, 2),
+                (Replace, 9 | 11) | (Move | Remove | Transfer, 4) | (Remove, 6) => (10, 2, 2),
+                (Replace, 12 | 14) | (Move | Remove | Transfer, 7) | (Remove, 9) => (10, 3, 2),
                 (Remove, 5) => (0, 2, 2),
                 (Remove, 8) => (0, 3, 2),
                 _ => panic!("unexpected QC parallel request"),
@@ -123,13 +139,18 @@ impl Board {
         Ok(())
     }
     fn drop_cell(&mut self, raw: &[u8]) {
-        assert_eq!(self.kind, Move);
+        assert!(matches!(self.kind, Move | Transfer));
         let (row, from, to) = match (self.parallel, self.receiver.edits) {
             (false, 3) | (true, 5) => (2u8, 2u8, 4u8),
             (false, 4) | (true, 6) => (2, 4, 2),
             (true, 8) => (3, 2, 4),
             (true, 9) => (3, 4, 2),
             _ => panic!("unplanned QC move"),
+        };
+        let (row, target) = match (self.kind, self.receiver.edits) {
+            (Transfer, 5 | 9) => (2, 3),
+            (Transfer, 6 | 8) => (3, 2),
+            _ => (row, row),
         };
         let mut lanes = vec![];
         for lane in &self.receiver.grid.chains {
@@ -142,11 +163,23 @@ impl Board {
         assert_eq!(
             raw,
             [
-                bytes(18, &[8, row, 16, from, 24, row, 32, to, 40, 1]),
+                bytes(18, &[8, row, 16, from, 24, target, 32, to, 40, 1]),
                 bytes(26, &lanes)
             ]
             .concat()
         );
+        if self.kind == Transfer {
+            let grid = &mut self.receiver.grid;
+            let (from, to) = (from as usize, to as usize);
+            let (row, target) = (row as usize, target as usize);
+            let moved = std::mem::take(&mut grid.chains[row].models[from]);
+            grid.chains[row].models[from] =
+                std::mem::replace(&mut grid.chains[target].models[to], moved);
+            let mask = std::mem::take(&mut grid.bypass[row].columns[from]);
+            grid.bypass[row].columns[from] =
+                std::mem::replace(&mut grid.bypass[target].columns[to], mask);
+            return;
+        }
         self.receiver.grid.chains[usize::from(row)]
             .models
             .swap(from as usize, to as usize);

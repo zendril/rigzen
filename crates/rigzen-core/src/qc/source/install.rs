@@ -45,6 +45,10 @@ pub(in crate::qc) fn isolated_split(id: u64, points: Split) -> Result<(u16, Vec<
     action::Action::Split { row: 2, points }.request(id, 'A')
 }
 
+pub(in crate::qc) fn isolated_clear_split(id: u64) -> Result<(u16, Vec<u8>)> {
+    grid_requests::clear_split(id, 2)
+}
+
 pub(in crate::qc) fn isolated_bypass(
     id: u64,
     column: u8,

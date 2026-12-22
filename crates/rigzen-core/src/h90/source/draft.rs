@@ -129,7 +129,16 @@ impl Tone {
                 "unknown H90 algorithm on {side}. Supply the captured catalog for additional effects and omit B for Thru"
             );
             if BOOK.named(&bank.algorithm).is_some() {
+                // The alternate pinned Rotary schema has Mod Sense in
+                // place of the standalone model's Mod Rate. Only its
+                // fully matched native layout can authorize that override.
+                let sense = (side == 'A' && bank.algorithm == "Rotary" && bank.reference.is_some())
+                    .then(|| bank.controls.remove("Mod Sense"))
+                    .flatten();
                 bank.normalize(side, Mode::Program, true, None)?;
+                if let Some(value) = sense {
+                    bank.controls.insert("Mod Sense".into(), value);
+                }
             }
         }
         Ok(())

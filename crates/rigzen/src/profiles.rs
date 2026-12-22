@@ -4,6 +4,7 @@ use crate::{Command, tone, write_new};
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
 use rigzen_core::device_profile::{self as data, DeviceProfile};
+use rigzen_core::inventory::profile::qualification;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -23,6 +24,17 @@ pub(crate) struct Selection {
     /// Use explicitly installed profiles from this local directory.
     #[arg(long, global = true, value_name = "DIR")]
     profile_dir: Option<PathBuf>,
+    /// Rebuild operation evidence for one pending profile from this inventory manifest.
+    #[arg(
+        long,
+        global = true,
+        value_name = "MANIFEST",
+        requires = "qualification_sha256"
+    )]
+    qualify_with: Option<PathBuf>,
+    /// Approval for the exact offline result of profiles qualify.
+    #[arg(long, global = true, value_name = "DIGEST", requires = "qualify_with")]
+    qualification_sha256: Option<String>,
 }
 
 fn read(path: &Path) -> Result<Vec<u8>> {
@@ -54,6 +66,27 @@ impl Selection {
                 .collect::<Result<_>>()?
         };
         data::activate(profiles)?;
+        if let Some(path) = self.qualify_with.as_ref() {
+            let status = data::status()?;
+            let mut pending = status["profiles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|p| p["requires_offline"] == true);
+            let device = pending
+                .next()
+                .and_then(|p| p["device"].as_str())
+                .context("no pending device profile")?;
+            ensure!(
+                pending.next().is_none(),
+                "qualify one pending device profile at a time"
+            );
+            let digest = self
+                .qualification_sha256
+                .as_deref()
+                .context("missing profile qualification approval")?;
+            qualification::activate(&crate::inventory::from_manifest(path)?, device, digest)?;
+        }
         // No session recording, inventory claims, or approval previews from
         // changed declarations. Guard the transport boundary independently.
         let offline = match command {
@@ -94,6 +127,7 @@ impl Selection {
             .into_iter()
             .map(|p| ("--device-profile", p))
             .chain(self.profile_dir.map(|p| ("--profile-dir", p)))
+            .chain(self.qualify_with.map(|p| ("--qualify-with", p)))
         {
             args.push(flag.to_owned());
             args.push(
@@ -102,6 +136,9 @@ impl Selection {
                     .context("MCP profile paths must be UTF-8")?
                     .to_owned(),
             );
+        }
+        if let Some(digest) = self.qualification_sha256 {
+            args.extend(["--qualification-sha256".into(), digest]);
         }
         Ok(args)
     }
@@ -238,6 +275,15 @@ enum Action {
         #[command(flatten)]
         filter: crate::inventory::Filter,
     },
+    /// Recheck a selected profile's additional operations against original local evidence.
+    Qualify {
+        device: String,
+        #[arg(long)]
+        manifest: PathBuf,
+        /// Request qualified QC copy edits or exact H90 measured display input.
+        #[arg(long, requires = "out", conflicts_with = "mcp")]
+        propose: bool,
+    },
     /// Revalidate a tone across two pinned profiles. Defaults to preview only.
     Migrate {
         #[arg(long)]
@@ -302,6 +348,19 @@ impl Inputs {
                     return assistant::serve(page, Some(inputs));
                 }
                 page
+            }
+            Action::Qualify {
+                device,
+                manifest,
+                propose,
+            } => {
+                let inputs = crate::inventory::from_manifest(&manifest)?;
+                if propose {
+                    ensure!(self.out.is_some() && !self.mcp, "use --propose with --out");
+                    serde_json::to_value(qualification::propose_for(&inputs, &device)?)?
+                } else {
+                    qualification::review(&inputs, &device)?
+                }
             }
             Action::Status => data::status()?,
             Action::Install {

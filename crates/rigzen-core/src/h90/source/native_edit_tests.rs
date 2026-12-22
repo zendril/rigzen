@@ -41,7 +41,13 @@ fn every_extra_binding_uses_an_independent_display_domain_and_round_trips() -> R
             Profile::Objects { codes, objects, .. } => (codes, objects),
             Profile::Json { codes, fields, .. } => (codes, fields),
         };
-        assert!(!codes.is_empty() && !keys.is_empty());
+        assert!(!codes.is_empty());
+        if keys.is_empty() {
+            assert!(
+                matches!(profile, Profile::Objects { independent,.. } if !independent.is_empty())
+            );
+            continue;
+        }
         assert_eq!(keys.values().collect::<BTreeSet<_>>().len(), keys.len());
         let mut side = effect(codes[0])?;
         let mut starts = json!({"algorithm_name":name});
@@ -633,5 +639,94 @@ fn auto_selection_considers_controls_once_and_never_switches_a_pinned_sound() ->
     assert_eq!(checks["algorithms"], 3);
     assert_eq!(checks["controls"], checks["unchanged_repeats"]);
     assert_eq!(checks["device_writes"], 0);
+    Ok(())
+}
+
+#[test]
+fn saved_pairs_require_both_known_typed_properties_and_no_assignment() -> Result<()> {
+    for (name, key) in [
+        ("PolyFlex", "Mix:1-obj"),
+        ("Polyphony", "AutoEQAmount-obj"),
+        ("Prism Shift", "AutoEQAmount:1-obj"),
+        ("Instant Flanger", "hipc-obj"),
+    ] {
+        let Profile::Objects {
+            independent, codes, ..
+        } = &PROFILES[name]
+        else {
+            unreachable!()
+        };
+        let [first, last] = Effect::save_points(name, key).unwrap();
+        let mut original = effect(codes[0])?;
+        let obj = |pair: (f32, f32)| Object {
+            name: key.to_owned(),
+            properties: vec![(0, 1, pair.0.to_bits()), (1, 1, pair.1.to_bits())],
+        };
+        original.objects.push(obj(first));
+        let inspect =
+            |e: &Effect| reviewed_object(name, independent[key], key, e, &BTreeSet::from([key]));
+        let (_, control) = inspect(&original).unwrap();
+        assert!(
+            control
+                .value(&ControlValue::Number(f64::from(first.0) + 0.5))
+                .is_err()
+        );
+        let mut next = original.clone();
+        control.apply(&mut next, last.0)?;
+        assert!(next.objects[0] == obj(last));
+        let mut restored = readback(next)?;
+        inspect(&restored)
+            .unwrap()
+            .1
+            .apply(&mut restored, first.0)?;
+        assert!(original == restored);
+        for fault in 0..5 {
+            let mut other = original.clone();
+            match fault {
+                0 => other.objects[0].properties[1].2 += 1,
+                1 => other.objects[0].properties[0].2 += 1,
+                2 => other.objects[0].properties.push((2, 3, 0)),
+                3 => other.objects.push(obj(first)),
+                _ => other.assignments.push(Record {
+                    kind: 1,
+                    data: [0; 32],
+                    target: key.into(),
+                }),
+            }
+            assert!(inspect(&other).is_none());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn trigger_requires_two_unassigned_amounts_and_excludes_manual() -> Result<()> {
+    let mut original = effect(0)?;
+    original.objects = vec![
+        row("CHANCE-obj", 19.),
+        row("ENVSENS-obj", 23.),
+        Object {
+            name: "TRIGMODE-obj".into(),
+            properties: vec![(0, 3, 1)],
+        },
+    ];
+    let dir = BTreeSet::from(["CHANCE-obj", "ENVSENS-obj", "TRIGMODE-obj"]);
+    let t = trigger_mode(&original, &dir).unwrap();
+    assert!(t.value(&ControlValue::Label("Manual".into())).is_err());
+    assert!(t.value(&ControlValue::Number(2.)).is_err());
+    let mut next = original.clone();
+    t.apply(&mut next, t.value(&ControlValue::Label("Chance".into()))?)?;
+    let mut back = readback(next)?;
+    trigger_mode(&back, &dir).unwrap().apply(&mut back, 1.)?;
+    assert!(original == back);
+    for key in dir.iter().copied() {
+        let mut bad = original.clone();
+        bad.assignments.push(Record {
+            kind: 1,
+            data: [0; 32],
+            target: key.into(),
+        });
+        assert!(trigger_mode(&bad, &dir).is_none());
+    }
     Ok(())
 }

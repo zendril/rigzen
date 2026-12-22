@@ -1,5 +1,6 @@
-//! The two supported Stutter modes must be exercised together before a
-//! player can keep either working value. The saved program is never edited.
+//! Restricted binary selectors need one complete exercise per address.
+//! The saved program is never edited. Stutter also needs both dependent
+//! amounts at their original values before changing trigger mode.
 use super::*;
 use wire_live::Row;
 
@@ -9,15 +10,17 @@ impl LiveSession {
     pub(super) fn restore_targets(&self) -> impl Iterator<Item = &Target> {
         self.targets
             .iter()
-            .filter(|t| !t.stutter_trigger())
+            .filter(|t| !t.guarded_choice())
             .chain(self.pending_position.iter())
-            .chain(self.targets.iter().filter(|t| t.stutter_trigger()))
+            .chain(self.targets.iter().filter(|t| t.guarded_choice()))
     }
 
     pub(super) fn trigger_available(&self, t: &Target, row: &Row, item: &mut Value) -> bool {
-        item["choices"] = json!(["Chance", "Envelope"]);
-        let known = live_targets::stutter::selector(row) && !self.manual.protects(t);
-        if known && self.tested_triggers[t.address[0] as usize] {
+        if t.stutter_trigger() {
+            item["choices"] = json!(["Chance", "Envelope"]);
+        }
+        let known = t.matches_choice(row) && !self.manual.protects(t);
+        if known && self.tested_menus.contains(&t.address) {
             return true;
         }
         item["editable"] = false.into();
@@ -49,21 +52,45 @@ impl LiveSession {
         earlier: &[Move],
     ) -> Result<()> {
         let bank = target.address[0];
-        ensure!(
-            row.address == target.address && live_targets::stutter::selector(row),
-            "unverified H90 Stutter trigger mode"
-        );
+        ensure!(target.matches_choice(row), "unverified H90 selector");
         match request {
-            LiveRequest::Exercise { changes } => ensure!(
-                changes.len() == 1,
-                "exercise H90 Stutter Trigger Mode alone"
-            ),
+            LiveRequest::Exercise { changes } => {
+                ensure!(changes.len() == 1, "exercise the H90 selector alone")
+            }
             LiveRequest::Change { changes } => ensure!(
-                changes.len() == 1 && self.tested_triggers[bank as usize],
-                "exercise H90 Stutter Trigger Mode first, then change it alone"
+                changes.len() == 1 && self.tested_menus.contains(&target.address),
+                "exercise the H90 selector first, then change it alone"
             ),
             LiveRequest::Restore {} => (),
-            _ => anyhow::bail!("invalid H90 Stutter trigger request"),
+            _ => anyhow::bail!("invalid H90 selector request"),
+        }
+        if !target.stutter_trigger() {
+            // A measured dependent must be back at its starting point
+            // before the selector can leave its current mode.
+            for amount in self.targets.iter().filter(|t| t.address[0] == bank) {
+                if self
+                    .activation(amount, rows)
+                    .is_some_and(|a| a.selector == target.control)
+                {
+                    let row = rows
+                        .iter()
+                        .find(|r| r.address == amount.address)
+                        .context("missing H90 selector dependency")?;
+                    let restoring = matches!(request, LiveRequest::Restore {})
+                        && earlier.iter().any(|step| {
+                            step.address == amount.address && step.reverse
+                                && matches!(&step.expected, Expected::Measured(point)
+                                    if point.row.value == amount.current && point.row.position == amount.position)
+                        });
+                    ensure!(
+                        !self.manual.protects(amount)
+                            && ((row.value == amount.current && row.position == amount.position)
+                                || restoring),
+                        "restore the dependent H90 setting before changing its selector"
+                    );
+                }
+            }
+            return Ok(());
         }
         for index in [4, 5] {
             let address = [bank, 6, index];
@@ -117,11 +144,11 @@ impl LiveRevision {
             && let Some(target) = session
                 .targets
                 .iter()
-                .find(|t| t.address == forward.address && t.stutter_trigger())
+                .find(|t| t.address == forward.address && t.guarded_choice())
             && matches!(forward.expected, Expected::Scalar(v) if Some(v) == target.probe())
             && matches!(reverse.expected, Expected::Scalar(v) if v == target.current)
         {
-            session.tested_triggers[forward.address[0] as usize] = true;
+            session.tested_menus.insert(forward.address);
         }
     }
 }
@@ -238,17 +265,17 @@ mod tests {
             json!({"verified":true}),
         ];
         receipt.confirm_trigger(&mut session);
-        assert_eq!(session.tested_triggers, [false, false]);
+        assert_eq!(session.tested_menus, BTreeSet::new());
         for step in &mut receipt.steps {
             step.address = trigger.address;
         }
         receipt.confirm_trigger(&mut session);
-        assert_eq!(session.tested_triggers, [false, false]);
+        assert_eq!(session.tested_menus, BTreeSet::new());
         receipt.steps[0].expected = Expected::Scalar(0.);
         receipt.steps[1].expected = Expected::Scalar(1.);
         receipt.review["interrupted_after"] = json!(2);
         receipt.confirm_trigger(&mut session);
-        assert_eq!(session.tested_triggers, [false, false]);
+        assert_eq!(session.tested_menus, BTreeSet::new());
         receipt
             .review
             .as_object_mut()
@@ -256,10 +283,10 @@ mod tests {
             .remove("interrupted_after");
         receipt.evidence[1]["verified"] = false.into();
         receipt.confirm_trigger(&mut session);
-        assert_eq!(session.tested_triggers, [false, false]);
+        assert_eq!(session.tested_menus, BTreeSet::new());
         receipt.evidence[1]["verified"] = true.into();
         receipt.confirm_trigger(&mut session);
-        assert_eq!(session.tested_triggers, [true, false]);
+        assert_eq!(session.tested_menus, BTreeSet::from([trigger.address]));
         assert!(session.trigger_available(&trigger, &rows[0], &mut json!({})));
         session.check_trigger(&trigger, &rows[0], &rows, &request(false, false), &[])?;
         assert!(
@@ -292,7 +319,7 @@ mod tests {
             if row.value == t.current {
                 continue;
             }
-            if t.stutter_trigger() {
+            if t.guarded_choice() {
                 session.check_trigger(t, row, &rows, &restore, &moves)?;
                 assert!(
                     session

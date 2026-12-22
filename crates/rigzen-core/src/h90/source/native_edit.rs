@@ -11,8 +11,24 @@ use crate::h90::{
 use display::{DISPLAY, Domain};
 use std::sync::LazyLock;
 
+#[path = "native_guarded.rs"]
+pub(super) mod guarded;
 #[path = "native_legacy.rs"]
 mod legacy;
+#[path = "native_measured.rs"]
+mod measured;
+#[path = "native_reviewed.rs"]
+mod reviewed;
+use reviewed::{point, reviewed_object, trigger_mode};
+
+pub(super) fn verified_layout(
+    name: &str,
+    side: char,
+    effect: &Effect,
+    fields: &serde_json::Map<String, Value>,
+) -> bool {
+    legacy::keys(name, side, effect, fields).is_some()
+}
 
 #[cfg(test)]
 #[path = "native_edit_tests.rs"]
@@ -26,6 +42,12 @@ enum Profile {
     Objects {
         codes: Vec<u32>,
         objects: Keys,
+        /// Exact native object + working index, for raw domains that
+        /// differ from the abstract display documentation.
+        #[serde(default)]
+        independent: BTreeMap<String, u32>,
+        #[serde(default)]
+        position_pairs: BTreeMap<String, [(f32, f32); 2]>,
         #[serde(default)]
         tempo_independent: BTreeSet<String>,
     },
@@ -65,6 +87,8 @@ pub(super) fn validate_profile(
                 Profile::Objects {
                     codes,
                     objects,
+                    independent,
+                    position_pairs,
                     tempo_independent,
                 } => {
                     let menus = catalog
@@ -84,6 +108,40 @@ pub(super) fn validate_profile(
                                 .all(|k| objects.contains_key(k) || menus.contains(k.as_str())),
                         "invalid H90 object controls for {name}"
                     );
+                    let mut labels = BTreeSet::new();
+                    ensure!(
+                        position_pairs.keys().all(|k| independent.contains_key(k)),
+                        "orphaned H90 position pair"
+                    );
+                    for (key, &index) in independent {
+                        let domain = catalog
+                            .live
+                            .numeric(name, index)
+                            .context("missing H90 working domain")?;
+                        ensure!(
+                            match (domain.widget, position_pairs.get(key)) {
+                                (31, Some([a, b])) =>
+                                    a.0 < b.0
+                                        && a.1 < b.1
+                                        && [a, b].into_iter().all(|&(value, position)| {
+                                            (domain.min..=domain.max).contains(&value)
+                                                && (0.0..=1.0).contains(&position)
+                                        }),
+                                (1, None) => domain.step.is_none(),
+                                _ => false,
+                            } && labels.insert(domain.label)
+                                && !objects.contains_key(domain.label)
+                                && !objects.values().any(|s| s == key)
+                                && !menus.contains(domain.label)
+                                && layout.controls.get(index as usize).is_some_and(|k| k
+                                    .saved
+                                    .as_ref()
+                                    == Some(key)
+                                    && k.object == *key
+                                    && k.kind == NativeKind::Float),
+                            "invalid H90 object field {name}.{key}"
+                        );
+                    }
                     (codes, objects)
                 }
                 Profile::Json {
@@ -120,7 +178,8 @@ pub(super) fn validate_profile(
         ensure!(
             !codes.is_empty()
                 && codes.iter().collect::<BTreeSet<_>>().len() == codes.len()
-                && !keys.is_empty(),
+                && (!keys.is_empty()
+                    || matches!(profile,Profile::Objects{independent,..} if !independent.is_empty())),
             "invalid H90 native effect codes or controls for {name}"
         );
         for (label, key) in keys {
@@ -157,6 +216,15 @@ enum Range {
     Registered(&'static Field),
     Display(&'static Domain),
     Menu(&'static str),
+    /// Exactly two direct scalars, never a range or a taper.
+    Points([f32; 2], &'static str),
+    /// Preserve an existing in-bounds raw scalar. The only other
+    /// supported scalar is a separately measured working value.
+    Measured {
+        min: f32,
+        max: f32,
+        tested: f32,
+    },
     Observed {
         min: f64,
         max: f64,
@@ -169,6 +237,8 @@ impl Range {
     fn accepts(self, n: f64) -> bool {
         match self {
             Self::Registered(f) => effects::valid(f, n),
+            Self::Points(points, _) => points.iter().any(|&v| f64::from(v) == n),
+            Self::Measured { tested, .. } => f64::from(tested) == n,
             Self::Observed { min, max, .. } => (min..=max).contains(&n),
             Self::Menu(labels) => {
                 n.fract() == 0. && (0.0..labels.split(',').count() as f64).contains(&n)
@@ -188,7 +258,8 @@ impl Range {
     // range once encoded. Admit only its exact f32 image on readback, never
     // widen the requested domain or substitute the nearest supported value.
     fn accepts_encoded(self, n: f32) -> bool {
-        self.accepts(f64::from(n))
+        matches!(self, Self::Measured {min,max,..} if (min..=max).contains(&n))
+            || self.accepts(f64::from(n))
             || matches!(self, Self::Display(Domain::Number { requires: None, .. }))
                 && self
                     .endpoints()
@@ -201,6 +272,10 @@ impl Range {
             Self::Registered(f) => json!({"kind":"number","unit":f.unit,"min":f.min,"max":f.max,
                 "integer":f.integer,"choices":f.choices,"labels":f.labels}),
             Self::Display(d) => json!(d),
+            Self::Points(values, unit) => json!({"kind":"values","values":values,"unit":unit}),
+            Self::Measured { tested, .. } => {
+                json!({"kind":"values","values":[tested],"unit":"raw"})
+            }
             Self::Observed {
                 min,
                 max,
@@ -217,6 +292,8 @@ impl Range {
     fn endpoints(self) -> [f64; 2] {
         match self {
             Self::Registered(f) => [f.min, f.max],
+            Self::Points(points, _) => points.map(f64::from),
+            Self::Measured { min, tested, .. } => [min.into(), tested.into()],
             Self::Observed { min, max, .. } => [min, max],
             Self::Menu(labels) => [0., (labels.split(',').count() - 1) as f64],
             Self::Display(Domain::Number { min, max, .. }) => [*min, *max],
@@ -238,6 +315,7 @@ struct Control {
 #[derive(Clone, Copy)]
 enum Encoding {
     Object,
+    Positioned([(f32, f32); 2]),
     ObjectInteger,
     Decimal,
     Integer,
@@ -249,6 +327,7 @@ impl Control {
     fn describe(&self) -> Value {
         let encoding = match self.encoding {
             Encoding::Object => "object_float32",
+            Encoding::Positioned(_) => "object_value_position",
             Encoding::ObjectInteger => "object_integer",
             Encoding::Decimal => "json_float",
             Encoding::Integer => "json_integer",
@@ -295,19 +374,29 @@ impl Control {
             return Ok(());
         }
         match self.encoding {
-            Encoding::Object | Encoding::ObjectInteger => {
+            Encoding::Object | Encoding::Positioned(_) | Encoding::ObjectInteger => {
                 let object = effect
                     .objects
                     .iter_mut()
                     .find(|o| o.name == self.key)
                     .context("missing H90 control object")?;
+                if let Encoding::Positioned(points) = self.encoding {
+                    let position = object
+                        .properties
+                        .iter_mut()
+                        .find(|(i, k, _)| (*i, *k) == (1, 1))
+                        .context("missing saved H90 position")?;
+                    position.2 = point(&points, next)
+                        .context("unknown H90 scalar and position")?
+                        .to_bits();
+                }
                 let value = object
                     .properties
                     .iter_mut()
                     .find(|(id, _, _)| *id == 0)
                     .context("missing H90 control property")?;
                 value.2 = match (self.encoding, value.1) {
-                    (Encoding::Object, 1) => next.to_bits(),
+                    (Encoding::Object | Encoding::Positioned(_), 1) => next.to_bits(),
                     (Encoding::ObjectInteger, 3) => next as u32,
                     _ => bail!("H90 control property type changed"),
                 };
@@ -359,7 +448,9 @@ fn objects(name: &str, effect: &Effect, groups: &[ControlGroup]) -> Controls {
     let Some(Profile::Objects {
         codes,
         objects: keys,
+        independent,
         tempo_independent,
+        ..
     }) = PROFILES.get(name)
     else {
         return Controls::new();
@@ -428,6 +519,21 @@ fn objects(name: &str, effect: &Effect, groups: &[ControlGroup]) -> Controls {
             ))
         })
         .collect();
+    if !tempo_sync {
+        for (key, &index) in independent {
+            if let Some((label, control)) = reviewed_object(name, index, key, effect, &directory) {
+                controls.insert(label, control);
+            }
+        }
+        if name == "Stutter"
+            && effect.code == 0
+            && controls.contains_key("Chance")
+            && controls.contains_key("Env Sens")
+            && let Some(c) = trigger_mode(effect, &directory)
+        {
+            controls.insert("Trigger Mode", c);
+        }
+    }
     // Quant Error is conditional on a separate, exact menu value. Both
     // objects must be present, independent and unassigned on this side.
     if name == "VocalShift"
@@ -626,12 +732,14 @@ fn payload_controls(name: &str, side: char, effect: &Effect, raw: &[u8]) -> Opti
     let version = fields.get("version")?.as_str()?;
     let mut blocked = BTreeSet::new();
     let mut candidates = Vec::new();
+    let mut checked_layout = false;
     if let Some(model) = registered(name, effect, &fields) {
         blocked = registered_targets(model, side, effect)?;
         for f in &model.controls {
             candidates.push((f.name, f.key, Range::Registered(f), f.integer));
         }
     } else if let Some(keys) = legacy::keys(name, side, effect, &fields) {
+        checked_layout = true;
         for (label, key, range) in keys {
             candidates.push((label, key, range, false));
         }
@@ -684,11 +792,25 @@ fn payload_controls(name: &str, side: char, effect: &Effect, raw: &[u8]) -> Opti
                 // including unknown companions with the same key prefix.
                 let prefix = format!("{key}_");
                 if blocked.contains(key)
-                    || fields.keys().any(|k| k.starts_with(&prefix))
+                    || fields.keys().any(|k| {
+                        k.starts_with(&prefix)
+                            && !(checked_layout && legacy::preserved(name, key, k))
+                    })
                     || number_token(raw, key).is_err()
                 {
                     return None;
                 }
+                let requires = if name == "MicroPitch" && key == "mrat" {
+                    if !fields.get("shape")?.is_f64()
+                        || fields["shape"].as_f64() != Some(1.0)
+                        || fields.keys().any(|k| k.starts_with("shape_"))
+                    {
+                        return None;
+                    }
+                    Some(("Shape", "LFO"))
+                } else {
+                    None
+                };
                 let v = fields.get(key)?;
                 let encoding = if v.is_f64() {
                     Encoding::Decimal
@@ -710,9 +832,73 @@ fn payload_controls(name: &str, side: char, effect: &Effect, raw: &[u8]) -> Opti
                         original,
                         encoding,
                         tempo_sync,
-                        requires: None,
+                        requires,
                     },
                 ))
+            })
+            .collect(),
+    )
+}
+
+/// Bind named controllers through the captured directory and the same
+/// domain check used after a removal. This cannot synthesize a source.
+pub(super) fn mapped_objects(
+    name: &str,
+    effect: &Effect,
+    profile: &DeviceProfile,
+) -> BTreeMap<&'static str, (&'static str, Value)> {
+    let mut matched = BTreeMap::new();
+    let Some(groups) = profile.control_groups(name) else {
+        return matched;
+    };
+    if effect.payload.is_some() || effect.assignments.is_empty() {
+        return matched;
+    }
+    let mut unbound = effect.clone();
+    unbound.assignments.clear();
+    for (label, control) in objects(name, &unbound, groups) {
+        let key = control.key;
+        let records = effect
+            .assignments
+            .iter()
+            .filter(|r| r.target == key)
+            .collect::<Vec<_>>();
+        if records.is_empty()
+            || records
+                .iter()
+                .any(|r| legacy::controller_header(r).is_none())
+            || !effect
+                .objects
+                .iter()
+                .any(|o| o.name == key && o.properties.len() == 1)
+            || control.requires.is_some()
+        {
+            continue;
+        }
+        let mut removed = effect.clone();
+        removed.assignments.retain(|r| r.target != key);
+        if objects(name, &removed, groups)
+            .get(label)
+            .is_some_and(|c| c.key == key)
+        {
+            matched.insert(label, (key, control.describe()["domain"].clone()));
+        }
+    }
+    matched
+}
+
+pub(super) fn independent_decimals(
+    name: &str,
+    side: char,
+    effect: &Effect,
+) -> Option<Vec<(&'static str, &'static str)>> {
+    let fields = payload_controls(name, side, effect, effect.payload.as_deref()?)?;
+    Some(
+        fields
+            .into_iter()
+            .filter_map(|(label, c)| {
+                (matches!(c.encoding, Encoding::Decimal) && !c.tempo_sync && c.requires.is_none())
+                    .then_some((label, c.key))
             })
             .collect(),
     )
@@ -721,6 +907,9 @@ fn payload_controls(name: &str, side: char, effect: &Effect, raw: &[u8]) -> Opti
 fn inspect(name: &str, side: char, effect: &Effect, profile: &DeviceProfile) -> Controls {
     if let Some(raw) = &effect.payload {
         return payload_controls(name, side, effect, raw).unwrap_or_default();
+    }
+    if name == "Even-Vibe" && profile.control_groups(name).is_none() {
+        return reviewed::even_vibe(side, effect).unwrap_or_default();
     }
     profile
         .control_groups(name)
@@ -761,12 +950,55 @@ pub(super) fn controls(
     bank: &Bank,
     profile: &DeviceProfile,
 ) -> Result<()> {
-    let matches = inspect(&bank.algorithm, side, effect, profile);
-    let edits = bank.controls.iter().map(|(label, value)| {
+    let mut matches = inspect(&bank.algorithm, side, effect, profile);
+    if let Some(label) = guarded::requested(bank) {
+        let control = guarded::binding(
+            &bank.algorithm,
+            label,
+            effect,
+            profile.control_groups(&bank.algorithm).unwrap_or_default(),
+        )
+        .context("unverified H90 guarded selector field")?;
+        ensure!(
+            matches.insert(label, control).is_none(),
+            "ambiguous H90 guarded selector"
+        );
+    }
+    for (label, value) in &bank.controls {
+        if let ControlValue::Measured { measured, position } = value {
+            ensure!(
+                !matches.contains_key(label.as_str())
+                    && matches!(bank.reference, Some(Reference::Pinned(_))),
+                "a measured H90 point requires a unique field and pinned reference"
+            );
+            measured::apply(
+                effect,
+                side,
+                &bank.algorithm,
+                label,
+                profile,
+                *measured,
+                *position,
+            )?;
+        }
+    }
+    let edits = bank.controls.iter().filter(|(_,v)| !matches!(v,ControlValue::Measured {..})).map(|(label, value)| {
         let control = matches.get(label.as_str()).with_context(||
             format!("no editable native H90 control {side}.{label} on this reference. Check editable_controls"))?;
         Ok((control, control.value(value)?))
     }).collect::<Result<Vec<_>>>()?;
+    if bank.algorithm == "Stutter"
+        && edits
+            .iter()
+            .any(|(c, v)| c.key == "TRIGMODE-obj" && c.original != *v)
+    {
+        ensure!(
+            !edits
+                .iter()
+                .any(|(c, v)| matches!(c.key, "CHANCE-obj" | "ENVSENS-obj") && c.original != *v),
+            "change H90 Stutter Trigger Mode independently of its amounts"
+        );
+    }
     // A selector changed in the same draft cannot invalidate an amount.
     for (control, _) in &edits {
         if let Some((selector, label)) = control.requires {
@@ -829,11 +1061,16 @@ pub(super) fn regression(lib: &NativeLibrary) -> Result<Value> {
             let index = usize::from(side == 'B');
             let base = example_draft(lib, name, example)?;
             for (label, control) in controls {
+                if matches!(control.range, Range::Measured { tested,.. } if tested == control.original)
+                {
+                    covered.remove(&(name, label));
+                    continue;
+                }
                 let value = control
                     .range
                     .endpoints()
                     .into_iter()
-                    .find(|v| *v as f32 != control.original)
+                    .find(|v| *v as f32 != control.original && control.range.accepts(*v))
                     .context("missing reversible H90 control")?;
                 let edits = [Adjustment {
                     at: side.to_string(),
@@ -864,13 +1101,23 @@ pub(super) fn regression(lib: &NativeLibrary) -> Result<Value> {
                 // Independently mask the one changed scalar and compare
                 // every remaining field including the other side.
                 match control.encoding {
-                    Encoding::Object | Encoding::ObjectInteger => {
+                    Encoding::Object | Encoding::Positioned(_) | Encoding::ObjectInteger => {
                         by_object += 1;
                         let row = expected.effects[index]
                             .objects
                             .iter_mut()
                             .find(|o| o.name == control.key)
                             .context("missing H90 object")?;
+                        if let Encoding::Positioned(points) = control.encoding {
+                            let pos = row
+                                .properties
+                                .iter_mut()
+                                .find(|p| (p.0, p.1) == (1, 1))
+                                .context("missing H90 position")?;
+                            pos.2 = point(&points, value as f32)
+                                .context("unverified H90 position")?
+                                .to_bits();
+                        }
                         let v = row
                             .properties
                             .iter_mut()

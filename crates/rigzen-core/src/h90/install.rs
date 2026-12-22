@@ -35,7 +35,9 @@ mod readiness;
 mod recall;
 mod saved;
 mod scenes;
-pub use recall::{ProgramChange, RecallObservation, RecallPermit, RecallTransport, Selection};
+pub use recall::{
+    ClosedLibraryReturn, ProgramChange, RecallObservation, RecallPermit, RecallTransport, Selection,
+};
 pub use saved::References;
 #[cfg(test)]
 mod tests;
@@ -70,6 +72,7 @@ pub struct RestoredLibrary {
 pub(in crate::h90) enum ReturnEvidence {
     Reversal(String),
     InterruptedPreDelay(String),
+    InterruptedPosition(String),
 }
 
 // Create synthetic, independently verifiable saved and working H90

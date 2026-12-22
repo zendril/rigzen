@@ -67,6 +67,51 @@ fn both_device_registries_are_selected_at_startup() {
 }
 
 #[test]
+fn qualification_requests_and_reports_never_authorize_by_themselves() {
+    let f = Fixture::empty();
+    let mut qc = embedded("qc").unwrap();
+    qc.revision += 1;
+    qc.sections.get_mut("models").unwrap()["models"][0]["direct_trials"] =
+        json!([{"index":0,"scene":false}]);
+    put(&f, "pending.json", &qc);
+    let args = ["--device-profile", "pending.json"];
+    let status = f.json(&[&args[..], &["profiles", "status"]].concat());
+    assert_eq!(status["profiles"][0]["requires_offline"], true);
+    f.fail(&[&args[..], &["inventory"]].concat(), "offline only");
+    fs::write(
+        f.0.join("report.json"),
+        r#"{"format":"rigzen.profile-qualification","qualified":true}"#,
+    )
+    .unwrap();
+    f.fail(
+        &[
+            &args[..],
+            &["profiles", "qualify", "qc", "--manifest", "report.json"],
+        ]
+        .concat(),
+        "unknown field",
+    );
+    f.fail(
+        &[
+            &args[..],
+            &[
+                "--qualify-with",
+                "report.json",
+                "--qualification-sha256",
+                "invented",
+                "inventory",
+            ],
+        ]
+        .concat(),
+        "unknown field",
+    );
+    f.fail(
+        &[&args[..], &["--qualify-with", "report.json", "inventory"]].concat(),
+        "--qualification-sha256",
+    );
+}
+
+#[test]
 fn assistant_keeps_the_validated_snapshot_without_path_or_write_tools() {
     let f = Fixture::empty();
     f.ok(&["profiles", "export", "qc", "--out", "q.json"]);

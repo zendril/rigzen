@@ -8,6 +8,63 @@ struct Verify {
 }
 
 #[test]
+fn cabinet_is_an_explicit_clean_trial() {
+    let base = ["verify", "--capture", "blank", "--spare", "7", "--cabinet"];
+    let parse =
+        |args: &[&str]| Verify::try_parse_from(base.into_iter().chain(args.iter().copied()));
+    assert!(parse(&[]).is_err());
+    let options = parse(&["--id", "12001,12025"]).unwrap().options;
+    assert!(options.cabinet && !options.execute);
+    assert_eq!(options.id, [12001, 12025]);
+    for arg in [
+        "--mic-bypass",
+        "--inserted-bypass",
+        "--extended",
+        "--discard-existing",
+        "--unverified",
+        "--execute",
+    ] {
+        assert!(parse(&["--id", "12025", arg]).is_err());
+    }
+    assert!(parse(&["--id", "12025", "--per-model", "1"]).is_err());
+}
+
+#[test]
+fn inserted_and_measured_scene_trials_are_explicit() {
+    let base = ["verify", "--capture", "blank", "--spare", "7", "--id", "37"];
+    let parse =
+        |flags: &[&str]| Verify::try_parse_from(base.into_iter().chain(flags.iter().copied()));
+    assert!(
+        parse(&["--inserted-bypass"])
+            .unwrap()
+            .options
+            .inserted_bypass
+    );
+    for arg in [
+        "--discard-existing",
+        "--mic-bypass",
+        "--extended",
+        "--execute",
+    ] {
+        assert!(parse(&["--inserted-bypass", arg]).is_err());
+    }
+    for kind in ["shared-bypass", "shared", "activated", "sync"] {
+        assert!(parse(&["--scene-batch", kind]).is_err());
+        assert!(parse(&["--scene-batch", kind, "--evidence", "shared"]).is_ok());
+        assert!(
+            parse(&[
+                "--scene-batch",
+                kind,
+                "--evidence",
+                "shared",
+                "--inserted-bypass"
+            ])
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn bypass_only_has_its_own_scope() {
     let args = [
         "verify",
@@ -24,6 +81,8 @@ fn bypass_only_has_its_own_scope() {
     for incompatible in [
         &["--unverified"][..],
         &["--mic-bypass"],
+        &["--cabinet"],
+        &["--inserted-bypass"],
         &["--extended"],
         &["--clear-only"],
         &["--per-model", "1"],
@@ -56,6 +115,7 @@ fn scene_bypass_is_separate_from_shared_bypass_and_ordinary_scene_groups() {
     for extra in [
         "--bypass-only",
         "--mic-bypass",
+        "--cabinet",
         "--discard-existing",
         "--unverified",
         "--execute",
@@ -244,5 +304,36 @@ fn looper_menu_requires_an_explicit_id_and_a_separate_approval() {
             parse(other).is_err(),
             "accepted conflicting option {other:?}"
         );
+    }
+}
+
+#[test]
+fn two_switch_trials_require_one_kind_and_prior_evidence() {
+    let args = ["verify", "--capture", "test", "--spare", "7", "--id", "37"];
+    for (mode, other) in [
+        ("--two-switch-shared", "--two-switch-scene"),
+        ("--two-switch-scene", "--two-switch-shared"),
+    ] {
+        let parse = |extras: &[&str]| {
+            Verify::try_parse_from(
+                args.into_iter()
+                    .chain([mode, "Note"])
+                    .chain(extras.iter().copied()),
+            )
+        };
+        assert!(parse(&[]).is_err());
+        assert!(!parse(&["--evidence", "prior"]).unwrap().options.execute);
+        for extras in [
+            &[other, "Time"][..],
+            &["--scene-batch", "activated"],
+            &["--inserted-bypass"],
+            &["--cabinet"],
+            &["--extended"],
+            &["--execute"],
+            &["--unverified"],
+            &["--discard-existing"],
+        ] {
+            assert!(parse(&[&["--evidence", "prior"][..], extras].concat()).is_err());
+        }
     }
 }

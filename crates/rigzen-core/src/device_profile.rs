@@ -165,7 +165,7 @@ impl DeviceProfile {
     // starting value for an existing H90 control may use the same reviewed
     // operations. Compare *every* other declaration, including permissions,
     // units, positions, identities, dependencies, and evidence.
-    fn reviewed_bindings(&self, baseline: &Self) -> bool {
+    pub(crate) fn reviewed_bindings(&self, baseline: &Self) -> bool {
         if self.firmware != baseline.firmware || self.device != baseline.device {
             return false;
         }
@@ -277,15 +277,29 @@ pub fn status() -> Result<Value> {
         } else {
             "embedded"
         });
+        if let Some(receipt) = crate::inventory::profile::qualification::receipt(device) {
+            summary["qualification"] = receipt;
+            summary["requires_offline"] = false.into();
+        }
         profiles.push(summary);
     }
     Ok(json!({"profiles":profiles, "restart_required_to_switch":true, "device_writes":0}))
 }
 
+pub(crate) fn require_only_pending(device: &str) -> Result<()> {
+    let mut unreviewed = selection().iter().filter(|(_, p)| p.offline);
+    ensure!(
+        unreviewed.next().is_some_and(|(name, _)| name == device) && unreviewed.next().is_none(),
+        "qualify one pending device profile at a time"
+    );
+    Ok(())
+}
+
 /// Only the engine owns transport, permission and evidence decisions.
 pub fn require_live() -> Result<()> {
     ensure!(
-        !selection().values().any(|x| x.offline),
+        !selection().iter().any(|(device, x)| x.offline
+            && crate::inventory::profile::qualification::receipt(device).is_none()),
         "Unreviewed device bindings are offline only. Restart with reviewed built-in declarations for device operations"
     );
     Ok(())

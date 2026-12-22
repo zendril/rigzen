@@ -3,21 +3,25 @@
 use super::*;
 use crate::qc::{
     preset::Flag,
-    source::install::{isolated_row_insertion, isolated_split},
+    source::install::{isolated_clear_split, isolated_row_insertion, isolated_split},
 };
 use strict::Action;
 
-const SOURCE: u32 = 10;
+pub(super) const SOURCE: u32 = 10;
 const ALTERNATIVE: u32 = 4003;
 const SENTINEL: u32 = 16005;
 const ROW: u8 = 2;
-const AT: u8 = 2;
+pub(super) const AT: u8 = 2;
 const EMPTY: u8 = 4;
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub(in crate::qc::wire::session::verification) enum Task {
     Split,
+    ClearSplit,
+    Stereo {
+        split: bool,
+    },
     Insert {
         #[serde(skip_serializing_if = "Option::is_none")]
         row: Option<u8>,
@@ -38,6 +42,7 @@ impl StructuralTest {
     pub(in crate::qc::wire::session::verification) fn models(self) -> &'static [u32] {
         match self {
             Self::Replace => &[SENTINEL, SOURCE, ALTERNATIVE],
+            Self::Stereo => &[SOURCE],
             _ => &[SENTINEL, SOURCE],
         }
     }
@@ -45,10 +50,66 @@ impl StructuralTest {
 
 fn tasks(plan: &VerificationPlan, parallel: bool) -> Result<Vec<Task>> {
     let kind = plan.structure.context("missing QC structural test")?;
+    ensure!(
+        parallel
+            || !matches!(
+                kind,
+                StructuralTest::Transfer | StructuralTest::Collapse | StructuralTest::Stereo
+            ),
+        "QC transfer, collapse and stereo require an isolated parallel trial"
+    );
     let mut steps = vec![];
     let spare = Task::Select {
         position: plan.spare,
     };
+    if kind == StructuralTest::Stereo {
+        return Ok(vec![
+            Task::Split,
+            Task::Insert {
+                row: Some(ROW),
+                column: AT,
+                id: SOURCE,
+            },
+            Task::Insert {
+                row: Some(ROW + 1),
+                column: AT,
+                id: SOURCE,
+            },
+            Task::Stereo { split: true },
+            Task::Stereo { split: false },
+            spare,
+            Task::Select {
+                position: plan.source.position(),
+            },
+        ]);
+    }
+    if kind == StructuralTest::Collapse {
+        return Ok(vec![
+            Task::Split,
+            Task::Insert {
+                row: Some(ROW),
+                column: 1,
+                id: SENTINEL,
+            },
+            Task::Insert {
+                row: Some(ROW + 1),
+                column: AT,
+                id: SOURCE,
+            },
+            Task::Change {
+                row: Some(ROW + 1),
+                change: Change::Remove {
+                    column: AT,
+                    id: SOURCE,
+                },
+            },
+            Task::ClearSplit,
+            spare,
+            Task::Select {
+                position: plan.source.position(),
+            },
+        ]);
+    }
     // Absent row keeps the original disconnected-row approval and journal
     // byte-for-byte. A parallel receipt must include both addressed lanes.
     let rows: &[Option<u8>] = if parallel {
@@ -105,6 +166,20 @@ fn tasks(plan: &VerificationPlan, parallel: bool) -> Result<Vec<Task>> {
                         before,
                         after,
                     }));
+                }
+            }
+            StructuralTest::Collapse | StructuralTest::Stereo => unreachable!(),
+            StructuralTest::Transfer => {
+                let lane = row.context("QC branch required")?;
+                for (r, from, to) in [(lane, AT, EMPTY), (lane ^ 1, EMPTY, AT)] {
+                    steps.push(Task::Change {
+                        row: Some(r),
+                        change: Change::Transfer {
+                            from,
+                            to,
+                            id: SOURCE,
+                        },
+                    });
                 }
             }
             StructuralTest::Move => {
@@ -183,6 +258,15 @@ impl Action for Task {
                 before_split(grid)?;
                 isolated_split(id, PAIR)
             }
+            Self::Stereo { split } => stereo::packet(id, grid, split),
+            Self::ClearSplit => {
+                let p = Scope::DisconnectedPair.checked(grid, ROW)?;
+                eligible(&p, ROW, 1, SENTINEL)?;
+                for col in 0..8 {
+                    eligible(&p, ROW + 1, col, 0)?;
+                }
+                isolated_clear_split(id)
+            }
             Self::Change { row: None, change } => request(id, ROW, change, grid),
             Self::Change { change, .. } => scope.request(id, row, change, grid),
             Self::Insert {
@@ -209,6 +293,11 @@ fn verify(plan: &VerificationPlan, task: Task, old: &[u8], new: &[u8]) -> Result
         Task::Split => {
             native::route(old, new, ROW.into(), None, Some((&NEUTRAL, &PAIR)))?;
             Scope::DisconnectedPair.checked(new, ROW)?;
+        }
+        Task::Stereo { split } => stereo::verify(old, new, split)?,
+        Task::ClearSplit => {
+            native::route(old, new, ROW.into(), None, Some((&PAIR, &NEUTRAL)))?;
+            Scope::Serial.checked(new, ROW)?;
         }
         Task::Insert { column, id, .. } => {
             native::insertion(
@@ -256,7 +345,12 @@ fn simulate(plan: &VerificationPlan, steps: &[Task]) -> Result<usize> {
         }
         grid
     };
-    let mut grid = blank();
+    let mut grid = if plan.structure == Some(StructuralTest::Stereo) {
+        // Exercise the exact lane tables without projecting a live write.
+        crate::qc::decode_binary(plan.source.working_grid())?
+    } else {
+        blank()
+    };
     let mut count = 0;
     for &task in steps {
         if matches!(task, Task::Select { .. }) {
@@ -271,6 +365,30 @@ fn simulate(plan: &VerificationPlan, steps: &[Task]) -> Result<usize> {
         let bypass = &mut grid.bypass[row].columns;
         match task {
             Task::Split => grid.chains[2].split_control_points = vec![PAIR],
+            Task::ClearSplit => grid.chains[2].split_control_points = vec![NEUTRAL],
+            Task::Stereo { split } => {
+                let lane = &mut grid.chains[2];
+                for model in [&mut lane.splitter[0], &mut lane.combined_splitter[0]] {
+                    model.params[1]
+                        .param_values
+                        .fill(crate::qc::preset::ParamValue::from_float(f32::from(split)));
+                }
+            }
+            Task::Change {
+                change: Change::Transfer { from, to, .. },
+                ..
+            } => {
+                let [a, b] = grid.chains.get_disjoint_mut([row, row ^ 1])?;
+                std::mem::swap(
+                    &mut a.models[usize::from(from)],
+                    &mut b.models[usize::from(to)],
+                );
+                let [a, b] = grid.bypass.get_disjoint_mut([row, row ^ 1])?;
+                std::mem::swap(
+                    &mut a.columns[usize::from(from)],
+                    &mut b.columns[usize::from(to)],
+                );
+            }
             Task::Insert { column, id, .. }
             | Task::Change {
                 change:
@@ -322,9 +440,12 @@ pub(in crate::qc::wire::session::verification) fn review(
         "structural trials require standard QC models"
     );
     let sequence = tasks(plan, parallel)?;
+    if kind == StructuralTest::Stereo {
+        stereo::preflight(plan)?;
+    }
     let requests = simulate(plan, &sequence)?;
     if parallel {
-        return Ok(json!({"format":FORMAT,"version":2,"operation":kind,
+        let mut review = json!({"format":FORMAT,"version":2,"operation":kind,
             "firmware":crate::firmware::COROS,"catalog_sha256":plan.review()["catalog_sha256"],
             "start":plan.source.report(false)?,"alternate":plan.spare,"isolation":plan.isolation,
             "disconnected_rows":[3,4],"parallel":{"split":2,"merge":5},
@@ -335,7 +456,37 @@ pub(in crate::qc::wire::session::verification) fn review(
             "model_ids":kind.models(),"steps_zero_based":sequence,"grid_requests":requests,"selection_requests":2,
             "rehearsal":{"mode":"synthetic","device_access":false,"request_encodings":requests},
             "saved_preset_writes":0,"audio_playback":false,"asset_selection":false,"port_writes":0,
-            "method":"Set a disconnected split on rows 3 and 4. Verify and reverse one edit on each branch. Preserve both sentinels and return to the exact clean blank. Stop on any mismatch without retry."}));
+            "method":"Set a disconnected split on rows 3 and 4. Verify and reverse one edit on each branch. Preserve both sentinels and return to the exact clean blank. Stop on any mismatch without retry."});
+        match kind {
+            StructuralTest::Transfer => {
+                review["move_targets"] = json!(["R4C5", "R3C5"]);
+                review["method"] = json!(
+                    "On a disconnected split, move R3C3 to R4C5 and back, then R4C3 to R3C5 and back. Preserve both sentinels. Stop on any mismatch without retry. Return to the exact clean blank."
+                );
+            }
+            StructuralTest::Stereo => {
+                review["sentinels"] = json!({"at":["R3C3","R4C3"],"model":SOURCE});
+                review["subjects"] = json!({
+                    "at":["R3.combined_splitter"],"model":10004,"index":1,"control":"STEREO",
+                    "from":"Normal","to":"Split","restore":"Normal",
+                    "required_mirror":{"at":"R3.splitter","model":10002,"index":1},
+                    "shared_values_per_table":8
+                });
+                review["working_control_authorized"] = false.into();
+                review["method"] = json!(
+                    "On disconnected rows 3 and 4 with two active test blocks, send one request to the combined splitter per direction, Normal to Split and back. Each readback must change all eight shared values at index 1 on both the simple and combined splitters in row 3. Preserve every other byte. Stop on mismatch. Return to the exact clean blank."
+                );
+            }
+            StructuralTest::Collapse => {
+                review["sentinels"]["at"] = json!(["R3C2"]);
+                review["subjects"]["at"] = json!(["R4C3"]);
+                review["method"] = json!(
+                    "On a disconnected split, remove R4C3 and restore neutral split points. Preserve R3C2 and every other field. Stop on any mismatch without retry. Return to the exact clean blank."
+                );
+            }
+            _ => {}
+        }
+        return Ok(review);
     }
     Ok(json!({"format":FORMAT,"version":1,"operation":kind,
         "firmware":crate::firmware::COROS,"catalog_sha256":plan.review()["catalog_sha256"],
@@ -377,7 +528,15 @@ pub(in crate::qc::wire::session::verification) fn exercise(
             let row = usize::from(task.address().0);
             let lane = row - usize::from(ROW);
             match task {
-                Task::Split => {}
+                Task::Split => {
+                    // Both lower and upper test cells are still vacant.
+                    sentinel[1] = Some(after.clone());
+                }
+                Task::ClearSplit | Task::Stereo { .. } => {}
+                Task::Change {
+                    change: Change::Transfer { .. },
+                    ..
+                } => {} // exact exchange in each direction
                 Task::Insert {
                     id: ALTERNATIVE, ..
                 } => reference[lane] = Some(after.clone()),

@@ -121,6 +121,70 @@ pub(in crate::h90) fn compare(events: &[u8], working: &[u8], slot: u8) -> Result
     compare_selected(events, working, slot, false)
 }
 
+/// A failed notification is never decoded as a successful recall. Recognize
+/// only a shortened working frame whose surviving bytes come directly from
+/// an earlier verified pair. The second frame must still match byte for byte.
+pub(in crate::h90) fn incomplete_repeat(confirmed: &[u8], failed: &[u8]) -> Result<()> {
+    fn pair(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
+        check_size(bytes)?;
+        let mut frames = bytes.split_inclusive(|v| *v == 0xf7);
+        let first = frames.next().context("missing H90 working notification")?;
+        let second = frames.next().context("missing H90 property notification")?;
+        ensure!(
+            frames.next().is_none(),
+            "unexpected H90 notification sequence"
+        );
+        Ok((first, second))
+    }
+    let (original, property) = pair(confirmed)?;
+    let (partial, other) = pair(failed)?;
+    let checksum = partial.iter().fold(0u8, |sum, b| sum.wrapping_add(*b)) & 127;
+    ensure!(
+        other == property
+            && checksum != 0
+            && partial.len() < original.len()
+            && partial.len() >= original.len() - original.len() / 4,
+        "expected a shortened H90 working notification with a failed checksum and unchanged property"
+    );
+    // One or two internal omissions only. Require substantial identical
+    // witnesses on both ends and at any retained interior run. Never fill in
+    // a gap, change a checksum or submit an estimated notification to compare.
+    const RUN: usize = 32;
+    let left = original
+        .iter()
+        .zip(partial)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let right = original[left..]
+        .iter()
+        .rev()
+        .zip(partial[left..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    ensure!(
+        left >= RUN && right >= RUN,
+        "unexpected H90 notification header or tail"
+    );
+    let middle = &partial[left..partial.len() - right];
+    if !middle.is_empty() {
+        let removed = &original[left..original.len() - right];
+        let start = middle
+            .get(..RUN)
+            .context("short H90 notification fragment")?;
+        let index = removed
+            .windows(RUN)
+            .position(|s| s == start)
+            .context("unrelated H90 notification fragment")?;
+        ensure!(
+            index > 0
+                && index + middle.len() < removed.len()
+                && removed[index..].starts_with(middle),
+            "changed H90 notification fragment"
+        );
+    }
+    Ok(())
+}
+
 fn compare_selected(events: &[u8], working: &[u8], slot: u8, looper: bool) -> Result<Value> {
     check_size(events)?;
     check_size(working)?;

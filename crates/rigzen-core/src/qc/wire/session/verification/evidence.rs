@@ -50,6 +50,9 @@ impl Catalog {
         crate::check_size(preview)?;
         ensure!(journal.len() <= 16 * 1024 * 1024, "oversized QC journal");
         let review: Value = serde_json::from_slice(preview)?;
+        // Replays consume the catalog. A failed replay cannot expose this entry.
+        // The checked plan and events also bind the original grid and readbacks.
+        self.bind_review(preview, journal);
         if review["format"] == plan::coupled::FORMAT {
             plan::coupled::replay(&mut self, source, &review, journal, read_grid)?;
             return Ok(self);
@@ -58,7 +61,9 @@ impl Catalog {
             plan::looper::replay(&mut self, source, &review, journal, read_grid)?;
             return Ok(self);
         }
-        if review["format"] == scene_control::FORMAT {
+        if review["format"] == scene_control::FORMAT
+            || review["format"] == scene_control::TWO_SWITCH
+        {
             scene_control::replay(&mut self, source, &review, journal, read_grid)?;
             return Ok(self);
         }
@@ -137,7 +142,7 @@ impl Catalog {
                 "QC gated trial started with a different review or snapshot"
             );
         }
-        if review["version"] == 9 {
+        if matches!(review["version"].as_u64(), Some(9 | 11 | 12)) {
             let outputs: crate::qc::sweep::Outputs =
                 serde_json::from_value(events[0]["output_state"].clone())?;
             outputs.guard(plan.isolation)?;
@@ -157,6 +162,8 @@ impl Catalog {
         };
         let mut rows = BTreeMap::new();
         let mut active_pairs = Vec::new();
+        let mut activated_pairs = Vec::new();
+        let mut two_switch_starts = Vec::new();
         for t in &plan.trials {
             let Some(last) = events[current..]
                 .iter()
@@ -220,10 +227,14 @@ impl Catalog {
                             passed.insert(p.index);
                             if review["version"] == 6
                                 && let Some(gate) = &p.gate
-                                && gate.initial.to_bits() == gate.required.to_bits()
                                 && passed.contains(&gate.index)
                             {
-                                active_pairs.push((t.id, gate.index, p.index));
+                                let pair = (t.id, gate.index, p.index);
+                                if gate.initial.to_bits() == gate.required.to_bits() {
+                                    active_pairs.push(pair);
+                                } else {
+                                    activated_pairs.push(pair);
+                                }
                             }
                             settings.insert(p.key.clone(),json!({"index":p.index,"unit":p.unit,
                                 "insertion_normalized":initial,"tested_display":p.tested_value(),"tested_normalized":p.target}));
@@ -272,13 +283,17 @@ impl Catalog {
                     "insertion_normalized":from,"tested_display":p.tested_value(),"tested_normalized":p.target}));
                 at += 3;
             }
-            if t.bypass_test && review["version"] == 9 {
+            if t.bypass_test && matches!(review["version"].as_u64(), Some(9 | 12)) {
                 let (from, changed) = compare::bypass(&grid, 0, t.id)?;
                 // Historical generated v9 trials allowed either initial state.
                 // Registered v9 trials have always required an active insertion.
                 ensure!(
-                    !from || crate::qc::models::model(t.id).is_none(),
-                    "registered QC bypass trial started bypassed"
+                    if review["version"] == 12 {
+                        from
+                    } else {
+                        !from || crate::qc::models::model(t.id).is_none()
+                    },
+                    "QC trial started with the wrong bypass state"
                 );
                 for (before, value, after) in [(&grid, !from, &changed), (&changed, from, &grid)] {
                     expect(
@@ -355,6 +370,9 @@ impl Catalog {
                     "missing verified blank after gated QC trial"
                 );
             }
+            if review["version"] == 6 {
+                two_switch_starts.extend(self.two_switch_starts(t, &passed, &grid)?);
+            }
             let defaults = self.insertion_defaults(t.id, &grid)?;
             if let Ok((from, _)) = compare::bypass(&grid, 0, t.id) {
                 self.record_inserted_bypass(t.id, from);
@@ -371,11 +389,14 @@ impl Catalog {
         }
         ensure!(!rows.is_empty(), "no completed QC model trials in journal");
         let complete_batch = rows.len() == plan.trials.len();
-        if matches!(review["version"].as_u64(), Some(9 | 10)) {
-            let mic = review["version"] == 10;
+        if matches!(review["version"].as_u64(), Some(9..=12)) {
+            let verified = plan.trials.iter().map(|t| t.probes.len()).sum::<usize>();
             ensure!(
-                (!mic || rows.values().all(|row| row.settings.len() == 2))
-                    && complete_batch
+                complete_batch
+                    && plan
+                        .trials
+                        .iter()
+                        .all(|t| rows[&t.id].settings.len() == t.probes.len())
                     && completed_shared_run(
                         &plan,
                         &events[current..],
@@ -385,10 +406,14 @@ impl Catalog {
                         &mut read_grid,
                     )?
                     && events.last().is_some_and(|e| e["shared_bypass_verified"]
-                        == if mic { 0 } else { plan.trials.len() }
-                        && e["shared_parameters_verified"] == if mic { 2 } else { 0 }
+                        == if matches!(review["version"].as_u64(), Some(9 | 12)) {
+                            plan.trials.len()
+                        } else {
+                            0
+                        }
+                        && e["shared_parameters_verified"] == verified
                         && e["audio_playback"] == false),
-                "incomplete shared bypass trial"
+                "incomplete shared bypass or cabinet trial"
             );
         }
         self.add_observations(
@@ -398,10 +423,13 @@ impl Catalog {
             plan.source.device(),
             rows,
         )?;
+        if review["version"] == 11 {
+            self.record_cabinet_trials(&plan.trials);
+        }
         // A completed prefix can still contribute ordinary shared settings.
         // A new scene trial needs both addresses from the very same v6 run,
         // with the clean starting blank restored and the final result present.
-        if !active_pairs.is_empty()
+        if !(active_pairs.is_empty() && activated_pairs.is_empty() && two_switch_starts.is_empty())
             && complete_batch
             && !plan.source.dirty()
             && completed_shared_run(
@@ -414,6 +442,8 @@ impl Catalog {
             )?
         {
             self.record_active_pairs(&plan.approval, active_pairs);
+            self.record_activated_pairs(&plan.approval, activated_pairs);
+            self.record_two_switch_starts(&plan.approval, two_switch_starts);
         }
         Ok(self)
     }

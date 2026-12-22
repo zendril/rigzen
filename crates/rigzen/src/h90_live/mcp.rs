@@ -23,13 +23,20 @@ struct Empty {}
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct Change {
+pub(super) struct Change {
     /// Effect side A or B from h90_controls.
     side: char,
     /// Exact control label on this side.
     control: String,
-    /// Requested value in the listed unit and range.
-    value: f64,
+    /// Number in the listed unit, or an exact qualified display choice.
+    value: Amount,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+enum Amount {
+    Number(f64),
+    Display(String),
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -57,7 +64,7 @@ struct Preview {
 }
 
 impl Preview {
-    fn request(self) -> Result<LiveRequest> {
+    fn request(self, session: Option<&LiveSession>) -> Result<LiveRequest> {
         ensure!(
             self.tone_yaml.is_none()
                 && !self.exercise_knobs
@@ -67,10 +74,10 @@ impl Preview {
         );
         match (self.changes, self.restore, self.exercise) {
             (Some(changes), false, true) => Ok(LiveRequest::Exercise {
-                changes: live_changes(changes),
+                changes: live_changes(changes, None)?,
             }),
             (Some(changes), false, false) => Ok(LiveRequest::Change {
-                changes: live_changes(changes),
+                changes: live_changes(changes, session)?,
             }),
             (None, true, false) => Ok(LiveRequest::Restore {}),
             _ => anyhow::bail!("provide changes or restore the session"),
@@ -78,13 +85,24 @@ impl Preview {
     }
 }
 
-fn live_changes(changes: Vec<Change>) -> Vec<LiveChange> {
+pub(super) fn live_changes(
+    changes: Vec<Change>,
+    session: Option<&LiveSession>,
+) -> Result<Vec<LiveChange>> {
     changes
         .into_iter()
-        .map(|c| LiveChange {
-            side: c.side,
-            control: c.control,
-            value: c.value,
+        .map(|c| {
+            let value = match c.value {
+                Amount::Number(value) => value,
+                Amount::Display(label) => session
+                    .context("a display choice requires an ordinary qualified revision")?
+                    .display_value(c.side, &c.control, &label)?,
+            };
+            Ok(LiveChange {
+                side: c.side,
+                control: c.control,
+                value,
+            })
         })
         .collect()
 }
@@ -201,7 +219,7 @@ impl State {
                 "choose a single H90 revision"
             );
             self.session
-                .position_exercise(preview.changes.map(live_changes))?
+                .position_exercise(preview.changes.map(|c| live_changes(c, None)).transpose()?)?
         } else if preview.exercise_knobs || preview.save_trial {
             ensure!(
                 preview.changes.is_none()
@@ -224,7 +242,7 @@ impl State {
             self.session
                 .tone_request(&super::LiveTone::parse(text.as_bytes())?)?
         } else {
-            preview.request()?
+            preview.request(Some(&self.session))?
         };
         let report = super::plan(&self.session, &request, history)?
             .preview_with_saving(&self.session, &self.library)?;
@@ -305,7 +323,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Preview 1 to 64 changes, a complete tone_yaml, restore, exercise_knobs, exercise_positions, or save_trial for the checked working proposal immediately after recall. Set exercise with changes for a reversible test, including exact exercise_only probes. For exercise_positions, only use exact position_trial entries from h90_controls. Use the measured raw values for subsequent edits. Complete tones revert omitted edits and protect manual changes. Check save_projection before auditioning. Saving requires separate review. This replaces the previous preview. No device access.",
+        description = "Preview 1 to 64 changes, a complete tone_yaml, restore, exercise_knobs, exercise_positions, or save_trial for the checked working proposal immediately after recall. Set exercise with changes for a reversible test, including exact exercise_only probes. For exercise_positions, only use exact position_trial entries from h90_controls. Use measured raw values or the exact display_choices from h90_controls for subsequent edits. Complete tones revert omitted edits and protect manual changes. Check save_projection before auditioning. Saving requires separate review. This replaces the previous preview. No device access.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -488,14 +506,19 @@ mod tests {
         }
         let changes = json!([{"side":"A","control":"Gain","value":-1},{"side":"B","control":"Mix","value":35}]);
         let parse = |data| serde_json::from_value::<Preview>(data);
-        let req = parse(json!({"changes":changes}))?.request()?;
+        assert!(
+            parse(json!({"changes":[{"side":"A","control":"Mix","value":"50%"}]}))?
+                .request(None)
+                .is_err()
+        );
+        let req = parse(json!({"changes":changes}))?.request(None)?;
         let LiveRequest::Change { changes: actual } = req else {
             panic!("wrong operation")
         };
         assert_eq!(actual.len(), 2);
         assert_eq!(actual[1].side, 'B');
         assert_eq!(actual[1].value, 35.);
-        let trial = parse(json!({"exercise":true,"changes":changes}))?.request()?;
+        let trial = parse(json!({"exercise":true,"changes":changes}))?.request(None)?;
         assert!(matches!(trial, LiveRequest::Exercise { changes } if changes.len() == 2));
         for bad in [
             json!({"exercise":true}),
@@ -504,18 +527,18 @@ mod tests {
             json!({"exercise":true,"changes":changes,"exercise_positions":true}),
             json!({"exercise":true,"changes":changes,"save_trial":true}),
         ] {
-            assert!(parse(bad)?.request().is_err());
+            assert!(parse(bad)?.request(None).is_err());
         }
         let restore = || parse(json!({"restore":true})).unwrap();
-        assert!(matches!(restore().request()?, LiveRequest::Restore {}));
+        assert!(matches!(restore().request(None)?, LiveRequest::Restore {}));
         assert!(
             parse(json!({"save_trial":true,"changes":changes}))?
-                .request()
+                .request(None)
                 .is_err()
         );
         assert!(
             parse(json!({"restore":true,"changes":changes}))?
-                .request()
+                .request(None)
                 .is_err()
         );
         for bad in [

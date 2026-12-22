@@ -57,6 +57,12 @@ fn working_bodies(bytes: &[u8]) -> Result<(String, Vec<u8>)> {
 }
 
 impl WorkingObservation {
+    pub(super) fn matches_clean(&self, playlist: &Playlist, slot: u8) -> Result<bool> {
+        Ok(self.slot == slot
+            && self.working.edit_marker.is_none()
+            && self.inventory.fingerprint()? == playlist.fingerprint()?)
+    }
+
     /// A validated capture contains a playlist and working reply in order.
     /// Compare the decompressed wire bodies, including any undecoded fields.
     pub fn from_capture(manifest: String, files: &BTreeMap<String, Vec<u8>>) -> Result<Self> {

@@ -4,6 +4,8 @@ use super::super::domain::Curve;
 use super::*;
 mod dependent;
 mod measured;
+mod shared;
+mod sync;
 
 #[derive(Serialize, PartialEq)]
 pub(in crate::qc) struct Scale {
@@ -16,9 +18,11 @@ pub(in crate::qc) struct Scale {
     switch_trial: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     extended: Option<extended::Extended>,
-    // Derived from this catalog's pinned single-switch requirement.
+    // Derived from the pinned trial. Keep both shared prerequisites.
     #[serde(skip)]
     gate: Option<verification::Gate>,
+    #[serde(skip)]
+    second_gate: Option<verification::Gate>,
     min: f64,
     max: f64,
     integer: bool,
@@ -52,15 +56,21 @@ impl Scale {
     }
 
     pub(in crate::qc) fn scene_switch_value(&self, id: u32, value: &Value) -> Result<f32> {
-        ensure!(self.scene_switch(id), "unverified QC scene switch");
+        ensure!(
+            self.scene_switch(id) || self.scene_choice(),
+            "unverified QC scene switch or choice"
+        );
         self.extended
             .as_ref()
             .context("missing QC switch domain")?
             .encode(value)
     }
 
-    pub(in crate::qc) fn mode(&self) -> Option<(&str, f32)> {
-        self.gate.as_ref().map(|g| (g.key.as_str(), g.required))
+    pub(in crate::qc) fn modes(&self) -> impl Iterator<Item = (&str, f32, f32)> {
+        self.gate
+            .iter()
+            .chain(&self.second_gate)
+            .map(|g| (g.key.as_str(), g.initial, g.required))
     }
 
     pub(in crate::qc) fn check_step(&self, raw: f32) -> Result<()> {
@@ -136,6 +146,8 @@ impl Scale {
 #[derive(Serialize, PartialEq)]
 pub(in crate::qc) struct SessionControls {
     pub numeric: BTreeMap<String, Scale>,
+    #[serde(skip)]
+    pub sync_children: Option<[String; 2]>,
     pub bypass: bool,
     #[serde(skip)]
     pub inserted_bypassed: bool,
@@ -201,7 +213,12 @@ impl Catalog {
                     .context("duplicate extended QC control")?;
                 p.measured_start = scale.observed;
                 if let Some(value) = values.get(&p.key) {
-                    let domain = if mic_bypass::KEYS.contains(&p.key.as_str())
+                    let domain = if let Some(d) = self.cabinet_domain(id, p.index, &p.key) {
+                        if matches!(d, Domain::Continuous { .. }) {
+                            cabinet::working_db(value)?;
+                        }
+                        Some(d)
+                    } else if mic_bypass::KEYS.contains(&p.key.as_str())
                         && models::model(id).is_some_and(|m| m.tone_mic_menu)
                     {
                         // session_extras already checked both physical switches.
@@ -233,7 +250,7 @@ impl Catalog {
     // Keep the defaults for probe selection without promoting those keys.
     pub(super) fn bypass_without_numeric(&self, trial: &Trial) -> bool {
         self.1.get(&trial.id).is_some_and(|m| {
-            m.bypass
+            (m.bypass || (self.cabinet_verified(trial.id) && models::model(trial.id).is_none()))
                 && !trial.probes.is_empty()
                 && !trial.probes.iter().any(|p| m.settings.contains_key(&p.key))
         })
@@ -247,6 +264,21 @@ impl Catalog {
         controls
             .numeric
             .retain(|_, s| !s.withheld(trial.id, pending));
+        if let Some(children) = &controls.sync_children {
+            ensure!(
+                controls
+                    .numeric
+                    .get("SYNC")
+                    .is_some_and(|s| s.scene_switch(trial.id))
+                    && children.iter().all(|key| controls
+                        .numeric
+                        .get(key)
+                        .is_some_and(|s| s.verified_edit
+                            && s.observed.is_some()
+                            && s.modes().any(|(mode, _, _)| mode == "SYNC"))),
+                "missing QC shared proof for scene SYNC"
+            );
+        }
         Ok(controls)
     }
 
@@ -280,6 +312,7 @@ impl Catalog {
             let scale = Scale {
                 extended: None,
                 gate: None,
+                second_gate: None,
                 switch_trial: false,
                 index: p.index,
                 unit: p.unit.clone(),
@@ -310,6 +343,12 @@ impl Catalog {
                 {
                     continue;
                 }
+                if let Some(gate) = &p.second_gate {
+                    ensure!(
+                        numeric.contains_key(&gate.key) && self.two_switch_verified(id, p.index),
+                        "missing QC second prerequisite reversal"
+                    );
+                }
                 let observed = receipt["insertion_normalized"]
                     .as_f64()
                     .context("missing extended default")? as f32;
@@ -324,7 +363,10 @@ impl Catalog {
                             || extra.decode(observed).as_ref() == Some(&extra.from)),
                     "wrong extended QC test"
                 );
-                let (min, max, integer, skew) = match Domain::parse(params[p.index]) {
+                let domain = self
+                    .cabinet_domain(id, p.index, &p.key)
+                    .or_else(|| Domain::parse(params[p.index]));
+                let (min, max, integer, skew) = match domain {
                     Some(Domain::Continuous {
                         min,
                         max,
@@ -346,11 +388,20 @@ impl Catalog {
                     increment: None,
                     skew,
                     switch_trial: self.scene_trial(id, p.index)
-                        && p.gate
-                            .as_ref()
-                            .is_none_or(|gate| self.8.contains_key(&(id, gate.index, p.index))),
+                        && p.gate.as_ref().is_none_or(|gate| {
+                            if p.second_gate.is_some() {
+                                return self.two_switch_verified(id, p.index);
+                            }
+                            let pairs = if gate.initial.to_bits() == gate.required.to_bits() {
+                                &self.8
+                            } else {
+                                &self.6.activated_pairs
+                            };
+                            pairs.contains_key(&(id, gate.index, p.index))
+                        }),
                     extended: Some(extra),
                     gate: p.gate,
+                    second_gate: p.second_gate,
                 };
                 ensure!(
                     numeric.insert(p.key, scale).is_none(),
@@ -361,6 +412,7 @@ impl Catalog {
         let bypass = id != 27000
             && (models::bypass(id).is_some() || evidence.map_or(trial.bypass_test, |m| m.bypass));
         Ok(SessionControls {
+            sync_children: self.6.sync_children.get(&id).cloned(),
             numeric,
             bypass,
             inserted_bypassed: self
@@ -368,7 +420,9 @@ impl Catalog {
                 .initial_bypass
                 .get(&id)
                 .is_some_and(|states| states.contains(&true)),
-            generated_scene_bypass: self.scene_bypass_index(id).filter(|_| generated),
+            generated_scene_bypass: self
+                .scene_bypass_index(id)
+                .filter(|_| models::bypass(id).is_none()),
             requires_trial,
         })
     }
@@ -398,6 +452,11 @@ impl Catalog {
             .iter()
             .filter_map(|(key, scale)| scale.scene_switch(id).then_some(key))
             .collect();
+        let scene_choices: Vec<_> = controls
+            .numeric
+            .iter()
+            .filter_map(|(key, scale)| scale.scene_choice().then_some(key))
+            .collect();
         let dependent: Vec<_> = controls
             .numeric
             .iter()
@@ -409,6 +468,7 @@ impl Catalog {
             .filter_map(|(key, scale)| {
                 (models::control(id, scale.index)
                     .is_some_and(|c| c.build && c.condition.is_none() && c.range().is_some())
+                    || scale.scene_mic_level(id)
                     || (scale.extended.is_none()
                         && scale.verified_edit
                         && self.scene_trial(id, scale.index)))
@@ -420,8 +480,8 @@ impl Catalog {
             "requires_model_trial":controls.requires_trial, "requires_library":needs_library,
             "shared_numeric":keys.len(), "shared_bypass":controls.bypass,
             "shared_extended":extra.len(), "extended_candidates":if id == looper::ID { 0 } else { tests.probes.len() },
-            "scenes":scene_bypass || !scene_keys.is_empty() || !scene_switches.is_empty() || !dependent.is_empty(), "scene_bypass":scene_bypass,
-            "scene_switches":scene_switches.len(),
+            "scenes":scene_bypass || !scene_keys.is_empty() || !scene_switches.is_empty() || !scene_choices.is_empty() || !dependent.is_empty(), "scene_bypass":scene_bypass,
+            "scene_switches":scene_switches.len(), "scene_choices":scene_choices.len(),
             "scene_dependent":dependent.len(),
             "scene_numeric":scene_keys.len(),
             "requires_fresh_insertion":true, "working_only":true
@@ -453,6 +513,10 @@ impl Catalog {
             );
             info["scene_numeric_keys"] = json!(scene_keys);
             info["scene_switch_keys"] = json!(scene_switches);
+            if let Some(children) = &controls.sync_children {
+                info["scene_sync"] = json!({"control":"SYNC","keep_shared_at_insertion":children});
+            }
+            info["scene_choice_keys"] = json!(scene_choices);
             info["scene_dependent_keys"] = json!(dependent);
         }
         if info["eligible"] == true

@@ -80,5 +80,8 @@
   {"algorithm":"VocalShiftMIDI","index":21,"label":"Latency","choices":"High,Low"},
   {"algorithm":"VocalTune","index":0,"label":"Root","choices":"C,C#,D,D#,E,F,F#,G,G#,A,A#,B"},
   {"algorithm":"VocalTune","index":1,"label":"Scale","choices":"Major,Minor,Chromatic,Ionian,Dorian,Phrygian,Lydian,Mixolydian,Aeolian,Locrian,Harmonic Min,Harmonic Maj,Min Pent,Maj Pent,Whole,Melodic Min"},
-  {"algorithm":"WeedWacker","index":6,"label":"Stage 2","choices":"Off,On"}
+  {"algorithm":"WeedWacker","index":6,"label":"Stage 2","choices":"Off,On"},
+  {"algorithm":"Aggravate","index":11,"label":"Pump Control","choices":"Pump Rate,Manual","exercise_only":true},
+  {"algorithm":"PolyFlex","index":14,"label":"Auto Engage","choices":"Off,On","exercise_only":true},
+  {"algorithm":"GrainMod","index":3,"label":"Retrig Src","choices":"Manual,Envelope","exercise_only":true}
 ]

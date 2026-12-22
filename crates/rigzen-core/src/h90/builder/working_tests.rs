@@ -177,12 +177,12 @@ pub(in crate::h90) fn working_recall<'a>(
     w.push(&(offset as u32).to_le_bytes());
     w.reversed.reverse();
     let mut snapshot = sysex::wire::frame_body(1, 0x28, w.reversed);
-    snapshot.extend(working_frame(saved, slot, marker, values, edit)?);
+    snapshot.extend(working_frame(saved, slot, marker, values, edit, None)?);
     Ok(snapshot)
 }
 
 fn frame(saved: &[u8], slot: u8, edit: impl FnOnce(&mut Definition)) -> Result<Vec<u8>> {
-    working_frame(saved, slot, None, &[], edit)
+    working_frame(saved, slot, None, &[], edit, None)
 }
 
 fn working_frame(
@@ -191,6 +191,7 @@ fn working_frame(
     marker: Option<u8>,
     values: &[([u32; 3], f32)],
     edit: impl FnOnce(&mut Definition),
+    timing: Option<&TimingSample>,
 ) -> Result<Vec<u8>> {
     let (ids, codes) = Ids::read(saved)?;
     let hall = (codes == [6160654, 0])
@@ -309,6 +310,10 @@ fn working_frame(
         };
         assert_eq!(model.controls.len(), controls.len());
         for (i, (field, &knob)) in model.controls.iter().zip(controls).enumerate() {
+            if let Some(sample) = timing.filter(|v| v.at == [bank as u32, 6, i as u32]) {
+                rows.push(sample.control(&mut w));
+                continue;
+            }
             let object = if knob == 0 {
                 format!("{}-switch", field.key)
             } else {
@@ -373,6 +378,83 @@ fn working_frame(
     Ok(sysex::wire::frame_body(1, 0x15, w.reversed))
 }
 
+/// A synthetic unsynced timing widget. Supply each observed property
+/// separately so the fixture assumes no scalar-to-position conversion.
+#[derive(Clone, Copy)]
+pub(in crate::h90) struct TimingSample {
+    pub at: [u32; 3],
+    pub value: f32,
+    pub position: f32,
+    pub display: &'static str,
+    pub subdivision: u32,
+}
+
+impl TimingSample {
+    fn field(&self, w: &mut Writer, k: i32) -> usize {
+        match k {
+            0 => prop(w, 0, 1, self.value.to_bits(), None),
+            1 => prop(w, 1, 1, self.position.to_bits(), None),
+            2 => prop(w, 2, 3, self.subdivision, None),
+            3 => prop(w, 3, 2, 0, Some(self.display)),
+            4 => prop(w, 4, 3, 0, None),
+            _ => panic!("unknown synthetic timing property"),
+        }
+    }
+
+    fn control(&self, w: &mut Writer) -> usize {
+        let mut props = vec![
+            prop(w, -65526, 2, 0, Some("timing-obj")),
+            prop(w, -65536, 2, 0, Some("Time")),
+            prop(w, -65535, 1, 1f32.to_bits(), None),
+            prop(w, -65534, 1, 100f32.to_bits(), None),
+            prop(w, -65533, 1, 0.01f32.to_bits(), None),
+            prop(w, -65522, 1, 0, None),
+            prop(w, -65521, 1, 1f32.to_bits(), None),
+            prop(w, -65520, 3, 42, None),
+        ];
+        props.extend((0..=4).map(|k| self.field(w, k)));
+        let all = w.pointers(&props);
+        let mut body = vec![0; 16];
+        body[0] = self.at[0] as u8;
+        body[1] = self.at[1] as u8;
+        body[4..8].copy_from_slice(&self.at[2].to_le_bytes());
+        w.table(&[4, 5, 8, 12, 0], body, &[(12, all)])
+    }
+
+    pub(in crate::h90) fn snapshot(
+        &self,
+        original: &[u8],
+        saved: &[u8],
+        slot: u8,
+        marker: Option<u8>,
+        changes: &[([u32; 3], f32)],
+    ) -> Result<Vec<u8>> {
+        let mut bytes = original
+            .split_inclusive(|b| *b == 0xf7)
+            .next()
+            .unwrap()
+            .to_vec();
+        bytes.extend(working_frame(
+            saved,
+            slot,
+            marker,
+            changes,
+            |_| {},
+            Some(self),
+        )?);
+        Ok(bytes)
+    }
+
+    pub(in crate::h90) fn events(&self, id: &str, slot: u8, keys: &[i32]) -> Vec<u8> {
+        let mut w = Writer::default();
+        let props = keys
+            .iter()
+            .map(|&k| self.field(&mut w, k))
+            .collect::<Vec<_>>();
+        notifications(w, id, slot, self.at, &props, false)
+    }
+}
+
 // Construct notifications from synthetic typed controls. No wire capture.
 /// Simulate two independent post-edit notifications, including one
 /// unrelated program row. The readback comes from working_frame.
@@ -386,13 +468,6 @@ pub(in crate::h90) fn knob_events(
     key: &str,
     amount: u8,
 ) -> Vec<u8> {
-    fn packet(mut w: Writer, kind: u8, payload: usize) -> Vec<u8> {
-        let root = w.table(&[7, 8], vec![0, 0, 0, kind, 0, 0, 0, 0], &[(8, payload)]);
-        let delta = w.reversed.len() + 4 - root;
-        w.push(&(delta as u32).to_le_bytes());
-        w.reversed.reverse();
-        sysex::wire::frame_body(1, kind, w.reversed)
-    }
     let n = f32::from(amount);
     let (_, _, _, position, display) = knob_display(key, n).unwrap();
     let mut w = Writer::default();
@@ -401,21 +476,43 @@ pub(in crate::h90) fn knob_events(
         prop(&mut w, 1, 1, position.to_bits(), None),
         prop(&mut w, 2, 2, 0, Some(&display)),
     ];
-    let fields = w.pointers(&props);
+    notifications(w, id, slot, at, &props, true)
+}
+
+fn notifications(
+    mut w: Writer,
+    id: &str,
+    slot: u8,
+    at: [u32; 3],
+    props: &[usize],
+    with_program_row: bool,
+) -> Vec<u8> {
+    fn packet(mut w: Writer, kind: u8, payload: usize) -> Vec<u8> {
+        let root = w.table(&[7, 8], vec![0, 0, 0, kind, 0, 0, 0, 0], &[(8, payload)]);
+        let delta = w.reversed.len() + 4 - root;
+        w.push(&(delta as u32).to_le_bytes());
+        w.reversed.reverse();
+        sysex::wire::frame_body(1, kind, w.reversed)
+    }
+    let fields = w.pointers(props);
     let mut body = vec![0u8; 12];
     body[0] = at[0] as u8;
     body[1] = at[1] as u8;
     body[4..8].copy_from_slice(&at[2].to_le_bytes());
     let row = w.table(&[4, 5, 8, 12], body, &[(12, fields)]);
-    let other = control(
-        &mut w,
-        [0, 0, 4],
-        "routing_option-obj",
-        None,
-        PropertyValue::Integer(0),
-        None,
-    );
-    let vector = w.pointers(&[other, row]);
+    let vector = if with_program_row {
+        let other = control(
+            &mut w,
+            [0, 0, 4],
+            "routing_option-obj",
+            None,
+            PropertyValue::Integer(0),
+            None,
+        );
+        w.pointers(&[other, row])
+    } else {
+        w.pointers(&[row])
+    };
     let inner = w.table(&[4], vec![0; 4], &[(4, vector)]);
     let payload = w.table(&[4], vec![0; 4], &[(4, inner)]);
     let mut events = packet(w, 0x19, payload);

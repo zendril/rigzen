@@ -588,6 +588,47 @@ impl Sample {
         })
     }
 
+    /// A normalized position is distinct from the scalar and subdivision.
+    /// Never extrapolate a position axis from a displayed time.
+    pub(in crate::h90) fn position_shape(&self) -> bool {
+        let fields = &self.properties;
+        self.row.float
+            && !self.row.tempo
+            && self.row.position.is_some()
+            && self.row.resolution.is_some_and(|r| r.is_finite() && r > 0.)
+            && self
+                .row
+                .display
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
+            && fields.get(&-65522) == Some(&Property::Float(0f32.to_bits()))
+            && fields.get(&-65521) == Some(&Property::Float(1f32.to_bits()))
+            && match self.row.widget {
+                31 => {
+                    fields.range(0..).map(|(&k, _)| k).eq(0..=2)
+                        || (fields.range(0..).map(|(&k, _)| k).eq(0..=3)
+                            && fields.get(&3).and_then(Property::text)
+                                == Some(self.row.name.as_str()))
+                }
+                42 => {
+                    fields.range(0..).map(|(&k, _)| k).eq(0..=4)
+                        && self.time_subdivision().is_some()
+                }
+                _ => false,
+            }
+    }
+
+    pub(in crate::h90) fn time_subdivision(&self) -> Option<u32> {
+        match (
+            self.row.widget,
+            self.properties.get(&2)?,
+            self.properties.get(&4)?,
+        ) {
+            (42, Property::Integer(index @ 0..=31), Property::Integer(0)) => Some(*index),
+            _ => None,
+        }
+    }
+
     pub(in crate::h90) fn matches(&self, other: &Self) -> bool {
         self.row.address == other.row.address && self.properties == other.properties
     }
@@ -610,6 +651,16 @@ impl Sample {
 /// real scalar change for each observed edit, then enforce the same exact
 /// property, assignment, routing and layout checks as a reviewed write.
 pub(in crate::h90) fn manual_changes(before: &[u8], after: &[u8]) -> Result<Vec<(Sample, Sample)>> {
+    save_changes(before, after, None)
+}
+
+/// Only the proven TremoloVerb depth movement can also change the two
+/// exact knob labels. An ordinary manual refresh never opts in.
+pub(in crate::h90) fn save_changes(
+    before: &[u8],
+    after: &[u8],
+    depth: Option<&[Sample; 2]>,
+) -> Result<Vec<(Sample, Sample)>> {
     let mut changes = Vec::new();
     differences(before, after, |key, old, new| {
         let prior = Sample::read(key, old)?;
@@ -631,8 +682,13 @@ pub(in crate::h90) fn manual_changes(before: &[u8], after: &[u8]) -> Result<Vec<
                 "invalid H90 manual display"
             );
         }
+        let mode = if depth.is_some_and(|d| d[0].matches(&prior) && d[1].matches(&next)) {
+            Delta::TremoloDepth
+        } else {
+            Delta::Normal(value)
+        };
         changes.push((prior, next));
-        Ok(Delta::Normal(value))
+        Ok(mode)
     })?;
     ensure!(
         !changes.is_empty() || before == after,
@@ -641,8 +697,136 @@ pub(in crate::h90) fn manual_changes(before: &[u8], after: &[u8]) -> Result<Vec<
     Ok(changes)
 }
 
+/// A timed position exercise is the only path allowed to observe widget
+/// 42 as a change. Keep direct edits, manual refresh and the interrupted
+/// pre-delay replay independent of this check.
+pub(in crate::h90) fn position_change(
+    before: &[u8],
+    after: &[u8],
+    address: Address,
+) -> Result<(Sample, Sample)> {
+    let pair = position_observation(before, after, address)?;
+    ensure!(
+        pair.0.row.widget != 42 || pair.0.row.display != pair.1.row.display,
+        "H90 timing position did not change the display"
+    );
+    Ok(pair)
+}
+
+/// Some time steps are smaller than the display resolution. This observed
+/// pair can identify an outstanding movement, never prove a new edit point.
+pub(in crate::h90) fn position_observation(
+    before: &[u8],
+    after: &[u8],
+    address: Address,
+) -> Result<(Sample, Sample)> {
+    if Sample::original(before, address)?.row.widget != 42 {
+        let mut changes = manual_changes(before, after)?;
+        ensure!(changes.len() == 1, "expected one H90 position change");
+        return changes.pop().context("missing H90 position change");
+    }
+    let mut result = None;
+    differences(before, after, |at, old, new| {
+        ensure!(
+            at == address && result.is_none(),
+            "unrelated H90 timing change"
+        );
+        result = Some((Sample::read(at, old)?, Sample::read(at, new)?));
+        Ok(Delta::TimePosition)
+    })?;
+    result.context("missing H90 timing position change")
+}
+
+fn time_position(at: Address, old: &mut Fields, new: &mut Fields) -> Result<()> {
+    let start = Sample::read(at, old)?;
+    let stop = Sample::read(at, new)?;
+    ensure!(
+        start.time_subdivision().is_some()
+            && start.time_subdivision() == stop.time_subdivision()
+            && start.position_shape()
+            && stop.position_shape()
+            && start.row.value != stop.row.value
+            && start.row.position != stop.row.position
+            // Row labels are trimmed. Without a display notification the
+            // original untrimmed property must also be identical.
+            && (start.row.display != stop.row.display || old.get(&3) == new.get(&3)),
+        "H90 time, position, display or dormant subdivision did not match"
+    );
+    for k in [0, 1, 3] {
+        old.remove(&k)
+            .context("missing original H90 timing field")?;
+        new.remove(&k).context("missing changed H90 timing field")?;
+    }
+    Ok(())
+}
+
+fn stopped_timing_pair(start: &Sample, stop: &Sample) -> Result<()> {
+    let mut expected = start.clone();
+    expected
+        .properties
+        .insert(0, Property::Float(stop.row.value.to_bits()));
+    ensure!(
+        start.position_shape()
+            && start.time_subdivision().is_some()
+            && stop.position_shape()
+            && start.row.value.is_normal()
+            && stop.row.value.is_normal()
+            && stop.row.value == start.row.value.next_down()
+            && expected.matches(stop),
+        "expected exactly one lower H90 timing scalar at the unchanged position and display"
+    );
+    Ok(())
+}
+
+/// Evidence for a discard only. Compare both typed values and the complete
+/// working layout outside the marker and the one stopped scalar.
+pub(in crate::h90) fn stopped_timing_scalar(
+    before: &[u8],
+    after: &[u8],
+    at: Address,
+) -> Result<()> {
+    stopped_timing_pair(
+        &Sample::original(before, at)?,
+        &Sample::original(after, at)?,
+    )?;
+    // Locate the typed scalar cell instead of allowing a byte difference
+    // anywhere else in this program, including unparsed fields or padding.
+    let original = Snapshot::read(before)?;
+    let observed = Snapshot::read(after)?;
+    let scalar = |s: &Snapshot<'_>| -> Result<usize> {
+        let control = *s
+            .controls()?
+            .get(&at)
+            .context("missing H90 timing control")?;
+        ensure!(s.mappings(control)?.is_empty(), "mapped H90 timing control");
+        for p in s.b.tables(control, 3, 128)? {
+            if s.b.uint(p, 0)? == 0 {
+                let cell = s.b.required(p, 2)?;
+                return s
+                    .b
+                    .field_pos(cell, 0, 4)?
+                    .context("missing H90 timing scalar");
+            }
+        }
+        anyhow::bail!("missing H90 timing scalar")
+    };
+    let a = scalar(&original)?;
+    let b = scalar(&observed)?;
+    ensure!(
+        original.slot == observed.slot
+            && original.offsets == observed.offsets
+            && a >= original.start
+            && b >= observed.start
+            && before[original.start..a] == after[observed.start..b]
+            && before[a + 4..] == after[b + 4..],
+        "other H90 working data changed during the stopped position exercise"
+    );
+    Ok(())
+}
+
 enum Delta {
     Normal(f32),
+    TimePosition,
     MicroPitchLabel(f32),
     TremoloDepth,
     InterruptedDelay,
@@ -824,6 +1008,7 @@ fn compare_controls(
 ) -> Result<()> {
     visit_differences(a, b, |key, mut old, mut new| {
         match expected(key, &old, &new)? {
+            Delta::TimePosition => time_position(key, &mut old, &mut new)?,
             Delta::Normal(value) => check_target(key, &mut old, &mut new, value)?,
             Delta::MicroPitchLabel(value) => {
                 micropitch::check_labels(key, &mut old, &mut new, value)?
@@ -884,6 +1069,22 @@ pub(in crate::h90) fn feedback(
     feedback_checked(events, after, at, expected, Feedback::Scalar)
 }
 
+/// A sub-display movement has two changed properties. The complete typed
+/// snapshots must agree on the original nonempty display and subdivision.
+pub(in crate::h90) fn rounded_time_feedback(
+    events: &[u8],
+    after: &[u8],
+    sample: &Sample,
+) -> Result<()> {
+    feedback_checked(
+        events,
+        after,
+        sample.row.address,
+        sample.row.value,
+        Feedback::RoundedTime,
+    )
+}
+
 /// A position probe discovers a scalar and display together. Require an
 /// independent notification of all three properties, including on replay.
 pub(in crate::h90) fn position_feedback(
@@ -896,7 +1097,11 @@ pub(in crate::h90) fn position_feedback(
         after,
         sample.row.address,
         sample.row.value,
-        Feedback::Position,
+        if sample.row.widget == 42 {
+            Feedback::TimePosition
+        } else {
+            Feedback::Position
+        },
     )
 }
 
@@ -904,6 +1109,8 @@ pub(in crate::h90) fn position_feedback(
 enum Feedback {
     Scalar,
     Position,
+    TimePosition,
+    RoundedTime,
     Delay,
     Shape(Address),
     TremoloDepth,
@@ -969,6 +1176,17 @@ fn feedback_checked(
             Feedback::Position if key == at => ensure!(
                 notify.keys().copied().eq(0..=2),
                 "incomplete or extra H90 property notification"
+            ),
+            // Only the scalar, position and display are reported for a
+            // time movement with an unchanged dormant subdivision. The
+            // complete before/after check independently pins that field.
+            Feedback::TimePosition => ensure!(
+                key == at && notify.keys().copied().eq([0, 1, 3]),
+                "incomplete or extra H90 timing position notification"
+            ),
+            Feedback::RoundedTime => ensure!(
+                key == at && notify.keys().copied().eq([0, 1]),
+                "expected only changed H90 timing scalar and position"
             ),
             Feedback::Delay => ensure!(
                 key == at && notify.keys().copied().eq(0..=3),

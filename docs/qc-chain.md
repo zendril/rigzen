@@ -35,11 +35,23 @@ On a full-size CorOS 4.1.0 QC, CLI and MCP produced the same move preview on a r
 
 Each operation requires its own [completed isolated trial](qc-structure.md) for this QC and catalog. Include that directory with another `--evidence` argument on every session call, including offline status and replay. Check `verified_structural_operations` in `tone models`. Without a matching trial, the requested edit stays a draft.
 
-Keep the tone name, row, links and split endpoints unchanged. Change one block per revision and keep all other settings unchanged. The affected block must have no expression or scene assignments, file selectors or plugin dependency. Keep the grid free of active sidechains, MIDI and footswitch mappings. A move transfers the settings, insertion defaults and any supported manual changes to an empty cell. A removal or replacement stops if the source has unresolved manual changes. Adopt those changes or resolve them before asking for a new preview.
+For ordinary moves, removals and replacements, keep the tone name, row, links and split endpoints unchanged. Change one block per revision and keep all other settings unchanged. The affected block must have no expression or scene assignments, file selectors or plugin dependency. Keep the grid free of active sidechains, MIDI and footswitch mappings. A move transfers the settings, insertion defaults and any supported manual changes to an empty cell. A removal or replacement stops if the source has unresolved manual changes. Adopt those changes or resolve them before asking for a new preview.
 
 On a linked serial grid you can edit either primary row independently. On a grid with one or two splits, include the completed serial and [parallel trials](qc-structure.md#verify-both-branches) for the requested operation. Check `verified_parallel_structural_operations` in `tone models`. The `tone chain` proposal and attached `tone_status` show the proofs for their specific route in `verified_structural_operations`.
 
 For example, `{"operation":"move","at":"R4C3","to":"R4C5"}` requires both addresses to be inside the same lower branch. On the upper row keep the move within the common input, the branch or the common output. Moving between those sections changes the signal path. Each branch must stay active in every scene. To remove or replace a block inside a branch, another block on that branch must already be active in each scene. Rigzen checks the actual bypass masks before the first write, so the path remains populated while it checks the replacement defaults.
+
+### Move between branches or remove a route
+
+A separate [parallel verification](qc-structure.md#verify-a-path-change) can authorize a move between branches and a split collapse. For an attached assistant allow `--allow-inserts --allow-structure --allow-routing`. Review one structural operation at a time, including its full route before and after. Resolve manual changes to the affected block first.
+
+| Revision | Preconditions and result |
+| --- | --- |
+| `{"operation":"move","at":"R4C2","to":"R3C4"}` | Both cells must be inside the same split. The destination must be empty. Another active block must remain in the source branch in all scenes. |
+| `{"operation":"collapse","at":"R4C2"}` | Remove the last block from the lower branch and reset the split points. The upper path stays active. An explicit or changed mixer blocks the operation. |
+| `{"operation":"unlink","at":"R3C2"}` | Remove the last block on row 3 of a linked serial route, restore the original row 1 output, then restore both row 3 ports. Requires the serial removal trial. |
+
+A retired cell loses its stored insertion defaults. A transfer preserves those defaults at the new address. Every step checks the unrelated cells and route state. A fresh matching preview must report zero requests.
 
 Read `structural_change` in the connected preview. The first phase sends one structural request with no preset selection. Rigzen checks the changed cells and the rest of the working grid before accepting the result. For a replacement, the settings pass uses the independently checked defaults of the new block. The operator must include `--allow-structure` to grant these edits to MCP. Check both `permits_structure` and the specific operation in `verified_structural_operations` in `tone_status`.
 
@@ -47,7 +59,9 @@ Read `structural_change` in the connected preview. The first phase sends one str
 
 One temporary tone on a full-size QC running CorOS 4.1.0 passed a move, a replacement and a removal on a linked serial row. Each took one grid request. Adding a split and two lower-branch blocks took three. After a [scene B bypass swap](qc-scenes.md), the lower branch passed the same three structural operations with one request each. No revision selected another preset or rebuilt the tone. An identical final revision sent zero requests.
 
-Discarding this specific unsaved tone returned to the starting blank with all 256 directory entries unchanged. The [disconnected trials](qc-structure.md#verify-both-branches) covered both branches separately. These results cover the tested layouts and working settings. They leave cross-branch movement, physical signal continuity and persistence of this sequence open.
+Discarding this specific unsaved tone returned to the starting blank with all 256 directory entries unchanged. The [disconnected trials](qc-structure.md#verify-both-branches) covered both branches separately. These results cover the tested layouts and working settings. Physical signal continuity and persistence of this sequence remain unverified.
+
+A second connected session on CorOS 4.1.0 moved a lower-branch block from R4C2 to R3C4 and back, removed the other lower block, collapsed the split and unlinked row 3. Rigzen then added a sidechain sink on row 1, selected the upstream block and switched the sidechain off. All nine previews after applying the revisions, including the original placement, requested zero additional changes. Discard returned to the original blank with all 256 directory entries intact.
 
 ## Preview and apply a connected revision
 

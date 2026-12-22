@@ -126,7 +126,13 @@ fn existing_verified_pair_can_choose_the_one_observed_source_and_turn_it_off() -
     let mut different = d.clone();
     let sink = different.doc.blocks.remove("R1C3").unwrap();
     different.doc.blocks.insert("R1C4".into(), sink);
-    assert!(Link::resolve(&different).is_err());
+    // A new address needs its own observed selector and flags.
+    assert!(
+        Link::resolve(&different)?
+            .unwrap()
+            .inspect(&applied)
+            .is_err()
+    );
     let repeat = Delta::new(&initial, &initial, &initial, &next, &applied, Some(&c))?;
     assert_eq!(repeat.review["request_count"], 0);
     let off = d.revise(&c, "R1C3", "sidechain", None, json!("Off"))?;
@@ -223,5 +229,72 @@ fn rejects_stale_menus_assignments_grid_changes_and_partial_flags() -> Result<()
             .compare(&checked, &raw, &changed.encode_to_vec())
             .is_err()
     );
+    Ok(())
+}
+
+#[test]
+fn one_upstream_source_moves_only_with_a_matching_live_menu() -> Result<()> {
+    let (catalog, prior, mut p) = fixture()?;
+    let moved = prior.chain(
+        &catalog,
+        &json!({"operation":"move","at":"R1C1","to":"R1C2"}),
+    )?;
+    let old = Draft::parse(moved["yaml"].as_str().unwrap().as_bytes(), &catalog)?;
+    let moved = old.chain(
+        &catalog,
+        &json!({"operation":"move","at":"R1C3","to":"R1C8"}),
+    )?;
+    let old = Draft::parse(moved["yaml"].as_str().unwrap().as_bytes(), &catalog)?;
+    let draft = old.revise(&catalog, "R1C8", "sidechain", None, json!("R1C2"))?;
+    let link = Link::resolve(&draft)?.unwrap();
+    let current = Binding::new(&old, &catalog, Purpose::Working)?;
+    let next = current.continuation(&draft, &catalog, Purpose::Working)?;
+    p.chains[0].models.swap(0, 1);
+    p.chains[0].models.swap(2, 7);
+    p.bypass[0].columns.swap(0, 1);
+    p.bypass[0].columns.swap(2, 7);
+    assert!(link.inspect(&p.encode_to_vec()).is_err());
+    p.chains[0].models[7].params[PARAM].dynamic_metadata[14] = "R1 C2".into();
+    let raw = p.encode_to_vec();
+    let initial = current.inspect(&raw, false)?;
+    let delta = Delta::new(&initial, &initial, &initial, &next, &raw, Some(&catalog))?;
+    assert_eq!(delta.steps.len(), 1);
+    let (_, request) = delta.steps[0].request(&next, 3, 0)?;
+    wire::match_scalar(&request, 3, 0, 7, 6, 1.)?;
+    p.chains[0].models[1].sidechain_source_flag = Some(true);
+    p.chains[0].models[7].sidechain_sink_flag = Some(true);
+    p.chains[0].models[7].params[PARAM]
+        .param_values
+        .fill(ParamValue::from_float(1.));
+    let applied = p.encode_to_vec();
+    delta.steps[0].compare(&next, &raw, &applied)?;
+    assert_eq!(
+        Delta::new(
+            &initial,
+            &initial,
+            &initial,
+            &next,
+            &applied,
+            Some(&catalog)
+        )?
+        .steps
+        .len(),
+        0
+    );
+    let off = draft.revise(&catalog, "R1C8", "sidechain", None, json!("Off"))?;
+    assert_eq!(Link::resolve(&off)?.unwrap().project(&applied)?, raw);
+    assert!(source_allowed(&catalog, 10));
+    assert!(!source_allowed(&catalog, 5018));
+    assert!(!source_model(13008));
+    assert!(!source_model(10004));
+    assert!(source_model(16005));
+    p.chains[0].models[1].hash = 16005;
+    let another = Link {
+        source_model: 16005,
+        ..link
+    };
+    assert!(another.inspect(&p.encode_to_vec()).is_err());
+    p.chains[0].models[7].params[PARAM].dynamic_steps[14] = "Gain".into();
+    assert!(another.inspect(&p.encode_to_vec())?.enabled);
     Ok(())
 }

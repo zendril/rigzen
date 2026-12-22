@@ -114,6 +114,30 @@ impl Target {
             && self.mode == "measured_position"
     }
 
+    pub(super) fn guarded_choice(&self) -> bool {
+        self.stutter_trigger()
+            || self.mode == "choice"
+                && self.address[1] == 6
+                && crate::h90::profile::LIVE.guarded_menu(
+                    &self.algorithm,
+                    self.address[2],
+                    &self.control,
+                )
+    }
+
+    pub(super) fn matches_choice(&self, row: &Row) -> bool {
+        self.address == row.address
+            && !row.tempo
+            && row.name == self.control
+            && if self.stutter_trigger() {
+                stutter::selector(row)
+            } else {
+                domains::choice(&self.algorithm, row)
+                    && row.max == 1.
+                    && matches!(row.value, 0. | 1.)
+            }
+    }
+
     pub(super) fn micropitch_shape(&self) -> bool {
         self.algorithm == "MicroPitch"
             && self.address[1..] == [6, 6]
@@ -321,6 +345,7 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
             mode,
         );
         let free_object = payload.is_none() && mode_off(saved_mode, mode);
+        let guarded_mode = payload.is_none() && mode_agrees(saved_mode, mode);
         let trial_fields = payload
             .filter(|_| free_time)
             .and_then(|fields| effect.position_fields(name, ['A', 'B'][bank], fields));
@@ -350,7 +375,7 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
             if !independent(row, observed)
                 || effect.assignments.iter().any(|m| m.target == row.object)
                 || (delay_entry(row) && !free_time)
-                || row.widget == 42
+                || (row.widget == 42 && !free_object)
             {
                 continue;
             }
@@ -368,13 +393,29 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
                     stutter::binding(row, &effect, &rows, &before.working.controls, controls)
                         .then_some(("Trigger Mode", "choice", "index"))
                 }
+                6 if crate::h90::profile::LIVE.guarded_menu(name, row.address[2], &row.name) => {
+                    guarded_menu(name, row, controls, &effect).then_some((
+                        row.name.as_str(),
+                        "choice",
+                        "index",
+                    ))
+                }
                 6 => knob(name, row, controls),
                 _ => None,
             };
             let trial = if spec.is_none() && row.address[1] == 6 {
-                trial_fields
-                    .as_ref()
-                    .and_then(|fields| positions::proposal(name, row, controls, fields))
+                if free_object
+                    && crate::h90::profile::LIVE
+                        .position(name, row.address[2], &row.name)
+                        .is_some()
+                {
+                    let sample = live_knob::Sample::original(&before.working_data, row.address)?;
+                    positions::object(name, row, controls, &effect, &sample)
+                } else {
+                    trial_fields
+                        .as_ref()
+                        .and_then(|fields| positions::proposal(name, row, controls, fields))
+                }
             } else {
                 None
             };
@@ -387,12 +428,50 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
                 labels.insert((bank, control)),
                 "ambiguous H90 live control name"
             );
-            let draft_control = if row.address[1] == 6 && trial.is_none() && !trigger {
+            // A timing trial has already matched the registered object,
+            // unsynced scalar and subdivision. Resolve a draft name only
+            // through an independent binding in the ordinary native writer.
+            let eligible = if row.widget == 42 {
+                trial.is_some()
+                    && crate::h90::profile::LIVE.position(name, row.address[2], &row.name)
+                        == Some(crate::h90::profile::ProbeKind::Time)
+            } else {
+                trial.is_none() || row.widget == 31
+            };
+            let draft_control = if row.address[1] == 6 && eligible {
                 controls
                     .iter()
                     .find(|c| c["address"] == json!(row.address))
                     .and_then(|c| c["key"].as_str())
-                    .and_then(|key| effect.draft_control_for(name, ['A', 'B'][bank], key, profile))
+                    .and_then(|key| {
+                        if trial.is_some()
+                            && let Some(rule) = crate::h90::profile::LIVE.position_rule(
+                                name,
+                                row.address[2],
+                                &row.name,
+                            )
+                            && let Some(expected) = rule.guarded_save
+                        {
+                            let field = effect.measured_field(
+                                name,
+                                ['A', 'B'][bank],
+                                &row.name,
+                                profile,
+                            )?;
+                            return (key == expected
+                                && field.key == expected
+                                && field.value.to_bits() == row.value.to_bits())
+                            .then_some(rule.label);
+                        }
+                        if crate::h90::profile::LIVE.guarded_menu(name, row.address[2], &row.name) {
+                            if !guarded_mode {
+                                return None;
+                            }
+                            effect.guarded_draft_label(name, key, &row.name, profile)
+                        } else {
+                            effect.draft_control_for(name, ['A', 'B'][bank], key, profile)
+                        }
+                    })
             } else {
                 None
             };
@@ -418,7 +497,14 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
                 points: None,
             };
             if let Some(position) = trial {
-                trials.push(Trial { target, position });
+                trials.push(Trial {
+                    target,
+                    position,
+                    standalone: positions::standalone(name, row, controls, position),
+                    replay_only: crate::h90::profile::LIVE
+                        .position_rule(name, row.address[2], &row.name)
+                        .is_none_or(|r| r.replay_only),
+                });
             } else {
                 targets.push(target);
             }
@@ -455,8 +541,12 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
                 .find(|c| c["address"] == json!(observed.address));
             let mut info = unavailable(side, name, observed, row, checked, assignments);
             if let Some(trial) = trials.iter().find(|t| t.target.address == observed.address) {
-                info["position_trial"] = json!({"side":side, "control":trial.target.control,
-                    "value":trial.position});
+                if trial.replay_only {
+                    info["reason"] = "position_replay_only".into();
+                } else {
+                    info["position_trial"] = json!({"side":side, "control":trial.target.control,
+                        "value":trial.position});
+                }
             }
             if info["reason"] == "assigned" {
                 if let Some(binding) = bindings.get(observed.object.as_str()) {
@@ -487,13 +577,19 @@ fn unsynced(saved: Option<PropertyValue>, synced: Option<bool>, current: Option<
 }
 
 fn mode_off(saved: Option<PropertyValue>, current: Option<&Control>) -> bool {
-    saved == Some(PropertyValue::Integer(0))
-        && current.is_some_and(|c| {
-            c.object == "alg-tempo-mode-obj"
-                && c.value.as_i64() == Some(0)
-                && !c.has_mapping
-                && c.midi_cc.is_none()
-        })
+    saved == Some(PropertyValue::Integer(0)) && mode_agrees(saved, current)
+}
+
+pub(super) fn mode_agrees(saved: Option<PropertyValue>, current: Option<&Control>) -> bool {
+    let Some(PropertyValue::Integer(mode @ (0 | 1))) = saved else {
+        return false;
+    };
+    current.is_some_and(|c| {
+        c.object == "alg-tempo-mode-obj"
+            && c.value.as_i64() == Some(i64::from(mode))
+            && !c.has_mapping
+            && c.midi_cc.is_none()
+    })
 }
 
 fn delay_entry(row: &Row) -> bool {
@@ -569,7 +665,7 @@ pub(super) fn describe_value(info: &mut Value, row: &Row) {
     }
 }
 
-fn independent(row: &Row, observed: &Control) -> bool {
+pub(super) fn independent(row: &Row, observed: &Control) -> bool {
     !row.tempo
         && !observed.has_mapping
         && observed.midi_cc.is_none()
@@ -630,6 +726,32 @@ fn matched<'a>(row: &Row, controls: &'a [Value]) -> Option<&'a Value> {
         return None;
     }
     Some(checked)
+}
+
+// A binary selector can change which other settings have an effect. Only
+// offer a standalone reversible exercise on a single independent ordinal.
+fn guarded_menu(algorithm: &str, row: &Row, controls: &[Value], effect: &Effect) -> bool {
+    let Some(check) = matched(row, controls) else {
+        return false;
+    };
+    let mut objects = effect.objects.iter().filter(|o| o.name == row.object);
+    effect.payload.is_none()
+        && effect.code == 0
+        && row.max == 1.
+        && matches!(row.value, 0. | 1.)
+        && !row.tempo
+        && domains::choice(algorithm, row)
+        && crate::h90::profile::LIVE.guarded_menu(algorithm, row.address[2], &row.name)
+        && check["status"] == "exact"
+        && check["key"] == row.object
+        && check["saved"].as_f64() == Some(f64::from(row.value))
+        && controls.iter().filter(|r| r["key"] == row.object).count() == 1
+        && !effect.assignments.iter().any(|a| a.target == row.object)
+        && check["linked"].as_object().is_some_and(|m| m.is_empty())
+        && objects
+            .next()
+            .is_some_and(|o| o.properties == [(0, 3, row.value as u32)])
+        && objects.next().is_none()
 }
 
 fn knob<'a>(algorithm: &str, row: &'a Row, controls: &[Value]) -> Option<Spec<'a>> {
@@ -695,6 +817,71 @@ mod tests {
             default: Some(0.),
             display: None,
             choices: vec![],
+        }
+    }
+
+    #[test]
+    fn restricted_menus_need_the_exact_single_saved_ordinal_and_label_order() {
+        use crate::h90::builder::Object;
+        for (algorithm, index, object, label, options) in [
+            (
+                "Aggravate",
+                11,
+                "PUMPSOURCE-obj",
+                "Pump Control",
+                ["Pump Rate", "Manual"],
+            ),
+            (
+                "PolyFlex",
+                14,
+                "AutoEngage:1-obj",
+                "Auto Engage",
+                ["Off", "On"],
+            ),
+            (
+                "GrainMod",
+                3,
+                "RETRIG_SRC-obj",
+                "Retrig Src",
+                ["Manual", "Envelope"],
+            ),
+        ] {
+            let mut row = Row {
+                address: [0, 6, index],
+                object: object.into(),
+                name: label.into(),
+                choices: options.map(String::from).to_vec(),
+                value: 0.,
+                min: 0.,
+                max: 1.,
+                resolution: Some(1.),
+                widget: 19,
+                float: false,
+                ..gain()
+            };
+            let mut effect = Effect {
+                label: "Synthetic".into(),
+                code: 0,
+                properties: Default::default(),
+                payload: None,
+                assignments: vec![],
+                objects: vec![Object {
+                    name: object.into(),
+                    properties: vec![(0, 3, 0)],
+                }],
+            };
+            let mut checks = [json!({"address":row.address,"key":object,"status":"exact",
+                "saved":0,"working":0,"linked":{}})];
+            assert!(guarded_menu(algorithm, &row, &checks, &effect));
+            row.choices.swap(0, 1);
+            assert!(!guarded_menu(algorithm, &row, &checks, &effect));
+            row.choices.swap(0, 1);
+            checks[0]["status"] = "precision".into();
+            assert!(!guarded_menu(algorithm, &row, &checks, &effect));
+            checks[0]["status"] = "exact".into();
+            effect.objects[0].properties.push((2, 3, 1));
+            assert!(!guarded_menu(algorithm, &row, &checks, &effect));
+            assert!(!comparison::object_menus(algorithm, 0).any(|(name, _, _)| name == label));
         }
     }
 
@@ -984,6 +1171,19 @@ mod tests {
         assert!(trial(&row, &modified).is_none());
         modified[0]["status"] = "precision".into();
         assert!(trial(&row, &modified).is_none());
+        modified[0]["scalar_status"] = "precision".into();
+        assert!(trial(&row, &modified).is_none());
+        modified[0]["saved"] = json!(50.00000001);
+        assert_eq!(trial(&row, &modified), Some(0.25));
+        assert!(positions::standalone("MicroPitch", &row, &modified, 0.25));
+        modified[0]["saved"] = json!(50.001);
+        assert!(trial(&row, &modified).is_none());
+        let stepped = Row {
+            resolution: Some(0.1),
+            ..row.clone()
+        };
+        assert_eq!(trial(&stepped, &checked), Some(0.4));
+        assert!(positions::standalone("MicroPitch", &stepped, &checked, 0.4));
         modified = checked.clone();
         modified[0]["saved"] = json!(50.00000001);
         assert!(trial(&row, &modified).is_none());
@@ -1124,6 +1324,16 @@ mod tests {
             tempo.has_mapping = false;
             tempo.value = json!(1);
             assert!(!unsynced(disabled, Some(false), Some(&tempo)));
+            let enabled = Some(PropertyValue::Integer(1));
+            assert!(mode_agrees(enabled, Some(&tempo)));
+            assert!(!mode_agrees(disabled, Some(&tempo)));
+            assert!(!mode_agrees(Some(PropertyValue::Float(1.)), Some(&tempo)));
+            assert!(!mode_agrees(Some(PropertyValue::Integer(2)), Some(&tempo)));
+            tempo.has_mapping = true;
+            assert!(!mode_agrees(enabled, Some(&tempo)));
+            tempo.has_mapping = false;
+            tempo.value = json!(1.);
+            assert!(!mode_agrees(enabled, Some(&tempo)));
 
             for (name, index, label, min, max, text, unit, delay) in [
                 ("MicroPitch", 2, "Pitch A", 0., 50., "8 c", "cents", false),

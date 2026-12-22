@@ -37,6 +37,11 @@
       "Detune B":"DetuneB-obj"
     }
   },
+  "Even-Vibe": {
+    "codes":[0],
+    "objects":{},
+    "independent":{"mix-obj":0,"intensity-obj":2,"Width-obj":3,"EnvSpeed-obj":4,"EnvInten-obj":5,"softclip-obj":6}
+  },
   "Glitch": {
     "codes": [0],
     "tempo_independent": ["Interrupt", "Glitch Type", "Chance", "Env Sens", "Glitch Fade", "Flux Dest", "Flux", "Alias Amt", "Burst Pitch", "Clock Target", "Clock Slew", "Reverb Mix", "Width", "Filter"],
@@ -56,7 +61,7 @@
   },
   "GrainMod": {
     "codes": [0],
-    "tempo_independent": ["Mix", "Width", "Reverb", "Trig Shape", "Grain Duration Mod", "Dur Shape", "Filter", "Filter Mod", "Filter Shape"],
+    "tempo_independent": ["Mix", "Width", "Reverb", "Retrig Src", "Trig Shape", "Grain Duration Mod", "Dur Shape", "Filter", "Filter Mod", "Filter Shape"],
     "objects": {
       "Reverb":"REVERB-obj",
       "Delay":"DELAY_ms-obj",
@@ -97,6 +102,8 @@
     }
   },
   "Instant Flanger": {
+    "independent":{"thrs-obj":5,"hipc-obj":8},
+    "position_pairs":{"hipc-obj":[[20,0],[21,0.0070967125]]},
     "codes": [0],
     "objects": {
       "Depth":"dpth-obj",
@@ -105,6 +112,7 @@
     }
   },
   "Instant Phaser": {
+    "independent":{"thrs-obj":5},
     "codes": [0],
     "objects": {
       "Age":"agee-obj",
@@ -114,6 +122,8 @@
     }
   },
   "PolyFlex": {
+    "independent":{"Mix:1-obj":0},
+    "position_pairs":{"Mix:1-obj":[[49,0.49],[50,0.5]]},
     "codes": [0],
     "objects": {
       "Detune":"Detune-obj",
@@ -126,6 +136,8 @@
     }
   },
   "Polyphony": {
+    "independent":{"AutoEQAmount-obj":15},
+    "position_pairs":{"AutoEQAmount-obj":[[9,0.9],[10,1]]},
     "codes": [0],
     "objects": {
       "Detune A":"Detune1-obj",
@@ -146,6 +158,8 @@
     }
   },
   "Prism Shift": {
+    "independent":{"AutoEQAmount:1-obj":5},
+    "position_pairs":{"AutoEQAmount:1-obj":[[9,0.9],[10,1]]},
     "codes": [0],
     "objects": {
       "Spread":"Spread-obj",
@@ -188,6 +202,7 @@
     }
   },
   "SP2016 Reverb": {
+    "independent":{"eqlf-obj":6,"eqls-obj":7,"eqhf-obj":8,"eqhs-obj":9},
     "codes": [0],
     "objects": {
       "Mix":"mmix-obj",

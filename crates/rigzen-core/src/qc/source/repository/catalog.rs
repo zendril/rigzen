@@ -89,10 +89,23 @@ pub struct Catalog(
 
 #[derive(Default)]
 struct TrialDetails {
+    // Preserve the exact inputs in replay order for private qualification.
+    // Neither these digests nor measured permissions enter the portable file.
+    reviews: Vec<[String; 2]>,
+    // No permission follows from generic insertion observations or old mic menus.
+    cabinets: BTreeSet<u32>,
+    // Complete v6 reversals including temporary activation of this exact
+    // parent. Stored separately from parents active at insertion.
+    activated_pairs: BTreeMap<(u32, usize, usize), String>,
+    // An observed child value in a v6 trial never proves a child edit.
+    two_switch_starts: BTreeMap<(u32, usize), (String, BTreeSet<u32>)>,
+    two_switch_reversals: BTreeMap<(u32, usize), String>,
     // Different plugin availability can change the initial mask. Keep all
     // observations and never derive an edit or license from any of them.
     initial_bypass: BTreeMap<u32, BTreeSet<bool>>,
     parameters: BTreeSet<(u32, usize)>,
+    // A completed scene SYNC trial also pins two untouched shared settings.
+    sync_children: BTreeMap<u32, [String; 2]>,
     // Model to independently tested block-bypass assignment address.
     bypass: BTreeMap<u32, usize>,
 }
@@ -201,6 +214,22 @@ impl Document {
             d,
         ))?))
     }
+}
+
+#[test]
+fn private_replays_distinguish_the_plan_and_journal_without_changing_the_catalog() -> Result<()> {
+    let raw = super::tests::verification_catalog();
+    let mut book = Catalog::from_target(&raw)?;
+    let original = book.draft_sha().to_owned();
+    book.bind_review(b"one", b"first");
+    book.bind_review(b"one", b"second");
+    book.bind_review(b"two", b"first");
+    let rows = book.trial_reviews();
+    assert_eq!(rows.len(), 3);
+    assert_ne!(rows[0], rows[1]);
+    assert_ne!(rows[0], rows[2]);
+    assert_eq!(book.draft_sha(), original);
+    Ok(())
 }
 
 #[test]
@@ -360,11 +389,27 @@ impl Catalog {
     pub fn verified_parallel_structural_operations(
         &self,
     ) -> BTreeSet<crate::qc::wire::StructuralTest> {
-        self.4
+        use crate::qc::wire::StructuralTest::{Collapse, Move, Remove, Transfer};
+        let mut paired: BTreeSet<_> = self
+            .4
             .serial
             .intersection(&self.4.parallel)
             .copied()
-            .collect()
+            .collect();
+        for (test, base) in [(Transfer, Move), (Collapse, Remove)] {
+            if paired.contains(&base) && self.4.parallel.contains(&test) {
+                paired.insert(test);
+            }
+        }
+        paired
+    }
+
+    // Stereo has no serial counterpart. Only a completed mirrored
+    // reversal on this catalog and unit qualifies the isolated layout.
+    pub(in crate::qc) fn stereo_verified(&self) -> bool {
+        self.4
+            .parallel
+            .contains(&crate::qc::wire::StructuralTest::Stereo)
     }
 
     pub(in crate::qc) fn accept_structure(
@@ -477,7 +522,7 @@ impl Catalog {
         Ok(())
     }
 
-    pub(in crate::qc) fn scene_trial(&self, model: u32, index: usize) -> bool {
+    pub(crate) fn scene_trial(&self, model: u32, index: usize) -> bool {
         self.6.parameters.contains(&(model, index))
     }
 
@@ -489,13 +534,29 @@ impl Catalog {
             .insert(bypassed);
     }
 
+    /// A complete shared reversal is required for this model and unit.
+    /// Contradictory insertion observations never pick an initial state.
+    pub(in crate::qc) fn measured_bypass_start(&self, id: u32) -> Result<bool> {
+        ensure!(
+            self.1.get(&id).is_some_and(|m| m.bypass),
+            "missing complete QC shared bypass reversal for {id}"
+        );
+        let starts = self
+            .6
+            .initial_bypass
+            .get(&id)
+            .context("no QC insertion mask")?;
+        ensure!(starts.len() == 1, "conflicting QC insertion masks for {id}");
+        Ok(starts.contains(&true))
+    }
+
     pub(in crate::qc) fn record_scene_bypass(
         &mut self,
         digest: &str,
         device: &str,
         trial: &Trial,
     ) -> Result<()> {
-        let index = trial.bypass_index()?;
+        let index = trial.measured_bypass_index()?;
         ensure!(
             trial.bypass_test
                 && trial.probes.is_empty()
@@ -511,7 +572,9 @@ impl Catalog {
     /// must belong to this model on the same device and catalog.
     pub(in crate::qc) fn scene_bypass_index(&self, model: u32) -> Option<usize> {
         models::bypass(model).or_else(|| {
-            self.1.get(&model)?.bypass.then_some(())?;
+            // A later journal can contradict the start pinned by the
+            // original reversal. Require one state in either replay order.
+            self.measured_bypass_start(model).ok()?;
             self.6.bypass.get(&model).copied()
         })
     }
@@ -588,6 +651,16 @@ impl Catalog {
             .as_deref()
             .or_else(|| self.library().map(|lib| lib.device_sha256.as_str()));
         Ok((trusted.then(|| self.target_sha()).transpose()?, device))
+    }
+
+    pub(in crate::qc) fn bind_review(&mut self, preview: &[u8], journal: &[u8]) {
+        self.6
+            .reviews
+            .push([crate::digest(preview), crate::digest(journal)]);
+    }
+
+    pub(crate) fn trial_reviews(&self) -> &[[String; 2]] {
+        &self.6.reviews
     }
 
     pub(crate) fn inventory_ids(&self) -> impl Iterator<Item = u32> + '_ {

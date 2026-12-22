@@ -11,10 +11,14 @@ use crate::h90::{
 
 #[path = "coverage.rs"]
 mod coverage;
+#[path = "save_position.rs"]
+mod measured;
 #[path = "recall_checks.rs"]
 mod recall_checks;
 #[path = "recall_comparison.rs"]
 mod recall_comparison;
+#[path = "save_time.rs"]
+mod timing;
 
 enum Check {
     Proposed,
@@ -22,6 +26,13 @@ enum Check {
 }
 
 impl LiveSession {
+    pub(in crate::h90::install) fn check_new_save(&self) -> Result<()> {
+        for (t, v) in self.changed_settings()? {
+            recall_checks::check_new_save(t, v)?;
+        }
+        Ok(())
+    }
+
     /// The live definition has to explain the entire net change. Compile
     /// through the normal library writer, which may support fewer controls
     /// than the live editor. Never infer an encoding from a display label.
@@ -63,6 +74,9 @@ impl LiveSession {
                 "missing accepted H90 setting"
             );
         }
+        if staged.is_none() {
+            self.check_new_save()?;
+        }
         let mut source = self.draft_source(&changes)?;
         source["name"] = name.into();
         LibraryCreation::prepare_bound(
@@ -76,8 +90,17 @@ impl LiveSession {
     }
 
     fn draft_source(&self, changes: &[(&Target, f32)]) -> Result<Value> {
+        measured::require_single(changes)?;
         let mut source = self.source.clone();
         for &(target, value) in changes {
+            if target.guarded_choice() && !target.stutter_trigger() {
+                ensure!(
+                    changes.len() == 1
+                        && self.tested_menus.contains(&target.address)
+                        && target.probe() == Some(value),
+                    "test the H90 selector on this selection and save its change alone"
+                );
+            }
             let bank = if target.side == 'A' { "a" } else { "b" };
             let (section, label) = if target.address[1] == 4 {
                 ("settings", target.control.as_str())
@@ -92,7 +115,9 @@ impl LiveSession {
                     })?,
                 )
             };
-            source[bank][section][label] = if target.mode == "bypass" {
+            source[bank][section][label] = if target.measured_key().is_some() {
+                measured::definition(target)?
+            } else if target.mode == "bypass" {
                 json!(value == 1.)
             } else {
                 json!(definition::observed(target, value)?.value)
@@ -123,8 +148,25 @@ impl LiveSession {
         );
         target.require_alternate(self.home)?;
         let entry = &target.entries[&current.slot];
-        let edits = wire_live::manual_changes(&self.baseline, &current.working_data)?;
         let settings = self.changed_settings()?;
+        let depth = settings
+            .iter()
+            .find(|(t, _)| t.tremolo_depth())
+            .and_then(|(t, _)| t.points.as_deref());
+        let edits = if let Some(points) = measured::require_single(&settings)? {
+            let pair = wire_live::position_change(
+                &self.baseline,
+                &current.working_data,
+                points[0].row.address,
+            )?;
+            ensure!(
+                points[0].matches(&pair.0) && points[1].matches(&pair.1),
+                "H90 edit differs from the measured pair"
+            );
+            vec![pair]
+        } else {
+            wire_live::save_changes(&self.baseline, &current.working_data, depth)?
+        };
         ensure!(
             edits.len() == settings.len(),
             "unexplained working H90 controls"
@@ -140,7 +182,14 @@ impl LiveSession {
                 .iter()
                 .find(|c| c.address == t.address)
                 .context("missing current H90 control")?;
-            t.validate_observation(&observed.row, control)?;
+            if t.measured_time() {
+                ensure!(
+                    live_targets::independent(&observed.row, control),
+                    "unexpected or assigned H90 timing control"
+                );
+            } else {
+                t.validate_observation(&observed.row, control)?;
+            }
             ensure!(
                 observed.row.value.to_bits() == value.to_bits(),
                 "H90 net edit differs from working value"
@@ -198,6 +247,22 @@ impl LiveSession {
                 }
                 (6, _) => {
                     let before = Effect::read(&original, bank as usize)?;
+                    if t.guarded_choice() && !t.stutter_trigger() {
+                        let mode = current
+                            .working
+                            .controls
+                            .iter()
+                            .find(|row| row.address == [bank, 4, 4]);
+                        let original_mode = before.properties.get(&4).map(|p| p.scalar);
+                        ensure!(
+                            settings.len() == 1
+                                && self.tested_menus.contains(&t.address)
+                                && t.probe() == Some(value)
+                                && live_targets::mode_agrees(original_mode, mode)
+                                && effect.properties.get(&4).map(|p| p.scalar) == original_mode,
+                            "H90 selector exercise or sync mode disagrees with its native reference"
+                        );
+                    }
                     let variant = comparison::live_variant(
                         &before,
                         original.algorithm_data.get(&t.side),
@@ -220,6 +285,55 @@ impl LiveSession {
                         "unverified saved H90 knob address or value"
                     );
                     let key = row["key"].as_str().context("unmapped H90 saved knob")?;
+                    if t.measured_time() {
+                        ensure!(
+                            timing::matches_link(t, row)
+                                && timing::matches_object(t, &before, key, t.current)
+                                && timing::matches_object(t, effect, key, value),
+                            "unverified H90 timing scalar or subdivision"
+                        );
+                    }
+                    if let Some(expected) = t.measured_key() {
+                        let points = t.points.as_deref().context("missing H90 measured pair")?;
+                        let profile = current.inventory.device_profile()?;
+                        ensure!(
+                            key == expected
+                                && rows.iter().filter(|r| r["key"] == key).count() == 1
+                                && measured::matches_field(t, &before, profile, &points[0])
+                                && measured::matches_field(t, effect, profile, &points[1])
+                                && measured::matches_link(t, row, Some(&check)),
+                            "unverified measured H90 field or link"
+                        );
+                        if let Some([prior, next]) = measured::positions(t) {
+                            let object = effect
+                                .objects
+                                .iter_mut()
+                                .find(|o| o.name == key)
+                                .context("missing measured H90 position")?;
+                            mask_position(&mut object.properties, prior, next)?;
+                        }
+                    } else if let Some(points) = Effect::save_points(&t.algorithm, key) {
+                        let original = &row["linked"]["position"];
+                        let paired = |v: f32| points.iter().find(|p| p.0 == v).map(|p| p.1);
+                        let prior =
+                            paired(t.current).context("unverified original H90 position")?;
+                        let next = paired(value).context("unverified H90 position pair")?;
+                        ensure!(
+                            t.position.map(f32::to_bits) == Some(prior.to_bits())
+                                && original["saved"].as_f64().map(f64::to_bits)
+                                    == Some(f64::from(prior).to_bits())
+                                && (matches!(check, Check::Proposed)
+                                    || original["working"].as_f64().map(f64::to_bits)
+                                        == Some(f64::from(next).to_bits())),
+                            "H90 saved, working or original position disagrees"
+                        );
+                        let object = effect
+                            .objects
+                            .iter_mut()
+                            .find(|o| o.name == key)
+                            .context("missing saved H90 position")?;
+                        mask_position(&mut object.properties, prior, next)?;
+                    }
                     mask_knob(effect, &before, key, value, t.current, t.mode == "choice")?;
                     key.to_owned()
                 }
@@ -268,6 +382,18 @@ fn mask_knob(
     Ok(())
 }
 
+fn mask_position(properties: &mut [(u32, u8, u32)], prior: f32, next: f32) -> Result<()> {
+    let [(0, 1, _), (1, 1, position)] = properties else {
+        anyhow::bail!("unexpected H90 position layout")
+    };
+    ensure!(
+        *position == next.to_bits(),
+        "H90 saved position differs from the accepted point"
+    );
+    *position = prior.to_bits();
+    Ok(())
+}
+
 fn mask_object(
     properties: &mut [(u32, u8, u32)],
     value: f32,
@@ -295,6 +421,39 @@ fn mask_object(
         "H90 saved object differs from the accepted value"
     );
     scalar.2 = encode(original)?;
+    Ok(())
+}
+
+#[test]
+fn guarded_selector_projection_requires_this_sessions_exact_standalone_pair() -> Result<()> {
+    let rig = super::tests::Rig::new()?;
+    let mut session = rig.session()?;
+    let ordinary = session.targets[0].clone();
+    let mut selector = ordinary.clone();
+    selector.algorithm = "Aggravate".into();
+    selector.address = [0, 6, 11];
+    selector.control = "Pump Control".into();
+    selector.draft_control = Some("Pump Control");
+    selector.mode = "choice".into();
+    selector.current = 0.;
+    selector.min = 0.;
+    selector.max = 1.;
+    selector.step = Some(1.);
+    assert!(selector.guarded_choice());
+    let change = [(&selector, 1.)];
+    assert!(session.draft_source(&change).is_err());
+    session.tested_menus.insert([1, 6, 11]);
+    assert!(session.draft_source(&change).is_err());
+    session.tested_menus.insert(selector.address);
+    assert_eq!(
+        session.draft_source(&change)?["a"]["controls"]["Pump Control"],
+        1.
+    );
+    for invalid in [0., 0.5, 2.] {
+        assert!(session.draft_source(&[(&selector, invalid)]).is_err());
+    }
+    assert!(session.draft_source(&[change[0], (&ordinary, 1.)]).is_err());
+    assert!(rig.session()?.draft_source(&change).is_err());
     Ok(())
 }
 
@@ -423,16 +582,89 @@ impl<'a> LiveSaved<'a> {
                         && entry["control"] == t.control,
                     "H90 edited target differs"
                 );
-                Ok(
-                    !differences.iter().any(|d| d["address"] == json!(t.address))
-                        && targets.iter().any(|now| {
-                            now.address == t.address
-                                && now.side == t.side
-                                && now.algorithm == t.algorithm
-                                && now.control == t.control
-                                && now.current.to_bits() == value.to_bits()
-                        }),
-                )
+                if differences.iter().any(|d| d["address"] == json!(t.address)) {
+                    return Ok(false);
+                }
+                if t.mode == "measured_position" {
+                    // A fresh selection must not inherit edit permission
+                    // from an old exercise. Verify the exact measured
+                    // sample and the new saved field independently.
+                    let Some(points) = &t.points else {
+                        return Ok(false);
+                    };
+                    let [bank, group, _] = t.address;
+                    let program = parse_native(&read.inventory.entries[&read.slot].raw)?;
+                    let comparison = comparison::native_controls(
+                        &program,
+                        &read.working,
+                        self.names.each_ref().map(String::as_str),
+                    )?;
+                    if let Some(key) = t.measured_key() {
+                        let effect = Effect::read(&program, bank as usize)?;
+                        if entry["saved_field"] != key
+                            || !measured::matches_field(
+                                t,
+                                &effect,
+                                read.inventory.device_profile()?,
+                                &points[1],
+                            )
+                            || !read
+                                .working
+                                .controls
+                                .iter()
+                                .any(|c| live_targets::independent(&points[1].row, c))
+                        {
+                            return Ok(false);
+                        }
+                    }
+                    let layout = match points[1].row.widget {
+                        31 => true,
+                        42 => {
+                            let effect = Effect::read(&program, bank as usize)?;
+                            entry["saved_field"].as_str().is_some_and(|key| {
+                                t.measured_time()
+                                    && read
+                                        .working
+                                        .controls
+                                        .iter()
+                                        .any(|c| live_targets::independent(&points[1].row, c))
+                                    && timing::matches_object(t, &effect, key, *value)
+                            })
+                        }
+                        _ => false,
+                    };
+                    return Ok(group == 6
+                        && layout
+                        && points[1].row.address == t.address
+                        && points[1].row.value.to_bits() == value.to_bits()
+                        && points[1].matches_original(&read.working_data)?
+                        && self.names[bank as usize] == t.algorithm
+                        && comparison["sides"][t.side.to_string()]["controls"]
+                            .as_array()
+                            .is_some_and(|rows| {
+                                rows.iter().any(|r| {
+                                    r["address"] == json!(t.address)
+                                        && r["status"] == "exact"
+                                        && r["key"] == entry["saved_field"]
+                                        && r["saved"].as_f64().map(f64::to_bits)
+                                            == Some(f64::from(*value).to_bits())
+                                        && if t.measured_key().is_some() {
+                                            measured::matches_link(t, r, None)
+                                        } else if t.measured_time() {
+                                            timing::matches_link(t, r)
+                                        } else {
+                                            r["linked"].as_object().is_some_and(|m| m.is_empty())
+                                        }
+                                })
+                            }));
+                }
+                Ok(targets.iter().any(|now| {
+                    now.address == t.address
+                        && now.side == t.side
+                        && now.algorithm == t.algorithm
+                        && now.control == t.control
+                        && now.current.to_bits() == value.to_bits()
+                }))
             })
             .collect()
     }
@@ -485,14 +717,14 @@ impl<'a> LiveSaved<'a> {
         let mut report = self.checked_selection(&self.recall()?, log, read, snapshot, events)?;
         log.after.require_alternate(self.session.home)?;
         wire_live::same_controls(&self.session.current.working_data, &read.working_data)?;
-        let targets = discover(read, self.names.each_ref().map(String::as_str))?;
-        for (t, value) in self.session.changed_settings()? {
+        for ((t, _), matched) in self
+            .session
+            .changed_settings()?
+            .into_iter()
+            .zip(self.matches_by_change(read, &[])?)
+        {
             ensure!(
-                targets.iter().any(|now| now.address == t.address
-                    && now.side == t.side
-                    && now.algorithm == t.algorithm
-                    && now.control == t.control
-                    && now.current.to_bits() == value.to_bits()),
+                matched,
                 "H90 recall did not verify {}.{}",
                 t.side,
                 t.control

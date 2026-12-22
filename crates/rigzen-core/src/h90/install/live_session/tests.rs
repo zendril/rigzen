@@ -1,4 +1,6 @@
 use super::*;
+#[path = "tests/rounded_time.rs"]
+mod rounded_time;
 use crate::h90::{
     builder::{
         self, Ids,
@@ -156,9 +158,45 @@ fn trial_session(rig: &Rig) -> Result<LiveSession> {
         .push(json!({"address":SIZE,"control":"Size"}));
     session.trials.push(live_targets::Trial {
         target,
+        standalone: false,
+        replay_only: false,
         position: 0.25,
     });
     Ok(session)
+}
+
+#[test]
+fn a_withdrawn_position_can_only_replay_its_original_journal() -> Result<()> {
+    let rig = Rig::new()?;
+    let mut session = trial_session(&rig)?;
+    let request = session.position_exercise(None)?;
+    let bytes = serde_json::to_vec_pretty(session.plan(&request)?.review())?;
+    session.trials[0].replay_only = true;
+    assert!(session.position_exercise(None).is_err());
+    assert!(session.plan(&request).is_err());
+    let mut replay = session.replay_plan(&request, &bytes)?;
+    assert!(
+        replay
+            .authorize(&session, &id(&replay), &rig.clean()?)
+            .is_err()
+    );
+    assert!(replay.next_write().is_err());
+    Ok(())
+}
+
+#[test]
+fn explicit_positions_are_never_included_in_an_automatic_batch() -> Result<()> {
+    let rig = Rig::new()?;
+    let mut session = trial_session(&rig)?;
+    session.trials[0].standalone = true;
+    assert!(session.position_exercise(None).is_err());
+    let single = session.position_exercise(Some(vec![change("Size", 0.25)]))?;
+    assert_eq!(session.plan(&single)?.review()["edit_count"], 2);
+    let batch = session.position_exercise(Some(vec![change("Size", 0.25), change("Mix", 0.75)]))?;
+    assert!(session.plan(&batch).is_err());
+    let arbitrary = session.position_exercise(Some(vec![change("Size", 0.26)]))?;
+    assert!(session.plan(&arbitrary).is_err());
+    Ok(())
 }
 
 #[test]
@@ -212,6 +250,21 @@ fn position_trials_require_the_whole_receipt_and_replay_only_the_measured_point(
         .unwrap();
     assert_eq!(item["allowed_values"], json!([40., 32.]));
     assert_eq!(item["measured_points"][1]["position"], 0.25);
+    assert!(item.get("display_choices").is_none());
+    assert!(
+        session
+            .display_value('A', item["control"].as_str().unwrap(), "32")
+            .is_err()
+    );
+    session.restore_only = true;
+    assert!(
+        session
+            .display_value('A', item["control"].as_str().unwrap(), "32")
+            .unwrap_err()
+            .to_string()
+            .contains("restore the interrupted")
+    );
+    session.restore_only = false;
     for bad in [0.25, 31., 32.00000001, 39., 41.] {
         assert!(session.plan(&setting(bad)).is_err());
     }

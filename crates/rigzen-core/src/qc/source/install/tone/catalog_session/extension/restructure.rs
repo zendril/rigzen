@@ -5,10 +5,10 @@ use super::*;
 use wire::catalog_structure::Change;
 
 pub(super) fn operation(old: &Binding, new: &Binding) -> Result<(u8, Change)> {
-    ensure!(
-        !old.draft.changes_routing(&new.draft),
-        "keep the existing QC link and split endpoints during a structural edit"
-    );
+    let retiring = old.draft.changes_routing(&new.draft);
+    if retiring {
+        old.draft.check_retirement(&new.draft)?;
+    }
     let changed = |left: &Binding, right: &Binding| {
         left.blocks
             .iter()
@@ -37,7 +37,11 @@ pub(super) fn operation(old: &Binding, new: &Binding) -> Result<(u8, Change)> {
     let op = match (removed.as_slice(), added.as_slice()) {
         ([(column, id)], []) => {
             check(old, *column)?;
-            expected.blocks.remove(&binding::at(*column));
+            if retiring {
+                expected.retire(&binding::at(*column), row == 2)?;
+            } else {
+                expected.blocks.remove(&binding::at(*column));
+            }
             Change::Remove {
                 column: column.column(),
                 id: *id,
@@ -46,8 +50,21 @@ pub(super) fn operation(old: &Binding, new: &Binding) -> Result<(u8, Change)> {
         ([(from, id)], [(to, next)])
             if id == next && from != to && !old.blocks.contains_key(to) =>
         {
-            ensure!(row == to.row(), "move within one QC row");
-            if let Some(span) = old.draft.doc.split_at(row & !1) {
+            let transfer = row != to.row();
+            if transfer {
+                let span = old
+                    .draft
+                    .doc
+                    .split_at(row & !1)
+                    .context("move within one QC row or across a split")?;
+                ensure!(
+                    to.row() == row ^ 1
+                        && [from, to]
+                            .iter()
+                            .all(|c| (span.split..=span.merge).contains(&(c.column() + 1))),
+                    "keep the transfer inside the same QC split"
+                );
+            } else if let Some(span) = old.draft.doc.split_at(row & !1) {
                 let section = |c: u8| (c + 1 < span.split, c + 1 > span.merge);
                 ensure!(
                     section(from.column()) == section(to.column()),
@@ -61,10 +78,11 @@ pub(super) fn operation(old: &Binding, new: &Binding) -> Result<(u8, Change)> {
                 .remove(&binding::at(*from))
                 .context("unknown QC move source")?;
             expected.blocks.insert(binding::at(*to), block);
-            Change::Move {
-                from: from.column(),
-                to: to.column(),
-                id: *id,
+            let (from, to, id) = (from.column(), to.column(), *id);
+            if transfer {
+                Change::Transfer { from, to, id }
+            } else {
+                Change::Move { from, to, id }
             }
         }
         ([(column, before)], [(other, after)]) if column == other && before != after => {
@@ -92,13 +110,13 @@ pub(super) fn operation(old: &Binding, new: &Binding) -> Result<(u8, Change)> {
 
 pub(super) fn remap((row, change): (u8, Change), values: &mut Settings) -> Result<()> {
     let (column, destination) = match change {
-        Change::Move { from, to, .. } => (from, Some(to)),
+        Change::Move { from, to, .. } | Change::Transfer { from, to, .. } => (from, Some(to)),
         Change::Remove { column, .. } | Change::Replace { column, .. } => (column, None),
     };
     let previous = std::mem::take(values);
     for ((col, key), value) in previous {
         let target = if col == Slot::cell(row, column) {
-            destination.map(|c| Slot::cell(row, c))
+            destination.map(|c| Slot::cell(change.target_row(row), c))
         } else {
             Some(col)
         };
@@ -114,8 +132,8 @@ pub(super) fn remap((row, change): (u8, Change), values: &mut Settings) -> Resul
 
 fn describe(row: u8, op: Change) -> Value {
     match op {
-        Change::Move { from, to, id } => {
-            json!({"operation":"move","from":binding::at(Slot::cell(row,from)),"to":binding::at(Slot::cell(row,to)),"id":id})
+        Change::Move { from, to, id } | Change::Transfer { from, to, id } => {
+            json!({"operation":"move","from":binding::at(Slot::cell(row,from)),"to":binding::at(Slot::cell(op.target_row(row),to)),"id":id})
         }
         Change::Remove { column, id } => {
             json!({"operation":"remove","at":binding::at(Slot::cell(row,column)),"id":id})
@@ -156,12 +174,21 @@ impl Session {
     ) -> Result<(Value, Binding, Vec<Step>)> {
         let next = Binding::new(draft, catalog, Purpose::Working)?;
         let (row, op) = operation(&self.bound, &next)?;
-        if !draft
+        let retiring = self.changes_routing(draft);
+        let transfer = matches!(op, Change::Transfer { .. });
+        let required = if retiring && row != 2 {
+            wire::StructuralTest::Collapse
+        } else {
+            op.kind()
+        };
+        if !self
+            .bound
+            .draft
             .verified_structural_operations(catalog)
-            .contains(&op.kind())
+            .contains(&required)
         {
             ensure!(
-                draft.doc.splits().next().is_none(),
+                self.bound.draft.doc.splits().next().is_none(),
                 "this QC edit requires matching serial and parallel structural trials"
             );
             self.bound.draft.check_retained(draft)?;
@@ -172,7 +199,18 @@ impl Session {
             existing.steps.is_empty() && existing.review["can_apply"] == true,
             "resolve QC setting conflicts before changing the row"
         );
-        if draft.doc.routed() {
+        let mut routes = vec![];
+        if retiring {
+            let Change::Remove { column, .. } = op else {
+                anyhow::bail!("retire exactly one QC block")
+            };
+            routes = self.bound.retirement(
+                &next,
+                Slot::cell(row, column),
+                observed.working_grid(),
+                self.history.baseline.working_grid(),
+            )?;
+        } else if draft.doc.routed() {
             let bytes = observed.working_grid();
             ensure!(
                 next.routes(bytes, Some(&self.bound))?.is_empty(),
@@ -184,19 +222,22 @@ impl Session {
                 Change::Remove { column, .. } | Change::Replace { column, .. } => {
                     Some(Slot::cell(row, column))
                 }
+                Change::Transfer { from, .. } => Some(Slot::cell(row, from)),
                 Change::Move { .. } => None,
             };
             self.bound.check_surviving_branches(bytes, omit)?;
         }
         let max_settings = match op {
-            Change::Replace { column, .. } | Change::Remove { column, .. } => {
+            Change::Transfer { from: column, .. }
+            | Change::Replace { column, .. }
+            | Change::Remove { column, .. } => {
                 let prior = self.bound.requested(&self.history.defaults);
                 ensure!(
                     prior
                         .iter()
                         .filter(|((c, _), _)| *c == Slot::cell(row, column))
                         .all(|(key, was)| existing.result.get(key) == Some(was)),
-                    "adopt or resolve manual changes on {} before removing or replacing it",
+                    "adopt or resolve manual changes on {} before transferring, removing or replacing it",
                     binding::at(Slot::cell(row, column))
                 );
                 next.max_column_requests(|c| c == Slot::cell(row, column))
@@ -208,8 +249,10 @@ impl Session {
         // including when two cells happen to use the same model.
         for (&col, controls) in &self.bound.controls {
             let to = match op {
-                Change::Move { from, to, .. } if col == Slot::cell(row, from) => {
-                    Slot::cell(row, to)
+                Change::Move { from, to, .. } | Change::Transfer { from, to, .. }
+                    if col == Slot::cell(row, from) =>
+                {
+                    Slot::cell(op.target_row(row), to)
                 }
                 Change::Replace { column, .. } | Change::Remove { column, .. }
                     if col == Slot::cell(row, column) =>
@@ -227,7 +270,9 @@ impl Session {
         }
         let step = Step::Structure {
             row,
-            vacant: if draft.doc.routed() && matches!(op, Change::Remove { .. }) {
+            prior: routing::Layout::of(&self.bound),
+            retiring,
+            vacant: if self.bound.draft.doc.routed() && matches!(op, Change::Remove { .. }) {
                 self.history.baseline.working_grid().to_vec()
             } else {
                 vec![]
@@ -235,8 +280,24 @@ impl Session {
             operation: op,
             before: observed.working_grid().to_owned(),
         };
-        step.request(&next, u64::MAX, 0)?;
-        let change = describe(row, op);
+        let route_actions = json!(routes);
+        let mut steps = vec![step];
+        steps.extend(
+            routes
+                .into_iter()
+                .map(|a| Step::route(a, Some(&self.bound))),
+        );
+        for (i, step) in steps.iter().enumerate() {
+            step.request(&next, u64::MAX, i)?;
+        }
+        let count = steps.len();
+        let mut change = describe(row, op);
+        if retiring {
+            change["operation"] = json!(if row == 2 { "unlink" } else { "collapse" });
+        }
+        if transfer {
+            change["across_branches"] = true.into();
+        }
         let r = existing.review;
         let mut review = json!({
             "format":"rigzen.tone.catalog.structure","version":1,"mode":"qc_catalog","phase":"extension",
@@ -249,9 +310,9 @@ impl Session {
             "manual_changes":r["manual_changes"],"pending_manual_changes":r["pending_manual_changes"]
         });
         let scope = json!({
-            "selection_requests":0,"request_count":1,"placement_requests":1,
+            "selection_requests":0,"request_count":count,"placement_requests":count,
             "request_count_scope":"structural_edit_only","known_setting_requests":0,
-            "min_request_count":1,"max_request_count":1+max_settings,"max_settings_requests":max_settings,
+            "min_request_count":count,"max_request_count":count+max_settings,"max_settings_requests":max_settings,
             "new_settings_require_readback":true,"requires_structure_approval":true,
             "requires_muted_monitoring":true,"rebuild":false,"saved":false,"includes_save":false,
             "working_only":true,"midi_writes":false,"reads_h90":false,"dsp_capacity_confirmed":false
@@ -260,12 +321,19 @@ impl Session {
             anyhow::bail!("invalid QC structural preview");
         };
         fields.extend(extra);
-        if draft.doc.routed() {
+        if self.bound.draft.doc.routed() {
             draft.describe_route(&mut review)?;
-            review["routing_changes"] = json!([]);
-            review["requires_routing_approval"] = false.into();
+            review["routing_changes"] = route_actions;
+            review["requires_routing_approval"] = (retiring || transfer).into();
+        }
+        if retiring {
+            review["request_count_scope"] = "remove_then_route".into();
+            review["previous_routing"] = self.bound.draft.route().into();
+            review["previous_parallel"] = json!(self.bound.draft.doc.parallel);
+            review["previous_parallel_r1"] = json!(self.bound.draft.doc.parallel_r1);
+            review["new_settings_require_readback"] = false.into();
         }
         review["preview_id"] = digest(&serde_json::to_vec(&review)?).into();
-        Ok((review, next, vec![step]))
+        Ok((review, next, steps))
     }
 }

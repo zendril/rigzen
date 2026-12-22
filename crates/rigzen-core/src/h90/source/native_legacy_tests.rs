@@ -41,7 +41,7 @@ fn example(name: &str, profile: &'static Layout) -> Result<Effect> {
     }
     source.payload = Some(serde_json::to_vec(&payload)?);
     for (key, ids) in &profile.controllers {
-        let general = matches!(key.as_str(), HOT | OUTPUT);
+        let general = matches!(key.as_str(), HOT | INPUT | OUTPUT);
         let target = if general {
             key
         } else {
@@ -144,6 +144,9 @@ fn position_fields_require_the_whole_controller_layout_and_no_saved_mirrors() ->
 fn every_legacy_field_round_trips_without_changing_any_controller_record() -> Result<()> {
     let _: Value = crate::source::change_document(include_bytes!("native_legacy.json"))?;
     for (name, p) in LAYOUTS.iter() {
+        if !p.test_only.is_empty() {
+            continue;
+        }
         if let Some(model) = BOOK.named(name) {
             assert_eq!(name, "Rotary");
             assert_ne!(model.code, p.code);
@@ -151,19 +154,21 @@ fn every_legacy_field_round_trips_without_changing_any_controller_record() -> Re
         if let Some(Profile::Json { fields, codes, .. }) = PROFILES.get(name)
             && codes.contains(&p.code)
         {
-            assert!(
-                fields
-                    .iter()
-                    .all(|(label, key)| p.fields.get(label) == Some(key)
-                        || p.preserved_expression.contains(key))
-            );
+            assert!(fields.iter().all(|(label, key)| {
+                p.fields.get(label) == Some(key)
+                    || p.preserved_expression.contains(key)
+                    || p.independent
+                        .get(key)
+                        .is_some_and(|&i| numeric_domain(name, i).is_some_and(|d| d.2 == label))
+            }));
         }
         let mut start = example(name, p)?;
         let fields =
             payload_controls(name, p.side, &start, start.payload.as_ref().unwrap()).unwrap();
         assert_eq!(
             fields.len(),
-            p.fields.len() + p.independent.len() + p.menus.len(),
+            p.fields.len() + p.independent.len() + p.measured.len() + p.menus.len()
+                - usize::from(name == "MicroPitch"),
             "{name}"
         );
         let original = start.clone();
@@ -188,6 +193,13 @@ fn every_legacy_field_round_trips_without_changing_any_controller_record() -> Re
                     assert!(c.value(&ControlValue::Number(n)).is_err());
                 }
                 assert!(c.value(&ControlValue::Label("unexpected".into())).is_err());
+            } else if let Some(&index) = p.measured.get(c.key) {
+                let (expected, range) = measured(name, index, c.key).unwrap();
+                assert_eq!(expected, *label);
+                let tested = range.endpoints()[1];
+                for other in [tested + 0.01, tested - 0.01] {
+                    assert!(c.value(&ControlValue::Number(other)).is_err());
+                }
             } else {
                 let index = p.independent[c.key];
                 assert_eq!(numeric_domain(name, index).unwrap().2, *label);
@@ -221,6 +233,7 @@ fn every_legacy_field_round_trips_without_changing_any_controller_record() -> Re
 fn legacy_choices_preserve_decimal_tokens_and_reject_aliases_and_assignments() -> Result<()> {
     for (name, key, label) in [
         ("Diatonic", "Quant", "Quant"),
+        ("Quadravox", "Quant", "Quant"),
         ("Sculpt", "stereo_mode", "Stereo Mode"),
         ("MicroPitch", "shape", "Shape"),
     ] {
@@ -262,10 +275,23 @@ fn legacy_choices_preserve_decimal_tokens_and_reject_aliases_and_assignments() -
             assert!(!inspect(&bad).contains_key(label), "{name}, fault {fault}");
         }
     }
-    // Do not extrapolate the explicit Diatonic zero to a second schema.
+    // An explicit decimal zero survives native readback as Off, an
+    // absent or differently typed field remains unsupported.
     let mut other = example("Quadravox", &LAYOUTS["Quadravox"])?;
     replace_number(other.payload.as_mut().unwrap(), "Quant", json!(0.0))?;
-    assert!(payload_controls("Quadravox", 'A', &other, other.payload.as_ref().unwrap()).is_none());
+    let observed = readback(other.clone())?;
+    assert!(observed == other);
+    assert_eq!(
+        payload_controls(
+            "Quadravox",
+            'A',
+            &observed,
+            observed.payload.as_ref().unwrap()
+        )
+        .unwrap()["Quant"]
+            .original,
+        0.
+    );
     Ok(())
 }
 
@@ -278,7 +304,7 @@ fn alternate_rotary_and_envelope_layouts_keep_unverified_fields_locked() -> Resu
     assert!(
         items
             .values()
-            .all(|c| matches!(c.key, "mmis" | "tone" | "dmod" | "smod"))
+            .all(|c| matches!(c.key, "mmis" | "tone" | "dmod" | "smod" | "mrat"))
     );
     replace_number(rotary.payload.as_mut().unwrap(), "msrc", json!(0.0))?;
     assert!(available(&rotary).is_none());
@@ -305,7 +331,7 @@ fn gain_and_embedded_endpoints_are_preserved_and_never_edited() -> Result<()> {
     let source = example(name, &LAYOUTS[name])?;
     let fields = |e: &Effect| payload_controls(name, 'B', e, e.payload.as_ref().unwrap());
     let permitted = fields(&source).unwrap();
-    assert_eq!(permitted.len(), 6);
+    assert_eq!(permitted.len(), 7);
     assert_eq!(permitted["Gate Thresh"].key, "gthr");
     for key in ["mmix", "ssag", "cntr", OUTPUT] {
         assert!(permitted.values().all(|c| c.key != key));
@@ -352,7 +378,16 @@ fn gain_and_embedded_endpoints_are_preserved_and_never_edited() -> Result<()> {
     let mut delay = example("Mod Delay", &LAYOUTS["Mod Delay"])?;
     let allowed = |e: &Effect| payload_controls("Mod Delay", 'A', e, e.payload.as_ref().unwrap());
     let candidates = allowed(&delay).unwrap();
-    assert!(!candidates.contains_key("Delay A") && !candidates.contains_key("Delay B"));
+    let mut changed = delay.clone();
+    for label in ["Delay A", "Delay B"] {
+        let knob = &candidates[label];
+        knob.apply(&mut changed, knob.value(&ControlValue::Number(123.))?)?;
+    }
+    let fresh = allowed(&changed).unwrap();
+    for label in ["Delay A", "Delay B"] {
+        fresh[label].apply(&mut changed, candidates[label].original)?;
+    }
+    assert!(changed == delay);
     replace_number(
         delay.payload.as_mut().unwrap(),
         "dlya_start_exp",
@@ -364,7 +399,7 @@ fn gain_and_embedded_endpoints_are_preserved_and_never_edited() -> Result<()> {
     assert!(payload_controls("Quadravox", 'A', &vox, vox.payload.as_ref().unwrap()).is_none());
     let mut flex = example("PitchFlex", &LAYOUTS["PitchFlex"])?;
     let allowed = |e: &Effect| payload_controls("PitchFlex", 'B', e, e.payload.as_ref().unwrap());
-    assert!(allowed(&flex).unwrap().values().all(|c| c.key != "pedal"));
+    assert_eq!(allowed(&flex).unwrap()["Manual Shift"].key, "pedal");
     replace_number(flex.payload.as_mut().unwrap(), "pedal", json!(1.1))?;
     assert!(allowed(&flex).is_none());
     Ok(())
@@ -491,6 +526,240 @@ fn synced_effects_require_both_pinned_mode_flags_and_preserve_delays() -> Result
         let mut bad = source.clone();
         bad.assignments.pop();
         assert!(inspect(&bad).is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn taper_layouts_never_grant_an_importable_field() -> Result<()> {
+    let mut count = 0;
+    for (name, p) in LAYOUTS.iter().filter(|(_, p)| !p.test_only.is_empty()) {
+        let mut initial = example(name, p)?;
+        let raw = initial.payload.as_mut().unwrap();
+        let mut fields = Buffer::algorithm(raw)?;
+        for row in serde_json::from_str::<Value>(include_str!(
+            "../comparison/native_controls/profiles.json"
+        ))?["effects"][name]["controls"]
+            .as_array()
+            .unwrap()
+        {
+            let key = row["saved"].as_str().unwrap();
+            fields.insert(format!("{key}_denormalized_pretaper"), json!(0.25));
+        }
+        for (key, &index) in &p.test_only {
+            fields[key] = json!(f64::from(numeric_domain(name, index).unwrap().4));
+        }
+        *raw = serde_json::to_vec(&fields)?;
+        assert!(
+            payload_controls(name, p.side, &initial, initial.payload.as_deref().unwrap())
+                .unwrap()
+                .is_empty()
+        );
+        for (key, &index) in &p.test_only {
+            count += 1;
+            let mut expected = initial.clone();
+            let mut tested = initial.clone();
+            let high = numeric_domain(name, index).unwrap().5;
+            replace_number(
+                expected.payload.as_mut().unwrap(),
+                key,
+                json!(f64::from(high)),
+            )?;
+            assert_eq!(
+                tested.preserved_taper_test(name, p.side, index, high),
+                Some(key.as_str())
+            );
+            assert!(readback(tested)? == expected);
+            for fault in 0..4 {
+                let mut bad = initial.clone();
+                let mut invalid = fields.clone();
+                match fault {
+                    0 => {
+                        invalid.remove(&format!("{key}_denormalized_pretaper"));
+                    }
+                    1 => {
+                        invalid.insert(format!("{key}_extra"), json!(0.5));
+                    }
+                    2 => {
+                        bad.assignments.pop();
+                    }
+                    _ => {
+                        invalid.insert(format!("{key}_denormalized_pretaper"), json!(1));
+                    }
+                }
+                bad.payload = Some(serde_json::to_vec(&invalid)?);
+                assert!(
+                    bad.preserved_taper_test(name, p.side, index, high)
+                        .is_none()
+                );
+            }
+        }
+    }
+    assert_eq!(count, 10);
+    Ok(())
+}
+
+#[test]
+fn inactive_endpoints_remain_byte_exact_and_unassigned() -> Result<()> {
+    for (name, key) in [
+        ("DynaVerb", "hilv"),
+        ("SpaceTime", "colr"),
+        ("Flanger", "dlbs"),
+        ("UltraTap", "tone"),
+        ("Mod Delay", "dlya"),
+    ] {
+        let layout = &LAYOUTS[name];
+        let mut original = example(name, layout)?;
+        let with = |e: &Effect| {
+            payload_controls(name, layout.side, e, e.payload.as_deref().unwrap())
+                .unwrap_or_default()
+        };
+        let values = with(&original);
+        let (_, c) = values.iter().find(|(_, c)| c.key == key).unwrap();
+        let mut changed = original.clone();
+        c.apply(&mut changed, c.range.endpoints()[1] as f32)?;
+        let mut expected = original.clone();
+        replace_number(
+            expected.payload.as_mut().unwrap(),
+            key,
+            json!(c.range.endpoints()[1]),
+        )?;
+        assert!(readback(changed)? == expected);
+        let mut fields = Buffer::algorithm(original.payload.as_deref().unwrap())?;
+        fields.insert(format!("{key}_extra"), json!(0.125));
+        original.payload = Some(serde_json::to_vec(&fields)?);
+        assert!(with(&original).values().all(|c| c.key != key));
+    }
+    Ok(())
+}
+
+#[test]
+fn unmap_only_an_exact_controller_set_and_validate_the_new_knob_setting() -> Result<()> {
+    use crate::h90::source::tone::native::{native_assignment, tests::samples};
+    let (library, _) = samples()?;
+    for (name, label, key, single) in [
+        ("Filter Pong", "Delay A", "dlya", true),
+        ("Flanger", "Intensity", "itsy", false),
+    ] {
+        let layout = &LAYOUTS[name];
+        let mut initial = example(name, layout)?;
+        if single {
+            replace_number(initial.payload.as_mut().unwrap(), key, json!(30.0))?;
+        }
+        let payload = Buffer::algorithm(initial.payload.as_deref().unwrap())?;
+        let object = legacy_knobs(name, &initial, &payload).unwrap()[key];
+        let compare = |source: &Effect, action: Value, setting: Option<f64>| -> Result<Effect> {
+            let mut bank: Bank = serde_json::from_value(json!({"algorithm":name,"reference":1,
+                "assignments":{(label):action}}))?;
+            if let Some(n) = setting {
+                bank.controls.insert(label.into(), ControlValue::Number(n));
+            }
+            let mut candidate = source.clone();
+            native_assignment::revise(&mut candidate, layout.side, &bank, &library.profile)?;
+            Ok(candidate)
+        };
+        let one = json!({"remove":true});
+        let group = json!({"remove_all":true});
+        let (valid, other) = if single { (one, group) } else { (group, one) };
+        assert!(compare(&initial, other, None).is_err());
+        assert!(compare(&initial, valid.clone(), Some(-1000.)).is_err());
+        let result = compare(&initial, valid.clone(), single.then_some(40.))?;
+        assert!(
+            result
+                .assignments
+                .iter()
+                .eq(initial.assignments.iter().filter(|r| r.target != object))
+        );
+        let mut expected = payload;
+        if single {
+            expected[key] = json!(40.);
+        }
+        assert_eq!(
+            Buffer::algorithm(result.payload.as_deref().unwrap())?,
+            expected
+        );
+        let mut bad = initial.clone();
+        bad.assignments[0].data[0] ^= 1;
+        assert!(compare(&bad, valid.clone(), None).is_err());
+        let mut unknown = initial.clone();
+        let mut data = Buffer::algorithm(unknown.payload.as_deref().unwrap())?;
+        data.insert(format!("{key}_unknown"), json!(0.5));
+        unknown.payload = Some(serde_json::to_vec(&data)?);
+        assert!(compare(&unknown, valid, None).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn private_positions_require_a_stable_pin_and_the_entire_independent_layout() -> Result<()> {
+    use super::super::super::tests::samples;
+    for (name, label, key) in [
+        ("Sculpt", "Compressor", "cmpr"),
+        ("EQ Compressor", "Treble", "trbl"),
+        ("EQ Compressor", "Compressor", "comp"),
+        ("CrushStation", "Sustain", "sstn"),
+        ("PitchFlex", "Toe A", "toea"),
+        ("PitchFlex", "Toe B", "toeb"),
+    ] {
+        let layout = &LAYOUTS[name];
+        let (mut lib, _) = samples()?;
+        let original = example(name, layout)?;
+        let pin = Pin {
+            program: 1,
+            side: layout.side,
+            sha256: "a".repeat(64),
+        };
+        let mut doc = json!({"format":"rigzen.h90.draft","version":1,"name":"Synthetic",
+            "routing":"parallel","a":{"algorithm":"Room","reference":3}});
+        let bank = if layout.side == 'A' { "a" } else { "b" };
+        doc[bank] = json!({"algorithm":name,"reference":pin,"controls":{label:{"measured":2.}}});
+        lib.examples.insert(
+            name.into(),
+            vec![Example {
+                reference: pin,
+                effect: original.clone(),
+            }],
+        );
+        let bytes = serde_json::to_vec(&doc)?;
+        let draft = lib.compile(&bytes, None)?;
+        assert!(draft.guarded_position);
+        assert_eq!(draft.report["requires_live_position_exercise"], true);
+        assert_eq!(draft.report["device_write_allowed"], false);
+        let compiled = &draft.program.effects[usize::from(layout.side == 'B')];
+        let mut expected = original.clone();
+        replace_number(expected.payload.as_mut().unwrap(), key, json!(2.))?;
+        assert!(compiled == &expected);
+        assert!(
+            lib.compile(draft.report["yaml"].as_str().unwrap().as_bytes(), None)?
+                .program
+                == draft.program
+        );
+        assert!(lib.compile(&bytes, Some(&[])).is_err());
+        let mut stale = doc.clone();
+        stale[bank]["reference"]["sha256"] = json!("b".repeat(64));
+        assert!(lib.compile(&serde_json::to_vec(&stale)?, None).is_err());
+        stale[bank]["reference"] = json!(1);
+        assert!(lib.compile(&serde_json::to_vec(&stale)?, None).is_err());
+        for value in [
+            json!(2.),
+            json!({"measured":2.,"position":0.25}),
+            json!({"measured":2.00000001}),
+            json!({"measured":2.,"other":1}),
+        ] {
+            let mut bad = doc.clone();
+            bad[bank]["controls"][label] = value;
+            assert!(lib.compile(&serde_json::to_vec(&bad)?, None).is_err());
+        }
+        let mut bad = original.clone();
+        bad.assignments.clear();
+        lib.examples.get_mut(name).unwrap()[0].effect = bad;
+        assert!(lib.compile(&bytes, None).is_err());
+        let mut bad = original;
+        let mut payload = Buffer::algorithm(bad.payload.as_deref().unwrap())?;
+        payload.insert(format!("{key}_start_exp"), json!(0.25));
+        bad.payload = Some(serde_json::to_vec(&payload)?);
+        lib.examples.get_mut(name).unwrap()[0].effect = bad;
+        assert!(lib.compile(&bytes, None).is_err());
     }
     Ok(())
 }

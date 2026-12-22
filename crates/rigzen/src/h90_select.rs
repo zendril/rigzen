@@ -6,6 +6,9 @@ use clap::Args;
 use rigzen_core::source::{Installer, Source};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+mod continuation;
+use continuation::Continuation;
+pub(crate) use continuation::{has_previous, position_origin, previous};
 
 #[derive(Args)]
 pub(crate) struct Select {
@@ -33,13 +36,28 @@ pub(crate) struct Select {
     /// Return to the original slot after verifying this first trial recall journal.
     #[arg(long)]
     return_trial: Option<PathBuf>,
+    /// Return only after a repeated selection with a truncated working notification.
+    #[arg(long,requires_all=["return_trial","library","recheck"],conflicts_with_all=["after_return","trial_h90_pair","reload_matching","live_history","forward_edit","reverse_edit","discard_interrupted_pre_delay","discard_interrupted_position","discard_unreported_edits"])]
+    return_after_incomplete_feedback: bool,
+    /// Additional independent, complete H90 archive of the clean selected program.
+    #[arg(long, requires = "return_after_incomplete_feedback")]
+    recheck: Option<PathBuf>,
+    /// Start a new audition of this same library program after a verified return.
+    #[arg(long,requires_all=["library","previous_selection"],conflicts_with_all=["return_trial","reload_matching","trial_h90_pair","live_history","forward_edit","reverse_edit","discard_interrupted_pre_delay"])]
+    after_return: Option<PathBuf>,
+    /// Original outward selection closed by --after-return.
+    #[arg(long, requires = "after_return", conflicts_with_all=["return_trial","reload_matching","trial_h90_pair"])]
+    previous_selection: Option<PathBuf>,
+    /// Ordered working journals between that outward selection and its return.
+    #[arg(long, requires = "after_return", conflicts_with_all=["return_trial","reload_matching","trial_h90_pair"])]
+    previous_history: Vec<PathBuf>,
     /// Verify the original library edit when returning from a reversed trial.
     #[arg(long,requires_all=["library","return_trial","reverse_edit"])]
     forward_edit: Option<PathBuf>,
     /// Verify the matching reversal including the final working readback.
     #[arg(long,requires_all=["library","return_trial","forward_edit"])]
     reverse_edit: Option<PathBuf>,
-    /// Ordered journals proving exact restoration or the interrupted pre-delay exercise.
+    /// Ordered journals proving exact restoration or a supported stopped exercise.
     #[arg(long,requires_all=["library","return_trial"],conflicts_with_all=["forward_edit","reverse_edit"])]
     live_history: Vec<PathBuf>,
     /// Replay a complete selection journal offline.
@@ -59,6 +77,9 @@ pub(crate) struct Select {
     /// Discard only the verified stopped SP2016 pre-delay exercise on return.
     #[arg(long,requires_all=["execute","live_history","return_trial","library"], group="h90_selection_consent")]
     discard_interrupted_pre_delay: bool,
+    /// Discard only the independently verified stopped timing position on return.
+    #[arg(long,requires_all=["execute","live_history","return_trial","library"], group="h90_selection_consent")]
+    discard_interrupted_position: bool,
     /// Accept loss of possible unreported changes on this exact same-slot reload.
     #[arg(long, requires_all = ["execute","reload_matching"], conflicts_with = "source", group = "h90_selection_consent")]
     discard_unreported_edits: bool,
@@ -83,6 +104,11 @@ fn verify(
         rig_install::recorded_recall(dir, slot)?
     };
     let mut result = selection.verify(&log)?;
+    if selection.preview()["discard_interrupted_position"] == true
+        || selection.preview()["return_after_incomplete_feedback"] == true
+    {
+        crate::h90_live::require_recall_feedback(&feedback)?;
+    }
     result["feedback"] = feedback;
     result["offline_verification"] = true.into();
     if !crate::h90_library_create::result_recorded(dir)? {
@@ -102,6 +128,15 @@ impl Select {
     }
 
     pub(crate) fn run(self) -> Result<Value> {
+        ensure!(
+            self.after_return.is_some() == self.previous_selection.is_some()
+                && (self.previous_history.is_empty() || self.after_return.is_some())
+                && (self.after_return.is_none()
+                    || self.library.is_some()
+                        && self.return_trial.is_none()
+                        && self.live_history.is_empty()),
+            "use --after-return with --library and --previous-selection for a new outward audition"
+        );
         let bytes = self.source.as_deref().map(read).transpose()?;
         let prior = archive::checked(&self.playlist)?.installation_playlist()?;
         let library_draft = self
@@ -117,6 +152,14 @@ impl Select {
                 )
             })
             .transpose()?;
+        if self.return_after_incomplete_feedback || self.recheck.is_some() {
+            return self.incomplete_feedback(
+                library_draft
+                    .as_ref()
+                    .context("expected H90 library definition")?,
+                &prior,
+            );
+        }
         let first = self
             .return_trial
             .as_deref()
@@ -139,6 +182,15 @@ impl Select {
                 Ok(rig_install::recorded_trial(dir, slot)?.0)
             })
             .transpose()?;
+        let previous = library_draft
+            .as_ref()
+            .map(|draft| Continuation::inputs(&self, draft))
+            .transpose()?
+            .flatten();
+        ensure!(
+            previous.is_none() || self.forward_edit.is_none() && self.reverse_edit.is_none(),
+            "use an ordered live history for repeated H90 auditions"
+        );
         let restored = if self.live_history.is_empty() {
             self.forward_edit
                 .as_deref()
@@ -168,17 +220,12 @@ impl Select {
         };
         let review = || {
             if let Some(draft) = &library_draft {
-                if let Some(proof) = &restored {
-                    return draft.library_restored_return(
-                        &prior,
-                        first.as_ref().context("missing trial selection")?,
-                        self.slot,
-                        proof,
-                    );
-                }
+                let bound = previous.as_ref().map(|p| &p.proof);
                 return match &first {
-                    Some(log) => draft.library_return(&prior, log, self.slot),
-                    None => draft.library_selection(&prior, self.slot),
+                    Some(log) => {
+                        draft.audition_return(&prior, log, self.slot, restored.as_ref(), bound)
+                    }
+                    None => draft.library_audition(&prior, self.slot, bound),
                 };
             }
             if self.reload_matching {
@@ -197,22 +244,43 @@ impl Select {
                 .h90_selection(&prior, self.slot)
         };
         let selection = review()?;
+        if selection.preview()["discard_interrupted_position"] == true {
+            continuation::position_claim(
+                self.return_trial
+                    .as_deref()
+                    .context("missing original H90 recall")?,
+                selection.preview(),
+                self.out.as_deref(),
+                self.verify.as_deref(),
+            )?;
+        }
         if let Some(dir) = self.verify {
+            if let Some(bound) = &previous {
+                bound.check(&dir, first.is_some())?;
+            }
             return verify(&selection, &dir, self.slot);
+        }
+        if let Some(bound) = &previous {
+            bound.unclaimed(selection.preview())?;
         }
         if !self.execute {
             return Ok(selection.preview().clone());
         }
         let id = self.selection_id.context("missing selection ID")?;
         let out = self.out.context("missing selection journal")?;
+        if let Some(bound) = &previous {
+            bound.destination(&out)?;
+        }
         ensure!(
             selection.preview()["selection_id"] == id,
             "stale H90 selection review"
         );
         ensure!(
             self.discard_interrupted_pre_delay
-                == (selection.preview()["discard_interrupted_pre_delay"] == true),
-            "interrupted pre-delay consent must match the reviewed H90 return"
+                == (selection.preview()["discard_interrupted_pre_delay"] == true)
+                && self.discard_interrupted_position
+                    == (selection.preview()["discard_interrupted_position"] == true),
+            "discard consent must match the reviewed stopped H90 exercise"
         );
         #[cfg(windows)]
         {
@@ -226,6 +294,13 @@ impl Select {
             );
             if self.discard_interrupted_pre_delay {
                 selection.discard_interrupted_pre_delay(
+                    &id,
+                    self.muted,
+                    self.confirm_pc_map,
+                    |permit| crate::live::h90_role(permit, &out, &marker),
+                )?;
+            } else if self.discard_interrupted_position {
+                selection.discard_interrupted_position(
                     &id,
                     self.muted,
                     self.confirm_pc_map,
@@ -245,10 +320,27 @@ impl Select {
                     self.muted,
                     self.confirm_clean,
                     self.confirm_pc_map,
-                    |permit| crate::live::h90_role(permit, &out, &marker),
+                    |permit| {
+                        crate::live::guarded_h90_role(permit, &out, &marker, || {
+                            if let Some(bound) = &previous
+                                && first.is_none()
+                            {
+                                bound.record(
+                                    &out,
+                                    library_draft
+                                        .as_ref()
+                                        .context("missing H90 library draft")?,
+                                )?;
+                            }
+                            Ok(())
+                        })
+                    },
                 )?;
             }
             let checked = review()?;
+            if let Some(bound) = &previous {
+                bound.check(&out, first.is_some())?;
+            }
             let mut observed = verify(&checked, &out, self.slot)?;
             observed["offline_verification"] = false.into();
             Ok(observed)
@@ -346,6 +438,33 @@ mod tests {
         let library = |args: &[&str]| parse(&[&["--library", "examples"][..], args].concat());
         assert!(library(&[]).is_ok());
         assert!(library(&["--return-trial", "first"]).is_ok());
+        let next = [
+            "--after-return",
+            "back",
+            "--previous-selection",
+            "outward",
+            "--previous-history",
+            "edit",
+            "--previous-history",
+            "restore",
+        ];
+        assert!(library(&next).is_ok());
+        assert!(library(&next[..4]).is_ok());
+        assert!(parse(&next).is_err());
+        assert!(library(&next[..2]).is_err());
+        assert!(library(&next[2..]).is_err());
+        assert!(library(&next[4..]).is_err());
+        for conflict in [
+            &["--return-trial", "other"][..],
+            &["--execute"][..],
+            &["--live-history", "edit"][..],
+            &["--discard-interrupted-pre-delay"][..],
+        ] {
+            assert!(
+                library(&[&next[..], conflict].concat()).is_err(),
+                "{conflict:?}"
+            );
+        }
         let reversed = [
             "--return-trial",
             "first",
@@ -380,6 +499,28 @@ mod tests {
         assert!(library(&live).is_ok());
         assert!(library(&[&live[..], &["--return-trial", "first"]].concat()).is_ok());
         assert!(library(&[&live[..], &["--verify", "run"]].concat()).is_err());
+        let interrupted = [
+            "--return-trial",
+            "outward",
+            "--return-after-incomplete-feedback",
+            "--recheck",
+            "separate",
+        ];
+        assert!(library(&interrupted).is_ok());
+        assert!(library(&[&interrupted[..], &live[..]].concat()).is_ok());
+        assert!(library(&[&interrupted[..], &["--verify", "back"]].concat()).is_ok());
+        assert!(parse(&interrupted).is_err());
+        assert!(library(&interrupted[2..]).is_err());
+        assert!(library(&interrupted[..3]).is_err());
+        assert!(library(&[&interrupted[..2], &interrupted[3..]].concat()).is_err());
+        for conflict in [
+            &["--live-history", "edit"][..],
+            &["--after-return", "back", "--previous-selection", "outward"][..],
+            &["--forward-edit", "edit", "--reverse-edit", "reverse"][..],
+            &["--execute"][..],
+        ] {
+            assert!(library(&[&interrupted[..], conflict].concat()).is_err());
+        }
         let mut discard = live;
         discard[4] = "--discard-interrupted-pre-delay";
         let interrupted = ["--return-trial", "first", "--live-history", "failed"];
@@ -387,6 +528,18 @@ mod tests {
         assert!(library(&discard).is_err());
         assert!(parse(&[&discard[..], &interrupted[..]].concat()).is_err());
         assert!(library(&[&discard[..], &interrupted[..], &["--confirm-clean"]].concat()).is_err());
+        assert!(library(&[&discard[..], &interrupted[..2]].concat()).is_err());
+        discard[4] = "--discard-interrupted-position";
+        assert!(library(&[&discard[..], &interrupted[..]].concat()).is_ok());
+        assert!(library(&discard).is_err());
+        assert!(parse(&[&discard[..], &interrupted[..]].concat()).is_err());
+        for other in [
+            "--confirm-clean",
+            "--discard-interrupted-pre-delay",
+            "--discard-unreported-edits",
+        ] {
+            assert!(library(&[&discard[..], &interrupted[..], &[other]].concat()).is_err());
+        }
         assert!(library(&[&discard[..], &interrupted[..2]].concat()).is_err());
         let reload = |more: &[&str]| {
             crate::Cli::try_parse_from(

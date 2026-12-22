@@ -278,8 +278,13 @@ impl Builder {
         let summary = book.summary();
         self.scopes.insert(
             "qc".into(),
-            profile::hash(&(&summary["sha256"], book.inventory_scope()?))?,
+            profile::hash(&(
+                &summary["sha256"],
+                book.inventory_scope()?,
+                book.trial_reviews(),
+            ))?,
         );
+        self.direct.bind(book)?;
         let mut cells = 0;
         let mut live = 0;
         let mut scenes = 0;
@@ -363,6 +368,7 @@ impl Builder {
                     &[
                         "scene_numeric_keys",
                         "scene_switch_keys",
+                        "scene_choice_keys",
                         "scene_dependent_keys",
                     ],
                 ),
@@ -375,7 +381,14 @@ impl Builder {
                 if let Some(key) = field["key"].as_str() {
                     ensure!(discovered.insert(key), "duplicate QC control key for {id}");
                 }
-                self.rows.push(c.parameter(i, param, field));
+                let row = c.parameter(i, param, field);
+                if crate::qc::models::fields(id).is_some_and(|layout| {
+                    raw["parameter_count"] == layout.len()
+                        && params.is_some_and(|p| p.len() == layout.len())
+                }) {
+                    self.direct.observe(book, &row, id, i);
+                }
+                self.rows.push(row);
             }
             ensure!(
                 c.live.is_subset(&discovered)

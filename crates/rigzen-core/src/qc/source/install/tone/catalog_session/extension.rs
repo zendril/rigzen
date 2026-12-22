@@ -17,6 +17,7 @@ impl Binding {
         catalog: &Catalog,
         purpose: Purpose,
     ) -> Result<(Self, Self)> {
+        stereo::require_fixed_route(&self.draft, draft)?;
         self.draft.check_route_revision(draft)?;
         let mut retained = draft.doc.clone();
         let original = &self.draft.doc.blocks;
@@ -84,6 +85,7 @@ impl Session {
             "verify initial catalog tone settings first"
         );
         catalog.check_trial_device(self.current.device())?;
+        stereo::require_fixed_route(&self.bound.draft, draft)?;
         require_no_sidechain(&self.bound.draft)?;
         require_no_sidechain(draft)?;
         if self.changes_existing_block(draft) {
@@ -242,6 +244,9 @@ impl Extension {
             restructure::remap(operation, &mut actual)?;
             restructure::remap(operation, &mut old)?;
             restructure::remap(operation, &mut previous.history.defaults)?;
+            for values in [&mut actual, &mut old, &mut previous.history.defaults] {
+                values.retain(|(slot, _), _| !slot.is_mixer() || phase.bound.contains(*slot));
+            }
             match operation {
                 (row, wire::catalog_structure::Change::Replace { column, .. }) => phase
                     .bound
