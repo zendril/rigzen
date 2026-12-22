@@ -1,0 +1,142 @@
+# Sound reconstruction baseline
+
+The player keeps one private YAML or JSON definition. The offline API in
+[`rigzen_core::sound`](../crates/rigzen-core/src/sound.rs) projects it into
+typed musical settings and a reconstruction assessment. This projection is
+for analysis. Keep the original file as the editable source. Reports may
+contain private names, settings, dependency pins and fingerprints.
+
+## Phase 0
+
+The integration point is `0f3a973607ea352b0331cd4f46f774e157471938`.
+It includes the first integrated QC and H90 feature changes. Later connected
+trials, pending evidence and other branches do not change this baseline.
+On Windows with Rust 1.100.1, formatting and Clippy passed and the
+unmodified workspace passed 1,110 tests with no failures or ignored tests.
+
+Use the workspace checks and synthetic fixtures for repeatable comparisons.
+
+```sh
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo build --locked --workspace
+cargo xtask smoke
+cargo run --locked -p rigzen -- inventory
+cargo run --locked -p rigzen -- source yaml --example --out target/architecture-example.yaml
+cargo run --locked -p rigzen -- source capabilities target/architecture-example.yaml --compact
+```
+
+Use a fresh example path on subsequent runs. An inventory without private
+inputs has unknown connected coverage. Do not check private inventories or
+generated definitions into this public repository.
+
+The synthetic capability report at this revision rebuilt all three roles.
+The QC had 108 controls, with 42 editable and 66 protected. Its build
+required 55 matching defaults and reported unsupported stomp creation.
+Both H90 roles had ten controls. The series role had two assignments and
+no creation blocker. The parallel role had three assignments and an
+unsupported creation layout. The paired workflow test checks both blockers.
+
+### Evidence at the integration point
+
+| Scope | Existing connected evidence | Remaining limit |
+| --- | --- | --- |
+| QC working grid | [Placement and setting or bypass trials](qc-catalog.md) for 599 models on CorOS 4.1.0 | This does not establish every control, routing option, firmware or insertion default. |
+| QC persistence | [Selected parallel layouts](qc-routing.md) and a [catalog tone with dependencies](qc-catalog.md) passed save and recall. [Reopening](qc-reopen.md) keeps the checked session. | Independent reconstruction of all catalog tones and adopting arbitrary presets still need verification. |
+| H90 programs | [Private library examples](h90-native.md) covered 75 algorithms across 38 programs. | Algorithm placement on one side does not qualify every pairing or controller assignment. |
+| H90 persistence | [Live save trials](h90-live-save.md) include two exact recall differences. | Preserve both historical failures. An encoder round trip cannot resolve them. |
+| Paired operation | [Reviewed installations](install.md) check mappings and roles against inventories. | Recovery of a complete replacement unit and unattended replay remain unverified. |
+
+No new cargo feature switch is needed. Keep [experimental device operations](../README.md#experimental-live-inspection),
+device mode, trials, execute flags, save approvals and recall approvals separate.
+The architecture checks use none of those operations. No listening comparison
+is implied.
+
+### Acceptance checks
+
+Run `cargo test --locked -p rigzen-core sound::` for the focused contracts.
+The full workspace suite also checks CLI and MCP parity and historical replay.
+
+| Player action | Synthetic assertion | Current boundary |
+| --- | --- | --- |
+| Create and change gain, treble and mix | [Workflow](../crates/rigzen-core/src/sound/tests/workflow.rs) checks four initial insertions and one request per edit, with no re-placement. | Insertion values in the simulator are synthetic. |
+| Preserve, conflict or adopt a manual turn | The same test requires an unchanged snapshot after a conflict, preservation across three edits and explicit adoption before saving. | An unchanged definition and adoption of the present value both send zero changes. |
+| Save, recall and restart | Compare simulated recall, reconstruct the working checkpoint between edits and reject a second save after restart. | A closed checkpoint cannot attest or reopen a physical preset. |
+| Rebuild either device without history | Build from the paired synthetic definition alone. Compare the QC and both H90 role digests against the original independent files. | Device binding, import, MIDI checks and physical readback remain separate. |
+| Interrupt delivery | [Journal tests](../crates/rigzen/src/rig_install/status.rs) keep an intent with missing or invalid readback unresolved. The QC test `interrupted_blank_change_reports_the_stage_without_repeating_a_request` checks that the request is issued only once. [H90 replay](../crates/rigzen-core/src/h90/install/live_session/tests.rs) requires independent observations. | Automatic retry and resume remain blocked. |
+
+### Compatibility rules
+
+* Use the original validators, size limits, duplicate-key rejection, typed
+  ranges, manifest checks and protected source checks. Reject unknown fields.
+* Keep the original definition, preview, journal and approval hashes in their
+  existing namespaces. Replay old records with their original checks.
+* A future schema change needs a versioned, reviewable migration. Do not
+  silently rewrite definitions, sessions, evidence or approval identifiers.
+* Keep device observation and authorization in the existing execution layer.
+  Neither can be provided by the desired definition. A semantic revision
+  cannot satisfy a native readback or a write permit.
+
+For example, the [QC phase permit](../crates/rigzen-core/src/qc/source/install/tone/catalog_session/permit.rs)
+keeps its initial observation fingerprint and authorized build ID.
+An [H90 working session](../crates/rigzen-core/src/h90/install/live_session.rs)
+binds its selection and current observation to a separate revision review.
+The [paired installer](../crates/rigzen-core/src/source/install/rig.rs)
+checks its own rig ID and confirmations. None of these runtime identifiers
+enters the musical revision, even when the destination stays the same.
+
+## Phase 1
+
+```rust
+use rigzen_core::sound::{Inputs, Reconstruction, SoundDefinition};
+
+let bytes = rigzen_core::h90::tone::EXAMPLE.as_bytes();
+let sound = SoundDefinition::parse("clean-room", bytes)?;
+let report = serde_json::to_value(sound.reconstruction())?;
+let offline_files = sound.rebuild()?.files;
+assert!(offline_files.contains_key("h90-offline.pgm90"));
+let assessment = Reconstruction::assess(bytes, Inputs::default());
+assert_eq!(report["status"], "portable");
+assert_eq!(assessment.status, sound.reconstruction().status);
+```
+
+Supply a stable, private library key. Moving or renaming the file does not
+require changing this key. A new key identifies a different sound even if
+its settings match. The versioned revision covers the normalized typed
+configuration. A paired MIDI destination has its own ID. Changing the slot
+recomputes the derived program change and QC native fingerprint without
+changing the musical revision. Independent MIDI stays in the revision,
+including PC zero. The default scene, manual scene and MIDI table index
+are retained. No destination is inferred for an independent sound.
+
+| Input | Typed form and evidence |
+| --- | --- |
+| `rigzen.tone` | Validated QC blocks, lanes, routing, scenes, bypass, assignments and overrides. Supply a QC catalog or microphone map via `parse_with` when needed. Missing insertion settings remain unresolved. |
+| `rigzen.h90` | A standalone program resolves to the same typed definition as its complete source. The inherited map records filled controls and properties. A working patch stays sparse. |
+| `rigzen.h90.draft` | Preserve the authored effects and assignments. For library mode pass a native library. It checks and pins the chosen examples. Display drafts cannot bypass standalone review. |
+| `rigzen.h90.live-tone` | Preserve the exact pinned draft and the per-side working changes. The live parser checks structure. Supplying a library also checks the pins. Live eligibility still needs the matching session. |
+| `rigzen.rig` and `rigzen.source` | Build and check every role, including protected performance and routing fields, before separating the paired destination. Registry coverage and native file digests are distinct from device evidence. |
+
+`Reconstruction::assess` returns a machine-readable result even if validation
+cannot finish. `SoundDefinition::parse_with` rejects invalid documents and
+missing required validation inputs without assigning a revision. Check
+every entry in `requirements`. The summary reports the most restrictive
+status in the following order.
+
+| Status | Meaning |
+| --- | --- |
+| `unsupported` | The supplied definition or validation input was rejected. |
+| `partial` | Some settings or a complete arrangement still need review or support. |
+| `requires_session` | A sparse change or protected control needs matching working state. |
+| `requires_assets` | Supply and verify the named external assets. |
+| `requires_reference` | Supply the required defaults, library example, catalog or external mapping. |
+| `portable` | The declared settings can be rebuilt offline without private history. Check deployment blockers separately. |
+
+`rebuild()` is available only for a portable configuration. It restores
+the derived MIDI message from the typed link and destination, then repeats
+the source checks and compares every rebuilt role's digest.
+
+Hardware readiness and write permission are always false here. No CLI or
+MCP command, inventory schema, device protocol or journal format changes
+are required to use the core API.

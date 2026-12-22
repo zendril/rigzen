@@ -480,6 +480,48 @@ impl Tone {
         Self::read_tone(bytes, None)
     }
 
+    /// Record defaults filled by the program parser. Resolve aliases with
+    /// the same registry as normalization, including labels carrying units.
+    pub(crate) fn inherited(&self, raw: &Value) -> Result<BTreeMap<String, Value>> {
+        let original: Self = serde_json::from_value(raw.clone())?;
+        let mut inherited = BTreeMap::new();
+        if original.routing.is_none() {
+            inherited.insert("/routing".into(), json!(self.routing));
+        }
+        if original.b.is_none() {
+            inherited.insert("/b/algorithm".into(), json!(BOOK.thru.name));
+        }
+        let mut settings = |prefix: &str, program: bool, values: &Overrides| {
+            for f in &BOOK.settings {
+                if f.index(program).is_some() && !values.contains_key(f.key) {
+                    inherited.insert(format!("{prefix}/{}", f.key), f.default.clone());
+                }
+            }
+        };
+        settings("/program", true, &original.program);
+        settings("/a/settings", false, &original.a.settings);
+        if let Some(b) = &original.b {
+            settings("/b/settings", false, &b.settings);
+        }
+        for (side, bank) in [("a", Some(&original.a)), ("b", original.b.as_ref())] {
+            let Some(bank) = bank else { continue };
+            let model = BOOK
+                .named(&bank.algorithm)
+                .context("missing H90 algorithm")?;
+            let supplied = model.resolve(&bank.controls)?;
+            for field in &model.controls {
+                if !supplied.contains_key(field.key) {
+                    let key = field.name.replace('~', "~0").replace('/', "~1");
+                    inherited.insert(
+                        format!("/{side}/controls/{key}"),
+                        json!(model.initial[field.key]),
+                    );
+                }
+            }
+        }
+        Ok(inherited)
+    }
+
     /// Offline authoring only. Never applied implicitly by preview, execution,
     /// journal replay, or a request targeting an existing working program.
     pub fn check_document(bytes: &[u8], editable_defaults: bool) -> Result<(Self, Value)> {

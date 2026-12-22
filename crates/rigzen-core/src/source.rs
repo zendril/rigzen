@@ -256,6 +256,69 @@ impl Source {
         Ok(bytes)
     }
 
+    /// Consume a checked source, separating only the verified load message.
+    /// Independent QC MIDI, including an explicit PC zero, stays intact.
+    pub(crate) fn into_sound(mut self) -> Result<crate::sound::ResolvedSource> {
+        let report = self.build()?.report;
+        let capabilities = self.capabilities(&report, true)?;
+        let mut destination = None;
+        let link = self.pairings.map(|pair| {
+            if let Some(qc) = &mut self.qc {
+                qc.midi.on_load.remove(&pair.midi_index);
+            }
+            destination = Some((pair.on_preset_load, pair.manual.map(|m| m.slot)));
+            crate::sound::Link {
+                midi_index: pair.midi_index,
+                manual_scene: pair.manual.map(|m| m.scene),
+            }
+        });
+        let configuration = crate::sound::Resolved {
+            qc: self.qc,
+            h90: self.h90,
+            manual_h90: self.manual_h90,
+            link,
+        };
+        Ok(crate::sound::ResolvedSource {
+            configuration,
+            destination,
+            report,
+            capabilities,
+        })
+    }
+
+    /// Reinsert only the paired message removed by into_sound. The normal
+    /// source checks still own the pairing, manifest and protected fields.
+    pub(crate) fn from_sound(
+        sound: &crate::sound::Resolved,
+        destination: Option<&crate::sound::Destination>,
+    ) -> Result<Self> {
+        let mut qc = sound.qc.clone();
+        let (load, manual) = match (&sound.link, destination) {
+            (None, None) => (None, None),
+            (Some(link), Some(dest)) => {
+                let load = dest.on_preset_load;
+                let messages = &mut qc.as_mut().context("missing paired QC")?.midi.on_load;
+                ensure!(
+                    messages.insert(link.midi_index, load.message()?).is_none(),
+                    "paired MIDI location is occupied"
+                );
+                let manual = link
+                    .manual_scene
+                    .zip(dest.manual_slot)
+                    .map(|(scene, slot)| Manual { scene, slot });
+                (Some(load), manual)
+            }
+            _ => anyhow::bail!("missing or unexpected paired destination"),
+        };
+        Self::assemble(
+            qc,
+            sound.h90.clone(),
+            sound.manual_h90.clone(),
+            load,
+            manual,
+        )
+    }
+
     // A checksum for accidental changes to observations without a proven
     // edit conversion. No original file digest or device identity is needed.
     fn protected(&self) -> Result<String> {

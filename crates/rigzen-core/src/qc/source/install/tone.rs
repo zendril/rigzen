@@ -99,7 +99,7 @@ impl Parallel {
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Document {
+pub(crate) struct Document {
     format: String,
     version: u8,
     name: String,
@@ -114,6 +114,23 @@ struct Document {
     parallel: Option<Parallel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parallel_r1: Option<Parallel>,
+}
+
+impl From<Tone> for Document {
+    fn from(tone: Tone) -> Self {
+        let mut doc = tone.0;
+        // Model names are optional annotations on validated registry IDs.
+        for block in doc.blocks.values_mut() {
+            block.model = models::model(block.id).map(|m| m.name.to_owned());
+        }
+        doc
+    }
+}
+
+impl From<Draft> for Document {
+    fn from(draft: Draft) -> Self {
+        draft.doc
+    }
 }
 
 fn supports(c: &models::Control, scene: bool) -> bool {

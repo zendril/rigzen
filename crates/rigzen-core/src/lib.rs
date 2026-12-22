@@ -11,6 +11,7 @@ pub mod models;
 pub mod monitor;
 pub mod qc;
 pub mod recipe;
+pub mod sound;
 pub mod source;
 pub mod stage;
 pub use qc::source::install::tone;

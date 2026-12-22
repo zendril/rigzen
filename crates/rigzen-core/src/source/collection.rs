@@ -170,19 +170,20 @@ pub fn resolve_collection(
     let mut blockers = BTreeSet::new();
     let mut member = |file: &str, device: &str, output: String| -> Result<(Source, Value)> {
         let bytes = read(file)?;
-        let source = if file.ends_with(".yaml") {
+        if file.ends_with(".yaml") {
             ensure!(
                 bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{'),
                 "expected block YAML in {file}"
             );
-            Source::from_yaml(&bytes)?
         } else {
             ensure!(
                 bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{'),
                 "expected JSON in {file}"
             );
-            Source::parse(&bytes)?
-        };
+        }
+        // A standalone H90 program can be written in either syntax. Keep
+        // the extension check above and the same role and build checks below.
+        let source = Source::parse(&bytes)?;
         ensure!(source.pairings.is_none(), "expected a single-device source");
         let mut built = source.build()?;
         let key = match device {
