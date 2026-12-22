@@ -266,7 +266,7 @@ impl Effect {
 }
 
 impl NativeProgram {
-    pub(super) fn decode(data: &[u8]) -> Result<Self> {
+    pub(in crate::h90) fn decode(data: &[u8]) -> Result<Self> {
         let p = parse_native(data)?;
         let b = Buffer(data);
         let root = b.follow(0)?;

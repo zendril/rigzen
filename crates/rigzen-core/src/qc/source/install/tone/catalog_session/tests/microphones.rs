@@ -43,6 +43,7 @@ impl Fixture {
         let data = rehearsal::inserted(&bound)?;
         let defaults = bound.inspect(&data, true)?;
         let history = History {
+            last_structure: None,
             baseline: VacantGrid::example(1, 4, false, listing(), &self.target, blank()?)?,
             defaults: defaults.clone(),
             start_id: "synthetic".into(),

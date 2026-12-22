@@ -138,9 +138,19 @@ fn catalog_overrides_preserve_exclusions_and_special_addresses() {
     reject(|v| room(v)["fields"]["toggleOff"] = json!("0"));
     reject(|v| room(v)["fields"]["toggleOn"] = json!(""));
     reject(|v| v["parametric_eq"]["increment_db"] = json!(0.01));
+    reject(|v| v["cabinet"]["factory_selector"]["indices"][0] = json!(2));
+    reject(|v| v["cabinet"]["factory_selector"]["measured_pair"]["model"] = json!(12002));
+    reject(|v| v["cabinet"]["factory_selector"]["measured_pair"]["index"] = json!(1));
+    reject(|v| v["cabinet"]["hidden_room"]["mode"]["index"] = json!(22));
+    reject(|v| v["cabinet"]["hidden_room"]["numeric"][1]["skew"] = json!(0.5));
+    reject(|v| v["cabinet"]["hidden_room"]["plugins"][0]["sku"] = json!(4));
     reject(|v| v["parametric_eq"]["models"][0]["bands"] = json!(u64::MAX));
     reject(|v| v["looper_menus"][0]["index"] = json!(17));
     reject(|v| v["looper_menus"][0]["labels"] = json!("A,A"));
+    reject(|v| v["effects"]["models"]["6001"]["controls"]["12"][0] = json!(1));
+    reject(|v| v["effects"]["models"]["6001"]["controls"]["12"][1] = json!(0));
+    reject(|v| v["effects"]["shapes"][0]["test"] = json!(60));
+    reject(|v| v["effects"]["sync_groups"]["6014"]["index"] = json!(2));
     reject(|v| v["multivoicer"]["interval_indices"][0] = json!(99));
     reject(|v| v["multivoicer"]["intervals"][0]["selected"][0] = json!(29));
 }

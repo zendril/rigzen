@@ -1,6 +1,6 @@
-//! Restricted binary selectors need one complete exercise per address.
-//! The saved program is never edited. Stutter also needs both dependent
-//! amounts at their original values before changing trigger mode.
+//! Restricted selectors and numeric settings need one complete standalone
+//! exercise per address. Stutter also needs both dependent amounts at
+//! their original values before changing trigger mode.
 use super::*;
 use wire_live::Row;
 
@@ -11,21 +11,25 @@ impl LiveSession {
         self.targets
             .iter()
             .filter(|t| !t.guarded_choice())
-            .chain(self.pending_position.iter())
+            .chain(
+                self.pending_position
+                    .iter()
+                    .filter(|pending| !self.targets.iter().any(|t| t.address == pending.address)),
+            )
             .chain(self.targets.iter().filter(|t| t.guarded_choice()))
     }
 
-    pub(super) fn trigger_available(&self, t: &Target, row: &Row, item: &mut Value) -> bool {
+    pub(super) fn standalone_available(&self, t: &Target, row: &Row, item: &mut Value) -> bool {
         if t.stutter_trigger() {
             item["choices"] = json!(["Chance", "Envelope"]);
         }
-        let known = t.matches_choice(row) && !self.manual.protects(t);
-        if known && self.tested_menus.contains(&t.address) {
+        let known = t.matches_standalone(row) && !self.manual.protects(t);
+        if known && self.tested_standalone.contains(&t.address) {
             return true;
         }
         item["editable"] = false.into();
         item["assignment_count"] = 0.into();
-        item["reason"] = if known {
+        item["reason"] = if known || t.guarded_numeric() {
             "requires_exercise"
         } else {
             "requires_selector"
@@ -43,7 +47,7 @@ impl LiveSession {
 
     // Require a fresh, standalone selector movement. Editing the affected
     // amounts can follow a confirmed mode change in a separate revision.
-    pub(super) fn check_trigger(
+    pub(super) fn check_standalone(
         &self,
         target: &Target,
         row: &Row,
@@ -52,13 +56,40 @@ impl LiveSession {
         earlier: &[Move],
     ) -> Result<()> {
         let bank = target.address[0];
+        if target.guarded_numeric() {
+            // An interrupted display trial can return a different raw
+            // scalar under the requested label. Only the reviewed return
+            // of a confirmed pending movement can use that observation.
+            if self.restore_only
+                && matches!(request, LiveRequest::Restore {})
+                && target.rounded_feedback(row)
+            {
+                return Ok(());
+            }
+            ensure!(
+                target.matches_standalone(row)
+                    && match request {
+                        LiveRequest::Exercise { changes } => {
+                            changes.len() == 1
+                                && target.probe().map(f64::from) == Some(changes[0].value)
+                        }
+                        LiveRequest::Change { changes } => {
+                            changes.len() == 1 && self.tested_standalone.contains(&target.address)
+                        }
+                        LiveRequest::Restore {} => true,
+                        _ => false,
+                    },
+                "exercise the listed H90 value alone on this selection before a standalone change"
+            );
+            return Ok(());
+        }
         ensure!(target.matches_choice(row), "unverified H90 selector");
         match request {
             LiveRequest::Exercise { changes } => {
                 ensure!(changes.len() == 1, "exercise the H90 selector alone")
             }
             LiveRequest::Change { changes } => ensure!(
-                changes.len() == 1 && self.tested_menus.contains(&target.address),
+                changes.len() == 1 && self.tested_standalone.contains(&target.address),
                 "exercise the H90 selector first, then change it alone"
             ),
             LiveRequest::Restore {} => (),
@@ -125,7 +156,7 @@ impl LiveSession {
 impl LiveRevision {
     // Called only after notification checks, repeated forward readback,
     // exact reversal, final working read and preservation of all saved slots.
-    pub(super) fn confirm_trigger(&self, session: &mut LiveSession) {
+    pub(super) fn confirm_standalone(&self, session: &mut LiveSession) {
         if self.review["request"]["operation"] != "exercise"
             || self.review.get("interrupted_after").is_some()
         {
@@ -144,11 +175,11 @@ impl LiveRevision {
             && let Some(target) = session
                 .targets
                 .iter()
-                .find(|t| t.address == forward.address && t.guarded_choice())
+                .find(|t| t.address == forward.address && t.standalone())
             && matches!(forward.expected, Expected::Scalar(v) if Some(v) == target.probe())
             && matches!(reverse.expected, Expected::Scalar(v) if v == target.current)
         {
-            session.tested_menus.insert(forward.address);
+            session.tested_standalone.insert(forward.address);
         }
     }
 }
@@ -176,6 +207,120 @@ mod tests {
         } else {
             LiveRequest::Change { changes }
         }
+    }
+
+    #[test]
+    fn standalone_numeric_trial_rejects_automatic_sweeps_and_incomplete_evidence() -> Result<()> {
+        let mut session = Rig::new()?.session()?;
+        let mut receipt = session.plan(&LiveRequest::Exercise {
+            changes: vec![LiveChange {
+                side: 'A',
+                control: "Mix".into(),
+                value: 19.,
+            }],
+        })?;
+        let address = [0, 6, 15];
+        let row = Row {
+            address,
+            object: "FeedbackA-obj".into(),
+            name: "Feedback A".into(),
+            float: true,
+            value: 0.,
+            choices: vec![],
+            min: 0.,
+            max: 99.,
+            default: None,
+            resolution: Some(1.),
+            widget: 1,
+            tempo: false,
+            legacy_position: false,
+            position: None,
+            display: None,
+        };
+        let target = Target {
+            address,
+            side: 'A',
+            algorithm: "VocalShift".into(),
+            control: row.name.clone(),
+            draft_control: Some("Feedback A"),
+            current: 0.,
+            min: 0.,
+            max: 99.,
+            step: None,
+            mode: "float".into(),
+            unit: "raw".into(),
+            position: None,
+            default: None,
+            points: None,
+        };
+        session.targets.push(target.clone());
+        let LiveRequest::Exercise { changes } = session.knob_exercise()? else {
+            unreachable!()
+        };
+        assert!(!changes.iter().any(|c| c.control == target.control));
+        let single = LiveChange {
+            side: 'A',
+            control: target.control.clone(),
+            value: 1.,
+        };
+        let test = LiveRequest::Exercise {
+            changes: vec![single.clone()],
+        };
+        let edit = LiveRequest::Change {
+            changes: vec![single.clone()],
+        };
+        let check =
+            |s: &LiveSession, q: &LiveRequest| s.check_standalone(&target, &row, &[], q, &[]);
+        let mut info = json!({});
+        assert!(!session.standalone_available(&target, &row, &mut info));
+        assert_eq!(info["reason"], "requires_exercise");
+        assert_eq!(info["exercise_only"], json!(single));
+        check(&session, &test)?;
+        assert!(check(&session, &edit).is_err());
+        for bad in [
+            LiveRequest::Exercise {
+                changes: vec![LiveChange {
+                    value: 2.,
+                    ..single.clone()
+                }],
+            },
+            LiveRequest::Exercise {
+                changes: vec![single.clone(), single.clone()],
+            },
+        ] {
+            assert!(check(&session, &bad).is_err());
+        }
+        // As in the selector test below, isolate the receipt predicate from
+        // the full wire fixture. Missing repeats or a different original
+        // value cannot prove a return, even with the correct side and probe.
+        for step in &mut receipt.steps {
+            step.address = address;
+        }
+        receipt.steps[0].expected = Expected::Scalar(1.);
+        receipt.evidence = vec![
+            json!({"verified":true,"repeat_sha256":"test"}),
+            json!({"verified":true}),
+        ];
+        receipt.confirm_standalone(&mut session);
+        assert!(check(&session, &edit).is_err());
+        receipt.steps[1].expected = Expected::Scalar(0.);
+        receipt.evidence[0]["repeat_sha256"] = Value::Null;
+        receipt.confirm_standalone(&mut session);
+        assert!(check(&session, &edit).is_err());
+        receipt.evidence[0]["repeat_sha256"] = "test".into();
+        receipt.confirm_standalone(&mut session);
+        check(&session, &edit)?;
+        assert!(session.standalone_available(&target, &row, &mut info));
+        assert!(
+            check(
+                &session,
+                &LiveRequest::Change {
+                    changes: vec![single.clone(), single]
+                }
+            )
+            .is_err()
+        );
+        Ok(())
     }
 
     #[test]
@@ -246,52 +391,52 @@ mod tests {
             assert!(trigger.validate_requested(value).is_err());
         }
         let mut report = json!({});
-        assert!(!session.trigger_available(&trigger, &rows[0], &mut report));
+        assert!(!session.standalone_available(&trigger, &rows[0], &mut report));
         assert_eq!(report["exercise_only"]["value"], 0.);
         assert_eq!(report["choices"], json!(["Chance", "Envelope"]));
-        session.check_trigger(&trigger, &rows[0], &rows, &request(true, false), &[])?;
+        session.check_standalone(&trigger, &rows[0], &rows, &request(true, false), &[])?;
         assert!(
             session
-                .check_trigger(&trigger, &rows[0], &rows, &request(true, true), &[])
+                .check_standalone(&trigger, &rows[0], &rows, &request(true, true), &[])
                 .is_err()
         );
         assert!(
             session
-                .check_trigger(&trigger, &rows[0], &rows, &request(false, false), &[])
+                .check_standalone(&trigger, &rows[0], &rows, &request(false, false), &[])
                 .is_err()
         );
         receipt.evidence = vec![
             json!({"verified":true,"repeat_sha256":"test"}),
             json!({"verified":true}),
         ];
-        receipt.confirm_trigger(&mut session);
-        assert_eq!(session.tested_menus, BTreeSet::new());
+        receipt.confirm_standalone(&mut session);
+        assert_eq!(session.tested_standalone, BTreeSet::new());
         for step in &mut receipt.steps {
             step.address = trigger.address;
         }
-        receipt.confirm_trigger(&mut session);
-        assert_eq!(session.tested_menus, BTreeSet::new());
+        receipt.confirm_standalone(&mut session);
+        assert_eq!(session.tested_standalone, BTreeSet::new());
         receipt.steps[0].expected = Expected::Scalar(0.);
         receipt.steps[1].expected = Expected::Scalar(1.);
         receipt.review["interrupted_after"] = json!(2);
-        receipt.confirm_trigger(&mut session);
-        assert_eq!(session.tested_menus, BTreeSet::new());
+        receipt.confirm_standalone(&mut session);
+        assert_eq!(session.tested_standalone, BTreeSet::new());
         receipt
             .review
             .as_object_mut()
             .unwrap()
             .remove("interrupted_after");
         receipt.evidence[1]["verified"] = false.into();
-        receipt.confirm_trigger(&mut session);
-        assert_eq!(session.tested_menus, BTreeSet::new());
+        receipt.confirm_standalone(&mut session);
+        assert_eq!(session.tested_standalone, BTreeSet::new());
         receipt.evidence[1]["verified"] = true.into();
-        receipt.confirm_trigger(&mut session);
-        assert_eq!(session.tested_menus, BTreeSet::from([trigger.address]));
-        assert!(session.trigger_available(&trigger, &rows[0], &mut json!({})));
-        session.check_trigger(&trigger, &rows[0], &rows, &request(false, false), &[])?;
+        receipt.confirm_standalone(&mut session);
+        assert_eq!(session.tested_standalone, BTreeSet::from([trigger.address]));
+        assert!(session.standalone_available(&trigger, &rows[0], &mut json!({})));
+        session.check_standalone(&trigger, &rows[0], &rows, &request(false, false), &[])?;
         assert!(
             session
-                .check_trigger(&trigger, &rows[0], &rows, &request(false, true), &[])
+                .check_standalone(&trigger, &rows[0], &rows, &request(false, true), &[])
                 .is_err()
         );
         let state = |index, rows: &[Row]| {
@@ -306,7 +451,7 @@ mod tests {
         rows[1].value += 1.;
         assert!(
             session
-                .check_trigger(&trigger, &rows[0], &rows, &LiveRequest::Restore {}, &[])
+                .check_standalone(&trigger, &rows[0], &rows, &LiveRequest::Restore {}, &[])
                 .is_err()
         );
         // A player switched Envelope to Chance and then adjusted Chance.
@@ -320,10 +465,10 @@ mod tests {
                 continue;
             }
             if t.guarded_choice() {
-                session.check_trigger(t, row, &rows, &restore, &moves)?;
+                session.check_standalone(t, row, &rows, &restore, &moves)?;
                 assert!(
                     session
-                        .check_trigger(t, row, &rows, &request(false, false), &moves)
+                        .check_standalone(t, row, &rows, &request(false, false), &moves)
                         .is_err()
                 );
             }
@@ -342,7 +487,7 @@ mod tests {
         moves[0].expected = Expected::Scalar(rows[1].value);
         assert!(
             session
-                .check_trigger(&trigger, &rows[0], &rows, &restore, &moves)
+                .check_standalone(&trigger, &rows[0], &rows, &restore, &moves)
                 .is_err()
         );
         rows[0].value = 2.;
@@ -350,7 +495,7 @@ mod tests {
         assert_eq!(state(2, &rows), (None, false));
         assert!(
             session
-                .check_trigger(&trigger, &rows[0], &rows, &request(false, false), &[])
+                .check_standalone(&trigger, &rows[0], &rows, &request(false, false), &[])
                 .is_err()
         );
         Ok(())

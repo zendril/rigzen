@@ -3,6 +3,12 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
+fn includes(proofs: &Value, op: &str) -> bool {
+    proofs
+        .as_array()
+        .is_some_and(|list| list.iter().any(|value| value == op))
+}
+
 fn keys<'a>(scope: &'a Value, lists: &[&str]) -> BTreeSet<&'a str> {
     lists
         .iter()
@@ -120,7 +126,7 @@ impl Cell<'_> {
                     "unknown_source_layout"
                 },
                 json!({"scope":route["connected_scope"],"requires":route["requires"],
-                    "declared_sources":route["declared_sources"]}),
+                    "declared_sources":route["declared_sources"],"qualification":route["qualification"]}),
             ));
         }
         Ok(())
@@ -131,6 +137,9 @@ impl Cell<'_> {
         let label = raw["label"].as_str().unwrap_or_default();
         let live = self.live.contains(key);
         let mic = self.mic.contains(key);
+        let pair = mic
+            && (field["selector"]["declared_pair_only"] == true
+                || field["selector"]["measured_pair_only"] == true);
         let scenes = self.scenes.contains(key);
         let proof = &self.detail["isolated_test"];
         let measured = proof["settings"]
@@ -151,6 +160,8 @@ impl Cell<'_> {
             "complete_group_only"
         } else if blocked {
             "changes_other_settings"
+        } else if pair {
+            "measured_microphone_pair"
         } else if mic {
             "factory_selector"
         } else if (live || scenes) && !self.eligible {
@@ -210,9 +221,12 @@ impl Cell<'_> {
             json!({"index":index,"key":field["key"],"label":label,
                 "type":raw["type"],"domain":field["domain"]["kind"],
                 "unit":field["domain"]["unit"],"min":field["domain"]["min"],"max":field["domain"]["max"],
-                "insertion_default_observed":proof["insertion_defaults"].get(key).is_some(),
+                "insertion_default_observed":proof["insertion_defaults"].get(key).is_some() || mic ||
+                    (measured && proof["settings"][key]["insertion_normalized"].is_number()),
+                "measured_values_only":pair || (field["hidden"]==true && field["shared_write_observed"]==true),
+                "audio_verified":field["audio_verified"],
                 "default_matches":proof["insertion_defaults"][key]["matches_declaration"],
-                "working_trial":measured,"factory_menu_trial":mic,
+                "working_trial":measured,"factory_menu_trial":mic && !pair,"factory_pair_trial":pair,
                 "session_key":live,"scene_key":scenes,
                 "requires":field["requires"],"requires_all":field["requires_all"],
                 "requires_one_of":field["requires_one_of"],"group":grouped,"sidechain":dependency,
@@ -224,7 +238,65 @@ impl Cell<'_> {
 impl Builder {
     // A serial proof never establishes a split. These rows describe eligibility
     // for a new preview, independent of the actual blocks and assigned paths.
+    // These operations have different prerequisites from a same-path move.
+    // Consume the catalog's combined permissions, never a raw trial count.
+    fn structures(&mut self, models: &Value) {
+        let routes = &models["routing"];
+        let parallel = routes["parallel"] == true;
+        let serial_remove = includes(&models["verified_structural_operations"], "remove");
+        let split = &models["verified_parallel_structural_operations"];
+        let stereo = routes["stereo"]["same_unit_trial_loaded"] == true;
+        for (operation, layout, declared, ready, basis) in [
+            (
+                "transfer",
+                "Parallel",
+                parallel,
+                includes(split, "transfer"),
+                "parallel_transfer",
+            ),
+            (
+                "collapse",
+                "Parallel",
+                parallel,
+                includes(split, "collapse"),
+                "parallel_collapse",
+            ),
+            (
+                "unlink",
+                "Linked serial",
+                routes["linked_serial"] == true,
+                serial_remove,
+                "serial_remove",
+            ),
+            (
+                "stereo",
+                "Mirrored split",
+                parallel && routes["stereo"].is_object(),
+                stereo,
+                "mirrored_reversal",
+            ),
+        ] {
+            let qualified = declared && ready;
+            self.rows.push(Row::new(
+                format!("qc/structure/{operation}"),
+                "qc_structure", layout, operation,
+                Stages {
+                    understand: Supported,
+                    author: access(declared, true),
+                    live: if qualified { Partial } else if declared { Blocked } else { Unsupported },
+                    scene: NotApplicable,
+                    reverse: if qualified && operation != "unlink" { Partial } else { Unverified },
+                    ..Stages::default()
+                },
+                if qualified { "requires_fresh_route_checks" } else if declared { "missing_operation_trial" } else { "missing_route_declarations" },
+                json!({"layout_declared":declared,"prerequisite":basis,"prerequisite_met":qualified,
+                    "requires_routing_permission":true, "requires_structure_permission":operation!="stereo"}),
+            ));
+        }
+    }
+
     fn chains(&mut self, models: &Value) -> Result<()> {
+        self.structures(models);
         let routes = models["routing"]
             .as_object()
             .context("missing QC layouts")?;
@@ -236,9 +308,7 @@ impl Builder {
                 "verified_structural_operations"
             }];
             for op in ["move", "replace", "remove"] {
-                let tested = proofs
-                    .as_array()
-                    .is_some_and(|list| list.iter().any(|value| value == op));
+                let tested = includes(proofs, op);
                 let layout = available == true;
                 let reason = if !layout {
                     "missing_route_declarations"
@@ -381,7 +451,10 @@ impl Builder {
                 if let Some(key) = field["key"].as_str() {
                     ensure!(discovered.insert(key), "duplicate QC control key for {id}");
                 }
-                let row = c.parameter(i, param, field);
+                let mut row = c.parameter(i, param, field);
+                if book.factory_selector(id, i) {
+                    row.evidence["factory_selector"] = true.into();
+                }
                 if crate::qc::models::fields(id).is_some_and(|layout| {
                     raw["parameter_count"] == layout.len()
                         && params.is_some_and(|p| p.len() == layout.len())

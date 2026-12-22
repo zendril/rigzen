@@ -1,4 +1,4 @@
-//! Original verified sessions are a separate population. Keep the catalog,
+//! Verified original and variation saves have distinct sources. Keep catalog,
 //! unit and duplicate checks private, and publish only catalog model data.
 use super::*;
 use crate::tone::catalog_session::SavedTone;
@@ -26,10 +26,70 @@ impl Scope {
     }
 }
 
+// Receipts come from SavedTone, never user-supplied summaries. Report only
+// the active operation, omitting the player's cells and route endpoints.
+fn active_route(route: &Value) -> Option<&'static str> {
+    if route["matched_scenes"] != 8 {
+        return None;
+    }
+    match (route["control"].as_str()?, route["value"].as_str()?) {
+        ("STEREO", "Split") if route["shared"] == true => Some("stereo"),
+        ("STEREO", "Normal") if route["shared"] == true => Some("normal"),
+        ("sidechain", value)
+            if !value.is_empty()
+                && value != "Off"
+                && route["dynamic_menu_verified"] == true
+                && route["source_and_sink_checked"] == true
+                && route["upstream_cell"] == value =>
+        {
+            Some("sidechain")
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn saved_routes_require_active_complete_matches() {
+    let mut route = json!({"matched_scenes":8,"control":"sidechain","value":"R1C2",
+        "upstream_cell":"R1C2","dynamic_menu_verified":true,"source_and_sink_checked":true});
+    assert_eq!(active_route(&route), Some("sidechain"));
+    route["value"] = "Off".into();
+    assert_eq!(active_route(&route), None);
+    let mut split = json!({"matched_scenes":8,"control":"STEREO","value":"Split","shared":true});
+    assert_eq!(active_route(&split), Some("stereo"));
+    split["value"] = "Normal".into();
+    assert_eq!(active_route(&split), Some("normal"));
+    split["matched_scenes"] = 7.into();
+    assert_eq!(active_route(&split), None);
+    assert_eq!(active_route(&Value::Null), None);
+}
+
 impl Builder {
     /// Accept only a replayed, bound save. Authoring and isolated trial rows
     /// retain their original scope, even when a saved block uses that model.
     pub fn add_qc_save(&mut self, saved: &SavedTone) -> Result<()> {
+        ensure!(
+            saved.variation_source.is_none()
+                && saved.receipt()["format"] == "rigzen.qc.catalog-saved",
+            "expected an original QC catalog save"
+        );
+        self.saved_example(saved)
+    }
+
+    /// Count only the new destination of a fully verified variation.
+    pub fn add_qc_variation(&mut self, saved: &SavedTone) -> Result<()> {
+        let proof = saved.receipt();
+        ensure!(
+            saved.variation_source.is_some()
+                && proof["format"] == "rigzen.qc.variation-saved"
+                && proof["original_working_bytes_restored"] == true
+                && proof["source_position"] != proof["destination"],
+            "expected a QC variation with its original preset restored"
+        );
+        self.saved_example(saved)
+    }
+
+    fn saved_example(&mut self, saved: &SavedTone) -> Result<()> {
         let scope = self
             .qc_scope
             .as_mut()
@@ -42,8 +102,7 @@ impl Builder {
         );
         let proof = saved.receipt();
         ensure!(
-            proof["format"] == "rigzen.qc.catalog-saved"
-                && proof["version"] == 1
+            proof["version"] == 1
                 && proof["saved"] == true
                 && proof["create_count"] == 1
                 && proof["selection_count"] == 2
@@ -51,7 +110,7 @@ impl Builder {
                 && proof["working_settings_match"] == true
                 && proof["unrelated_records_unchanged"] == 255
                 && proof["all_records_unchanged_during_recall"] == 256,
-            "requires a verified original QC save, departure and recall"
+            "requires a verified QC save, departure and recall"
         );
         let id = proof["save_id"].as_str().context("missing QC save ID")?;
         let reads = proof["evidence_sha256"]
@@ -78,11 +137,18 @@ impl Builder {
             format!("qc/saved/{n:02}"),
             "qc_save",
             "Quad Cortex",
-            "Catalog session",
+            match saved.variation_source {
+                Some("adopted") => "Variation of an adopted preset",
+                Some(_) => "Variation of a reopened preset",
+                None => "Catalog session",
+            },
             stages,
             "verified_working_recall",
             json!({"save_example":n,"blocks":blocks.len(),"departure_verified":true,
                 "working_settings_match":true,"unrelated_records_unchanged":255,
+                "active_route":active_route(&proof["checked_route"]),
+                "last_structure":saved.last_structure,
+                "variation_source":saved.variation_source,
                 "all_records_unchanged_during_recall":256,"independent_saved_bytes_verified":false}),
         ));
         for (i, (id, model)) in blocks.into_iter().enumerate() {

@@ -10,6 +10,8 @@ use crate::qc::{
 use std::collections::BTreeMap;
 use strict::Action;
 
+mod exchange;
+
 pub(super) type Menus = BTreeMap<usize, Menu>;
 pub(super) const FORMAT: &str = "rigzen.qc.microphone-verification";
 
@@ -174,6 +176,9 @@ pub(super) fn exercise(
     plan: &VerificationPlan,
     mut execute: impl FnMut(Step<'_>, u8, &[u8], bool) -> Result<Vec<u8>>,
 ) -> Result<Value> {
+    if matches!(plan.review()["version"].as_u64(), Some(18 | 21)) {
+        return exchange::exercise(plan, execute);
+    }
     let trial = &plan.trials[0];
     let start = plan.source.position();
     let before = plan.source.working_grid();
@@ -224,6 +229,9 @@ pub(super) fn replay(
     journal: &[u8],
     read: impl FnMut(usize) -> Result<Vec<u8>>,
 ) -> Result<()> {
+    if matches!(preview["version"].as_u64(), Some(18 | 21)) {
+        return exchange::replay(catalog, source, preview, journal, read);
+    }
     let plan = VerificationPlan::microphones(
         source,
         serde_json::from_value(preview["alternate"].clone())?,

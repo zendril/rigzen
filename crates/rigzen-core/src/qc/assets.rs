@@ -208,6 +208,27 @@ impl AssetLibrary {
             .collect()
     }
 
+    /// Recover the public names for an existing occupied loader. The bound
+    /// grid inspection independently checks every channel and companion.
+    pub(super) fn names_on(&self, block: &super::preset::Block) -> Result<Vec<String>> {
+        let id = block.hash;
+        (0..RULES.loader(id)?.channels)
+            .map(|channel| {
+                let raw = block
+                    .params
+                    .get(key_index(id, channel))
+                    .and_then(|p| p.param_values.first())
+                    .context("missing file selector in existing QC preset")?
+                    .clone()
+                    .into_raw()?;
+                let selected = raw["string_value"]
+                    .as_str()
+                    .context("invalid QC file selector")?;
+                Ok(self.identify(id, channel, selected)?.name)
+            })
+            .collect()
+    }
+
     /// A manual file change is safe to adopt only with an unambiguous name
     /// and a matching key from this exact inventory.
     pub(super) fn identify(&self, model: u32, channel: usize, value: &str) -> Result<Selection> {
@@ -235,6 +256,13 @@ impl AssetLibrary {
     }
 }
 
+fn key_index(id: u32, channel: usize) -> usize {
+    match id {
+        14000 | 14001 => 5,
+        _ => 2 + channel * 8,
+    }
+}
+
 /// Constructed only by exact match against a checked library.
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Selection {
@@ -255,10 +283,11 @@ impl Selection {
             index,
             text,
         };
+        let index = key_index(self.model, self.channel);
         match self.model {
-            14000 | 14001 => vec![select(5, format!("{}{}", self.key, self.name))],
+            14000 | 14001 => vec![select(index, format!("{}{}", self.key, self.name))],
             _ => vec![
-                select(2 + self.channel * 8, self.key.clone()),
+                select(index, self.key.clone()),
                 select(22 + self.channel, self.name.clone()),
             ],
         }
@@ -376,6 +405,17 @@ mod tests {
                 .iter()
                 .flat_map(Selection::fields)
                 .collect::<Vec<_>>();
+            let mut block = crate::qc::preset::Block {
+                hash: id,
+                params: (0..25).map(|_| Default::default()).collect(),
+                ..Default::default()
+            };
+            for field in &fields {
+                block.params[field.index].param_values = vec![field.value(); 8];
+            }
+            assert_eq!(lib.names_on(&block)?, names);
+            block.params[2].param_values.clear();
+            assert!(lib.names_on(&block).is_err());
             assert_eq!((fields[0].index, &fields[0].text), (2, &ir(1).key));
             assert_eq!((fields[1].index, &fields[1].text), (22, &ir(1).name));
             if names.len() == 2 {

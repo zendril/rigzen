@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, sync::LazyLock};
 mod live;
 #[cfg(test)]
 mod tests;
-pub(super) use live::{Live, ProbeKind, Selector};
+pub(super) use live::{Exercise, Guarded, Live, ProbeKind, Selector};
 
 const BUNDLED_MODELS: &str = include_str!("models.json");
 

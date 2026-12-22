@@ -103,6 +103,7 @@ impl Tone {
                 display::validate(side, bank)?;
             }
         }
+        properties(true, &self.program)?;
         self.validate_arrangement(names)
     }
 
@@ -121,7 +122,6 @@ impl Tone {
             matches!(route.as_str(), "parallel" | "series"),
             "expected series or parallel"
         );
-        properties(true, &self.program)?;
         for (side, bank) in [('A', Some(&mut self.a)), ('B', self.b.as_mut())] {
             let Some(bank) = bank else { continue };
             ensure!(

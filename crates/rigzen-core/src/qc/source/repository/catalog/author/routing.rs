@@ -3,6 +3,19 @@
 use super::*;
 
 impl Catalog {
+    pub(in crate::qc) fn sidechain_grid(&self, id: u32) -> Option<[u8; 32]> {
+        self.6.sidechains.get(&id).copied()
+    }
+
+    pub(in crate::qc) fn record_sidechain_grid(&mut self, id: u32, grid: [u8; 32]) -> Result<()> {
+        ensure!(
+            self.sidechain_grid(id).is_none_or(|prior| prior == grid),
+            "conflicting QC sidechain qualification grids"
+        );
+        self.6.sidechains.insert(id, grid);
+        Ok(())
+    }
+
     pub(in crate::qc) fn sidechain_sources(&self, id: u32) -> Option<Vec<&str>> {
         self.sidechain_control(id).map(|(_, labels)| labels)
     }
@@ -35,6 +48,90 @@ impl Catalog {
             && get("steps")?.parse::<usize>().ok()? == labels.len()
             && get("max")?.parse::<usize>().ok()? == labels.len() - 1)
             .then_some((i, labels))
+    }
+
+    /// An identical label alone cannot establish that another model
+    /// accepts this selector. Match the complete declared parameter
+    /// including its type, default, dynamic menu, limits and other fields.
+    pub(in crate::qc) fn matching_source_selector(&self, id: u32, reference: u32) -> Option<usize> {
+        let (index, _) = self.sidechain_control(id)?;
+        let (anchor, _) = self.sidechain_control(reference)?;
+        let definitions = &self.0.definitions;
+        let actual = definitions.layout(id, &mut vec![]).ok()?;
+        let reference = definitions.layout(reference, &mut vec![]).ok()?;
+        let field = *actual.get(index)?;
+        (anchor == 6
+            && field.name == "SOURCE"
+            && field.default.as_deref() == Some("0")
+            && field == *reference.get(anchor)?)
+        .then_some(index)
+    }
+
+    // Qualification is narrower than ordinary SOURCE discovery. Require
+    // the full fixed firmware declaration, this unit's insertion evidence
+    // and the specific companion field where one is declared.
+    pub(in crate::qc) fn check_trial_sidechain(
+        &self,
+        id: u32,
+        index: usize,
+        name: &str,
+        display: Option<&str>,
+        mono: bool,
+    ) -> Result<()> {
+        let fields = self.0.definitions.layout(id, &mut vec![])?;
+        let p = fields.get(index).context("missing trial sidechain")?;
+        let (at, labels) = self
+            .sidechain_control(id)
+            .context("not a declared QC sidechain")?;
+        let fixed = "Off,Follow Input,In 1,In 2,In 1/2,Ret 1,Ret 2,Ret 1/2,USB 5,USB 6,USB 7,USB 8,USB 5/6,USB 7/8";
+        let mut expected = vec![fixed.to_owned()];
+        expected.extend((0..31).map(|n| format!("R{}C{}", n / 8 + 1, n % 8 + 1)));
+        let mut properties = BTreeMap::from([
+            ("dynamic".to_owned(), "true".to_owned()),
+            ("max".into(), "44".into()),
+            ("min".into(), "0".into()),
+            ("steps".into(), "45".into()),
+            ("stepNames".into(), expected.join(",")),
+        ]);
+        if let Some(pos) = display {
+            properties.insert("displayPos".into(), pos.into());
+            properties.insert("expAssignable".into(), "false".into());
+        }
+        let model = &self.0.definitions.models[&id];
+        ensure!(
+            at == index
+                && labels.len() == 45
+                && p.name == name
+                && p.default.as_deref() == Some("0")
+                && p.fields == properties
+                && p.replace.is_none()
+                && model.metadata.len() == if mono { 2 } else { 1 }
+                && model.metadata.get("sidechain_in").map(String::as_str) == mono.then_some("5")
+                && self
+                    .1
+                    .get(&id)
+                    .is_some_and(|m| m.bypass || !m.settings.is_empty())
+                && self.2.is_some(),
+            "QC sidechain declaration changed or this unit is missing the model trial"
+        );
+        if mono {
+            let input = fields.get(5).context("missing Doubler INPUT")?;
+            ensure!(
+                input.name == "INPUT"
+                    && input.kind == "switch"
+                    && input.default.as_deref() == Some("1")
+                    && input.replace.is_none()
+                    && input.fields
+                        == BTreeMap::from([
+                            ("max".into(), "2".into()),
+                            ("min".into(), "0".into()),
+                            ("stepNames".into(), "Left,Mono,Right".into()),
+                            ("steps".into(), "3".into())
+                        ]),
+                "unexpected Doubler INPUT declaration"
+            );
+        }
+        Ok(())
     }
 
     /// Full-size 4.1.0 (category 13). An unknown ID or renamed declaration
@@ -75,6 +172,9 @@ impl Catalog {
             {
                 row["sidechain"]["connected_edit"] = true.into();
                 row["sidechain"]["connected_scope"] = scope;
+            }
+            if let Some(trial) = crate::tone::catalog_session::sidechain_trial_scope(self, id) {
+                row["sidechain"]["qualification"] = trial;
             }
             if detail {
                 row["sidechain"]["declared_sources"] = json!(choices);

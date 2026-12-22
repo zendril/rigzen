@@ -10,10 +10,10 @@ use crate::qc::{
 use prost::{Message, encoding::WireType};
 use std::{borrow::Cow, ops::Range};
 
+pub(super) mod qualification;
 #[cfg(test)]
 mod tests;
 const MODEL: u32 = 5018;
-const PARAM: usize = 6;
 const FIXED: [&str; 14] = [
     "Off",
     "Follow Input",
@@ -49,11 +49,47 @@ fn source_allowed(catalog: &Catalog, id: u32) -> bool {
             .is_ok_and(|trial| !trial.plugin && trial.assets.is_empty())
 }
 
-pub(in crate::qc) fn scope(catalog: &Catalog, id: u32) -> Option<Value> {
-    if id != MODEL {
-        return None;
+// Derived from the matching firmware declaration. It is never accepted
+// from YAML, a command line, an approval, or a serialized status report.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::qc::source::install::tone) struct Selector {
+    model: u32,
+    index: usize,
+    fields: usize,
+    pub(super) qualified_grid: Option<[u8; 32]>,
+}
+
+impl Selector {
+    pub(in crate::qc::source::install::tone) fn declared(
+        catalog: &Catalog,
+        model: u32,
+    ) -> Option<Self> {
+        if let Some(contract) = qualification::Contract::of(model) {
+            let mut selector = contract.link(model, catalog).ok()?.selector;
+            selector.qualified_grid = Some(catalog.sidechain_grid(model)?);
+            return Some(selector);
+        }
+        let index = catalog.matching_source_selector(model, MODEL)?;
+        let fields = catalog.native_parameter_count(model).ok()?;
+        let trial = catalog.trial(model).ok()?;
+        (matches!((index, fields), (1, 3) | (6, 9) | (10, 12))
+            && !trial.plugin
+            && trial.assets.is_empty())
+        .then_some(Self {
+            model,
+            index,
+            fields,
+            qualified_grid: None,
+        })
     }
-    let (index, labels) = catalog.sidechain_control(id)?;
+}
+
+pub(in crate::qc) fn scope(catalog: &Catalog, id: u32) -> Option<Value> {
+    let selector = Selector::declared(catalog, id)?;
+    if selector.qualified_grid.is_some() {
+        return qualification::connected_scope(catalog, id);
+    }
+    let labels = catalog.sidechain_sources(id)?;
     let cells = (1..=7)
         .map(|n| format!("R1C{n}"))
         .filter(|at| labels.contains(&at.as_str()))
@@ -62,17 +98,19 @@ pub(in crate::qc) fn scope(catalog: &Catalog, id: u32) -> Option<Value> {
         .map(|m| m.id)
         .filter(|&id| source_allowed(catalog, id))
         .collect::<Vec<_>>();
-    if index != PARAM || cells.is_empty() || models.is_empty() {
+    if cells.is_empty() || models.is_empty() {
         return None;
     }
     let mut scope = json!({
         "block_count":2,"existing_session_only":true,"source_models":models,"source_cells":cells,
-        "sink":"model 5018 in a later column of row 1",
+        "sink":format!("model {id} in a later column of row 1"),
+        "selector_index":selector.index,"native_fields":selector.fields,
+        "requires_unit_model_trial":true,"separate_save_review":true,"retains_source_on_reopen":true,
         "choices":["sole upstream cell","Off"],"requires_matched_dynamic_menu":true,
         "separate_revision":true,"standalone_trial":false
     });
     // Keep the existing verified example in the discovery response.
-    if models.contains(&10) && labels.contains(&"R1C1") {
+    if id == MODEL && models.contains(&10) && labels.contains(&"R1C1") {
         scope["source_model"] = 10.into();
         scope["source"] = "R1C1".into();
         scope["at"] = "R1C3".into();
@@ -84,10 +122,10 @@ pub(in crate::qc::source::install::tone) fn candidate(draft: &Draft) -> bool {
     Link::resolve(draft).is_ok_and(|link| link.is_some())
 }
 
-pub(in crate::qc) fn require_no_sidechain(draft: &Draft) -> Result<()> {
+pub(super) fn require_no_sidechain(draft: &Draft) -> Result<()> {
     ensure!(
         !explicit(draft),
-        "before saving or changing the layout, apply sidechain Off and then remove the sidechain field in a separate verified revision"
+        "before changing the layout, apply sidechain Off and then remove the sidechain field in a separate verified revision"
     );
     Ok(())
 }
@@ -101,6 +139,7 @@ pub(super) struct Link {
     source: u8,
     source_model: u32,
     sink: u8,
+    selector: Selector,
     enabled: bool,
 }
 
@@ -112,6 +151,12 @@ impl Link {
         let mut cells = draft.doc.blocks.iter();
         let (from, source) = cells.next().context("missing QC sidechain source")?;
         let (to, sink) = cells.next().context("missing QC sidechain sink")?;
+        let selector = draft
+            .sidechain_selector
+            .context("missing matched QC SOURCE declaration")?;
+        if selector.qualified_grid.is_some() {
+            qualification::check_placement(draft, selector.model)?;
+        }
         let target = sink
             .sidechain
             .as_deref()
@@ -127,14 +172,16 @@ impl Link {
                 && source_model(source.id)
                 && source.assets.is_empty()
                 && source.sidechain.is_none()
-                && sink.id == MODEL
+                && selector.model == sink.id
+                && sink.assets.is_empty()
                 && (target == from || target == "Off"),
-            "connected QC sidechain requires two row 1 blocks. Choose the earlier supported model or Off on model 5018"
+            "connected QC sidechain requires two row 1 blocks. Choose the earlier supported model or Off on a supported receiving block"
         );
         Ok(Some(Self {
             source: sc.try_into()?,
             source_model: source.id,
             sink: tc.try_into()?,
+            selector,
             enabled: target == from,
         }))
     }
@@ -157,7 +204,7 @@ impl Link {
     pub(super) fn request(self, id: u64) -> Result<(u16, Vec<u8>)> {
         Ok((
             wire::GRID,
-            sparse::catalog_scalar(id, 0, self.sink, PARAM, value(self.enabled))?,
+            sparse::catalog_scalar(id, 0, self.sink, self.selector.index, value(self.enabled))?,
         ))
     }
 
@@ -193,11 +240,11 @@ impl Link {
         let r = &grid.chains[0];
         let sink = &r.models[usize::from(self.sink)];
         ensure!(
-            sink.params.len() == 9,
+            sink.params.len() == self.selector.fields,
             "unexpected QC sidechain field count"
         );
         let enabled = menu(
-            &sink.params[PARAM],
+            &sink.params[self.selector.index],
             &self.source_address(),
             self.source_model,
         )?;
@@ -208,7 +255,7 @@ impl Link {
                 let expected = if source {
                     self.source_model
                 } else if sink {
-                    MODEL
+                    self.selector.model
                 } else {
                     0
                 };
@@ -230,7 +277,7 @@ impl Link {
         let target = fields(data, cells[usize::from(self.sink)].clone())?;
         ensure!(
             number(data, &source, 1)? == u64::from(self.source_model)
-                && number(data, &target, 1)? == u64::from(MODEL)
+                && number(data, &target, 1)? == u64::from(self.selector.model)
                 && number(data, &source, 7)? == 0
                 && number(data, &target, 8)? == 0,
             "ambiguous QC source or sink"
@@ -239,13 +286,31 @@ impl Link {
             flag(data, &source, 8, enabled)?,
             flag(data, &target, 7, enabled)?,
         ];
-        let selector = messages(&target, 2)?[PARAM].clone();
+        let parameters = messages(&target, 2)?;
+        if let Some(contract) = qualification::Contract::of(self.selector.model) {
+            contract.check_native(data, &parameters, sink)?;
+        }
+        let selector = parameters
+            .get(self.selector.index)
+            .context("missing QC sidechain selector")?
+            .clone();
         let leaves = shared_selector(data, selector)?;
-        Ok(Observation {
+        let state = Observation {
             enabled,
             flags,
             leaves,
-        })
+        };
+        if let Some(expected) = self.selector.qualified_grid {
+            ensure!(
+                qualification::signature(&state.set(data, false)) == expected,
+                "QC grid differs from the exact sidechain trial. Keep the original settings"
+            );
+        }
+        Ok(state)
+    }
+
+    fn change(self, state: &Observation) -> Option<Step> {
+        (state.enabled != self.enabled).then_some(Step::Sidechain(self))
     }
 
     pub(super) fn project(self, data: &[u8]) -> Result<Vec<u8>> {
@@ -358,12 +423,12 @@ pub(super) fn continuation(
     }
     let link =
         Link::resolve(next)?.context("select Off explicitly before removing a QC sidechain")?;
-    let (index, labels) = catalog
-        .sidechain_control(MODEL)
-        .context("missing QC sidechain declaration")?;
+    let labels = catalog
+        .sidechain_sources(link.selector.model)
+        .context("missing or incompatible QC sidechain declaration")?;
     ensure!(
         matches!(purpose, Purpose::Working)
-            && index == PARAM
+            && Selector::declared(catalog, link.selector.model) == Some(link.selector)
             && source_allowed(catalog, link.source_model)
             && labels.contains(&link.source_address().as_str()),
         "sidechain requires the matching declared source and an existing connected QC session"
@@ -390,6 +455,72 @@ pub(super) fn inspection<'a>(draft: &Draft, bytes: &'a [u8]) -> Result<Cow<'a, [
     }
 }
 
+/// Validate the complete active sidechain and locally mask just its two
+/// flags and selector while running the ordinary shared control check.
+/// Reapply the exact original link to the projected grid before comparing
+/// readback. The only wire request is the approved control value.
+pub(super) fn scalar(
+    draft: &Draft,
+    grid: &[u8],
+    slot: Slot,
+    model: u32,
+    index: usize,
+    value: f32,
+) -> Result<Vec<u8>> {
+    let project = |data: &[u8]| {
+        compare::scalar_at(
+            data,
+            slot.row().into(),
+            slot.column().into(),
+            model,
+            index,
+            value,
+        )
+        .map(|(_, bytes)| bytes)
+    };
+    let Some(link) = Link::resolve(draft)?.filter(|link| link.enabled) else {
+        return project(grid);
+    };
+    let state = link.inspect(grid)?;
+    ensure!(
+        state.enabled
+            && slot.row() == 0
+            && ((slot.column() == link.source && model == link.source_model)
+                || (slot.column() == link.sink
+                    && model == link.selector.model
+                    && index != link.selector.index)),
+        "unsupported QC control on an active sidechain"
+    );
+    let edited = project(&state.set(grid, false))?;
+    let result = state.set(&edited, true);
+    let after = link.inspect(&result)?;
+    ensure!(
+        after.enabled && after.set(&result, false) == edited,
+        "QC control would change the active sidechain"
+    );
+    Ok(result)
+}
+
+pub(super) fn saved_route(draft: &Draft, bytes: &[u8]) -> Result<Option<Value>> {
+    let Some(link) = Link::resolve(draft)? else {
+        return Ok(None);
+    };
+    ensure!(
+        link.selector.qualified_grid.is_none(),
+        "a working-only QC sidechain qualification cannot authorize saving"
+    );
+    ensure!(
+        link.inspect(bytes)?.enabled == link.enabled,
+        "QC sidechain differs from the saved source"
+    );
+    Ok(Some(json!({
+        "at":link.sink_address(),"model":link.selector.model,"control":"sidechain",
+        "value":link.describe(link.enabled),"upstream_cell":link.source_address(),
+        "upstream_model":link.source_model,"selector_index":link.selector.index,"dynamic_menu_verified":true,
+        "source_and_sink_checked":true,"matched_scenes":8
+    })))
+}
+
 pub(super) fn status(draft: &Draft, bytes: &[u8], result: &mut Value) -> Result<()> {
     if let Some(link) = Link::resolve(draft)? {
         let checked = link.inspect(bytes)?;
@@ -413,19 +544,31 @@ pub(super) fn plan(
     };
     let state = link.inspect(current)?;
     ensure!(
-        steps.is_empty() || (!state.enabled && !link.enabled),
-        "review the QC sidechain separately and select Off before changing other settings"
+        steps.is_empty()
+            || (!state.enabled && !link.enabled)
+            || (state.enabled
+                && link.enabled
+                && steps.iter().all(|step| matches!(
+                    step,
+                    Step::Edit((_, Key::Numeric(_, None)), Raw::Number(_))
+                ))),
+        "review the QC sidechain separately. Only shared numeric edits can keep the active source"
     );
-    let changed = state.enabled != link.enabled;
-    if changed {
-        steps.push(Step::Sidechain(link));
+    ensure!(
+        link.selector.qualified_grid.is_none() || steps.is_empty(),
+        "a qualified QC sidechain can only change the exact selector"
+    );
+    let step = link.change(&state);
+    let changed = step.is_some();
+    if let Some(step) = step {
+        steps.push(step);
         changes.push(
-            json!({"at":link.sink_address(),"model":MODEL,"control":"sidechain",
+            json!({"at":link.sink_address(),"model":link.selector.model,"control":"sidechain",
             "before":link.describe(state.enabled),"after":link.describe(link.enabled)}),
         );
     }
     Ok(Some(
-        json!({"at":link.sink_address(),"model":MODEL,"source":link.describe(link.enabled),
+        json!({"at":link.sink_address(),"model":link.selector.model,"source":link.describe(link.enabled),
         "changes_source":changed,"dynamic_menu_verified":true,"menu_entries":15,"source_and_sink_checked":true}),
     ))
 }

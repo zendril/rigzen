@@ -31,6 +31,71 @@ pub(in crate::h90) struct Menu {
     pub exercise_only: bool,
 }
 
+/// A single numeric exercise, never a writable interval. The saved
+/// binding and resolution must also agree on the selected program.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::h90) struct Guarded {
+    pub algorithm: &'static str,
+    pub index: u32,
+    pub label: &'static str,
+    pub widget: u32,
+    pub bounds: [f32; 2],
+    pub resolution: f32,
+    pub exercise_key: &'static str,
+    pub unit: &'static str,
+    pub exercise: Exercise,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::h90) enum Exercise {
+    Feedback,
+    Seconds,
+}
+
+impl Guarded {
+    fn valid(&self, native: &Profiles) -> bool {
+        let Some(layout) = native.effects.get(self.algorithm) else {
+            return false;
+        };
+        let Some(row) = layout.controls.get(self.index as usize) else {
+            return false;
+        };
+        let [low, high] = self.bounds;
+        row.kind == Kind::Float
+            && text(self.exercise_key)
+            && row.saved.as_deref() == Some(self.exercise_key)
+            && layout
+                .controls
+                .iter()
+                .filter(|r| r.saved == row.saved)
+                .count()
+                == 1
+            && (layout.product.is_some() || row.object == self.exercise_key)
+            && match self.widget {
+                1 => row.object.ends_with("-obj") && matches!(self.resolution, 0.1 | 1.),
+                31 => {
+                    layout.product.is_some()
+                        && row.object.starts_with("tjknobs-knob")
+                        && self.resolution > 0.
+                        && self.resolution <= 0.01
+                }
+                _ => false,
+            }
+            && match self.exercise {
+                Exercise::Feedback => {
+                    matches!(low, -100. | 0.)
+                        && matches!(high, 10. | 99. | 100. | 110.)
+                        && matches!(self.unit, "raw" | "%")
+                }
+                Exercise::Seconds => {
+                    self.widget == 31 && self.unit == "s" && low == 0. && high == 99.
+                }
+            }
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(in crate::h90) enum ProbeKind {
@@ -51,6 +116,12 @@ pub(in crate::h90) struct Position {
     // The exact saved key may be projected only from a completed
     // exercise on this selection. Never a general numeric domain.
     pub guarded_save: Option<&'static str>,
+    // Registered legacy drafts can verify the saved key independently
+    // even when no raw legacy controller layout is present.
+    pub draft_object: Option<&'static str>,
+    /// A nonzero subdivision is preservable only for this exact unsynced
+    /// field. All other timing projections still require an explicit zero.
+    pub dormant_subdivision: Option<u32>,
     // Exact legacy widget identity. These are never a writable interval.
     pub bounds: Option<[f32; 2]>,
     #[serde(default)]
@@ -64,6 +135,7 @@ pub(in crate::h90) struct Position {
 #[serde(untagged, bound(deserialize = "'de: 'static"))]
 enum Rule {
     Numeric(Numeric),
+    Guarded(Guarded),
     Position(Position),
 }
 
@@ -80,6 +152,7 @@ pub(in crate::h90) struct Selector {
 
 pub(in crate::h90) struct Live {
     pub domains: Vec<Numeric>,
+    pub guarded: Vec<Guarded>,
     pub positions: Vec<Position>,
     pub menus: Vec<Menu>,
     pub activation: Vec<Selector>,
@@ -96,15 +169,18 @@ fn ordered_choices(choices: &str) -> bool {
 impl Live {
     pub(super) fn read(input: Sections<'_>) -> Result<Self> {
         let mut domains = vec![];
+        let mut guarded = vec![];
         let mut positions = vec![];
         for rule in input.read::<Vec<Rule>>("domains")? {
             match rule {
                 Rule::Numeric(row) => domains.push(row),
+                Rule::Guarded(row) => guarded.push(row),
                 Rule::Position(row) => positions.push(row),
             }
         }
         Ok(Self {
             domains,
+            guarded,
             positions,
             menus: input.read("menus")?,
             activation: input.read("activation")?,
@@ -115,6 +191,17 @@ impl Live {
         self.domains
             .iter()
             .find(|d| (d.algorithm, d.index) == (name, index))
+    }
+
+    pub(in crate::h90) fn guarded_numeric(
+        &self,
+        name: &str,
+        index: u32,
+        label: &str,
+    ) -> Option<&Guarded> {
+        self.guarded
+            .iter()
+            .find(|d| (d.algorithm, d.index, d.label) == (name, index, label))
     }
 
     pub(in crate::h90) fn position_rule(
@@ -198,6 +285,17 @@ impl Live {
                 "H90 numeric domain has no matching native control for {name}.{label}"
             );
         }
+        for d in &self.guarded {
+            let (name, index, label) = (d.algorithm, d.index, d.label);
+            ensure!(
+                addresses.insert((name, index))
+                    && labels.insert((name, label))
+                    && text(label)
+                    && index <= 35
+                    && d.valid(native),
+                "invalid or ambiguous H90 standalone exercise {name}.{label}"
+            );
+        }
         for p in &self.positions {
             let (name, index, label) = (p.algorithm, p.index, p.label);
             ensure!(
@@ -211,6 +309,25 @@ impl Live {
                             && low < high
                     })
                     && (!p.display_input || p.probe == ProbeKind::Legacy && !p.replay_only)
+                    && p.draft_object.is_none_or(|object| {
+                        p.probe == ProbeKind::Legacy
+                            && p.bounds.is_some()
+                            && p.guarded_save.is_none()
+                            && !p.replay_only
+                            && !p.display_input
+                            && !native.effects.contains_key(name)
+                            && object
+                                .strip_prefix("tjknobs-knob")
+                                .and_then(|v| v.parse::<u8>().ok())
+                                .is_some_and(|n| {
+                                    (1..=10).contains(&n) && object == format!("tjknobs-knob{n}")
+                                })
+                    })
+                    && p.dormant_subdivision.is_none_or(|subdivision| {
+                        p.probe == ProbeKind::Time
+                            && p.guarded_save.is_some()
+                            && (1..=31).contains(&subdivision)
+                    })
                     && p.guarded_save.is_none_or(|key| {
                         !p.display_input
                             && !p.replay_only

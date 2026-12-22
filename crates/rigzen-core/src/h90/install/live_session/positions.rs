@@ -64,6 +64,56 @@ impl Expected {
 }
 
 impl LiveSession {
+    // Every additional endpoint retains a complete independent pair
+    // with the same baseline. Never replace the original proof or allow
+    // a rounded scalar to select another point.
+    pub(super) fn additional_target(&self, primary: &Target, value: f64) -> Option<&Target> {
+        self.additional.iter().find(|t| {
+            t.address == primary.address
+                && t.points
+                    .as_ref()
+                    .is_some_and(|pair| f64::from(pair[1].row.value) == value)
+        })
+    }
+
+    pub(super) fn describe_additional(
+        &self,
+        target: &Target,
+        row: &mut Value,
+        rows: &[wire_live::Row],
+    ) -> Result<()> {
+        if let Some(extra) = self.additional.iter().find(|t| t.address == target.address) {
+            let measured = &extra
+                .points
+                .as_ref()
+                .context("missing additional H90 point")?[1]
+                .row;
+            row["allowed_values"]
+                .as_array_mut()
+                .context("missing H90 point pair")?
+                .push(json!(measured.value));
+            // Keep the original two display choices and their profile binding
+            // separate. Only the exact raw value can select this working point.
+            row["additional_measured_point"] = json!({
+                "value":measured.value,"position":measured.position,"display":measured.display,
+                "working_only":true,"save_allowed":false
+            });
+        } else if let Some(trial) = self
+            .trials
+            .iter()
+            .find(|t| t.target.address == target.address && t.target.points.is_some())
+            && !self.restore_only
+            && self.manual.is_empty()
+            && self.activation(target, rows).is_none()
+            && wire_live::same(&self.baseline, &self.current.working_data).is_ok()
+        {
+            row["additional_position_trial"] =
+                json!({"side":target.side,"control":target.control,"value":trial.position});
+            row["standalone_trial"] = true.into();
+        }
+        Ok(())
+    }
+
     /// The list can be narrowed to individual advertised probes. A request
     /// cannot change the proposed position or add an ordinary edit.
     pub fn position_exercise(&self, changes: Option<Vec<LiveChange>>) -> Result<LiveRequest> {
@@ -117,7 +167,10 @@ impl LiveSession {
                 ensure!(changes.len() == 1, "exercise this H90 position alone");
                 let rows = wire_live::rows(&self.current.working_data)?;
                 if let Some(activation) = self.activation(t, &rows) {
-                    ensure!(activation.editable(), "inactive H90 timing selector");
+                    ensure!(
+                        t.points.is_none() && activation.editable(),
+                        "dependent H90 position"
+                    );
                 }
             }
             let baseline = Sample::original(&self.baseline, t.address)?;
@@ -152,6 +205,24 @@ impl LiveSession {
         }
         Ok(())
     }
+}
+
+fn distinct(prior: &[Sample; 2], next: &Sample) -> bool {
+    prior.iter().all(|point| {
+        let (a, b) = (&point.row, &next.row);
+        point.position_shape() == next.position_shape()
+            && a.legacy_position == b.legacy_position
+            && a.address == b.address
+            && a.object == b.object
+            && a.name == b.name
+            && a.widget == b.widget
+            && a.min == b.min
+            && a.max == b.max
+            && a.resolution == b.resolution
+            && a.value != b.value
+            && a.display != b.display
+            && a.position != b.position
+    })
 }
 
 impl LiveRevision {
@@ -258,7 +329,7 @@ impl LiveRevision {
     }
 
     pub(super) fn apply_measurements(
-        &self,
+        &mut self,
         session: &mut LiveSession,
         interrupted: bool,
     ) -> Result<()> {
@@ -299,13 +370,46 @@ impl LiveRevision {
                 .map(measured)
                 .collect::<Result<Vec<_>>>()?;
             for t in targets {
-                session
-                    .read_only
-                    .retain(|r| r["address"] != json!(t.address));
-                session
+                let trial = session
                     .trials
-                    .retain(|trial| trial.target.address != t.address);
-                session.targets.push(t);
+                    .iter()
+                    .find(|trial| trial.target.address == t.address)
+                    .context("missing H90 position trial")?;
+                if let Some(prior) = &trial.target.points {
+                    let points = t.points.as_ref().context("missing additional H90 pair")?;
+                    ensure!(
+                        self.steps.len() == 2
+                            && trial.standalone
+                            && !trial.replay_only
+                            && prior[0].matches(&points[0])
+                            && !session
+                                .additional
+                                .iter()
+                                .any(|old| old.address == t.address),
+                        "inconsistent additional H90 position trial"
+                    );
+                    // Complete the reversal even if a second position yields
+                    // an ambiguous scalar or display. It unlocks no new point.
+                    let accepted = distinct(prior, &points[1]);
+                    self.review["additional_point"] =
+                        json!({"accepted":accepted,"working_only":true,"save_allowed":false});
+                    session
+                        .trials
+                        .retain(|trial| trial.target.address != t.address);
+                    if accepted {
+                        session.additional.push(t);
+                    }
+                } else {
+                    let next = trial.additional(&t);
+                    session
+                        .read_only
+                        .retain(|r| r["address"] != json!(t.address));
+                    session
+                        .trials
+                        .retain(|trial| trial.target.address != t.address);
+                    session.trials.extend(next);
+                    session.targets.push(t);
+                }
             }
             session.targets.sort_by_key(|t| t.address);
         }

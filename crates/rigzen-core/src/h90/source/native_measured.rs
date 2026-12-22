@@ -100,7 +100,11 @@ fn field(
                 {
                     (f32::from_bits(v), Some(f32::from_bits(p)))
                 }
-                (ProbeKind::Time, &[(0, 1, v), (2, 3, 0)]) => (f32::from_bits(v), None),
+                (ProbeKind::Time, &[(0, 1, v), (2, 3, dormant)])
+                    if dormant == rule.dormant_subdivision.unwrap_or(0) =>
+                {
+                    (f32::from_bits(v), None)
+                }
                 _ => return None,
             }
         }
@@ -227,6 +231,49 @@ mod tests {
                 });
                 assert!(binding(&bad).is_none());
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn scoped_timing_fields_encode_only_the_scalar_with_the_unchanged_typed_subdivision()
+    -> Result<()> {
+        for rule in &LIVE.positions {
+            let Some(sub) = rule.dormant_subdivision else {
+                continue;
+            };
+            let key = rule.guarded_save.unwrap();
+            let groups = [ControlGroup {
+                name: "Synthetic".into(),
+                objects: vec![key.into()],
+            }];
+            let mut start = effect(if rule.algorithm == "Sticky Tape" {
+                6513409
+            } else {
+                0
+            })?;
+            start.objects.push(Object {
+                name: key.into(),
+                properties: vec![(0, 1, 3f32.to_bits()), (2, 3, sub)],
+            });
+            let bind = |e: &Effect| field(e, rule.algorithm, 'A', rule.label, &groups);
+            let prior = bind(&start).unwrap();
+            let mut edited = start.clone();
+            prior.encode(&mut edited, 2.75, None)?;
+            let decoded = readback(edited)?;
+            assert_eq!(
+                decoded.objects[0].properties,
+                [(0, 1, 2.75f32.to_bits()), (2, 3, sub)]
+            );
+            assert_eq!(bind(&decoded).unwrap().value, 2.75);
+            for wrong in [(2, 3, 0), (2, 3, sub + 1), (2, 1, sub), (1, 3, sub)] {
+                let mut malformed = start.clone();
+                malformed.objects[0].properties[1] = wrong;
+                assert!(bind(&malformed).is_none());
+            }
+            let mut synced = start.clone();
+            synced.properties.get_mut(&4).unwrap().scalar = PropertyValue::Integer(1);
+            assert!(bind(&synced).is_none());
         }
         Ok(())
     }

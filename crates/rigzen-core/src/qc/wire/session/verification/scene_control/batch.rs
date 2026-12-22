@@ -67,7 +67,10 @@ impl VerificationPlan {
         measurements: &Catalog,
     ) -> Result<Self> {
         ensure!(
-            matches!(kind, "shared-bypass" | "shared" | "activated" | "sync"),
+            matches!(
+                kind,
+                "shared-bypass" | "shared" | "activated" | "sync" | "sync-group"
+            ),
             "unsupported shared QC scene batch"
         );
         let profile = if kind == "shared" && ids.iter().all(|&id| measurements.cabinet_verified(id))
@@ -111,6 +114,7 @@ impl VerificationPlan {
                             | "shared"
                             | "activated"
                             | "sync"
+                            | "sync-group"
                             | "cabinet",
                         true
                     )
@@ -157,7 +161,7 @@ impl VerificationPlan {
                 continue;
             }
             ensure!(
-                kind == "shared"
+                matches!(kind, "shared" | "sync-group")
                     || (spec.generated() && !matches!(spec.category, 13 | 14 | 27 | 29)),
                 "use ordinary generated QC models for a scene batch"
             );
@@ -175,7 +179,9 @@ impl VerificationPlan {
                 } else if kind == "measured" {
                     book.measured_scene_probes(trial)?;
                 } else {
-                    let (children, approval) = if kind == "sync" {
+                    let (children, approval) = if kind == "sync-group" {
+                        book.sync_group_probes(trial.id)?
+                    } else if kind == "sync" {
                         book.sync_scene_probes(trial.id)?
                     } else if kind == "activated" {
                         book.activated_scene_probes(trial.id)?
@@ -199,7 +205,7 @@ impl VerificationPlan {
                 "no eligible {kind} scene controls on {}",
                 trial.id
             );
-            let count = if kind == "sync" {
+            let count = if matches!(kind, "sync" | "sync-group") {
                 1
             } else {
                 trial.probes.len()
@@ -223,7 +229,7 @@ impl VerificationPlan {
                 Ok(())
             })?;
             details_for_trial["controls"] = json!(trial.probes[..count]);
-            if kind == "sync" {
+            if matches!(kind, "sync" | "sync-group") {
                 details_for_trial["preserve_shared"] =
                     json!(trial.probes[1..].iter().map(|p| {
                     json!({"index":p.index,"key":p.key,"measured_start":p.measured_start})
@@ -231,7 +237,9 @@ impl VerificationPlan {
             }
             details.push(details_for_trial);
         }
-        let version = if kind == "sync" {
+        let version = if kind == "sync-group" {
+            20
+        } else if kind == "sync" {
             16
         } else if matches!(kind, "shared" | "activated") {
             13
@@ -282,6 +290,14 @@ impl VerificationPlan {
             review["method"] = json!(
                 "Require all measured insertion values. Assign each numeric setting, repeat its verified shared step on A and reverse it. Check every scene and return through the other blank."
             );
+        } else if kind == "sync-group" {
+            review["requires_shared_reversal"] = true.into();
+            review["asset_selection"] = false.into();
+            review["shared_parent_writes"] = 0.into();
+            review["shared_child_writes"] = 0.into();
+            review["method"] = json!(
+                "Use the same unit's complete v6 SYNC reversal. Require each shared time, rate, note and companion mode to match its measured value. Assign only SYNC, invert scene A and restore it. Verify every grid and return to the original clean blank."
+            );
         } else if kind == "sync" {
             review["requires_shared_reversal"] = true.into();
             review["asset_selection"] = false.into();
@@ -317,7 +333,7 @@ fn changes(
     }
     let activate = kind == "activated";
     // Validate the whole group before sending the first assignment.
-    for p in &trial.probes {
+    for (ordinal, p) in trial.probes.iter().enumerate() {
         let table = compare::numeric_table(&grid, 2, 0, trial.id, p.index, false)?;
         if p.measured_start.is_some() {
             table.require_shared(&grid)?;
@@ -339,7 +355,11 @@ fn changes(
             p.measured_start.map_or_else(
                 || p.matches_insertion(table.values[0]),
                 |raw| raw.to_bits() == table.values[0].to_bits()
-            ) && table.values[0] != p.target,
+            ) && if kind == "sync-group" && ordinal > 0 {
+                p.measured_start == Some(p.target)
+            } else {
+                table.values[0] != p.target
+            },
             "scene batch starting value differs for {} {}",
             trial.id,
             p.key
@@ -347,7 +367,13 @@ fn changes(
     }
     // A sync trial carries two read-only dependencies after the switch.
     // Neither dependency gets a packet or a scene receipt.
-    let edits = if kind == "sync" {
+    let edits = if kind == "sync-group" {
+        ensure!(
+            (3..=6).contains(&trial.probes.len()) && trial.probes[0].key == "SYNC",
+            "incomplete QC SYNC group"
+        );
+        &trial.probes[..1]
+    } else if kind == "sync" {
         ensure!(trial.probes.len() == 3, "missing QC SYNC insertion checks");
         &trial.probes[..1]
     } else {
@@ -430,7 +456,7 @@ pub(super) fn exercise(
                 grid == plan.source.working_grid(),
                 "scene batch clean start changed"
             );
-        } else if trial.bypass_test || kind == "sync" {
+        } else if trial.bypass_test || matches!(kind, "sync" | "sync-group") {
             ensure!(
                 *alternate.get_or_insert_with(|| grid.clone()) == grid,
                 "QC scene trial alternate blank changed"
@@ -440,6 +466,8 @@ pub(super) fn exercise(
             json!({"model":trial.id,"keys":["bypass"],"assignment_index":trial.measured_bypass_index()?})
         } else if kind == "sync" {
             json!({"model":trial.id,"keys":["SYNC"],"shared_dependencies_preserved":2})
+        } else if kind=="sync-group" {
+            json!({"model":trial.id,"keys":["SYNC"],"shared_dependencies_preserved":trial.probes.len()-1})
         } else {
             json!({"model":trial.id,"keys":trial.probes.iter().map(|p|&p.key).collect::<Vec<_>>()})
         });
@@ -477,7 +505,7 @@ pub(super) fn replay(
     let profile = if preview["version"] == 2 { 4 } else { 8 };
     let measured = matches!(
         kind,
-        "dependent" | "measured" | "shared-bypass" | "shared" | "activated" | "sync"
+        "dependent" | "measured" | "shared-bypass" | "shared" | "activated" | "sync" | "sync-group"
     )
     .then_some(&*catalog);
     // Original v13 approvals must replay with their original scope even
@@ -501,6 +529,10 @@ pub(super) fn replay(
     })?;
     log.finish(result)?;
     for trial in &plan.trials {
+        if kind == "sync-group" {
+            catalog.record_sync_group(&digest, plan.source.device(), trial)?;
+            continue;
+        }
         if kind == "sync" {
             catalog.record_sync_scene(&digest, plan.source.device(), trial)?;
             continue;

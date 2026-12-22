@@ -13,11 +13,12 @@ pub(crate) use revision::{h90_refresh, h90_revision};
 
 pub(crate) fn h90_library(
     examples: usize,
+    both_sides: bool,
 ) -> anyhow::Result<(
     rigzen_core::h90::install::TargetRead,
     rigzen_core::h90::factory::Library,
 )> {
-    midi::MidiSession::open()?.read_library(examples)
+    midi::MidiSession::open()?.read_library(examples, both_sides)
 }
 pub(crate) mod quad;
 pub(crate) use crate::archive::{record_intent, save_created, save_vacant};

@@ -6,6 +6,7 @@ mod dependent;
 mod measured;
 mod shared;
 mod sync;
+mod sync_group;
 
 #[derive(Serialize, PartialEq)]
 pub(in crate::qc) struct Scale {
@@ -16,6 +17,8 @@ pub(in crate::qc) struct Scale {
     pub verified_edit: bool,
     #[serde(skip)]
     switch_trial: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effect_pair: Option<[f32; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     extended: Option<extended::Extended>,
     // Derived from the pinned trial. Keep both shared prerequisites.
@@ -86,6 +89,15 @@ impl Scale {
     }
 
     pub(in crate::qc) fn value(&self, value: f32) -> Value {
+        if let (Some([start, test]), Some(pair)) = (self.effect_pair, &self.extended) {
+            return if value.to_bits() == start.to_bits() {
+                pair.from.clone()
+            } else if value.to_bits() == test.to_bits() {
+                pair.to.clone()
+            } else {
+                Value::Null
+            };
+        }
         if let Some(extra) = &self.extended
             && !extra.labels.is_empty()
         {
@@ -148,6 +160,8 @@ pub(in crate::qc) struct SessionControls {
     pub numeric: BTreeMap<String, Scale>,
     #[serde(skip)]
     pub sync_children: Option<[String; 2]>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sync_preserve: BTreeMap<usize, u32>,
     pub bypass: bool,
     #[serde(skip)]
     pub inserted_bypassed: bool,
@@ -174,6 +188,7 @@ impl Catalog {
         values: &BTreeMap<String, Value>,
     ) -> Result<()> {
         let id = all.id;
+        all.hidden_room = self.room_verified(id);
         for key in values.keys() {
             ensure!(
                 scope.numeric.contains_key(key),
@@ -201,8 +216,28 @@ impl Catalog {
                 p.display = setting.display;
             }
         }
+        if self.effects_verified(id) {
+            for mut p in self.effect_probes(id)? {
+                let scale = scope
+                    .numeric
+                    .get(&p.key)
+                    .context("missing hidden QC setting scope")?;
+                ensure!(
+                    scale.effect_pair == Some([p.expected, p.target]),
+                    "changed hidden QC setting scope"
+                );
+                if let Some(value) = values.get(&p.key)
+                    && p.effect_default(value)?
+                {
+                    p.target = p.expected;
+                    p.display = p.declared;
+                }
+                all.probes.push(p);
+            }
+        }
         if scope.numeric.values().any(|s| s.extended.is_some()) {
             let params = self.0.definitions.layout(id, &mut vec![])?;
+            let rooms = self.spec(id)?.room;
             for mut p in self.session_extras(id, false)?.probes {
                 let Some(scale) = scope.numeric.get(&p.key) else {
                     continue;
@@ -213,6 +248,22 @@ impl Catalog {
                     .context("duplicate extended QC control")?;
                 p.measured_start = scale.observed;
                 if let Some(value) = values.get(&p.key) {
+                    if let Some(room) = rooms
+                        .iter()
+                        .find(|r| r.field.index == p.index && r.field.key == p.key)
+                    {
+                        room.accepts(value)?;
+                        if value == &extra.from
+                            || value
+                                .as_f64()
+                                .is_some_and(|n| Some(n) == extra.from.as_f64())
+                        {
+                            p.target = p.expected;
+                            p.display = p.declared;
+                        }
+                        all.probes.push(p);
+                        continue;
+                    }
                     let domain = if let Some(d) = self.cabinet_domain(id, p.index, &p.key) {
                         if matches!(d, Domain::Continuous { .. }) {
                             cabinet::working_db(value)?;
@@ -250,7 +301,10 @@ impl Catalog {
     // Keep the defaults for probe selection without promoting those keys.
     pub(super) fn bypass_without_numeric(&self, trial: &Trial) -> bool {
         self.1.get(&trial.id).is_some_and(|m| {
-            (m.bypass || (self.cabinet_verified(trial.id) && models::model(trial.id).is_none()))
+            (m.bypass
+                || self.effects_verified(trial.id)
+                || ((self.cabinet_verified(trial.id) || self.room_verified(trial.id))
+                    && models::model(trial.id).is_none()))
                 && !trial.probes.is_empty()
                 && !trial.probes.iter().any(|p| m.settings.contains_key(&p.key))
         })
@@ -284,7 +338,8 @@ impl Catalog {
 
     pub(in crate::qc) fn numeric_candidates(&self, trial: &Trial) -> Result<SessionControls> {
         let id = trial.id;
-        let generated = self.spec(id)?.generated();
+        let spec = self.spec(id)?;
+        let generated = spec.generated();
         let evidence = self.1.get(&id);
         let requires_trial =
             generated && evidence.is_none_or(|m| !m.bypass && m.settings.is_empty());
@@ -314,6 +369,7 @@ impl Catalog {
                 gate: None,
                 second_gate: None,
                 switch_trial: false,
+                effect_pair: None,
                 index: p.index,
                 unit: p.unit.clone(),
                 observed,
@@ -366,16 +422,21 @@ impl Catalog {
                 let domain = self
                     .cabinet_domain(id, p.index, &p.key)
                     .or_else(|| Domain::parse(params[p.index]));
-                let (min, max, integer, skew) = match domain {
-                    Some(Domain::Continuous {
-                        min,
-                        max,
-                        integer,
-                        curve: Curve::Power { skew },
-                        ..
-                    }) => (min, max, integer, skew),
-                    _ => (0., 1., false, 1.),
-                };
+                let room = spec
+                    .room
+                    .iter()
+                    .find(|r| r.field.index == p.index && r.field.key == p.key);
+                let (min, max, integer, skew) =
+                    match room.map(|r| &r.field.domain).or(domain.as_ref()) {
+                        Some(Domain::Continuous {
+                            min,
+                            max,
+                            integer,
+                            curve: Curve::Power { skew },
+                            ..
+                        }) => (*min, *max, *integer, *skew),
+                        _ => (0., 1., false, 1.),
+                    };
                 let scale = Scale {
                     index: p.index,
                     unit: p.unit,
@@ -387,6 +448,7 @@ impl Catalog {
                     integer,
                     increment: None,
                     skew,
+                    effect_pair: None,
                     switch_trial: self.scene_trial(id, p.index)
                         && p.gate.as_ref().is_none_or(|gate| {
                             if p.second_gate.is_some() {
@@ -409,10 +471,49 @@ impl Catalog {
                 );
             }
         }
+        if self.effects_verified(id) {
+            let proof = evidence.context("missing hidden QC evidence")?;
+            for p in self.effect_probes(id)? {
+                let record = proof
+                    .settings
+                    .get(&p.key)
+                    .context("missing hidden QC setting proof")?;
+                ensure!(
+                    record["index"] == p.index
+                        && record["tested_display"] == p.tested_value()
+                        && record["insertion_normalized"].as_f64().map(|v| v as f32)
+                            == Some(p.expected)
+                        && record["tested_normalized"].as_f64().map(|v| v as f32) == Some(p.target),
+                    "inconsistent hidden QC control proof"
+                );
+                let scale = Scale {
+                    index: p.index,
+                    unit: p.unit,
+                    observed: Some(p.expected),
+                    declared: p.expected,
+                    verified_edit: true,
+                    switch_trial: false,
+                    effect_pair: Some([p.expected, p.target]),
+                    extended: p.extended,
+                    gate: None,
+                    second_gate: None,
+                    min: 0.,
+                    max: 1.,
+                    integer: false,
+                    increment: None,
+                    skew: 1.,
+                };
+                ensure!(
+                    numeric.insert(p.key, scale).is_none(),
+                    "duplicate hidden QC control"
+                );
+            }
+        }
         let bypass = id != 27000
             && (models::bypass(id).is_some() || evidence.map_or(trial.bypass_test, |m| m.bypass));
         Ok(SessionControls {
             sync_children: self.6.sync_children.get(&id).cloned(),
+            sync_preserve: self.sync_preserved(id)?,
             numeric,
             bypass,
             inserted_bypassed: self
@@ -444,7 +545,10 @@ impl Catalog {
             .iter()
             .filter_map(|(k, s)| s.extended.is_some().then_some(k))
             .collect();
-        let tests = self.session_extras(id, false)?;
+        let mut tests = self.session_extras(id, false)?;
+        if self.effects_verified(id) {
+            tests.probes.extend(self.effect_probes(id)?);
+        }
         let needs_library = self.spec(id)?.assets.is_some() && self.library().is_none();
         let scene_bypass = controls.bypass && self.scene_bypass_index(id).is_some();
         let scene_switches: Vec<_> = controls
@@ -515,6 +619,10 @@ impl Catalog {
             info["scene_switch_keys"] = json!(scene_switches);
             if let Some(children) = &controls.sync_children {
                 info["scene_sync"] = json!({"control":"SYNC","keep_shared_at_insertion":children});
+            }
+            if !controls.sync_preserve.is_empty() {
+                let params = self.0.definitions.layout(id, &mut vec![])?;
+                info["scene_sync"] = json!({"control":"SYNC","keep_shared_at_insertion":controls.sync_preserve.keys().map(|&i|&params[i].name).collect::<Vec<_>>(),"child_edits":false});
             }
             info["scene_choice_keys"] = json!(scene_choices);
             info["scene_dependent_keys"] = json!(dependent);

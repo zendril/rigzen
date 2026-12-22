@@ -1,5 +1,5 @@
-//! A reopened session lives directly under its completed parent. Derive
-//! that parent from the operator's path, never from text in a journal.
+//! A verified reopen lives under a completed parent. An adoption is a
+//! separate root bound to its original reads. Never follow a journal path.
 use super::*;
 use crate::{live, qc_build::members};
 use rigzen_core::{
@@ -10,6 +10,7 @@ use serde_json::json;
 use std::collections::BTreeSet;
 
 const REVIEW: &str = "reopen.json";
+pub(super) const ADOPT: &str = "adopt.json";
 
 pub(super) fn is_child(name: &str) -> bool {
     name.strip_prefix("revisit-")
@@ -17,14 +18,24 @@ pub(super) fn is_child(name: &str) -> bool {
 }
 
 pub(super) fn exists(dir: &Path) -> Result<bool> {
-    Ok(dir.join(REVIEW).try_exists()?)
+    let reopened = dir.join(REVIEW).try_exists()?;
+    let adopted = dir.join(ADOPT).try_exists()?;
+    ensure!(
+        !adopted || !(reopened || dir.join(START).try_exists()?),
+        "ambiguous QC editing session"
+    );
+    Ok(adopted || reopened)
 }
 
 fn child_name(start: &str) -> String {
     format!("revisit-{}", &start[..16])
 }
 
-fn observe(position: u8, isolation: Isolation, catalog: &Catalog) -> Result<CreatedGrid> {
+pub(super) fn observe(
+    position: u8,
+    isolation: Isolation,
+    catalog: &Catalog,
+) -> Result<CreatedGrid> {
     ensure!(cfg!(windows), "live QC reopening requires Windows");
     live::exclusive_session(|q| wire::read_reopened(q, position, isolation, catalog.library()))
 }
@@ -43,6 +54,16 @@ fn source(dir: &Path, catalog: &Catalog, depth: usize) -> Result<SavedTone> {
         return variation::saved(&dir.join("finish"), visit.session, catalog);
     }
     original_save(dir, catalog)
+}
+
+/// Replay a saved variation from its original or adopted parent, including
+/// all revisions and its own independent creation, departure and recall.
+pub(crate) fn variation_save(dir: &Path, catalog: &Catalog) -> Result<SavedTone> {
+    ensure!(
+        exists(dir)?,
+        "expected a QC editing visit with a saved variation"
+    );
+    source(dir, catalog, 0)
 }
 
 /// Replay only a completed original session. An editing visit or a summary
@@ -82,19 +103,25 @@ pub(in crate::tone) fn reopen(
     let second = observe(saved.position(), isolation, catalog)?;
     let session = saved.reopen(draft, catalog, &first, second)?;
     let child = dir.join(child_name(session.start_id()));
-    stage::create(&child)?;
+    record(&child, catalog, &first, &session, REVIEW)
+}
+
+pub(super) fn record(
+    child: &Path,
+    catalog: &Catalog,
+    first: &CreatedGrid,
+    session: &Reopened,
+    kind: &str,
+) -> Result<Value> {
+    stage::create(child)?;
     write_new(&child.join("session.lock"), &[])?;
-    let lock = journal::lock(&child)?;
-    journal::save_draft(&child, draft, catalog)?;
-    live::save_created(&first, &child.join("before"))?;
+    let lock = journal::lock(child)?;
+    journal::save_draft(child, session.draft(), catalog)?;
+    live::save_created(first, &child.join("before"))?;
     live::save_created(session.current(), &child.join("check"))?;
-    write_checked(
-        &child,
-        REVIEW,
-        &serde_json::to_vec_pretty(&session.status()?)?,
-    )?;
+    write_checked(child, kind, &serde_json::to_vec_pretty(&session.status()?)?)?;
     drop(lock);
-    let checked = Visit::open(&child, catalog, 0)?;
+    let checked = Visit::open(child, catalog, 0)?;
     ensure!(
         checked.count == 0 && checked.session.start_id() == session.start_id(),
         "QC visit changed during creation"
@@ -123,7 +150,7 @@ fn contents(dir: &Path) -> Result<usize> {
         let key = name.to_str().context("invalid QC visit path")?;
         let kind = entry.file_type()?;
         match key {
-            REVIEW | "tone.yaml" | "session.lock" if kind.is_file() => continue,
+            REVIEW | ADOPT | "tone.yaml" | "session.lock" if kind.is_file() => continue,
             "before" | "check" | "finish" if kind.is_dir() => continue,
             s if is_child(s) && kind.is_dir() && dir.join("finish").is_dir() => continue,
             s if s.starts_with("revision-") && kind.is_dir() => count += 1,
@@ -214,23 +241,36 @@ impl<'a> Visit<'a> {
             .file_name()
             .and_then(|p| p.to_str())
             .context("invalid QC visit directory")?;
-        ensure!(
-            is_child(key),
-            "QC visit must stay inside its verified parent session"
-        );
         let initial = journal::stored(dir, catalog)?;
-        let saved = source(parent, catalog, depth + 1)?;
-        let mut session = saved.reopen(
-            &initial,
-            catalog,
-            &read(&dir.join("before"))?,
-            read(&dir.join("check"))?,
-        )?;
-        equal(dir, REVIEW, &serde_json::to_vec_pretty(&session.status()?)?)?;
-        ensure!(
-            child_name(session.start_id()) == key,
-            "reopened QC session changed"
-        );
+        let first = read(&dir.join("before"))?;
+        let check = read(&dir.join("check"))?;
+        let mut session = if dir.join(ADOPT).try_exists()? {
+            ensure!(
+                !is_child(key) && !dir.join(REVIEW).try_exists()?,
+                "a QC adoption needs its own editing session"
+            );
+            let position = serde_json::from_value(first.report(false)?["position"].clone())?;
+            let session = Reopened::adopt(catalog, position, first, check)?;
+            ensure!(
+                initial.id()? == session.draft().id()?,
+                "adopted QC definition changed"
+            );
+            equal(dir, ADOPT, &serde_json::to_vec_pretty(&session.status()?)?)?;
+            session
+        } else {
+            ensure!(
+                is_child(key),
+                "QC visit must stay inside its verified parent session"
+            );
+            let saved = source(parent, catalog, depth + 1)?;
+            let session = saved.reopen(&initial, catalog, &first, check)?;
+            equal(dir, REVIEW, &serde_json::to_vec_pretty(&session.status()?)?)?;
+            ensure!(
+                child_name(session.start_id()) == key,
+                "reopened QC session changed"
+            );
+            session
+        };
         for i in 1..=count {
             session = replay(&dir.join(format!("revision-{i:06}")), session, catalog)?.0;
         }

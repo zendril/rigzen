@@ -8,6 +8,81 @@ struct Verify {
 }
 
 #[test]
+fn factory_exchange_and_hidden_room_require_distinct_clean_trials() {
+    let base = ["verify", "--capture", "blank", "--spare", "7"];
+    for (flag, other) in [
+        ("--mic-exchange", "--hidden-room"),
+        ("--hidden-room", "--mic-exchange"),
+    ] {
+        let parse = |args: &[&str]| {
+            Verify::try_parse_from(base.into_iter().chain([flag]).chain(args.iter().copied()))
+        };
+        assert!(parse(&[]).is_err());
+        let o = parse(&["--id", "12003,12004"]).unwrap().options;
+        assert!(!o.execute && o.mic_exchange != o.hidden_room);
+        for arg in [
+            other,
+            "--hidden-effects",
+            "--cabinet",
+            "--mic-bypass",
+            "--extended",
+            "--execute",
+            "--discard-existing",
+        ] {
+            assert!(parse(&["--id", "12003", arg]).is_err());
+        }
+        assert!(parse(&["--id", "12003", "--mic-map", "map"]).is_err());
+        assert!(parse(&["--id", "12003", "--evidence", "old"]).is_err());
+    }
+}
+
+#[test]
+fn measured_mic_requires_prior_evidence_and_separate_scope() {
+    let parse = |args: &[&str]| {
+        Verify::try_parse_from(
+            [
+                "verify",
+                "--capture",
+                "clean",
+                "--spare",
+                "5",
+                "--measured-mic-exchange",
+                "--id",
+                "12001",
+            ]
+            .into_iter()
+            .chain(args.iter().copied()),
+        )
+    };
+    assert!(parse(&[]).is_err());
+    let options = parse(&["--evidence", "bypass", "--evidence", "cabinet"])
+        .unwrap()
+        .options;
+    assert!(options.measured_mic_exchange && !options.execute);
+    for flag in [
+        "--mic-exchange",
+        "--mic-bypass",
+        "--hidden-room",
+        "--extended",
+        "--cabinet",
+        "--discard-existing",
+        "--execute",
+    ] {
+        assert!(parse(&["--evidence", "a", flag]).is_err());
+    }
+    for flag in [
+        "--scene-batch",
+        "--catalog",
+        "--library",
+        "--revision",
+        "--restore-retained",
+        "--mic-map",
+    ] {
+        assert!(parse(&["--evidence", "a", flag, "sync"]).is_err());
+    }
+}
+
+#[test]
 fn cabinet_is_an_explicit_clean_trial() {
     let base = ["verify", "--capture", "blank", "--spare", "7", "--cabinet"];
     let parse =
@@ -30,6 +105,38 @@ fn cabinet_is_an_explicit_clean_trial() {
 }
 
 #[test]
+fn hidden_effects_have_their_own_clean_review() {
+    let parse = |extra: &[&str]| {
+        Verify::try_parse_from(
+            [
+                "verify",
+                "--capture",
+                "blank",
+                "--spare",
+                "7",
+                "--hidden-effects",
+            ]
+            .into_iter()
+            .chain(extra.iter().copied()),
+        )
+    };
+    assert!(parse(&[]).is_err());
+    let options = parse(&["--id", "6001,8016"]).unwrap().options;
+    assert!(options.hidden_effects && !options.execute);
+    for extra in [
+        &["--cabinet"][..],
+        &["--extended"],
+        &["--discard-existing"],
+        &["--scene-batch", "numeric"],
+        &["--per-model", "1"],
+        &["--evidence", "previous"],
+        &["--execute"],
+    ] {
+        assert!(parse(&[&["--id", "6001"][..], extra].concat()).is_err());
+    }
+}
+
+#[test]
 fn inserted_and_measured_scene_trials_are_explicit() {
     let base = ["verify", "--capture", "blank", "--spare", "7", "--id", "37"];
     let parse =
@@ -48,9 +155,23 @@ fn inserted_and_measured_scene_trials_are_explicit() {
     ] {
         assert!(parse(&["--inserted-bypass", arg]).is_err());
     }
-    for kind in ["shared-bypass", "shared", "activated", "sync"] {
+    for kind in ["shared-bypass", "shared", "activated", "sync", "sync-group"] {
         assert!(parse(&["--scene-batch", kind]).is_err());
         assert!(parse(&["--scene-batch", kind, "--evidence", "shared"]).is_ok());
+        for flag in ["--library", "--catalog", "--revision", "--restore-retained"] {
+            assert!(
+                parse(&[
+                    "--scene-batch",
+                    kind,
+                    "--evidence",
+                    "shared",
+                    flag,
+                    "ignored"
+                ])
+                .is_err(),
+                "{flag}"
+            );
+        }
         assert!(
             parse(&[
                 "--scene-batch",

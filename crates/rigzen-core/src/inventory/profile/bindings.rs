@@ -127,7 +127,12 @@ impl Bindings {
     pub(super) fn for_row(&self, row: &Row) -> &str {
         if matches!(
             row.kind,
-            "h90_save" | "h90_saved_control" | "qc_save" | "qc_saved_block" | "qc_chain"
+            "h90_save"
+                | "h90_saved_control"
+                | "qc_save"
+                | "qc_saved_block"
+                | "qc_chain"
+                | "qc_structure"
         ) {
             return &self.full;
         }

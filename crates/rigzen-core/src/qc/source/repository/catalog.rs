@@ -14,6 +14,7 @@ mod author;
 pub(in crate::qc) use author::SessionControls;
 pub(crate) use author::Trial;
 mod domain;
+mod mic_starts;
 
 const FORMAT: &str = "rigzen.qc-catalog";
 const VERSION: u8 = 1;
@@ -92,8 +93,15 @@ struct TrialDetails {
     // Preserve the exact inputs in replay order for private qualification.
     // Neither these digests nor measured permissions enter the portable file.
     reviews: Vec<[String; 2]>,
+    // Pinned Off-grid digests from fully replayed, discarded sidechain trials.
+    sidechains: BTreeMap<u32, [u8; 32]>,
+    effects: BTreeSet<u32>,
     // No permission follows from generic insertion observations or old mic menus.
     cabinets: BTreeSet<u32>,
+    hidden_rooms: BTreeSet<u32>,
+    // Only complete, independent v9 and v11 runs can qualify a v21 preview.
+    mic_starts: BTreeMap<u8, Option<mic_starts::Start>>,
+    measured_mic: Option<u32>,
     // Complete v6 reversals including temporary activation of this exact
     // parent. Stored separately from parents active at insertion.
     activated_pairs: BTreeMap<(u32, usize, usize), String>,
@@ -106,6 +114,10 @@ struct TrialDetails {
     parameters: BTreeSet<(u32, usize)>,
     // A completed scene SYNC trial also pins two untouched shared settings.
     sync_children: BTreeMap<u32, [String; 2]>,
+    // Read-only insertion guards for v20. Capturing a value never grants
+    // permission to edit the corresponding time, note or companion mode.
+    sync_starts: BTreeMap<u32, (String, BTreeMap<usize, u32>)>,
+    sync_groups: BTreeSet<u32>,
     // Model to independently tested block-bypass assignment address.
     bypass: BTreeMap<u32, usize>,
 }
@@ -473,22 +485,60 @@ impl Catalog {
         device: &str,
         menus: BTreeMap<usize, Menu>,
     ) -> Result<()> {
+        self.add_verified_mic_batch(digest, device, vec![menus])
+    }
+
+    // Check the entire batch before publishing either selector. Digest the
+    // firmware declarations once, even for a multi-cabinet evidence folder.
+    pub(in crate::qc) fn add_verified_mic_batch(
+        &mut self,
+        digest: &str,
+        device: &str,
+        batch: Vec<BTreeMap<usize, Menu>>,
+    ) -> Result<()> {
         ensure!(
-            !device.is_empty() && menus.keys().copied().eq([1, 9]),
+            !device.is_empty() && (1..=16).contains(&batch.len()),
+            "invalid microphone trial batch"
+        );
+        let mut staged = BTreeMap::new();
+        for menus in batch {
+            let id = self.check_verified_mics(&menus)?;
+            ensure!(
+                staged.insert(id, menus).is_none(),
+                "duplicate QC cabinet evidence"
+            );
+        }
+        self.add_observations(digest, device, BTreeMap::new())?;
+        self.5.extend(staged);
+        Ok(())
+    }
+
+    fn check_verified_mics(&self, menus: &BTreeMap<usize, Menu>) -> Result<u32> {
+        ensure!(
+            menus.keys().copied().eq([1, 9]),
             "expected both verified QC microphone channels"
         );
         let id = menus[&1].model;
-        ensure!(
-            models::factory_cabinet(id) && !self.spec(id)?.generated(),
-            "expected a registered factory cabinet with matching QC declarations"
-        );
+        let generated = self.spec(id)?.generated();
+        if generated || menus.values().any(Menu::exchange_only) {
+            ensure!(
+                *menus == self.exchange_mics(id)?,
+                "unexpected factory default exchange"
+            );
+        } else {
+            ensure!(
+                models::factory_cabinet(id),
+                "expected a registered factory cabinet with matching QC declarations"
+            );
+        }
         let fields = self.0.definitions.layout(id, &mut vec![])?;
-        for (&index, menu) in &menus {
+        for (&index, menu) in menus {
             ensure!(
                 menu.model == id
                     && menu.index == index
-                    && models::control(id, index)
-                        .is_some_and(|c| matches!(c.domain, models::Domain::Mic))
+                    && ((generated && self.factory_selector(id, index))
+                        || models::control(id, index)
+                            .is_some_and(|c| matches!(c.domain, models::Domain::Mic)))
                     && fields.get(index).is_some_and(
                         |p| p.kind == "string" && p.default.as_ref() == Some(&menu.default_key)
                     )
@@ -498,12 +548,10 @@ impl Catalog {
             );
         }
         ensure!(
-            self.5.get(&id).is_none_or(|prior| prior == &menus),
+            self.5.get(&id).is_none_or(|prior| prior == menus),
             "conflicting QC microphone evidence for cabinet {id}"
         );
-        self.add_observations(digest, device, BTreeMap::new())?;
-        self.5.insert(id, menus);
-        Ok(())
+        Ok(id)
     }
 
     pub(in crate::qc) fn verified_mics(&self, id: u32) -> BTreeMap<usize, Menu> {

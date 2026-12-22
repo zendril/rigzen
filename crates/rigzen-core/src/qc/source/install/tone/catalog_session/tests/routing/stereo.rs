@@ -18,6 +18,20 @@ fn proven() -> Result<Fixture> {
     Ok(f)
 }
 
+impl Session {
+    pub(in crate::qc) fn stereo_save_sample(split: bool) -> Result<(Self, Draft, Catalog)> {
+        let f = proven()?;
+        let (normal, target) = definitions(&f)?;
+        let start = || structure::session(&f, &normal);
+        if split {
+            let session = transition(&f, &normal, &target, true, 10, start()?, start()?)?;
+            Ok((session, target, f.cat))
+        } else {
+            Ok((start()?, normal, f.cat))
+        }
+    }
+}
+
 fn definitions(f: &Fixture) -> Result<(Draft, Draft)> {
     let d = Draft::parse(NORMAL.as_bytes(), &f.cat)?;
     let split = d.revise(&f.cat, AT, "STEREO", None, json!("Split"))?;
@@ -166,7 +180,11 @@ fn stereo_working_replay_verifies_both_tables_repeats_and_returns_to_normal() ->
         active.status()?["working"][AT]["controls"]["STEREO"],
         "Split"
     );
-    assert!(applied()?.into_save(&split).is_err());
+    assert!(applied()?.into_save(&normal).is_err());
+    assert_eq!(
+        applied()?.into_save(&split)?.2["checked_route"]["value"],
+        "Split"
+    );
     let restored = transition(&f, &split, &normal, false, 20, active, applied()?)?;
     assert_eq!(
         restored.current().working_grid(),

@@ -60,7 +60,13 @@ fn branch_transfer_migrates_defaults_but_never_silently_transfers_a_manual_chang
     Ok(())
 }
 
-fn retire(f: &Fixture, old: &Draft, row: usize, at: &str, expected: &str) -> Result<()> {
+fn retire(
+    f: &Fixture,
+    old: &Draft,
+    row: usize,
+    at: &str,
+    expected: &str,
+) -> Result<(Session, Draft)> {
     let operation = if row == 2 { "unlink" } else { "collapse" };
     let next = revision(f, old, json!({"operation":operation,"at":at}))?;
     let prior = session(f, old)?;
@@ -121,7 +127,49 @@ fn retire(f: &Fixture, old: &Draft, row: usize, at: &str, expected: &str) -> Res
     assert!(state["working"][at].is_null());
     assert!(state["insertion_defaults"][at].is_null());
     assert_eq!(active.preview_cached(&next, &f.cat)?["request_count"], 0);
-    Ok(())
+    Ok((active, next))
+}
+
+impl Session {
+    pub(in crate::qc) fn structural_save_sample(action: &str) -> Result<(Self, Draft, Catalog)> {
+        let f = extended()?;
+        let (session, next) = match action {
+            "transfer" => {
+                let old =
+                    Draft::parse(format!("{PARALLEL}  R4C4: {{id: 10}}\n").as_bytes(), &f.cat)?;
+                let next = revision(
+                    &f,
+                    &old,
+                    json!({"operation":"move","at":"R4C2","to":"R3C4"}),
+                )?;
+                let prior = session(&f, &old)?;
+                let before = prior.current().working_grid();
+                let mut grid = Preset::decode(before)?;
+                let [a, b] = grid.chains.get_disjoint_mut([2, 3])?;
+                std::mem::swap(&mut a.models[3], &mut b.models[1]);
+                let [a, b] = grid.bypass.get_disjoint_mut([2, 3])?;
+                std::mem::swap(&mut a.columns[3], &mut b.columns[1]);
+                (
+                    replay(
+                        &f,
+                        &old,
+                        &next,
+                        before,
+                        &grid.encode_to_vec(),
+                        wire::catalog_structure::GRID_MOVE,
+                    )?,
+                    next,
+                )
+            }
+            "collapse" => retire(&f, &f.draft()?, 3, "R4C2", "linked_serial")?,
+            "unlink" => {
+                let serial = draft(&f.cat, json!({"R1C1":{"id":10},"R3C2":{"id":37}}))?;
+                retire(&f, &serial, 2, "R3C2", "single_row")?
+            }
+            _ => unreachable!(),
+        };
+        Ok((session, next, f.cat))
+    }
 }
 
 #[test]

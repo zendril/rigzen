@@ -231,9 +231,40 @@ pub(super) fn factory_mic(id: u64, selection: &super::tone::FactoryMic) -> Resul
         key.is_string() && key != selection.from,
         "unexpected microphone key"
     );
-    let raw = Update::new(id, *at, *index, Action::Set(value.clone()))?.encode_to_vec();
+    microphone_body(id, *at, *index, value)
+}
+
+// Generated cabinets have no registered parameter codec. Only a typed pair
+// from the two declared selectors may reach the shared string encoder.
+pub(super) fn declared_mic(
+    id: u64,
+    menu: &crate::qc::catalog_mic::Menu,
+    row: u8,
+    column: u8,
+    from: &str,
+    to: &str,
+) -> Result<Vec<u8>> {
+    ensure!(
+        menu.generated_pair()
+            && matches!(row, 0 | 2 | 3)
+            && column < 8
+            && from != to
+            && menu.choices.contains_key(from)
+            && menu.choices.contains_key(to),
+        "unsupported QC factory default exchange"
+    );
+    microphone_body(
+        id,
+        Address::Cell { row, column },
+        menu.index,
+        &ParamValue::from_text(to.into()),
+    )
+}
+
+fn microphone_body(id: u64, at: Address, index: usize, value: &ParamValue) -> Result<Vec<u8>> {
+    let raw = Update::new(id, at, index, Action::Set(value.clone()))?.encode_to_vec();
     let data = wire::check_grid_report(&raw)?;
-    let Action::Set(actual) = Update::unpack(&data, id, *at, *index)? else {
+    let Action::Set(actual) = Update::unpack(&data, id, at, index)? else {
         anyhow::bail!("microphone changed type")
     };
     ensure!(

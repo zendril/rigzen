@@ -23,7 +23,7 @@ impl Microphones {
             ensure!(
                 menu.model == id
                     && menu.index == index
-                    && mics::selector(id, &setting_key(id, index)) == Some(index)
+                    && catalog_mic::selector(id, &catalog_mic::key(index)) == Some(index)
                     && index < trial.count
                     && trial.probes.iter().all(|p| p.index != index)
                     && menu.choices.contains_key(&menu.default_key),
@@ -31,7 +31,7 @@ impl Microphones {
             );
         }
         for (name, value) in &draft.doc.blocks[&binding::at(col)].controls {
-            let Some(index) = mics::selector(id, name) else {
+            let Some(index) = catalog_mic::selector(id, name) else {
                 continue;
             };
             let menu = menus
@@ -84,7 +84,15 @@ impl Microphones {
 impl Binding {
     pub(super) fn control_scope(&self) -> Result<String> {
         // Preserve replay of existing approvals without selector evidence.
-        let bytes = if !self.coupled.scope.is_empty() {
+        let bytes = if let Some(grid) = self.draft.sidechain_selector.and_then(|s| s.qualified_grid)
+        {
+            serde_json::to_vec(&(
+                &self.controls,
+                &self.microphones.menus,
+                &self.coupled.scope,
+                grid,
+            ))?
+        } else if !self.coupled.scope.is_empty() {
             serde_json::to_vec(&(&self.controls, &self.microphones.menus, &self.coupled.scope))?
         } else if self.microphones.menus.is_empty() {
             serde_json::to_vec(&self.controls)?
@@ -95,7 +103,13 @@ impl Binding {
     }
 
     pub(super) fn pin_mic_scope(&self, review: &mut Value) -> Result<()> {
-        if !self.microphones.menus.is_empty() || !self.coupled.scope.is_empty() {
+        if !self.microphones.menus.is_empty()
+            || !self.coupled.scope.is_empty()
+            || self
+                .draft
+                .sidechain_selector
+                .is_some_and(|s| s.qualified_grid.is_some())
+        {
             review["control_scope_sha256"] = self.control_scope()?.into();
         }
         Ok(())

@@ -15,6 +15,10 @@ use std::sync::LazyLock;
 pub(super) mod guarded;
 #[path = "native_legacy.rs"]
 mod legacy;
+
+pub(super) fn known_controller(record: &Record) -> bool {
+    legacy::source(record).is_some()
+}
 #[path = "native_measured.rs"]
 mod measured;
 #[path = "native_reviewed.rs"]

@@ -4,6 +4,8 @@
 use super::super::{super::Parameter, domain::Curve};
 use super::{extended::Extended, verification::Probe, *};
 
+pub(super) mod room;
+
 fn level() -> Option<Domain<'static>> {
     let r = &RULES.cabinet;
     Some(Domain::Continuous {
@@ -260,6 +262,43 @@ fn probe(id: u32, f: Field<'_>) -> Result<Probe> {
 }
 
 impl Catalog {
+    /// A declared factory pair is a potential verification target only.
+    /// An IR loader or a similarly named string is never a factory menu.
+    pub(crate) fn factory_selector(&self, id: u32, index: usize) -> bool {
+        RULES.cabinet.factory_selector.indices.contains(&index) && self.exchange_mics(id).is_ok()
+    }
+
+    // Resolve the speaker and keys from this firmware and cabinet only.
+    // A layout match alone grants no session access.
+    pub(in crate::qc) fn exchange_mics(
+        &self,
+        id: u32,
+    ) -> Result<BTreeMap<usize, crate::qc::catalog_mic::Menu>> {
+        let index = &self.0.definitions;
+        fields(index, id)?;
+        let p = index.layout(id, &mut vec![])?;
+        let selector = &RULES.cabinet.factory_selector;
+        ensure!(
+            matches!(id / 1000, 12 | 32),
+            "expected a factory QC cabinet"
+        );
+        let key = |i: usize| -> Result<&str> {
+            let v = p[i];
+            ensure!(
+                v.name == selector.name
+                    && v.kind == selector.kind
+                    && v.replace.as_deref() == Some(&i.to_string())
+                    && v.fields == selector.fields,
+                "unexpected factory selector declaration at {i}"
+            );
+            v.default
+                .as_deref()
+                .context("missing factory microphone default")
+        };
+        let [first, second] = selector.indices;
+        crate::qc::catalog_mic::exchange(id, p.len(), [key(first)?, key(second)?])
+    }
+
     pub(in crate::qc) fn cabinet_trial(&self, id: u32) -> Result<Trial> {
         let mut trial = self.trial(id)?;
         trial.probes = fields(&self.0.definitions, id)?
@@ -312,6 +351,12 @@ impl Spec<'_> {
         controls: &mut BTreeMap<String, Value>,
     ) -> Result<BTreeMap<String, Value>> {
         let mut bound = BTreeMap::new();
+        for room in &self.room {
+            if let Some(value) = controls.remove(&room.field.key) {
+                room.accepts(&value)?;
+                bound.insert(room.field.key.clone(), value);
+            }
+        }
         for field in &self.cabinet {
             if let Some(value) = controls.remove(&field.key) {
                 let check = |v: &Value| -> Result<()> {

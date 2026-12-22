@@ -27,7 +27,9 @@ enum Check {
 
 impl LiveSession {
     pub(in crate::h90::install) fn check_new_save(&self) -> Result<()> {
-        for (t, v) in self.changed_settings()? {
+        let changes = self.changed_settings()?;
+        self.require_savable_points(&changes)?;
+        for (t, v) in changes {
             recall_checks::check_new_save(t, v)?;
         }
         Ok(())
@@ -89,16 +91,27 @@ impl LiveSession {
         )
     }
 
+    fn require_savable_points(&self, changes: &[(&Target, f32)]) -> Result<()> {
+        ensure!(
+            changes
+                .iter()
+                .all(|(t, v)| self.additional_target(t, f64::from(*v)).is_none()),
+            "an additional H90 measurement is working-only"
+        );
+        Ok(())
+    }
+
     fn draft_source(&self, changes: &[(&Target, f32)]) -> Result<Value> {
+        self.require_savable_points(changes)?;
         measured::require_single(changes)?;
         let mut source = self.source.clone();
         for &(target, value) in changes {
-            if target.guarded_choice() && !target.stutter_trigger() {
+            if target.standalone() && !target.stutter_trigger() {
                 ensure!(
                     changes.len() == 1
-                        && self.tested_menus.contains(&target.address)
+                        && self.tested_standalone.contains(&target.address)
                         && target.probe() == Some(value),
-                    "test the H90 selector on this selection and save its change alone"
+                    "test this H90 control on this selection and save its change alone"
                 );
             }
             let bank = if target.side == 'A' { "a" } else { "b" };
@@ -149,6 +162,7 @@ impl LiveSession {
         target.require_alternate(self.home)?;
         let entry = &target.entries[&current.slot];
         let settings = self.changed_settings()?;
+        self.require_savable_points(&settings)?;
         let depth = settings
             .iter()
             .find(|(t, _)| t.tremolo_depth())
@@ -247,7 +261,7 @@ impl LiveSession {
                 }
                 (6, _) => {
                     let before = Effect::read(&original, bank as usize)?;
-                    if t.guarded_choice() && !t.stutter_trigger() {
+                    if t.standalone() && !t.stutter_trigger() {
                         let mode = current
                             .working
                             .controls
@@ -256,11 +270,11 @@ impl LiveSession {
                         let original_mode = before.properties.get(&4).map(|p| p.scalar);
                         ensure!(
                             settings.len() == 1
-                                && self.tested_menus.contains(&t.address)
+                                && self.tested_standalone.contains(&t.address)
                                 && t.probe() == Some(value)
                                 && live_targets::mode_agrees(original_mode, mode)
                                 && effect.properties.get(&4).map(|p| p.scalar) == original_mode,
-                            "H90 selector exercise or sync mode disagrees with its native reference"
+                            "H90 exercise or sync mode disagrees with its native reference"
                         );
                     }
                     let variant = comparison::live_variant(
@@ -442,9 +456,9 @@ fn guarded_selector_projection_requires_this_sessions_exact_standalone_pair() ->
     assert!(selector.guarded_choice());
     let change = [(&selector, 1.)];
     assert!(session.draft_source(&change).is_err());
-    session.tested_menus.insert([1, 6, 11]);
+    session.tested_standalone.insert([1, 6, 11]);
     assert!(session.draft_source(&change).is_err());
-    session.tested_menus.insert(selector.address);
+    session.tested_standalone.insert(selector.address);
     assert_eq!(
         session.draft_source(&change)?["a"]["controls"]["Pump Control"],
         1.

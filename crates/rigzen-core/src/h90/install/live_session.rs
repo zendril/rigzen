@@ -44,10 +44,11 @@ pub struct LiveSession {
     current: WorkingObservation,
     targets: Vec<Target>,
     trials: Vec<live_targets::Trial>,
+    additional: Vec<Target>,
     pending_position: Option<Target>,
     // Only a complete, standalone exercise on this selection can open
-    // a restricted selector for working edits at its exact address.
-    tested_menus: BTreeSet<[u32; 3]>,
+    // a restricted control for working edits at its exact address.
+    tested_standalone: BTreeSet<[u32; 3]>,
     read_only: Vec<Value>,
     manual: refresh::Manual,
     // Inventory evidence only. Never consulted when authorizing a change.
@@ -215,8 +216,9 @@ impl NativeDraft {
             current: clean,
             targets,
             trials,
+            additional: Vec::new(),
             pending_position: None,
-            tested_menus: BTreeSet::new(),
+            tested_standalone: BTreeSet::new(),
             read_only,
             manual: refresh::Manual::default(),
             exercised: reversals::Reversals::default(),
@@ -301,7 +303,7 @@ impl LiveSession {
         for trial in self
             .trials
             .iter()
-            .filter(|t| t.standalone && !t.replay_only)
+            .filter(|t| t.standalone && !t.replay_only && t.target.points.is_none())
         {
             let t = &trial.target;
             let item = read_only
@@ -351,7 +353,10 @@ impl LiveSession {
             {
                 item["current_label"] = json!(row.name);
             }
-            if t.guarded_choice() && !self.trigger_available(t, row, &mut item) {
+            if t.guarded_numeric() {
+                item["working_restriction"] = "standalone_revision".into();
+            }
+            if t.standalone() && !self.standalone_available(t, row, &mut item) {
                 read_only.push(item);
                 continue;
             }
@@ -389,6 +394,7 @@ impl LiveSession {
                     item["display_choices"] =
                         json!(points.each_ref().map(|sample| &sample.row.display));
                 }
+                self.describe_additional(t, &mut item, &rows)?;
             }
             controls.push(item);
         }
@@ -418,7 +424,7 @@ impl LiveSession {
         let rows = wire_live::rows(&self.current.working_data)?;
         let mut changes = Vec::new();
         for target in self.targets.iter().filter(|t| t.address[1] == 6) {
-            if target.guarded_choice() {
+            if target.standalone() {
                 continue;
             }
             if self
@@ -508,7 +514,11 @@ impl LiveSession {
                 } else {
                     // Past exercises can document a rejected probe. Limit
                     // that domain to offline replay with no deliverable packet.
-                    if recorded.is_some() && exercise && target.points.is_none() {
+                    if recorded.is_some()
+                        && exercise
+                        && target.points.is_none()
+                        && !target.guarded_numeric()
+                    {
                         target.validate_domain(n)?;
                     } else {
                         target.validate_requested(n)?;
@@ -535,8 +545,8 @@ impl LiveSession {
                     "keep MicroPitch Shape separate from Mod Rate"
                 );
             }
-            if target.guarded_choice() {
-                self.check_trigger(target, row, &rows, request, &steps)?;
+            if target.standalone() {
+                self.check_standalone(target, row, &rows, request, &steps)?;
             }
             if recorded.is_none()
                 && !restore
@@ -622,7 +632,10 @@ impl LiveSession {
                         .with_context(|| {
                             format!("unavailable H90 control {}.{}", item.side, item.control)
                         })?;
-                    change(t, Some(item.value))?;
+                    change(
+                        self.additional_target(t, item.value).unwrap_or(t),
+                        Some(item.value),
+                    )?;
                 }
             }
             LiveRequest::Restore {} => {
@@ -979,7 +992,7 @@ impl LiveRevision {
     }
 
     fn complete(
-        self,
+        mut self,
         session: &mut LiveSession,
         after: WorkingObservation,
         interrupted: bool,
@@ -1004,7 +1017,7 @@ impl LiveRevision {
         );
         self.apply_measurements(session, interrupted)?;
         if !interrupted && restored {
-            self.confirm_trigger(session);
+            self.confirm_standalone(session);
         }
         self.record_reversals(session, restored);
         let mut result = self.review;

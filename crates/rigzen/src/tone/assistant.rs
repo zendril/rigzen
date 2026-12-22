@@ -12,7 +12,7 @@ use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 enum Engine {
-    Offline(Offline),
+    Offline(Box<Offline>),
     Attached(Box<device::Editor>),
     Catalog(Box<catalog_device::Editor>),
 }
@@ -44,6 +44,14 @@ struct Server {
 struct Algorithm {
     /// Omit for all registered models or supply one algorithm name.
     algorithm: Option<String>,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PedalAdoption {
+    /// Saved program position, 1 through 99. Working edits are excluded.
+    slot: u8,
+    /// A distinct new program name.
+    name: String,
 }
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -338,6 +346,23 @@ impl Server {
             }
             Ok(self.h90_references.include(report, query))
         }))
+    }
+
+    #[tool(
+        description = "Rebuild a private H90 saved program as a separately named draft. Preserves settings and controller assignments. Excludes working edits. Use h90_draft with native=true for revisions. No device access or save.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    fn h90_adopt(&self, Parameters(doc): Parameters<PedalAdoption>) -> Response {
+        Ok(reply(
+            self.h90_library
+                .as_ref()
+                .context("preload a playlist archive")
+                .and_then(|library| library.adopt(doc.slot, &doc.name)),
+        ))
     }
 
     #[tool(
@@ -770,6 +795,7 @@ enum Access {
 
 fn routes(access: Access) -> ToolRouter<Server> {
     let mut router = Server::tool_router();
+    router.remove_route("h90_adopt");
     for key in [
         "h90_preview",
         "h90_apply",
@@ -857,8 +883,13 @@ fn routes(access: Access) -> ToolRouter<Server> {
     router
 }
 
-fn h90_routes(pedal: &Pedal) -> ToolRouter<Server> {
+fn h90_routes(pedal: &Pedal, library: Option<&h90::format::NativeLibrary>) -> ToolRouter<Server> {
     let mut router = Server::tool_router();
+    if !matches!(pedal, Pedal::Observed(_))
+        || !library.is_some_and(h90::format::NativeLibrary::accepts_saved_programs)
+    {
+        router.remove_route("h90_adopt");
+    }
     let qc = router
         .list_all()
         .into_iter()
@@ -949,7 +980,6 @@ pub(super) async fn serve_h90(
         }
         _ => anyhow::bail!("incomplete or mixed H90 authorization"),
     };
-    let router = h90_routes(&pedal);
     let h90_library = h90::library(
         library.as_deref(),
         match &pedal {
@@ -957,11 +987,12 @@ pub(super) async fn serve_h90(
             _ => None,
         },
     )?;
+    let router = h90_routes(&pedal, h90_library.as_ref());
     let server = Server {
         h90_references,
         h90_library,
         session: Mutex::new(Session {
-            qc: Engine::Offline(Offline::open(None, None)?),
+            qc: Engine::Offline(Box::new(Offline::open(None, None)?)),
             pending: None,
             pedal,
             pedal_pending: None,
@@ -1010,10 +1041,10 @@ pub(super) fn serve(
 ) -> Result<()> {
     let qc = match editor {
         Some(x) => Engine::Attached(Box::new(x)),
-        None => Engine::Offline(Offline::open(
+        None => Engine::Offline(Box::new(Offline::open(
             None,
             discovery.as_ref().filter(|_| catalog.is_none()),
-        )?),
+        )?)),
     };
     serve_qc(qc, catalog, mics, discovery.map(Arc::new))
 }
@@ -1072,8 +1103,9 @@ async fn serve_qc(
 
 #[test]
 fn h90_scope_excludes_any_save_selection_or_other_device() {
-    let catalog = h90_routes(&Pedal::Catalog);
+    let catalog = h90_routes(&Pedal::Catalog, None);
     assert_eq!(catalog.list_all().len(), 4);
+    assert!(!catalog.has_route("h90_adopt"));
     assert!(catalog.has_route("h90_draft"));
     assert!(catalog.has_route("h90_adjust"));
     assert!(catalog.has_route("h90_check") && catalog.has_route("h90_models"));
@@ -1089,7 +1121,7 @@ fn h90_scope_excludes_any_save_selection_or_other_device() {
 
 #[test]
 fn h90_simulation_tools_are_isolated_from_qc_and_have_no_external_effects() {
-    let router = h90_routes(&Pedal::Rehearsal(Box::default()));
+    let router = h90_routes(&Pedal::Rehearsal(Box::default()), None);
     let mut names = router
         .list_all()
         .into_iter()
@@ -1114,8 +1146,8 @@ fn h90_simulation_tools_are_isolated_from_qc_and_have_no_external_effects() {
             "h90_status"
         ]
     );
-    assert!(!h90_routes(&Pedal::Catalog).has_route("h90_save"));
-    assert!(!h90_routes(&Pedal::Catalog).has_route("h90_simulate_turn"));
+    assert!(!h90_routes(&Pedal::Catalog, None).has_route("h90_save"));
+    assert!(!h90_routes(&Pedal::Catalog, None).has_route("h90_simulate_turn"));
 }
 
 #[test]

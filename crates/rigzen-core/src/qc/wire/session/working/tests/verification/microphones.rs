@@ -25,6 +25,7 @@ struct Sample {
     target: Vec<u8>,
     menu: Vec<u8>,
     cabinet: Vec<u8>,
+    observed_us: u64,
 }
 
 impl Sample {
@@ -35,13 +36,14 @@ impl Sample {
             target,
             menu,
             cabinet,
+            observed_us: 1,
         })
     }
     fn source(&self) -> Result<VacantGrid> {
         VacantGrid::new(
             Observation {
                 device: device(),
-                observed_us: 1,
+                observed_us: self.observed_us,
                 position: 7,
                 active_scene: 0,
                 dirty: false,
@@ -67,6 +69,7 @@ enum Fault {
     WrongChannel,
     Drift,
     Route,
+    Hidden(usize),
 }
 
 struct Cabinet<'a> {
@@ -74,7 +77,10 @@ struct Cabinet<'a> {
     inner: Receiver,
     fault: Option<(usize, Fault)>,
     switches: bool,
+    block_bypass: bool,
     scalars: Option<u32>,
+    exchanges: Vec<u32>,
+    room: Option<u32>,
 }
 
 impl<'a> Cabinet<'a> {
@@ -84,7 +90,10 @@ impl<'a> Cabinet<'a> {
             inner: Receiver::new(Failure::None, false)?,
             fault: None,
             switches: false,
+            block_bypass: false,
             scalars: None,
+            exchanges: vec![],
+            room: None,
         })
     }
 
@@ -93,10 +102,12 @@ impl<'a> Cabinet<'a> {
         let n = self.inner.edits;
         self.inner.dirty = true;
         let grid = &mut self.inner.grid;
-        if n == 1 {
+        let exchange = self.exchanges.get((n - 1) / 5).copied();
+        if n == 1 || exchange.is_some() && (n - 1).is_multiple_of(5) {
             let mut model = vec![8];
-            let id = self
-                .scalars
+            let id = exchange
+                .or(self.scalars)
+                .or(self.room)
                 .unwrap_or(if self.switches { SWITCH_CAB } else { MODEL });
             prost::encoding::encode_varint(id.into(), &mut model);
             model.extend([40, 0]);
@@ -105,7 +116,15 @@ impl<'a> Cabinet<'a> {
             let mut origin = Preset::decode(self.sample.cabinet.as_slice())?;
             grid.chains[2].models[0] = origin.chains[0].models.remove(1);
             grid.bypass[2].columns[0] = origin.bypass[0].columns.remove(1);
-            if let Some(id) = self.scalars {
+            if let Some(id) = self.room {
+                cabinet::room::insert(&mut grid.chains[2].models[0], id);
+            } else if exchange.is_some() {
+                let cell = &mut grid.chains[2].models[0];
+                cell.hash = id;
+                cell.params[9]
+                    .param_values
+                    .fill(ParamValue::from_text(THIRD.into()));
+            } else if let Some(id) = self.scalars {
                 cabinet::insert(&mut grid.chains[2].models[0], id);
             } else if self.switches {
                 for i in [0, 8] {
@@ -114,8 +133,21 @@ impl<'a> Cabinet<'a> {
                         .fill(ParamValue::from_float(0.));
                 }
             }
-        } else if self.switches || self.scalars.is_some() {
-            let (index, value) = if let Some(id) = self.scalars {
+        } else if self.block_bypass {
+            assert!(matches!(n, 2 | 3));
+            let expected: &[u8] = if n == 2 {
+                &[26, 13, 146, 1, 10, 10, 6, 10, 2, 8, 1, 16, 0, 16, 2]
+            } else {
+                &[26, 11, 146, 1, 8, 10, 4, 10, 0, 16, 0, 16, 2]
+            };
+            assert_eq!(body, expected);
+            grid.bypass[2].columns[0]
+                .scenes
+                .fill(qc::preset::Flag { bypass: n == 2 });
+        } else if self.switches || self.scalars.is_some() || self.room.is_some() {
+            let (index, value) = if let Some(id) = self.room {
+                cabinet::room::write(id, n - 2)
+            } else if let Some(id) = self.scalars {
                 cabinet::write(id, n - 2)
             } else {
                 [(0, 1f32), (0, 0.), (8, 1.), (8, 0.)][n - 2]
@@ -127,7 +159,11 @@ impl<'a> Cabinet<'a> {
                 .param_values
                 .fill(ParamValue::from_float(value));
         } else {
-            let (index, key) = WRITES[n - 2];
+            let (index, key) = if exchange.is_some() {
+                [(1, THIRD), (1, DEFAULT), (9, DEFAULT), (9, THIRD)][(n - 2) % 5]
+            } else {
+                WRITES[n - 2]
+            };
             let parameter = [bytes(42, &bytes(26, key.as_bytes())), vec![48, index as u8]].concat();
             let model = [bytes(18, &parameter), vec![40, 0]].concat();
             let row = [bytes(42, &model), vec![112, 2]].concat();
@@ -151,6 +187,7 @@ impl<'a> Cabinet<'a> {
                 }
                 Fault::Drift => fields[2].param_values.fill(ParamValue::from_float(0.917)),
                 Fault::Route => grid.chains[2].out_portid = 19,
+                Fault::Hidden(i) => fields[i].param_values.fill(ParamValue::from_float(0.39)),
             }
         }
         Ok(())
@@ -194,7 +231,16 @@ struct Archive {
 
 impl Archive {
     fn run(&mut self, board: &mut Cabinet<'_>) -> Result<Value> {
-        let plan = if let Some(id) = board.scalars {
+        let plan = if let Some(id) = board.room {
+            VerificationPlan::hidden_room(board.sample.source()?, 8, &[id], Isolation::default())?
+        } else if !board.exchanges.is_empty() {
+            VerificationPlan::mic_exchange(
+                board.sample.source()?,
+                8,
+                &board.exchanges,
+                Isolation::default(),
+            )?
+        } else if let Some(id) = board.scalars {
             VerificationPlan::cabinet(board.sample.source()?, 8, &[id], Isolation::default())?
         } else if board.switches {
             VerificationPlan::mic_bypass(
@@ -206,6 +252,9 @@ impl Archive {
         } else {
             board.sample.plan()?
         };
+        self.record(board, plan)
+    }
+    fn record(&mut self, board: &mut Cabinet<'_>, plan: VerificationPlan) -> Result<Value> {
         let approval = plan.review()["plan_id"].as_str().unwrap().to_owned();
         verify_models(board, plan.approve(&approval)?, |mut event, observation| {
             let n = self.events.len() + 1;

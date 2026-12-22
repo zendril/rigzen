@@ -142,7 +142,7 @@ impl Catalog {
                 "QC gated trial started with a different review or snapshot"
             );
         }
-        if matches!(review["version"].as_u64(), Some(9 | 11 | 12)) {
+        if matches!(review["version"].as_u64(), Some(9 | 11 | 12 | 17 | 19)) {
             let outputs: crate::qc::sweep::Outputs =
                 serde_json::from_value(events[0]["output_state"].clone())?;
             outputs.guard(plan.isolation)?;
@@ -164,6 +164,7 @@ impl Catalog {
         let mut active_pairs = Vec::new();
         let mut activated_pairs = Vec::new();
         let mut two_switch_starts = Vec::new();
+        let mut sync_starts = BTreeMap::new();
         for t in &plan.trials {
             let Some(last) = events[current..]
                 .iter()
@@ -372,6 +373,18 @@ impl Catalog {
             }
             if review["version"] == 6 {
                 two_switch_starts.extend(self.two_switch_starts(t, &passed, &grid)?);
+                sync_starts.extend(self.sync_starts(t, &passed, &grid));
+            }
+            // This method consumes the catalog. Failed or incomplete v9/v11
+            // journals cannot publish observations or qualify a v21 preview.
+            if let Some(version @ (9 | 11)) = review["version"].as_u64() {
+                self.note_mic_start(
+                    t.id,
+                    version as u8,
+                    &plan.approval,
+                    plan.source.observed_us(),
+                    &grid,
+                )?;
             }
             let defaults = self.insertion_defaults(t.id, &grid)?;
             if let Ok((from, _)) = compare::bypass(&grid, 0, t.id) {
@@ -389,7 +402,7 @@ impl Catalog {
         }
         ensure!(!rows.is_empty(), "no completed QC model trials in journal");
         let complete_batch = rows.len() == plan.trials.len();
-        if matches!(review["version"].as_u64(), Some(9..=12)) {
+        if matches!(review["version"].as_u64(), Some(9..=12 | 17 | 19)) {
             let verified = plan.trials.iter().map(|t| t.probes.len()).sum::<usize>();
             ensure!(
                 complete_batch
@@ -423,13 +436,21 @@ impl Catalog {
             plan.source.device(),
             rows,
         )?;
+        if review["version"] == 19 {
+            self.record_effects(&plan.trials);
+        }
         if review["version"] == 11 {
             self.record_cabinet_trials(&plan.trials);
+        } else if review["version"] == 17 {
+            self.record_room_trials(&plan.trials);
         }
         // A completed prefix can still contribute ordinary shared settings.
         // A new scene trial needs both addresses from the very same v6 run,
         // with the clean starting blank restored and the final result present.
-        if !(active_pairs.is_empty() && activated_pairs.is_empty() && two_switch_starts.is_empty())
+        if !(active_pairs.is_empty()
+            && activated_pairs.is_empty()
+            && two_switch_starts.is_empty()
+            && sync_starts.is_empty())
             && complete_batch
             && !plan.source.dirty()
             && completed_shared_run(
@@ -444,6 +465,7 @@ impl Catalog {
             self.record_active_pairs(&plan.approval, active_pairs);
             self.record_activated_pairs(&plan.approval, activated_pairs);
             self.record_two_switch_starts(&plan.approval, two_switch_starts);
+            self.record_sync_starts(&plan.approval, sync_starts);
         }
         Ok(self)
     }

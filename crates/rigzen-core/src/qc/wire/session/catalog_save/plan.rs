@@ -73,12 +73,16 @@ pub(super) fn settings<'a>(raw: &'a [u8], title: &str) -> Result<Vec<&'a [u8]>> 
 }
 
 impl CatalogSavePlan {
+    pub(in crate::qc) fn reopened_settings<'a>(raw: &'a [u8], title: &str) -> Result<&'a [u8]> {
+        ensure!(!title.is_empty(), "missing saved QC title");
+        untitled(raw, title)
+    }
+
     pub fn new(
         session: catalog_session::Session,
         draft: &Draft,
         isolation: Isolation,
     ) -> Result<Self> {
-        catalog_session::require_no_sidechain(draft)?;
         let (original, current, state, library) = session.into_save(draft)?;
         let checked = draft.check()?;
         ensure!(
@@ -164,6 +168,9 @@ impl CatalogSavePlan {
             "midi_empty":true,"h90_access":false,"automatic_retry":false,"rollback":false,
             "requires_live_preflight":true,"saved":false
         });
+        if let Some(route) = state.get("checked_route") {
+            review["checked_route"] = route.clone();
+        }
         review["save_id"] = digest(&serde_json::to_vec(&(
             &review,
             original.report(true)?,
@@ -288,7 +295,7 @@ impl CatalogSavePlan {
         ))?);
         let metadata_changed =
             untitled(before.working_grid(), "")? != untitled(recalled.working_grid(), &self.name)?;
-        Ok(json!({
+        let mut receipt = json!({
             "format":"rigzen.qc.catalog-saved","version":1,"save_id":self.review["save_id"],
             "definition_id":self.review["definition_id"],"revision":self.review["revision"],
             "name":self.name,"destination":pos,"active_scene":"A","dirty":false,
@@ -300,6 +307,10 @@ impl CatalogSavePlan {
             "asset_inventory_checked":self.library.is_some(),"unrelated_records_unchanged":255,
             "all_records_unchanged_during_recall":256,"independent_saved_bytes_verified":false,
             "evidence_sha256":evidence,"automatic_retry":false
-        }))
+        });
+        if let Some(route) = self.review.get("checked_route") {
+            receipt["checked_route"] = route.clone();
+        }
+        Ok(receipt)
     }
 }

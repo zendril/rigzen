@@ -104,6 +104,8 @@ struct Quad {
 #[serde(deny_unknown_fields)]
 struct QuadSave {
     session: PathBuf,
+    #[serde(default)]
+    variation: bool,
     catalog: Option<PathBuf>,
     library: Option<PathBuf>,
     // None uses the primary trials. An explicit list restores the original
@@ -115,6 +117,8 @@ struct QuadSave {
 #[serde(deny_unknown_fields)]
 struct Eventide {
     library: PathBuf,
+    // Optional fresh same-unit reference set for authoring rows only.
+    authoring_library: Option<PathBuf>,
     examples: Vec<Example>,
     #[serde(default)]
     saves: Vec<h90_live::RecordedSave>,
@@ -172,9 +176,14 @@ impl Quad {
                 } else {
                     &book
                 };
-            crate::tone::original_save(&root.join(save.session), scope)
-                .and_then(|tone| builder.add_qc_save(&tone))
-                .with_context(|| format!("invalid saved QC example {}", i + 1))?;
+            let path = root.join(save.session);
+            if save.variation {
+                crate::tone::variation_save(&path, scope)
+                    .and_then(|tone| builder.add_qc_variation(&tone))
+            } else {
+                crate::tone::original_save(&path, scope).and_then(|tone| builder.add_qc_save(&tone))
+            }
+            .with_context(|| format!("invalid saved QC example {}", i + 1))?;
         }
         Ok(builder)
     }
@@ -218,6 +227,12 @@ impl Manifest {
                             format!("invalid H90 history {} for example {}", j + 1, i + 1)
                         })?;
                     other.push(trial);
+                }
+                if i == 0
+                    && let Some(ref dir) = h90.authoring_library
+                {
+                    let current = crate::h90_factory::load(&root.join(dir), lib.profile())?;
+                    builder.authoring_library(&session, &lib, &current)?;
                 }
                 builder
                     .add_h90_with_history(&session, &lib, &other)

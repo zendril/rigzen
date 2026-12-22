@@ -77,6 +77,13 @@ impl VariationPlan {
             "catalog_sha256":state["catalog_sha256"],"library_sha256":state["library_sha256"],
             "grid_edits":false,"overwrite":false,"automatic_retry":false,"h90_access":false,
             "saved":false,"requires_live_preflight":true});
+        if let Some(route) = state.get("checked_route") {
+            review["checked_route"] = route.clone();
+        }
+        if state["adopted_working_grid"] == true {
+            review["adopted_working_grid"] = true.into();
+            review["source_recall_verified"] = false.into();
+        }
         review["save_id"] = digest(&serde_json::to_vec(&(
             &review,
             session.original().report(true)?,
@@ -177,8 +184,7 @@ impl VariationPlan {
             recalled.report(true)?,
             checks,
         ))?);
-        Ok(
-            json!({"format":"rigzen.qc.variation-saved","version":1,"saved":true,
+        let mut receipt = json!({"format":"rigzen.qc.variation-saved","version":1,"saved":true,
             "save_id":self.review["save_id"],"source_position":self.session.position(),
             "source_definition_id":self.review["source_definition_id"],"definition_id":self.draft.id()?,
             "destination":self.destination,"name":self.name,"active_scene":"A","dirty":false,
@@ -186,8 +192,11 @@ impl VariationPlan {
             "persisted_across_recall":true,"working_settings_match":true,"recalled_title_matches":true,
             "unrelated_records_unchanged":255,"all_records_unchanged_during_recall":256,
             "independent_saved_bytes_verified":false,"evidence_sha256":evidence_id,
-            "saved_yaml":self.draft.yaml()?,"automatic_retry":false,"audio_verified":false}),
-        )
+            "saved_yaml":self.draft.yaml()?,"automatic_retry":false,"audio_verified":false});
+        if let Some(route) = self.review.get("checked_route") {
+            receipt["checked_route"] = route.clone();
+        }
+        Ok(receipt)
     }
 
     pub fn saved_tone(self, evidence: VariationEvidence) -> Result<SavedTone> {

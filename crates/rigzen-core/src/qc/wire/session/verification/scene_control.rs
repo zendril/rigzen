@@ -120,6 +120,16 @@ pub(super) fn review(plan: &VerificationPlan) -> Result<Value> {
     )
 }
 
+// Preview replay and connected execution must choose the same guarded
+// batch. The legacy single-control path only supports version 1.
+fn is_batch(review: &Value) -> Result<bool> {
+    match review["version"].as_u64() {
+        Some(1) => Ok(false),
+        Some(2..=4 | 12 | 13 | 16 | 20) => Ok(true),
+        _ => anyhow::bail!("unsupported QC scene trial version"),
+    }
+}
+
 pub(super) fn exercise(
     plan: &VerificationPlan,
     mut execute: impl FnMut(Step, u8, &[u8], bool) -> Result<Vec<u8>>,
@@ -127,10 +137,7 @@ pub(super) fn exercise(
     if plan.review()["format"] == TWO_SWITCH {
         return two_switch::exercise(plan, execute).map(|(result, _)| result);
     }
-    if matches!(
-        plan.review()["version"].as_u64(),
-        Some(2..=4 | 12 | 13 | 16)
-    ) {
+    if is_batch(plan.review())? {
         return batch::exercise(plan, execute);
     }
     let start = plan.source.position();
@@ -197,7 +204,11 @@ pub(super) fn replay(
         (preview["kind"] == "sync") == (preview["version"] == 16),
         "QC SYNC requires an independent v16 scene trial"
     );
-    if matches!(preview["version"].as_u64(), Some(2..=4 | 12 | 13 | 16)) {
+    ensure!(
+        (preview["kind"] == "sync-group") == (preview["version"] == 20),
+        "require an independent v20 SYNC group trial"
+    );
+    if is_batch(preview)? {
         return batch::replay(catalog, source, preview, journal, read);
     }
     let model = serde_json::from_value(preview["model"].clone())?;

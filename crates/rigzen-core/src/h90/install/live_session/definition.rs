@@ -107,8 +107,24 @@ fn check_program(program: &Value) -> Result<Value> {
                 && !s.chars().any(char::is_control)),
         "expected a complete pinned H90 library draft"
     );
-    for bank in std::iter::once(&program["a"]).chain(program.get("b")) {
-        let pin = &bank["reference"];
+    for (side, bank) in ["A", "B"]
+        .into_iter()
+        .zip(std::iter::once(&program["a"]).chain(program.get("b")))
+    {
+        let reference = &bank["reference"];
+        // The nested reference binds the *source* side. A numeric origin
+        // may be resolved only by the draft compiler, never on reopen.
+        let pin = if let Some(origin) = reference.get("without_controllers") {
+            ensure!(
+                origin["side"] != side
+                    && bank.get("assignments").is_none()
+                    && bank.get("controls").is_none(),
+                "expected an opposite-side H90 copy with shared settings only"
+            );
+            origin
+        } else {
+            reference
+        };
         ensure!(
             bank["algorithm"].as_str().is_some_and(|s| !s.is_empty()
                 && s.trim() == s
@@ -275,6 +291,73 @@ mod tests {
             assert!(session.plan(&req)?.is_empty());
         }
         Ok(report["definition"].clone())
+    }
+
+    #[test]
+    fn live_tone_reopens_only_an_exact_pinned_controller_free_copy() -> Result<()> {
+        use crate::h90::{
+            builder::factory_tests::{count, setup},
+            factory::Library,
+            tone::NativeLibrary,
+        };
+        let (profile, directory, files) = setup()?;
+        let library = Library::replay(
+            &profile,
+            2,
+            count(3),
+            directory,
+            (1..=3).zip(files).collect(),
+        )?;
+        let writer = NativeLibrary::new(&library)?;
+        let input = json!({"format":"rigzen.h90.draft","version":1,"name":"Opposite","routing":"series",
+            "a":{"algorithm":"Rotary","reference":2},
+            "b":{"algorithm":"Room","reference":{"without_controllers":3},"settings":{"input_gain_db":-0.5}}});
+        let copy = writer.compile(&serde_json::to_vec(&input)?, None)?;
+        assert!(copy.program.effects[1].assignments.is_empty());
+        let doc = json!({"format":FORMAT,"version":1,"program":copy.report()["definition"],"settings":[]});
+        let yaml = serde_saphyr::to_string(&doc)?;
+        for parsed in [parse(&doc)?, LiveTone::parse(yaml.as_bytes())?] {
+            let checked = writer.compile(&parsed.program_bytes()?, None)?;
+            assert!(checked.program == copy.program);
+            assert_eq!(checked.report()["definition"], doc["program"]);
+            assert_eq!(checked.report()["assignment_actions"][1]["removed"], 2);
+        }
+        let origin = &doc["program"]["b"]["reference"]["without_controllers"];
+        assert_eq!(origin["side"], "A");
+        for (key, value) in [
+            ("reference", json!(3)),
+            ("reference", json!({"without_controllers":3})),
+            (
+                "reference",
+                json!({"without_controllers":origin,"extra":true}),
+            ),
+            ("assignments", json!({})),
+            ("assignments", json!({"Diffusion":{"remove":true}})),
+            ("controls", json!({"Mix":15})),
+        ] {
+            let mut bad = doc.clone();
+            bad["program"]["b"][key] = value;
+            assert!(parse(&bad).is_err(), "{key}");
+        }
+        for (key, value) in [
+            ("side", json!("B")),
+            ("side", json!("Z")),
+            ("program", json!(0)),
+            ("sha256", json!("short")),
+            ("extra", json!(true)),
+        ] {
+            let mut bad = doc.clone();
+            bad["program"]["b"]["reference"]["without_controllers"][key] = value;
+            assert!(parse(&bad).is_err(), "{key}");
+        }
+        let mut stale = doc.clone();
+        stale["program"]["b"]["reference"]["without_controllers"]["sha256"] = json!("0".repeat(64));
+        assert!(
+            writer
+                .compile(&parse(&stale)?.program_bytes()?, None)
+                .is_err()
+        );
+        Ok(())
     }
 
     #[test]

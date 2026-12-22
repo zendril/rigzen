@@ -32,6 +32,8 @@ Review the changes before approving the exact `preview_id`. An apply checks the 
 
 If you turn the final edited control back to its saved value, the QC can clear its edit marker. Rigzen accepts a clean state only when the entire working grid matches the original verified recall. During a scene change, it can wait briefly for the selected scene and the marker to settle without resending the edit. A different clean grid or an unexpected preset or scene stops the revision.
 
+A saved mirrored stereo selector or explicit sidechain appears in `checked_route`. The visit checks it again against the saved definition and the fresh grid. You can revise supported controls, including shared numeric values on the two sidechain blocks, while the route stays fixed. A variation must preserve the same route. Changing the stereo selector or sidechain source requires a separate working session.
+
 For a conversational edit, attach the assistant to `VISIT` using the **new** `start_id` from reopening. Attachment and status replay the journal offline. The assistant can preview and apply settings for one hour. It cannot switch presets, change routing, insert or remove blocks, save or discard.
 
 ```sh

@@ -26,19 +26,7 @@ pub(super) fn proposal(
     let tested = test_point(position, resolution)?;
     let checked = matched(row, controls)?;
     let saved_key = checked["key"].as_str()?;
-    let saved = checked["saved"].as_f64()?;
-    // The comparison independently decodes the original decimal token.
-    // A precision match must really round to the identical working bits.
-    // Never accept a tolerance or write the rounded number into the file.
-    let same = match checked["status"].as_str()? {
-        "exact" => saved.to_bits() == f64::from(row.value).to_bits(),
-        "precision" => {
-            checked["scalar_status"] == "precision"
-                && saved != f64::from(row.value)
-                && (saved as f32).to_bits() == row.value.to_bits()
-        }
-        _ => false,
-    };
+    let same = same_scalar(checked, row.value)?;
     let rule = LIVE.position_rule(algorithm, row.address[2], &row.name)?;
     if algorithm == "TremoloVerb"
         && row.address[2] == 5
@@ -50,6 +38,7 @@ pub(super) fn proposal(
         return None;
     }
     if rule.probe != ProbeKind::Legacy
+        || rule.draft_object.is_some_and(|obj| obj != row.object)
         || rule
             .bounds
             .is_some_and(|bounds| bounds != [row.min, row.max])
@@ -70,17 +59,36 @@ pub(super) fn proposal(
     {
         return None;
     }
+    linear_start(row).then_some(tested)
+}
+
+pub(super) fn same_scalar(checked: &Value, value: f32) -> Option<bool> {
+    let saved = checked["saved"].as_f64()?;
+    // The comparison independently decodes the original decimal token.
+    // A precision match must really round to the identical working bits.
+    // Never accept a tolerance or write the rounded number into the file.
+    Some(match checked["status"].as_str()? {
+        "exact" => saved.to_bits() == f64::from(value).to_bits(),
+        "precision" => {
+            checked["scalar_status"] == "precision"
+                && saved != f64::from(value)
+                && (saved as f32).to_bits() == value.to_bits()
+        }
+        _ => false,
+    })
+}
+
+pub(super) fn linear_start(row: &Row) -> bool {
+    let Some(position) = row.position else {
+        return false;
+    };
     // Only try a starting point whose two recorded numbers round trip
     // exactly under the legacy linear scale. This is an exclusion test for
     // reversal risk. Neither the request nor the proof uses a derived scalar.
     let span = f64::from(row.max) - f64::from(row.min);
     let low = f64::from(row.min);
-    if (((f64::from(row.value) - low) / span) as f32).to_bits() != position.to_bits()
-        || ((f64::from(position) * span + low) as f32).to_bits() != row.value.to_bits()
-    {
-        return None;
-    }
-    Some(tested)
+    (((f64::from(row.value) - low) / span) as f32).to_bits() == position.to_bits()
+        && ((f64::from(position) * span + low) as f32).to_bits() == row.value.to_bits()
 }
 
 fn quarter(position: f32) -> f32 {
@@ -110,9 +118,68 @@ fn test_point(position: f32, resolution: f32) -> Option<f32> {
     (target > 0. && target < 1. && target != position && aligned(target)).then_some(target)
 }
 
+// Reuse the other exact quarter only for independent, linear legacy
+// widgets on the observed 0–100 scale. The requested position has no
+// proposed scalar. Recheck the same grid and both prior observations.
+impl Trial {
+    pub(in crate::h90::install) fn additional(&self, measured: &Target) -> Option<Self> {
+        if self.replay_only
+            || self.standalone
+            || self.target.points.is_some()
+            || self.target.address != measured.address
+            || measured.mode != "measured_position"
+        {
+            return None;
+        }
+        let rule =
+            LIVE.position_rule(&measured.algorithm, measured.address[2], &measured.control)?;
+        if rule.probe != ProbeKind::Legacy
+            || rule.bounds != Some([0., 100.])
+            || rule.replay_only
+            || rule.draft_object.is_some()
+            || rule.guarded_save.is_some()
+            || measured.draft_control != Some(rule.label)
+        {
+            return None;
+        }
+        let [base, prior] = measured.points.as_deref()?;
+        let start = base.row.position?;
+        let step = base.row.resolution?;
+        let next = 1. - self.position;
+        if self.position != quarter(start)
+            || prior.row.position != Some(self.position)
+            || step != 0.01
+            || next == start
+            || (next / step).round() * step != next
+            || base.row.value != measured.current
+            || measured.position != Some(start)
+            || ![base, prior].iter().all(|s| {
+                let row = &s.row;
+                s.position_shape()
+                    && row.legacy_position
+                    && row.widget == 31
+                    && row.address == measured.address
+                    && row.object == base.row.object
+                    && row.name == rule.label
+                    && row.resolution == Some(step)
+                    && [row.min, row.max] == [0., 100.]
+                    && linear_start(row)
+            })
+        {
+            return None;
+        }
+        Some(Self {
+            target: measured.clone(),
+            position: next,
+            standalone: true,
+            replay_only: false,
+        })
+    }
+}
+
 pub(super) fn standalone(algorithm: &str, row: &Row, controls: &[Value], tested: f32) -> bool {
     LIVE.position_rule(algorithm, row.address[2], &row.name)
-        .is_none_or(|rule| rule.bounds.is_none())
+        .is_none_or(|rule| rule.bounds.is_none() || rule.draft_object.is_some())
         || row.position.is_none_or(|p| tested != quarter(p))
         || matched(row, controls).is_none_or(|check| check["status"] != "exact")
 }

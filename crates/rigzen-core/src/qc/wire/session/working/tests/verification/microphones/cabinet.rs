@@ -1,6 +1,8 @@
 //! A fake receiver independent of the calculated probes checks channel,
 //! endpoint and restoration for both switches and the nonlinear dB scale.
 use super::*;
+mod exchange;
+pub(super) mod room;
 mod scenes;
 use qc::source::repository::tests::{example_xml, synthetic_repo};
 

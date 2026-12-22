@@ -52,6 +52,51 @@ pub(super) struct Rules {
     pub parametric_eq: ParametricEq,
     pub looper_menus: [Menu; 8],
     pub multivoicer: Multivoicer,
+    pub effects: Effects,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Effects {
+    pub models: BTreeMap<u32, EffectModel>,
+    pub shapes: Vec<EffectShape>,
+    pub sync_groups: BTreeMap<u32, SyncGroup>,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EffectModel {
+    pub count: usize,
+    pub parent: Option<u32>,
+    pub package: Option<[u32; 2]>,
+    // Parameter index maps to a reviewed shape and its displayed default.
+    pub controls: BTreeMap<usize, (usize, f64)>,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EffectShape {
+    pub name: String,
+    pub kind: String,
+    pub fields: BTreeMap<String, String>,
+    pub test: f64,
+    #[serde(default)]
+    pub decimal_skew: bool,
+}
+
+// Name, native type, exact toggleOn and toggleOff declarations. These
+// addresses must remain shared for the separate SYNC assignment.
+pub(super) type PreservedField = (String, String, Option<String>, Option<String>);
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SyncGroup {
+    #[serde(default)]
+    pub metadata: BTreeMap<String, String>,
+    pub count: usize,
+    pub index: usize,
+    pub parent: Option<u32>,
+    pub package: Option<[u32; 2]>,
+    pub controls: BTreeMap<usize, PreservedField>,
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -59,6 +104,15 @@ pub(super) struct Rules {
 struct Exclusion {
     id: u32,
     reason: &'static str,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MeasuredPair {
+    pub model: u32,
+    pub parent: u32,
+    pub parameters: usize,
+    pub index: usize,
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -101,6 +155,8 @@ pub(super) struct EqModel {
 #[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Cabinet {
+    pub factory_selector: FactorySelector,
+    pub hidden_room: HiddenRoom,
     pub mic_bypass_indices: [usize; 2],
     pub mic_level_indices: [usize; 2],
     pub level_defaults: BTreeMap<u32, [f32; 2]>,
@@ -110,6 +166,73 @@ pub(super) struct Cabinet {
     pub working_db: [i8; 2],
     pub room_switches: [RoomSwitches; 2],
     pub ir_size: Menu,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FactorySelector {
+    pub measured_pair: MeasuredPair,
+    pub name: &'static str,
+    pub kind: &'static str,
+    pub indices: [usize; 2],
+    pub fields: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'static"))]
+pub(super) struct HiddenRoom {
+    pub parents: [CabinetParent; 2],
+    pub plugins: Vec<CabinetPlugin>,
+    pub mode: RoomMode,
+    pub lite_loaders: [u32; 4],
+    pub cabinet_start: usize,
+    pub loader_start: usize,
+    pub loader_low_pass: u32,
+    pub numeric: [RoomNumber; 4],
+    pub size: Menu,
+    pub size_override: Menu,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CabinetParent {
+    pub id: u32,
+    pub plugin: u32,
+    pub sku: u32,
+    pub mix: u32,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CabinetPlugin {
+    pub plugin: u32,
+    pub sku: u32,
+    pub ids: Vec<u32>,
+    #[serde(default)]
+    pub room_size: bool,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RoomMode {
+    pub index: usize,
+    pub name: &'static str,
+    pub kind: &'static str,
+    pub default: &'static str,
+    pub fields: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RoomNumber {
+    pub name: &'static str,
+    pub unit: &'static str,
+    pub min: u32,
+    pub max: u32,
+    pub steps: u32,
+    pub skew: Option<f32>,
+    pub default: u32,
+    pub test: u32,
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -207,6 +330,10 @@ impl Rules {
         ensure!(
             self.version == 1 && self.firmware == crate::firmware::COROS,
             "unsupported QC catalog rules version or firmware"
+        );
+        ensure!(
+            self.effects == reviewed.effects,
+            "unreviewed QC effect or SYNC profile"
         );
         // Offline profiles may restrict the catalog further. They cannot
         // turn a protected control or special category into a scalar edit.

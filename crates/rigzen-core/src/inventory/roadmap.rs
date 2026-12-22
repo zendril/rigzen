@@ -1,4 +1,4 @@
-//! Product scope is editorial. Counts always come from this build and these inputs.
+//! Editorial product scope is separate from operation states derived from these inputs.
 //! Do not infer device verification from documentation or a zero gap count.
 use super::*;
 mod operations;
@@ -28,10 +28,10 @@ pub(super) fn areas(rows: &[Row]) -> Value {
          "metric":"Scene bypass by block","count":measure("qc_bypass",|s|s.scene),
          "next":"Check the queued shared and scene trials, then scene-only parameters, latches, groups, labels, expression ranges and momentary actions. Verify physical response separately.","test":"isolated_device"},
         {"id":"qc_routing","area":"QC chains and routing","status":"partial","source":"docs/qc-chain.md",
-         "metric":"Route and operation combinations eligible for a fresh check","count":measure("qc_chain",|s|s.live),
+         "metric":"Same-path operations eligible for a fresh check","count":measure("qc_chain",|s|s.live),
          "player":"Move, replace or remove a block inside a split and keep every path valid.",
          "scope":"Row placement, links, splits, mixers, sidechains, loop routing and assigned blocks have separate constraints.",
-         "next":"Test each operation on both branches and common lanes in every scene. Check undo, conflicts, removing splits and unchanged repeats.","test":"isolated_device"},
+         "next":"Check the specific transfer, collapse, unlink and stereo prerequisites. Verify each saved route separately after departure.","test":"isolated_device"},
         {"id":"h90_parameters","area":"H90 algorithms, knobs and routing","status":"partial","source":"docs/h90-native.md",
          "player":"Choose effects on either side and revise a specific knob on the recalled example.",
          "scope":"Library coverage by side, series or parallel pair, gain, bypass, knobs, menus and timing dependencies.",
@@ -44,7 +44,7 @@ pub(super) fn areas(rows: &[Row]) -> Value {
          "next":"Check mapping edits and preserved assignments after recall. Measure physical expression and HotSwitch behavior with a controller.","test":"physical_controller"},
         {"id":"persistence","area":"Save, recall, reopen and manage","status":"partial","source":"docs/h90-live-save.md",
          "player":"Keep an audition, switch away, recall and resume editing without losing manual changes.",
-         "scope":"Free-slot creation, exact live recall, existing targets, arbitrary preset adoption, rename and deletion are distinct operations.",
+         "scope":"Free-slot creation, exact live recall, existing targets, checked adoption, rename and deletion are distinct operations.",
          "metric":"Knob save probes on editable examples","count":save_probes(rows),
          "next":"Close missing native fields and examine every recall discrepancy separately. Compare complete working state and all unrelated slots. Reopen from the definition.","test":"free_slot"},
         {"id":"midi","area":"Combined rigs and MIDI","status":"partial","source":"docs/roadmap.md",
@@ -64,7 +64,7 @@ pub(super) fn areas(rows: &[Row]) -> Value {
          "scope":"Declarations, firmware gates and migration planning do not transfer evidence across versions.",
          "next":"Compare inventories, revalidate changed controls and repeat affected save and recall checks on the target version.","test":"target_firmware"}
     ]);
-    operations::add(&mut areas);
+    operations::add(&mut areas, rows);
     areas
 }
 

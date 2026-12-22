@@ -239,8 +239,21 @@ impl Extension {
             .verified(Some((record, receipt)), read, independent)?;
         let current = phase.current.working_grid();
         let mut old = previous.bound.requested(&previous.history.defaults);
+        previous.history.last_structure = None;
         let additions = if phase.review.get("structural_change").is_some() {
             let operation = restructure::operation(&previous.bound, &phase.bound)?;
+            use wire::catalog_structure::Change;
+            let action = phase.review["structural_change"]["operation"].as_str();
+            previous.history.last_structure = match (operation.1, action) {
+                (Change::Transfer { .. }, Some("move"))
+                    if phase.review["structural_change"]["across_branches"] == true =>
+                {
+                    Some("transfer")
+                }
+                (Change::Remove { .. }, Some("unlink")) => Some("unlink"),
+                (Change::Remove { .. }, Some("collapse")) => Some("collapse"),
+                _ => None,
+            };
             restructure::remap(operation, &mut actual)?;
             restructure::remap(operation, &mut old)?;
             restructure::remap(operation, &mut previous.history.defaults)?;

@@ -22,6 +22,15 @@ pub(super) fn validate_profile(
     native_assignment::validate_profile(input, catalog)
 }
 
+#[path = "pair_matrix.rs"]
+mod pair_matrix;
+
+#[path = "side_transfer.rs"]
+mod side_transfer;
+
+#[path = "adopt.rs"]
+mod adopt;
+
 #[path = "native_assignment.rs"]
 mod native_assignment;
 #[path = "native_edit.rs"]
@@ -38,6 +47,20 @@ mod tests;
 pub(super) enum Reference {
     Program(u32),
     Pinned(Pin),
+    Detached(Transfer),
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Transfer {
+    pub without_controllers: Origin,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+#[serde(untagged)]
+pub(super) enum Origin {
+    Pinned(Pin),
+    Program(u32),
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
@@ -56,6 +79,7 @@ struct Example {
 /// Built only from a library checked against the target directory. Never
 /// deserialize a caller's own effect codes, controller records or payloads.
 pub struct NativeLibrary {
+    playlist: Option<Arc<crate::h90::install::Playlist>>,
     profile: Arc<DeviceProfile>,
     // Used only for the in-memory identity reassignment regression.
     simulation_scope: Option<String>,
@@ -174,7 +198,7 @@ impl Example {
             || (self.effect.assignments.is_empty() && self.effect.payload.is_none())
     }
 
-    fn effect(&self, side: char, bank: &Bank, profile: &DeviceProfile) -> Result<Effect> {
+    fn shared_settings(&self, bank: &Bank) -> Result<Effect> {
         let mut effect = self.effect.clone();
         let mut settings = bank.settings.clone();
         if let Some(value) = settings.remove("bypass") {
@@ -207,6 +231,11 @@ impl Example {
                 effect.properties.insert(id, requested[&id].clone());
             }
         }
+        Ok(effect)
+    }
+
+    fn effect(&self, side: char, bank: &Bank, profile: &DeviceProfile) -> Result<Effect> {
+        let mut effect = self.shared_settings(bank)?;
         native_assignment::revise(&mut effect, side, bank, profile)?;
         Ok(effect)
     }
@@ -216,12 +245,14 @@ impl NativeLibrary {
     pub fn new(library: &Library) -> Result<Self> {
         let mut result = Self {
             profile: Arc::new(library.profile().clone()),
+            playlist: library.playlist.clone(),
             simulation_scope: None,
             examples: BTreeMap::new(),
             unavailable: BTreeMap::new(),
         };
         let mut identities = BTreeMap::new();
-        for (&ordinal, raw) in &library.programs {
+        for ordinal in library.reference_order() {
+            let raw = &library.programs[&ordinal];
             let names = library.program_effects(ordinal)?;
             let (ids, _) = Ids::read(raw)?;
             ensure!(
@@ -294,6 +325,9 @@ impl NativeLibrary {
     }
 
     fn select(&self, side: char, bank: &mut Bank) -> Result<(Effect, native_assignment::Changes)> {
+        if let Some(Reference::Detached(ref transfer)) = bank.reference {
+            return self.transfer(side, bank, transfer.clone());
+        }
         if bank
             .controls
             .values()
@@ -351,6 +385,7 @@ impl NativeLibrary {
 
     fn compose(&self, doc: &mut Tone) -> Result<(NativeProgram, [native_assignment::Changes; 2])> {
         doc.validate_arrangement(&self.examples.keys().map(String::as_str).collect())?;
+        let (program, thru) = self.program_properties(doc)?;
         let (a, changes_a) = self.select('A', &mut doc.a)?;
         let (b, changes_b) = match doc.b.as_mut() {
             Some(bank) => self.select('B', bank)?,
@@ -358,7 +393,7 @@ impl NativeLibrary {
                 Effect {
                     code: BOOK.thru.code,
                     label: BOOK.thru.label.into(),
-                    properties: properties(false, &Overrides::new())?,
+                    properties: properties(false, &thru)?,
                     payload: None,
                     objects: Vec::new(),
                     assignments: Vec::new(),
@@ -370,7 +405,7 @@ impl NativeLibrary {
             NativeProgram {
                 name: doc.name.clone().context("missing H90 draft name")?,
                 routing: doc.routing.clone().context("missing H90 draft routing")?,
-                program: properties(true, &doc.program)?,
+                program,
                 targets: targets(),
                 effects: [a, b],
             },
@@ -429,6 +464,32 @@ impl NativeLibrary {
             "preserved_assignments":preserved,"changed_assignments":changed.map(|c| c.total()),
             "eligible_for_review":false,"device_access":false,"device_write_allowed":false,
             "device_writes":0,"hardware_verified":false,"saved":false,"recall_verified":false});
+        let mut copies = Vec::new();
+        for (i, bank) in std::iter::once(&revised.a)
+            .chain(revised.b.as_ref())
+            .enumerate()
+        {
+            if let Some(Reference::Detached(Transfer {
+                without_controllers: Origin::Pinned(origin),
+            })) = &bank.reference
+            {
+                let side = ['A', 'B'][i];
+                ensure!(
+                    origin.side != side
+                        && program.effects[i].assignments.is_empty()
+                        && changed[i].total() > 0,
+                    "invalid H90 controller-free copy"
+                );
+                copies.push(
+                    json!({"algorithm":bank.algorithm,"from":origin.side,"to":side,
+                    "reference":origin.program,"removed_assignments":changed[i].total(),
+                    "mapping_preserved_on_copy":false,"changes_original":false}),
+                );
+            }
+        }
+        if !copies.is_empty() {
+            report["controller_free_copies"] = json!(copies);
+        }
         if changed.iter().any(|c| c.structural()) {
             report["assignment_actions"] = json!(changed);
         }
@@ -571,6 +632,7 @@ impl NativeLibrary {
             let choices = examples.iter().map(|e| json!({
                 "reference":e.reference.program,"side":e.reference.side,
                 "assignment_records":e.effect.assignments.len(),
+                "without_controllers_on":e.without_controllers(name).ok().map(|_|if e.reference.side=='A'{"B"}else{"A"}),
                 "effect_settings":e.effect.properties.len(),
                 "bypass_editable":e.supports_bypass(),
                 "object_controls":e.effect.objects.len(),
@@ -583,6 +645,8 @@ impl NativeLibrary {
             })).collect::<Vec<_>>();
             models.insert(name, json!({
                 "examples":examples.len(),"A":sides[0],"B":sides[1],
+                "without_controllers":{"A":choices.iter().filter(|v|v["without_controllers_on"]=="A").count(),
+                    "B":choices.iter().filter(|v|v["without_controllers_on"]=="B").count()},
                 "choices":choices,
                 "registered_controls":BOOK.named(name).is_some(),
                 "assignments":"preserved_unless_explicitly_edited","unavailable_examples":self.unavailable.get(name).copied().unwrap_or(0)
@@ -595,6 +659,7 @@ impl NativeLibrary {
             .collect::<Vec<_>>();
         json!({"algorithms":models.len(),"effects":models,"unavailable":unavailable,
             "bypass":{"at":["a.settings","b.settings"],"kind":"boolean","requires":"bypass_editable","working_write":false},
+            "unmapped_reference":"Only if without_controllers_on matches the requested side. Set reference to {without_controllers: PROGRAM}. This removes all controller records and their embedded endpoints from the new copy. Only effect settings can change on that copy.",
             "routes":["series","parallel"],"defaults_verified":false,
             "device_write_allowed":false,"hardware_verified":false})
     }

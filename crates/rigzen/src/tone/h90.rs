@@ -43,6 +43,12 @@ pub(super) fn library(
     .transpose()
 }
 
+pub(super) fn adopt(dir: &Path, slot: u8, name: &str) -> Result<Value> {
+    let playlist = target(dir)?.installation_playlist()?;
+    let lib = rigzen_core::h90::factory::Library::from_playlist(playlist)?;
+    format::NativeLibrary::new(&lib)?.adopt(slot, name)
+}
+
 pub(super) fn models(
     algorithm: Option<&str>,
     path: Option<&Path>,
@@ -102,11 +108,15 @@ pub(super) fn regression(
     expected: Option<usize>,
     dir: Option<&Path>,
     cases: Option<&Path>,
+    all_pairs: bool,
 ) -> Result<Value> {
     let observation = target_observation(path)?;
     let mut report = format::regression(observation.as_ref(), expected)?;
     if let Some(library) = library(dir, observation.as_ref())? {
         report["native_library"] = library.regression(expected)?;
+        if all_pairs {
+            report["pair_matrix"] = library.pair_matrix(expected)?;
+        }
         if let Some(out) = cases {
             let docs = library.trial_cases()?;
             stage::create(out)?;

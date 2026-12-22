@@ -25,6 +25,7 @@ pub(super) fn session(f: &Fixture, draft: &Draft) -> Result<Session> {
     let actual = bound.inspect(&initial.projected, false)?;
     Ok(Session {
         history: History {
+            last_structure: None,
             baseline: f.read(1, 4, false, &f.blank)?,
             defaults,
             start_id: digest(b"synthetic start"),

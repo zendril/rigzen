@@ -47,6 +47,40 @@ impl Qc {
         Ok(self)
     }
 
+    /// Only for an offline projection. The complete target binding was
+    /// checked by with_target. Return only its original native grid.
+    pub(crate) fn adoption_target(
+        &self,
+        position: u8,
+        catalog: &[u8],
+    ) -> Result<(&crate::qc::wire::Binding, &[u8], &[u8])> {
+        let target = self
+            .target
+            .as_ref()
+            .context("QC adoption requires a complete target")?;
+        ensure!(
+            matches!(self.state.origin, super::QcOrigin::WorkingCapture {
+                position:p, active_scene:'A',dirty:false,read_only:false
+            } if p==u32::from(position))
+                && target
+                    .catalog
+                    .compare(&Repository::read(catalog))
+                    .bytes_match,
+            "expected the original clean QC target at the selected position on Scene A"
+        );
+        Ok((
+            self.state
+                .binding
+                .as_ref()
+                .context("missing QC target binding")?,
+            &target.listing,
+            self.snapshot
+                .native
+                .as_deref()
+                .context("missing original QC grid")?,
+        ))
+    }
+
     pub(crate) fn tone_catalog(&self) -> Result<&Repository> {
         Ok(&self
             .target

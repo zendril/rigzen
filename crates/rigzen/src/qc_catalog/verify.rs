@@ -33,9 +33,21 @@ pub struct Options {
     /// Reverse shared mic levels, mic switches and visible room controls on 1–16 exact models. No IR selection.
     #[arg(long, requires="id", conflicts_with_all=["mic_bypass","two_switch_shared","two_switch_scene","bypass_only","per_model","tone","unverified","extended","discard_existing","clear_only","structure","parallel","mic_map","scene_key","scene_batch","coupled_selector","looper_menu","evidence","library","catalog","revision","restore_retained"])]
     cabinet: bool,
+    /// Reverse five hidden room settings on eligible plugin cabinets or Lite IR loaders, one setting at a time.
+    #[arg(long, requires="id", conflicts_with_all=["mic_exchange","cabinet","mic_bypass","inserted_bypass","two_switch_shared","two_switch_scene","bypass_only","per_model","tone","unverified","extended","discard_existing","clear_only","structure","parallel","mic_map","scene_key","scene_batch","coupled_selector","looper_menu","evidence","library","catalog","revision","restore_retained"])]
+    hidden_room: bool,
+    /// Reverse each cabinet's two declared factory microphone defaults, one channel at a time.
+    #[arg(long, requires="id", conflicts_with_all=["cabinet","mic_bypass","inserted_bypass","two_switch_shared","two_switch_scene","bypass_only","per_model","tone","unverified","extended","discard_existing","clear_only","structure","parallel","mic_map","scene_key","scene_batch","coupled_selector","looper_menu","evidence","library","catalog","revision","restore_retained"])]
+    mic_exchange: bool,
+    /// Use only a reviewed two-channel insertion mismatch confirmed by completed v9 and v11 journals.
+    #[arg(long, requires_all=["id","evidence"], conflicts_with_all=["mic_exchange","hidden_room","hidden_effects","cabinet","mic_bypass","inserted_bypass","two_switch_shared","two_switch_scene","bypass_only","per_model","tone","unverified","extended","discard_existing","clear_only","structure","parallel","mic_map","scene_key","scene_batch","coupled_selector","looper_menu","library","catalog","revision","restore_retained"])]
+    measured_mic_exchange: bool,
     /// Test both mic bypass switches on one reviewed cabinet, restoring each separately.
     #[arg(long, requires="id", conflicts_with_all=["bypass_only","per_model","tone","unverified","extended","discard_existing","clear_only","structure","mic_map","scene_key","scene_batch","coupled_selector","looper_menu","evidence"])]
     mic_bypass: bool,
+    /// Reverse reviewed hidden delay and reverb controls in a clean, isolated batch of 1 through 16 IDs.
+    #[arg(long, requires="id", conflicts_with_all=["mic_exchange","hidden_room","cabinet","mic_bypass","inserted_bypass","two_switch_shared","two_switch_scene","bypass_only","per_model","tone","unverified","extended","discard_existing","clear_only","structure","parallel","mic_map","scene_key","scene_batch","coupled_selector","looper_menu","evidence","library","catalog","revision","restore_retained"])]
+    hidden_effects: bool,
     /// Enable and restore a bypassed plugin on a disconnected row. Require all eight initial bypass flags.
     #[arg(long, requires="id", conflicts_with_all=["cabinet","bypass_only","mic_bypass","per_model","tone","unverified","extended","discard_existing","clear_only","structure","parallel","mic_map","scene_key","scene_batch","coupled_selector","looper_menu","evidence","library","catalog","revision","restore_retained"])]
     inserted_bypass: bool,
@@ -82,10 +94,10 @@ pub struct Options {
     /// Test assigning one ordinary catalog control to scenes, editing A and reversing it on an isolated row.
     #[arg(long,requires="id",conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only","mic_map"])]
     scene_key: Option<String>,
-    /// Isolate controls or block bypass on A. Sync requires a complete shared trial of SYNC, note and time or rate.
-    #[arg(long, requires="id", value_parser=["numeric","switches","all","dependent","measured","bypass","shared-bypass","shared","activated","sync"],
-        requires_if("dependent","evidence"), requires_if("measured","evidence"), requires_if("shared-bypass","evidence"), requires_if("shared","evidence"), requires_if("activated","evidence"), requires_if("sync","evidence"),
-        conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only","mic_map","scene_key","unverified","looper_menu"])]
+    /// Isolate controls or bypass on A. Sync and sync-group require prior complete shared evidence.
+    #[arg(long, requires="id", value_parser=["numeric","switches","all","dependent","measured","bypass","shared-bypass","shared","activated","sync","sync-group"],
+        requires_if("dependent","evidence"), requires_if("measured","evidence"), requires_if("shared-bypass","evidence"), requires_if("shared","evidence"), requires_if("activated","evidence"), requires_if("sync","evidence"), requires_if("sync-group","evidence"),
+        conflicts_with_all=["library","catalog","revision","restore_retained","structure","extended","tone","per_model","discard_existing","clear_only","mic_map","scene_key","unverified","looper_menu"])]
     scene_batch: Option<String>,
     /// Maximum number of eligible controls to exercise per model. Zero includes all.
     #[arg(long, default_value_t = 0)]
@@ -138,6 +150,7 @@ impl Options {
         };
         ensure!(
             self.evidence.is_empty()
+                || self.measured_mic_exchange
                 || self.tone.is_some()
                 || self.unverified
                 || self.two_switch_shared.is_some()
@@ -151,9 +164,10 @@ impl Options {
                             | "shared"
                             | "activated"
                             | "sync"
+                            | "sync-group"
                     )
                 ),
-            "use --evidence with --tone, --unverified, a two-switch trial or a scene batch that requires shared evidence"
+            "use --evidence with --tone, --unverified, --measured-mic-exchange, a two-switch trial or a scene batch that requires shared evidence"
         );
         let plan = if let Some(key) = self
             .two_switch_shared
@@ -202,6 +216,22 @@ impl Options {
                 anyhow::bail!("choose only --id 27000 with --looper-menu")
             };
             VerificationPlan::looper_menu(backup.vacant()?, self.spare, *id, &key, isolation)?
+        } else if self.hidden_room {
+            VerificationPlan::hidden_room(backup.vacant()?, self.spare, &self.id, isolation)?
+        } else if self.measured_mic_exchange {
+            let [id] = self.id.as_slice() else {
+                anyhow::bail!("choose one cabinet for --measured-mic-exchange")
+            };
+            let book = with_evidence(Catalog::from_target(backup.qc_catalog()?)?, self.evidence)?;
+            VerificationPlan::measured_mic_exchange(
+                backup.vacant()?,
+                self.spare,
+                *id,
+                isolation,
+                &book,
+            )?
+        } else if self.mic_exchange {
+            VerificationPlan::mic_exchange(backup.vacant()?, self.spare, &self.id, isolation)?
         } else if self.cabinet {
             VerificationPlan::cabinet(backup.vacant()?, self.spare, &self.id, isolation)?
         } else if self.mic_bypass {
@@ -209,6 +239,8 @@ impl Options {
                 anyhow::bail!("choose a single QC cabinet for --mic-bypass");
             };
             VerificationPlan::mic_bypass(backup.vacant()?, self.spare, *id, isolation)?
+        } else if self.hidden_effects {
+            VerificationPlan::hidden_effects(backup.vacant()?, self.spare, &self.id, isolation)?
         } else if self.inserted_bypass {
             VerificationPlan::inserted_bypass(backup.vacant()?, self.spare, &self.id, isolation)?
         } else if self.bypass_only {
@@ -252,13 +284,19 @@ impl Options {
         } else if let Some(kind) = self.scene_batch {
             if matches!(
                 kind.as_str(),
-                "dependent" | "measured" | "shared-bypass" | "shared" | "activated" | "sync"
+                "dependent"
+                    | "measured"
+                    | "shared-bypass"
+                    | "shared"
+                    | "activated"
+                    | "sync"
+                    | "sync-group"
             ) {
                 let book =
                     with_evidence(Catalog::from_target(backup.qc_catalog()?)?, self.evidence)?;
                 if matches!(
                     kind.as_str(),
-                    "shared-bypass" | "shared" | "activated" | "sync"
+                    "shared-bypass" | "shared" | "activated" | "sync" | "sync-group"
                 ) {
                     VerificationPlan::shared_scene_batch(
                         backup.vacant()?,

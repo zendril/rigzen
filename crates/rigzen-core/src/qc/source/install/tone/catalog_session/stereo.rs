@@ -1,4 +1,4 @@
-//! An opt-in, working-only revision. The two native selector tables
+//! An opt-in, separately reviewed working revision. The two native selector tables
 //! represent one shared value. Neither is exposed as a numeric address.
 use super::super::Document;
 use super::*;
@@ -8,7 +8,15 @@ pub(in crate::qc::source::install::tone) const AT: &str = "R3.combined_splitter"
 pub(super) const ID: u32 = 10004;
 pub(super) const KEY: &str = "STEREO";
 
-pub(in crate::qc) fn scope(verified: bool) -> Value {
+// The working operation never authorizes a save. Keep its serialized
+// scope stable for replay of already approved placement and edit records.
+pub(in crate::qc) fn discovery(verified: bool) -> Value {
+    let mut result = scope(verified);
+    result["separate_save_review"] = true.into();
+    result
+}
+
+pub(super) fn scope(verified: bool) -> Value {
     json!({
         "at":AT,"id":ID,"control":KEY,"choices":["Normal","Split"],"shared":true,
         "scenes":false,"requires_complete_parallel_stereo_trial":true,
@@ -81,6 +89,36 @@ impl Binding {
         self.draft.doc.lanes.contains_key(AT)
     }
 
+    /// A saved or reopened route is fixed. Recheck all selector leaves
+    /// against the definition, including the native splitter mirror.
+    pub(super) fn saved_route(&self, bytes: &[u8]) -> Result<Option<Value>> {
+        if !self.stereo() {
+            return sidechain::saved_route(&self.draft, bytes);
+        }
+        let split = self.read_stereo(bytes)?;
+        ensure!(
+            self.draft.doc.lanes[AT][KEY] == label(split),
+            "QC stereo differs from the saved selector"
+        );
+        Ok(Some(json!({
+            "at":AT,"model":ID,"control":KEY,"value":label(split),"shared":true,
+            "mirror":"R3.splitter","mirror_model":10002,"matched_scenes":8,
+            "split":native::SPAN.0,"merge":native::SPAN.1
+        })))
+    }
+
+    fn read_stereo(&self, bytes: &[u8]) -> Result<bool> {
+        let layout = self.stereo_layout(bytes)?;
+        // Structural edits still require an untitled working grid. Only
+        // the read-only check may view a saved grid without its exact title.
+        let raw = if self.reopened {
+            wire::CatalogSavePlan::reopened_settings(bytes, &self.draft.doc.name)?
+        } else {
+            bytes
+        };
+        native::working_state(routing::Layout::scope(Some(&layout), &[]), raw)
+    }
+
     fn stereo_layout(&self, bytes: &[u8]) -> Result<routing::Layout> {
         ensure!(
             self.stereo() && self.routes(bytes, Some(self))?.is_empty(),
@@ -97,8 +135,7 @@ impl Binding {
         values: &mut Settings,
     ) -> Result<()> {
         if self.stereo() {
-            let layout = self.stereo_layout(bytes)?;
-            let split = native::working_state(routing::Layout::scope(Some(&layout), &[]), bytes)?;
+            let split = self.read_stereo(bytes)?;
             ensure!(
                 !insertion || !split,
                 "QC stereo session must start in Normal"
@@ -109,13 +146,14 @@ impl Binding {
     }
 
     pub(super) fn project_stereo(&self, bytes: &[u8], split: bool) -> Result<Vec<u8>> {
+        ensure!(!self.reopened, "cannot edit a saved QC stereo route");
         let layout = self.stereo_layout(bytes)?;
         native::working_projection(routing::Layout::scope(Some(&layout), &[]), bytes, split)
     }
 
     pub(super) fn stereo_packet(&self, id: u64, split: bool) -> Result<(u16, Vec<u8>)> {
         ensure!(
-            self.stereo() && self.draft.doc.lanes[AT][KEY] == label(split),
+            !self.reopened && self.stereo() && self.draft.doc.lanes[AT][KEY] == label(split),
             "QC stereo target differs from the approved definition"
         );
         native::encode(id, split)

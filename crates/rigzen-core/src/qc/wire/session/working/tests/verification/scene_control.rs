@@ -3,6 +3,7 @@
 use super::*;
 use std::collections::BTreeMap;
 mod bypass;
+mod effects;
 mod shared;
 mod sync;
 mod two_switch;

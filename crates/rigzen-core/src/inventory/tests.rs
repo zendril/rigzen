@@ -10,7 +10,8 @@ fn report() -> Value {
             {"algorithm":"Example","side":"A","control":"Rate","address":[0,6,1],"save_probe":"no_native_field"}
         ],
         "read_only_controls":[
-            {"algorithm":"Example","side":"A","control":"Mix","address":[0,6,2],"reason":"assigned","assignment_count":1}
+            {"algorithm":"Example","side":"A","control":"Mix","address":[0,6,2],"reason":"assigned","assignment_count":1,
+             "assignment_draft":{"current":[0.1,0.6],"preserve":true,"remove":true}}
         ]
     })
 }
@@ -56,6 +57,11 @@ fn example_stages_do_not_conflate_discovery_reversal_or_recall() -> Result<()> {
     })?;
     assert_eq!(page["matches"], 1);
     assert_eq!(page["rows"][0]["control"], "Mix");
+    assert_eq!(
+        page["rows"][0]["evidence"]["draft_actions"],
+        json!(["remove", "preserve", "replace"])
+    );
+    assert!(!page.to_string().contains("0.6"));
     assert!(page["rows"][0]["evidence"].get("selection_id").is_none());
     Ok(())
 }

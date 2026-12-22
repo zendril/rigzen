@@ -1,7 +1,7 @@
 //! An unsynced time can be saved only as one measured edit. Keep the
 //! working position and display in the observation, never in the draft.
 //! The ordinary draft must already support the exact scalar and its
-//! dormant zero subdivision. No interpolation or implicit tempo change.
+//! stored dormant subdivision. No interpolation or implicit tempo change.
 use super::*;
 use crate::h90::profile::{LIVE, ProbeKind};
 use wire_live::Sample;
@@ -10,6 +10,20 @@ impl Target {
     pub(super) fn measured_time(&self) -> bool {
         self.points.as_ref().is_some_and(|p| p[0].row.widget == 42)
     }
+}
+
+// The two independent samples must preserve the same typed field, before
+// and after. A missing subdivision never counts as the default zero.
+fn checked_subdivision(t: &Target) -> Option<u32> {
+    let rule = LIVE.position_rule(&t.algorithm, t.address[2], &t.control)?;
+    let expected = rule.dormant_subdivision.unwrap_or(0);
+    (rule.probe == ProbeKind::Time
+        && t.address[1] == 6
+        && t.points.as_deref()?.iter().all(|s| {
+            s.time_subdivision() == Some(expected)
+                && rule.guarded_save.is_none_or(|key| key == s.row.object)
+        }))
+    .then_some(expected)
 }
 
 /// Only a complete forward movement, matching repeat and reversal adds
@@ -34,10 +48,9 @@ pub(super) fn require_single<'a>(changes: &[(&'a Target, f32)]) -> Result<Option
         t.mode == "measured_position"
             && t.draft_control.is_some()
             && t.address[1] == 6
-            && LIVE.position(&t.algorithm, t.address[2], &t.control) == Some(ProbeKind::Time)
+            && checked_subdivision(t).is_some()
             && points.iter().all(|s| {
                 s.position_shape()
-                    && s.time_subdivision() == Some(0)
                     && s.row.address == t.address
                     && s.row.name == t.control
                     && s.row.object == start.row.object
@@ -58,16 +71,22 @@ pub(super) fn matches_link(t: &Target, row: &Value) -> bool {
     let Some(points) = t.points.as_deref() else {
         return false;
     };
+    let Some(expected) = checked_subdivision(t) else {
+        return false;
+    };
     let linked = &row["linked"];
     let subdivision = &linked["subdivision"];
     row["key"] == points[0].row.object
         && linked.as_object().is_some_and(|fields| fields.len() == 1)
         && subdivision["status"] == "exact"
-        && subdivision["saved"].as_f64() == Some(0.)
-        && subdivision["working"].as_f64() == Some(0.)
+        && subdivision["saved"].as_f64() == Some(f64::from(expected))
+        && subdivision["working"].as_f64() == Some(f64::from(expected))
 }
 
 pub(super) fn matches_object(t: &Target, effect: &Effect, key: &str, value: f32) -> bool {
+    let Some(expected) = checked_subdivision(t) else {
+        return false;
+    };
     let mut objects = effect.objects.iter().filter(|o| o.name == key);
     comparison::native_controls::object_float(&t.algorithm, effect, t.address[2], key)
         && effect
@@ -77,7 +96,7 @@ pub(super) fn matches_object(t: &Target, effect: &Effect, key: &str, value: f32)
         && !effect.assignments.iter().any(|a| a.target == key)
         && objects
             .next()
-            .is_some_and(|object| object.properties == [(0, 1, value.to_bits()), (2, 3, 0)])
+            .is_some_and(|object| object.properties == [(0, 1, value.to_bits()), (2, 3, expected)])
         && objects.next().is_none()
 }
 
@@ -146,6 +165,43 @@ mod tests {
             extra["linked"]["position"] = json!(0.);
             assert!(!matches_link(&t, &extra));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_declared_dormant_subdivision_survives_both_samples_and_recall() -> Result<()> {
+        let mut total = 0;
+        for rule in &LIVE.positions {
+            let Some(sub) = rule.dormant_subdivision else {
+                continue;
+            };
+            total += 1;
+            let key = rule.guarded_save.unwrap();
+            let mut t = measured(rule.algorithm, rule.index, rule.label, key)?;
+            let at = t.address;
+            let pair = |first, second| -> Result<_> {
+                Ok(Some(Box::new([
+                    Sample::timing_point(at, rule.label, key, 4., 0.5, first)?,
+                    Sample::timing_point(at, rule.label, key, 3., 0.46875, second)?,
+                ])))
+            };
+            let link = json!({"key":key,"linked":{"subdivision":{"status":"exact","saved":sub,"working":sub}}});
+            for (first, second) in [(0, 0), (sub, 0), (0, sub), (sub + 1, sub + 1)] {
+                t.points = pair(first, second)?;
+                assert!(require_single(&[(&t, 3.)]).is_err());
+                assert!(!matches_link(&t, &link));
+            }
+            t.points = pair(sub, sub)?;
+            assert!(require_single(&[(&t, 3.)])?.is_some());
+            assert!(matches_link(&t, &link));
+            for field in ["saved", "working"] {
+                let mut changed = link.clone();
+                changed["linked"]["subdivision"][field] = json!(0.);
+                assert!(!matches_link(&t, &changed));
+            }
+            assert!(require_single(&[(&t, 3f32.next_up())]).is_err());
+        }
+        assert_eq!(total, 5);
         Ok(())
     }
 

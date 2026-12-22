@@ -85,6 +85,11 @@ fn insert(
                     .fill(ParamValue::from_text(menu.default_key.clone()));
             }
         }
+        for (&i, &bits) in &binding.controls[&column].sync_preserve {
+            grid.chains[row].models[index].params[i]
+                .param_values
+                .fill(ParamValue::from_float(f32::from_bits(bits)));
+        }
         let trailer = grid.chains[row].models[index]
             .params
             .last_mut()

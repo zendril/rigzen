@@ -1,4 +1,4 @@
-//! Only the named working grid of a verified catalog save. Do not use
+//! Only a named working grid. Do not use
 //! these observations as evidence of a save, or convert to a vacant trial.
 use super::*;
 use crate::{
@@ -22,6 +22,33 @@ impl CreatedGrid {
     }
     pub(in crate::qc) fn dirty(&self) -> bool {
         self.state.dirty
+    }
+
+    pub(in crate::qc) fn adoption_target(
+        position: u8,
+        sample: &crate::capture::Qc,
+        catalog: &[u8],
+    ) -> Result<Self> {
+        let (binding, listing, grid) = sample.adoption_target(position, catalog)?;
+        Ok(Self {
+            state: crate::qc::wire::vacant::Observation {
+                device: binding.device.clone(),
+                observed_us: binding.observed_us,
+                position,
+                active_scene: 0,
+                dirty: false,
+            },
+            preset: grid.to_vec(),
+            listing: listing.to_vec(),
+            catalog: catalog.to_vec(),
+        })
+    }
+
+    pub(in crate::qc) fn adoption_source(&self, position: u8, name: &str) -> Result<()> {
+        self.checked_directory(position, name)?;
+        self.reopen_binding(name)?;
+        super::plan::settings(self.working_grid(), name)?;
+        Ok(())
     }
 
     pub(in crate::qc) fn reopen_binding(&self, name: &str) -> Result<Binding> {

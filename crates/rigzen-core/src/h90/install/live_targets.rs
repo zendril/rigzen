@@ -18,6 +18,8 @@ use std::collections::BTreeSet;
 
 #[path = "live_targets/domains.rs"]
 pub(super) mod domains;
+#[path = "live_targets/guarded.rs"]
+mod guarded;
 #[path = "live_targets/positions.rs"]
 mod positions;
 pub(super) use positions::Trial;
@@ -53,15 +55,17 @@ impl Target {
     /// Writing the stored position back can lose precision in the scalar.
     pub(super) fn restore_by_value(&self) -> bool {
         self.mode == "display"
-            && (matches!(
-                (self.algorithm.as_str(), self.control.as_str()),
-                ("HotSawz", "Attack")
-                    | ("H910 H949", "Mix")
-                    | ("SpaceTime", "Delay B")
-                    | ("Sculpt", "Mix")
-                    | ("Room", "Mix")
-            ) || ((self.min, self.max) == (-100., 100.)
-                && live_knob::position_residue(self.position, self.current).is_some()))
+            && (self.guarded_text_return()
+                || matches!(
+                    (self.algorithm.as_str(), self.control.as_str()),
+                    ("HotSawz", "Attack")
+                        | ("H910 H949", "Mix")
+                        | ("SpaceTime", "Delay B")
+                        | ("Sculpt", "Mix")
+                        | ("Room", "Mix")
+                )
+                || ((self.min, self.max) == (-100., 100.)
+                    && live_knob::position_residue(self.position, self.current).is_some()))
     }
 
     /// A changed manual value must still be the same independent control,
@@ -146,6 +150,9 @@ impl Target {
     }
 
     pub(super) fn verified_values(&self) -> Option<[f32; 2]> {
+        if let Some(probe) = self.guarded_probe() {
+            return Some([self.current, probe]);
+        }
         if self.stutter_trigger() || self.micropitch_shape() {
             return Some([0., 1.]);
         }
@@ -194,6 +201,12 @@ impl Target {
             value.is_finite() && (self.min..=self.max).contains(&value),
             "H90 setting outside the observed control range"
         );
+        if self.guarded_numeric() {
+            ensure!(
+                value == self.current || self.guarded_probe() == Some(value),
+                "expected the standalone H90 exercise value or its original setting"
+            );
+        }
         match self.mode.as_str() {
             "float" if self.address[1] == 4 => ensure!(
                 (value * 10.).round() / 10. == value,
@@ -253,6 +266,9 @@ impl Target {
 
     /// Prefer small decreases. Never infer an audible result from a probe.
     pub fn probe(&self) -> Option<f32> {
+        if self.guarded_numeric() {
+            return self.guarded_probe();
+        }
         let n = self.current;
         let pair = match self.mode.as_str() {
             "measured_position" => [self.points.as_ref()?[1].row.value; 2],
@@ -384,6 +400,11 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
             if shape && row.value != 1. {
                 continue;
             }
+            let standalone =
+                crate::h90::profile::LIVE.guarded_numeric(name, row.address[2], &row.name);
+            let registered = crate::h90::profile::LIVE
+                .position_rule(name, row.address[2], &row.name)
+                .and_then(|rule| rule.draft_object);
             let spec = match row.address[1] {
                 4 => common(
                     row,
@@ -400,6 +421,9 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
                         "index",
                     ))
                 }
+                6 if standalone.is_some() => standalone
+                    .filter(|_| free_time || free_object)
+                    .and_then(|rule| guarded::spec(rule, row, controls, &effect, payload)),
                 6 => knob(name, row, controls),
                 _ => None,
             };
@@ -411,6 +435,17 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
                 {
                     let sample = live_knob::Sample::original(&before.working_data, row.address)?;
                     positions::object(name, row, controls, &effect, &sample)
+                } else if registered.is_some() && free_time {
+                    // A registered, independently writable draft key is verified
+                    // below. Still require its original unlinked decimal token.
+                    matched(row, controls).and_then(|checked| {
+                        let key = checked["key"].as_str()?;
+                        if !guarded::decimal(payload?, row, checked, key) {
+                            return None;
+                        }
+                        let fields = std::collections::BTreeMap::from([(key, registered?)]);
+                        positions::proposal(name, row, controls, &fields)
+                    })
                 } else {
                     trial_fields
                         .as_ref()
@@ -475,6 +510,11 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
             } else {
                 None
             };
+            if (standalone.is_some() || registered.is_some())
+                && draft_control != Some(row.name.as_str())
+            {
+                continue;
+            }
             let target = Target {
                 draft_control,
                 address: row.address,
@@ -485,6 +525,7 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
                 min: row.min,
                 max: if trigger || shape { 1. } else { row.max },
                 step: match mode {
+                    _ if standalone.is_some() => None,
                     "bypass" | "display" | "choice" => Some(1.),
                     "float" if row.address[1] == 4 => Some(0.1),
                     "float" => domains::step(name, row),
@@ -547,6 +588,14 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
                     info["position_trial"] = json!({"side":side, "control":trial.target.control,
                         "value":trial.position});
                 }
+            } else if info["reason"] == "unverified_domain"
+                && let Some(row) = row
+                && row.legacy_position
+                && !positions::linear_start(row)
+                && crate::h90::profile::LIVE.position(name, row.address[2], &row.name)
+                    == Some(crate::h90::profile::ProbeKind::Legacy)
+            {
+                info["position_trial_blocker"] = "nonreversible_linear_start".into();
             }
             if info["reason"] == "assigned" {
                 if let Some(binding) = bindings.get(observed.object.as_str()) {

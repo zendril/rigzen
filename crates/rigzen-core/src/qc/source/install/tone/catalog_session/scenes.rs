@@ -47,7 +47,7 @@ impl Assignment {
         for (name, value) in &block.controls {
             // The microphone binder separately validates the exact shared
             // key and its channel. A factory choice is never a scene table.
-            if mics::selector(id, name).is_some() {
+            if catalog_mic::selector(id, name).is_some() {
                 continue;
             }
             let Some(map) = value.as_object() else {
@@ -57,7 +57,16 @@ impl Assignment {
                 .numeric
                 .get(name)
                 .with_context(|| format!("unverified scene control {id} {name}"))?;
-            if name == "SYNC"
+            if name == "SYNC" && !scope.sync_preserve.is_empty() {
+                ensure!(
+                    scale.scene_switch(id)
+                        && !scope.numeric.iter().any(|(key, field)| scope
+                            .sync_preserve
+                            .contains_key(&field.index)
+                            && block.controls.contains_key(key)),
+                    "scene SYNC keeps its timing, note and mode companions shared and unchanged"
+                );
+            } else if name == "SYNC"
                 && models::model(id).is_none()
                 && scope
                     .numeric
@@ -184,6 +193,26 @@ impl Assignment {
         let scope = &bound.controls[&self.column];
         let scale = &scope.numeric[name];
         let mut activate = false;
+        if name == "SYNC" && !scope.sync_preserve.is_empty() {
+            for (key, child) in &scope.numeric {
+                if let Some(&bits) = scope.sync_preserve.get(&child.index) {
+                    let address = (self.column, Key::Numeric(key.clone(), None));
+                    ensure!(
+                        [old, actual, requested, defaults]
+                            .iter()
+                            .all(|s| s.get(&address) == Some(&Raw::Number(bits))),
+                        "restore shared {key} before using scene SYNC"
+                    );
+                }
+            }
+            if let Some(prior) = old.get(&self.key(None)) {
+                let expected = Raw::Number(scale.declared.to_bits());
+                ensure!(
+                    *prior == expected && actual.get(&self.key(None)) == Some(&expected),
+                    "restore the shared SYNC value before assigning scenes"
+                );
+            }
+        }
         if name == "SYNC"
             && let Some(children) = &scope.sync_children
         {
@@ -377,6 +406,23 @@ fn require_shared_parent(
 ) -> Result<()> {
     let scope = &bound.controls[&column];
     let scale = &scope.numeric[name];
+    if name == "SYNC" {
+        for (&index, &bits) in &scope.sync_preserve {
+            let table = compare::numeric_table(
+                data,
+                column.row().into(),
+                column.column().into(),
+                bound.model(column),
+                index,
+                false,
+            )?;
+            table.require_shared(data)?;
+            ensure!(
+                table.values[0].to_bits() == bits,
+                "shared QC SYNC companion changed at {index}"
+            );
+        }
+    }
     if name == "SYNC"
         && let Some(children) = &scope.sync_children
     {

@@ -161,6 +161,32 @@ rigzen tone models 12079 --mic-map private/mics.json
 
 Rigzen groups observations by exact cabinet and channel. Each menu needs the declared default observed on that channel. It excludes assignments, nonuniform values, dynamic menus and other speaker groups. A channel observed with only its original key has zero alternatives. Review the private menu before using it. A grid observation alone cannot verify a microphone write, a saved preset or the complete set of available microphones.
 
+### Verify a cabinet's two declared microphones
+
+A matching factory cabinet can offer a second choice on each channel without a separate menu file. Preview up to 16 distinct cabinet IDs at a time. Start with one ID and follow the [isolated test procedure](#verify-individual-settings) using your own two vacant positions.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --mic-exchange --id 12002
+```
+
+The v18 preview lists the two literal keys declared on **each cabinet's own speaker** and checks all request encodings offline. The connected trial must read both declared defaults on a fresh insertion before changing either one. It tests the second key on selector 1, restores the whole grid, then tests the first key on selector 9 and restores the grid again. Each cabinet starts on a clean blank. A different insertion key, any unrelated change or an incomplete return blocks the entire batch.
+
+Keep the completed trial with the other model evidence. A selector with `declared_pair_only: true` has two verified keys. Other microphones, cabinet variants and scene assignments need separate evidence. If a cabinet already has a verified private menu, keep using that menu and exclude that model from the pair trial.
+
+### Verify a measured microphone pair
+
+Cabinet 12001 can insert a second microphone that differs from its declaration. This exception requires two matching private insertion records on distinct captures of this QC. Supply the complete version 9 block bypass trial and version 11 cabinet trial. Both must show the first declared key and the same different second key on all eight scenes, on the same speaker. Preview a newer clean blank separately.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --measured-mic-exchange --id 12001 --evidence private/bypass --evidence private/cabinet
+```
+
+Review the two prior plan IDs, `declared_defaults` and the measured channel keys in the version 21 plan. Use the [isolated procedure](#verify-individual-settings). The fresh insertion must reproduce both observed keys before either channel can change. The trial checks both exchanges and reversals and requires a clean return. The differing declared alternative is never sent.
+
+Include all three evidence folders in order when editing. A selector with `measured_pair_only` accepts only those two shared keys. Compare `catalog_default` with `selector.default_key` for the declaration and the measured insertion respectively. The ordinary version 18 trial still requires both exact declarations.
+
+On a full-size QC running CorOS 4.1.0, 171 cabinets passed the declared-pair trial and one passed the measured-pair trial. Both channels on each accepted one alternative and returned to the original value. The 344 changes and 344 reversals left the directory unchanged. Including the two earlier full-menu trials gives a choice on both channels of all 174 tested cabinets. Only the two full-menu trials authorize more than one alternative per channel.
+
 ### Verify a cabinet menu
 
 Choose one reviewed factory cabinet. Use a trusted private menu for **that model and each channel**. Both lists must contain the declared default and at least one alternative, all in the same speaker group as that selector's default. Exclude other cabinet variants, file paths, custom IRs and guessed keys. Keep the menu and trial folder private.
@@ -314,6 +340,20 @@ The separate scene pass verified **796 distinct settings** in 53 complete trials
 
 Seven interrupted trials were excluded. Independent reads accounted for the temporary state before each return. Only complete trials with fresh approvals on clean grids supplied evidence. The starting working grid and all 256 directory records matched after the pass.
 
+### Verify hidden room settings
+
+Some plugin cabinets and Lite IR loaders declare five hidden controls. A v17 trial checks their shared settings on one unit. A successful reversal says nothing about an audible effect or whether the QC editor exposes the control.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --hidden-room --id 12050
+```
+
+Preview 1–16 distinct IDs. Use the [isolated procedure](#verify-individual-settings) only after reviewing the plugin dependencies and the five changes on each block. A trial requires all five exact insertion values and either the reviewed plugin mode or an empty loader. Every edit and reversal must match a full grid readback. No files or plugin modes are changed.
+
+Include the complete journal alongside other evidence in `tone models`, `tone adjust` and the connected session, or pass the same evidence to MCP. Look for `hidden_room.measured_values_only`. Use one of the two values in each control's `domain.choices`. The numeric keys are `ROOM MIX (%)`, `PRE DELAY (ms)`, `REV HI PASS (Hz)` and `REV LOW PASS (Hz)`. The size key is `SIZE` or `ROOM SIZE` depending on the model. All five are shared. Authoring an IR loader still requires its private asset library.
+
+In 12 isolated trials on CorOS 4.1.0, 52 models accepted all five shared settings. All 260 changes returned to their original values and each trial restored the blank with all 256 directory records intact. The result covers the two measured choices per control. Plugin activation, room response and audio remain unverified.
+
 ### Verify block and microphone bypass
 
 Use `--bypass-only` for ordinary numeric blocks. A registered block without a scene address needs a reviewed insertion and an overlapping numeric readback. The planner excludes external I/O, asset loaders and Looper X. Use the [inventory queue](inventory.md) to identify active insertions. If a fresh insertion is bypassed, the trial stops before sending the first bypass command. Review that grid before leaving it. An initial mask does not establish plugin ownership.
@@ -391,7 +431,17 @@ Check that the version 16 plan names only `SYNC` under `controls`. The two entri
 
 For authoring, include the parent trial and completed scene trial together. Inspect `scene_sync.keep_shared_at_insertion`. Leave those two controls out of the definition. An existing override or a manual change to either setting must be resolved before the switch can be assigned to scenes. To edit the setting with a fixed mode instead, use a [dependent scene control](qc-dependent-scenes.md).
 
-Five connected batches verified 44 switches on CorOS 4.1.0. All 88 shared dependent settings stayed unchanged. Seventeen more shared Sync switches lacked a qualifying two-setting layout or a complete set of prior reversals. They remain unavailable for this type of assignment.
+Five connected batches verified 44 switches on CorOS 4.1.0. All 88 shared dependent settings stayed unchanged. Seventeen other shared Sync switches lacked either the two-setting layout or a complete set of prior reversals for version 16.
+
+#### Keep a group of timing controls shared
+
+Use `--scene-batch sync-group` for a reviewed layout with additional channels, mode controls or read-only companions. Supply the complete version 6 trial that changed and restored the shared SYNC switch. Rigzen takes the starting value of each companion from that trial's insertion readback.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 6014 --scene-batch sync-group --evidence private/parents
+```
+
+Review the version 20 plan separately with the [isolated test procedure](#verify-individual-settings). Each model needs one insertion, one switch assignment, a change on A and a reversal. Confirm `shared_child_writes` is zero and check every address in `preserve_shared`. All companions must start at the recorded shared values and stay there. A complete replay of both trials can enable the SYNC switch by scene. Omit the controls in `scene_sync.keep_shared_at_insertion` from the tone. This trial grants no edits to them.
 
 #### Connected scene coverage on CorOS 4.1.0
 
@@ -426,6 +476,18 @@ rigzen tone models 6001 --catalog private/catalog.json --evidence private/number
 Use the same isolation declarations on both commands. Supply a model ID to limit scope. Omitting it includes **every eligible model**. A trial inserts one model on a disconnected row, checks all eight shared values, applies the proposed change, reads it back and reverses it exactly. Version 6 verifies the parent switch first. When needed it activates that mode, tests and restores the dependent value and restores the original switch. A missing or mismatched switch blocks the dependent test. Older trials check storage without requiring an active mode.
 
 Use exact labels such as `"1/8D"` for a synced delay subdivision, booleans for switches and display units for shared numbers. The normalized definition includes the required switch. Mutually exclusive settings in one revision fail validation. If a manual switch change conflicts with a requested dependent edit, inspect the manual change before continuing. An identical revision sends zero requests. The regression report separates `extended_candidates` from `rehearsed_extended_controls`.
+
+### Test hidden delay and reverb settings
+
+Some effects declare extra controls for dynamics, modulation, filters or timing. Use the release profile to select reviewed declarations. For example, preview the seven hidden controls on delay 6001.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 6001 --hidden-effects
+```
+
+Check each address, setting, plugin requirement and predicted insertion value in the version 19 plan. Use a separate approval and the [isolated test procedure](#verify-individual-settings) with up to 16 IDs. Rigzen checks the initial shared values, changes and reverses each setting independently and reads the grid after each change. A complete replay through the return to the clean blank is required.
+
+Supply the completed trial as another `--evidence` folder. Inspect `tone models` for the two allowed values under each hidden control's `domain.choices`. Use those exact shared values, including any mode label. Hidden controls remain unavailable by scene. A reversal verifies stored values only. It cannot establish an audible effect, plugin activation or the calibration of other positions.
 
 ### Verify controls with more than one prerequisite
 

@@ -113,9 +113,54 @@ fn malformed_sections_and_dangling_cross_references_are_rejected() {
     reject("assignments", |v| v[0][2]["knob"] = json!(2));
     reject("domains", |v| v[0]["max"] = json!(-1));
     reject("domains", |v| v[0]["step"] = json!(0));
+    reject("domains", |v| {
+        let row = v
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["dormant_subdivision"].is_number())
+            .unwrap();
+        row["dormant_subdivision"] = json!(32);
+    });
+    reject("domains", |v| {
+        let row = v
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["dormant_subdivision"].is_number())
+            .unwrap();
+        row.as_object_mut().unwrap().remove("guarded_save");
+    });
     reject("domains", |v| v[0]["index"] = json!(1));
     reject("domains", |v| v[0]["widget"] = json!(19));
     reject("domains", |v| v[0]["command"] = json!("unknown"));
+    reject("domains", |v| {
+        let row = v
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["exercise"] == "feedback")
+            .unwrap();
+        row["exercise_key"] = json!("different");
+    });
+    reject("domains", |v| {
+        let row = v
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["exercise"] == "feedback")
+            .unwrap();
+        row["resolution"] = json!(0);
+    });
+    reject("domains", |v| {
+        let row = v
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["draft_object"].is_string())
+            .unwrap();
+        row["draft_object"] = json!("unknown");
+    });
     reject("domains", |v| {
         let probe = v
             .as_array_mut()

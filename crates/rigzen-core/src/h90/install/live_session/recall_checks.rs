@@ -35,17 +35,17 @@ pub(super) fn precision(t: &Target, value: f32) -> Option<Value> {
             "check":"position_rounding", "requested":value, "position":position,
             "rescaled":scaled, "recall_verified":false,
             "alternative_requests":alternatives,"requires_new_audition":true,
-            "known_nonexact_recall":value==55.
+            "known_nonexact_recall":value==55.,"save_allowed":false
         })
     })
 }
 
-/// Reject a new persistent import of a known failed scalar. Replaying
+/// Reject new imports when the verified scale loses precision. Replaying
 /// an old, independently captured failure never calls this guard.
 pub(super) fn check_new_save(t: &Target, v: f32) -> Result<()> {
     ensure!(
-        v != 55. || precision(t, v).is_none(),
-        "Flanger Speed Mod 55 recalled one float step above the request. Audition a different value such as 54 before saving, or restore the control"
+        precision(t, v).is_none(),
+        "Flanger Speed Mod {v} loses precision on the position scale. Audition a listed exact alternative before saving, or restore the control"
     );
     Ok(())
 }
@@ -61,10 +61,21 @@ pub(super) fn subdivision(row: &Value) -> Option<Value> {
             .as_object()
             .is_some_and(|v| !v.contains_key("subdivision")))
     .then(|| {
-        json!({
+        let mut warning = json!({
             "side":row["side"], "control":row["control"], "algorithm":row["algorithm"],
             "check":"unstored_subdivision","tempo_sync":false,"recall_verified":false
-        })
+        });
+        // One re-selection differed and subsequent selections agreed. A
+        // scalar edit cannot repair a property absent from the saved bytes.
+        if row["algorithm"] == "VocalShift"
+            && row["control"] == "Delay C"
+            && row["address"][1] == 6
+            && row["address"][2] == 14
+        {
+            warning["known_intermittent_recall"] = true.into();
+            warning["automatic_trial"] = false.into();
+        }
+        warning
     })
 }
 
@@ -106,7 +117,17 @@ mod tests {
         check_new_save(&target, 54.).unwrap();
         for n in 0..=99 {
             let v = n as f32;
-            assert_eq!(precision(&target, v).is_some(), (v / 99.) * 99. != v);
+            let loses_precision = (v / 99.) * 99. != v;
+            assert_eq!(precision(&target, v).is_some(), loses_precision);
+            assert_eq!(check_new_save(&target, v).is_err(), loses_precision);
+            if let Some(w) = precision(&target, v) {
+                assert_eq!(w["save_allowed"], false);
+                assert_eq!(w["known_nonexact_recall"], v == 55.);
+                for alternate in w["alternative_requests"].as_array().unwrap() {
+                    let value = alternate["changes"][0]["value"].as_f64().unwrap() as f32;
+                    check_new_save(&target, value).unwrap();
+                }
+            }
         }
         target.algorithm = "Rotary".into();
         assert!(precision(&target, 55.).is_none());
@@ -119,6 +140,19 @@ mod tests {
             "tempo_sync":false,"linked":{},"comparison":"exact","saved":34.,
             "reason":"linked_time_or_rate"});
         assert!(subdivision(&row).is_some());
+        let mut affected = row.clone();
+        affected["algorithm"] = "VocalShift".into();
+        affected["control"] = "Delay C".into();
+        affected["address"] = json!([0, 6, 14]);
+        let warning = subdivision(&affected).unwrap();
+        assert_eq!(warning["known_intermittent_recall"], true);
+        assert_eq!(warning["automatic_trial"], false);
+        assert_eq!(warning["recall_verified"], false);
+        affected["address"][2] = json!(13);
+        assert!(subdivision(&affected).unwrap()["automatic_trial"].is_null());
+        affected["address"][2] = json!(14);
+        affected["linked"]["subdivision"] = json!({"status":"exact"});
+        assert!(subdivision(&affected).is_none());
         for (key, value) in [
             ("tempo_sync", json!(true)),
             ("linked", json!({"subdivision":0})),

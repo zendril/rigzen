@@ -39,6 +39,8 @@ pub(crate) struct Trial {
     pub probes: Vec<Probe>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub bypass_test: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(in crate::qc) hidden_room: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bypass: Option<bool>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -344,6 +346,7 @@ impl Catalog {
         }
         Ok(Trial {
             assets: vec![],
+            hidden_room: false,
             id,
             name: spec.name.to_owned(),
             count: params.len(),

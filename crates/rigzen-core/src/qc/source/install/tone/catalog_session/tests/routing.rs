@@ -373,6 +373,7 @@ impl Fixture {
         let defaults = bound.inspect(&data, true)?;
         Ok(Session {
             history: History {
+                last_structure: None,
                 baseline: self.read(1, 4, false, &self.blank)?,
                 defaults: defaults.clone(),
                 start_id: "synthetic".into(),

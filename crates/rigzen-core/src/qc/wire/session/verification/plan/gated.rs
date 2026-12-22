@@ -38,6 +38,7 @@ pub fn exercise(
     // Check every pinned start on this fresh insertion before the first
     // scalar write. Repeat the same checks on offline journal replay.
     if ordinal == 0 {
+        trial.check_room(grid, 2, 0, true)?;
         for field in &trial.probes {
             if let Some(expected) = field.measured_start {
                 let (raw, _) = compare::scalar(grid, model, field.index, field.target)?;

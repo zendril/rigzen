@@ -32,6 +32,10 @@ pub(crate) struct Edit {
     /// Up to 128 verified revisions, earliest first. The final entry is reserved for restoration.
     #[arg(long)]
     history: Vec<PathBuf>,
+    /// Offline JSON request for an assignment in a separately named draft.
+    /// Supply name, side, control, assignment and optional setting after removal.
+    #[arg(long,conflicts_with_all=["changes","restore","revision","verify","mcp","exercise","exercise_knobs","exercise_positions","save_trial","audition","refresh","execute"])]
+    assignment_draft: Option<String>,
     /// JSON changes with side, control and value (number or one of the exact display_choices).
     #[arg(long, conflicts_with_all = ["restore", "verify", "revision"])]
     changes: Option<String>,
@@ -48,6 +52,7 @@ pub(crate) struct Edit {
     #[arg(long, conflicts_with_all=["changes","restore","revision","verify","mcp","exercise","audition","refresh"])]
     exercise_knobs: bool,
     /// Test only listed legacy knob positions, optionally narrowed by --changes. Each test reverses.
+    /// An additional_position_trial requires its own --changes entry by itself and the previous history.
     #[arg(long, conflicts_with_all=["restore","revision","verify","mcp","exercise","exercise_knobs","save_trial","audition","refresh"])]
     exercise_positions: bool,
     /// Propose a working edit using knobs with checked native save fields. No save or recall.
@@ -603,6 +608,11 @@ impl Edit {
             return Ok(report);
         }
         let (mut session, library) = open(&source, &self.library, &self.selection, &self.history)?;
+        if let Some(input) = self.assignment_draft {
+            let value = rigzen_core::source::Adjustment::literal(input)?;
+            let request: mcp::AssignmentDraft = serde_json::from_value(value)?;
+            return request.plan(&session, &library);
+        }
         if let Some(dir) = self.refresh {
             return refresh(&mut session, self.history.len(), &dir);
         }
@@ -880,6 +890,18 @@ mod tests {
         };
         assert!(parse(&[]).is_ok());
         assert!(parse(&["--changes", "[]", "--exercise"]).is_ok());
+        assert!(parse(&["--assignment-draft", "{}"]).is_ok());
+        for other in [
+            "--exercise-positions",
+            "--exercise-knobs",
+            "--save-trial",
+            "--mcp",
+            "--audition",
+            "--execute",
+        ] {
+            assert!(parse(&["--assignment-draft", "{}", other]).is_err());
+        }
+        assert!(parse(&["--assignment-draft", "{}", "--changes", "[]"]).is_err());
         assert!(parse(&["--exercise-positions"]).is_ok());
         assert!(parse(&["--changes", "[]", "--exercise-positions"]).is_ok());
         for other in ["--exercise-knobs", "--save-trial", "--mcp", "--audition"] {

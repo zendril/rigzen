@@ -288,7 +288,65 @@ fn editable(name: &str, side: char, effect: &Effect) -> Option<BTreeMap<&'static
     Some(result)
 }
 
+/// An opposite-side copy of a registered model must account for every
+/// controller and all embedded endpoints using the original side's rules.
+pub(super) fn detach_registered(name: &str, side: char, effect: &mut Effect) -> Result<()> {
+    let items = editable(name, side, effect).context("unidentified registered H90 mapping")?;
+    let positions = items
+        .values()
+        .map(|item| item.index)
+        .collect::<BTreeSet<_>>();
+    ensure!(
+        positions.len() == effect.assignments.len() && items.len() == positions.len(),
+        "unresolved registered H90 controller"
+    );
+    let raw = effect
+        .payload
+        .as_mut()
+        .context("missing H90 controller fields")?;
+    for item in items.values() {
+        for (key, _) in endpoints(item.target.key, &item.old) {
+            mirror(raw, &key, None)?;
+        }
+    }
+    let fields = Buffer::algorithm(raw)?;
+    ensure!(
+        native_edit::registered(name, effect, &fields).is_some()
+            && !fields
+                .keys()
+                .any(|key| ["_start_exp", "_end_exp", "_hot_switch"]
+                    .iter()
+                    .any(|suffix| key.ends_with(suffix))),
+        "unresolved registered H90 endpoints"
+    );
+    effect.assignments.clear();
+    Ok(())
+}
+
 impl Effect {
+    /// The assignment target is the saved object, not a display-name
+    /// translation. Keep it private and expose only the checked draft label.
+    pub(in crate::h90) fn assignment_drafts(
+        &self,
+        name: &str,
+        side: char,
+        profile: &DeviceProfile,
+    ) -> Vec<(String, String, Value)> {
+        editable(name, side, self)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(label, item)| {
+                (
+                    self.assignments[item.index].target.clone(),
+                    label.into(),
+                    item.describe(),
+                )
+            })
+            .chain(layout::available(self, name, side))
+            .chain(layout::named(self, name, profile))
+            .collect()
+    }
+
     /// A matching record alone cannot identify a controller. Reuse the
     /// draft's full target and endpoint checks for read-only discovery.
     pub(in crate::h90) fn verified_assignments(
@@ -305,14 +363,12 @@ impl Effect {
 }
 
 pub(super) fn available(name: &str, example: &Example, profile: &DeviceProfile) -> Value {
-    let side = example.reference.side;
     Value::Object(
-        editable(name, side, &example.effect)
-            .unwrap_or_default()
+        example
+            .effect
+            .assignment_drafts(name, example.reference.side, profile)
             .into_iter()
-            .map(|(label, item)| (label.into(), item.describe()))
-            .chain(layout::available(&example.effect, name, side))
-            .chain(layout::named(&example.effect, name, profile))
+            .map(|(_, label, info)| (label, info))
             .collect(),
     )
 }
@@ -374,7 +430,7 @@ pub(super) fn addable(name: &str, example: &Example) -> Value {
 
 /// Keep untouched payload bytes, including numeric precision and key
 /// order. Reparse the complete flat document after each structural edit.
-fn mirror(raw: &mut Vec<u8>, key: &str, value: Option<f32>) -> Result<()> {
+pub(super) fn mirror(raw: &mut Vec<u8>, key: &str, value: Option<f32>) -> Result<()> {
     let mut expected = Buffer::algorithm(raw)?;
     let text = std::str::from_utf8(raw)?;
     if let Some(value) = value {

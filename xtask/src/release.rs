@@ -25,6 +25,7 @@ const DOCS: &[&str] = &[
     "docs/qc-coupled.md",
     "docs/qc-scenes.md",
     "docs/qc-dependent-scenes.md",
+    "docs/qc-adoption.md",
     "docs/qc-reopen.md",
     "docs/qc-sidechain.md",
     "docs/qc-chain.md",

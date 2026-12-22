@@ -117,7 +117,9 @@ impl LiveSession {
                 .iter()
                 .find(|c| c.address == address)
                 .context("missing manual H90 working control")?;
-            target.validate_observation(&new.row, observed)?;
+            self.additional_target(target, f64::from(new.row.value))
+                .unwrap_or(target)
+                .validate_observation(&new.row, observed)?;
             if new.row.value == target.current {
                 ensure!(
                     new.matches_original(&self.baseline)?,

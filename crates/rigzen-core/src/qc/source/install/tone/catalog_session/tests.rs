@@ -101,7 +101,7 @@ fn blank() -> Result<Vec<u8>> {
     Ok(g.encode_to_vec())
 }
 
-fn listing() -> Vec<u8> {
+pub(super) fn listing() -> Vec<u8> {
     let mut directory = vec![10, 5];
     directory.extend_from_slice(b"local");
     for _ in 0..256 {

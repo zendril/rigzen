@@ -214,15 +214,77 @@ const DRIVE: &str = concat!(
     r#"<Parameter defaultValue="5" max="10" min="0" name="LEVEL" type="float" units=""/></Model>"#
 );
 pub(crate) fn sidechain_catalog() -> Vec<u8> {
-    let mut body = format!(r#"{DRIVE}<Model id="5018" name="Key Test" sidechain="6">"#);
-    for index in 0..9 {
-        if index == 6 {
-            body.push_str(r#"<Parameter defaultValue="0" dynamic="true" max="5" min="0" name="Source" stepNames="Off,Follow Input,In 1,R1C1,R1C2,R1C3" steps="6" type="comboBox"/>"#);
-        } else {
-            body.push_str(&format!(r#"<Parameter defaultValue="0" hidden="true" max="1" min="0" name="Unused {index}" type="float"/>"#));
+    let mut body = DRIVE.to_owned();
+    for (id, source, count) in [
+        (5018, 6, 8),
+        (5019, 6, 8),
+        (5020, 6, 8),
+        (5021, 6, 8),
+        (16007, 1, 2),
+        (16008, 6, 8),
+        (16013, 6, 8),
+        (24004, 10, 11),
+        (24007, 10, 11),
+        (16011, 4, 6),
+        (16012, 6, 8),
+    ] {
+        body.push_str(&format!(
+            r#"<Model id="{id}" name="Key Test {id}" sidechain="{source}">"#
+        ));
+        for index in 0..count {
+            if index == source {
+                let name = if id == 16012 { "TRIGGER" } else { "SOURCE" };
+                body.push_str(&format!(r#"<Parameter defaultValue="0" dynamic="true" max="5" min="0" name="{name}" stepNames="Off,Follow Input,In 1,R1C1,R1C2,R1C3" steps="6" type="comboBox"/>"#));
+            } else {
+                body.push_str(&format!(r#"<Parameter defaultValue="0" hidden="true" max="1" min="0" name="Unused {index}" type="float"/>"#));
+            }
+        }
+        body.push_str("</Model>");
+    }
+    zip(&member(&xml(&body)), 0)
+}
+
+pub(crate) fn sidechain_trial_catalog(drift: Option<(&str, &str)>) -> Vec<u8> {
+    let mut body = DRIVE.to_owned();
+    let mut steps="Off,Follow Input,In 1,In 2,In 1/2,Ret 1,Ret 2,Ret 1/2,USB 5,USB 6,USB 7,USB 8,USB 5/6,USB 7/8".to_owned();
+    for row in 1..=4 {
+        for col in 1..=if row == 4 { 7 } else { 8 } {
+            steps.push_str(&format!(",R{row}C{col}"));
         }
     }
-    body.push_str("</Model>");
+    for (id, name, index, count, pos) in [
+        (16011, "TRIGGER", 4, 6, 0),
+        (16012, "TRIGGER", 4, 6, 0),
+        (18012, "SOURCE", 51, 56, 51),
+        (30001, "S/C SOURCE", 37, 55, 4),
+    ] {
+        let companion = if index == 4 {
+            r#" sidechain_in="5""#
+        } else {
+            ""
+        };
+        body.push_str(&format!(
+            r#"<Model id="{id}" name="Trial {id}" sidechain="{index}"{companion}>"#
+        ));
+        for n in 0..count {
+            if n == index {
+                let dynamic = if pos != 0 {
+                    format!(r#"displayPos="{pos}" dynamic="true" expAssignable="false""#)
+                } else {
+                    r#"dynamic="true""#.to_owned()
+                };
+                body.push_str(&format!(r#"<Parameter defaultValue="0" {dynamic} max="44" min="0" name="{name}" stepNames="{steps}" steps="45" type="comboBox"/>"#));
+            } else if n == 5 && index == 4 {
+                body.push_str(r#"<Parameter defaultValue="1" max="2" min="0" name="INPUT" stepNames="Left,Mono,Right" steps="3" type="switch"/>"#);
+            } else {
+                body.push_str(&format!(r#"<Parameter defaultValue="0" hidden="true" max="1" min="0" name="Unused {n}" type="float"/>"#));
+            }
+        }
+        body.push_str("</Model>");
+    }
+    if let Some((before, after)) = drift {
+        body = body.replace(before, after);
+    }
     zip(&member(&xml(&body)), 0)
 }
 

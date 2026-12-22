@@ -217,6 +217,53 @@ impl References {
 }
 
 impl Playlist {
+    // Only independently verifiable native saves can be adopted. A working
+    // snapshot and a title alone never supply an effect or a saved value.
+    pub(in crate::h90) fn adoption_source(
+        &self,
+        slot: u8,
+    ) -> anyhow::Result<Option<(&[u8], [String; 2])>> {
+        use crate::h90::builder::NativeProgram;
+        use anyhow::{Context, ensure};
+        let profile = self.device_profile()?;
+        ensure!(
+            self.manifest.is_some() && self.entries.len() == 99,
+            "complete checked H90 playlist required"
+        );
+        let row = self.entries.get(&slot).context("invalid H90 source slot")?;
+        if row.blank || self.aliases(slot) != [slot] {
+            return Ok(None);
+        }
+        let Ok(program) = NativeProgram::decode(&row.raw) else {
+            return Ok(None);
+        };
+        if program.verify_readback(&row.raw, &row.ids).is_err() {
+            return Ok(None);
+        }
+        let [a, b] = row
+            .ids
+            .references
+            .each_ref()
+            .map(|id| profile.effect_name(id));
+        let (Some(a), Some(b)) = (a, b) else {
+            return Ok(None);
+        };
+        if a == crate::h90::models::BOOK.thru.name {
+            return Ok(None);
+        }
+        Ok(Some((&row.raw, [a.to_owned(), b.to_owned()])))
+    }
+
+    pub(in crate::h90) fn available_name(&self, name: &str) -> bool {
+        let normalized = name.trim().to_lowercase();
+        !normalized.is_empty()
+            && normalized != "init program"
+            && self
+                .entries
+                .values()
+                .all(|e| e.name.trim().to_lowercase() != normalized)
+    }
+
     pub(super) fn saved_layouts(&self, names: &BTreeMap<&str, &str>, query: Option<&str>) -> Value {
         let mut groups = BTreeMap::<_, Coverage>::new();
         let mut seen = BTreeSet::new();

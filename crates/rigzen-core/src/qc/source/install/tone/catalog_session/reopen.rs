@@ -1,5 +1,5 @@
-//! The original selection is a named preset with a verified SAVE and
-//! recall. It never acquires the permissions of an unnamed working grid.
+//! A named selection can have a verified SAVE and recall or a clean,
+//! twice-observed adopted baseline. Neither grants vacant-grid permissions.
 //! Both new and reopened sessions use Binding, Delta and Step.
 use super::*;
 use crate::qc::{
@@ -7,7 +7,21 @@ use crate::qc::{
     wire::{CatalogSaveEvidence, CatalogSavePlan, CreatedGrid},
 };
 
+mod adopt;
+
+// A variation receives its own verified recall. Its inherited, opaque
+// baseline still does not establish new insertion defaults.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Baseline {
+    Insertion,
+    Adopted,
+    AdoptedVariation,
+}
+
 pub struct SavedTone {
+    pub(crate) variation_source: Option<&'static str>,
+    pub(crate) last_structure: Option<&'static str>,
+    baseline: Baseline,
     bound: Binding,
     defaults: Settings,
     recalled: CreatedGrid,
@@ -15,6 +29,7 @@ pub struct SavedTone {
 }
 
 pub struct Reopened {
+    baseline: Baseline,
     bound: Binding,
     defaults: Settings,
     source: CreatedGrid,
@@ -49,32 +64,45 @@ impl SavedTone {
         evidence: CatalogSaveEvidence,
         catalog: &Catalog,
     ) -> Result<(Self, Value)> {
+        let last_structure = session.history.last_structure;
         let defaults = session.history.defaults.clone();
         let bound = session.next(draft, catalog)?;
         let plan = CatalogSavePlan::new(session, draft, isolation)?;
         let receipt = plan.verify(&evidence)?;
-        Ok((
-            Self::verified(bound, defaults, evidence.recalled, receipt)?,
-            plan.review().clone(),
-        ))
+        let mut saved = Self::verified(
+            bound,
+            defaults,
+            evidence.recalled,
+            receipt,
+            Baseline::Insertion,
+        )?;
+        saved.last_structure = last_structure;
+        Ok((saved, plan.review().clone()))
     }
 
     fn verified(
-        bound: Binding,
+        mut bound: Binding,
         defaults: Settings,
         recalled: CreatedGrid,
         receipt: Value,
+        baseline: Baseline,
     ) -> Result<Self> {
+        recalled.reopen_binding(&bound.draft.doc.name)?;
+        bound.reopened = true;
         ensure!(
             receipt["persisted_across_recall"] == true
                 && receipt["definition_id"] == bound.draft.id()?
                 && receipt["destination"] == recalled.position()
                 && receipt["name"] == bound.draft.doc.name
+                && receipt.get("checked_route")
+                    == bound.saved_route(recalled.working_grid())?.as_ref()
                 && bound.inspect(recalled.working_grid(), false)? == bound.requested(&defaults),
             "the recalled QC settings do not match the saved definition"
         );
-        recalled.reopen_binding(&bound.draft.doc.name)?;
         Ok(Self {
+            last_structure: None,
+            variation_source: None,
+            baseline,
             bound,
             defaults,
             recalled,
@@ -144,6 +172,7 @@ impl SavedTone {
             second.dirty() || self.recalled.working_grid() == second.working_grid(),
             "clean QC preset differs from the verified recall"
         );
+        self.bound.saved_route(second.working_grid())?;
         let expected = self.bound.requested(&self.defaults);
         let actual = Delta::observed(
             &self.bound,
@@ -175,6 +204,7 @@ impl SavedTone {
             pin(&second)?,
         ))?);
         Ok(Reopened {
+            baseline: self.baseline,
             bound: self.bound,
             defaults: self.defaults,
             source: self.recalled,
@@ -210,19 +240,36 @@ impl Reopened {
         let mut value = json!({"format":"rigzen.tone.reopened","version":1,
             "name":draft.doc.name,"position":self.position(),"start_id":self.start_id,
             "revision":self.revision,"definition":draft.doc,"definition_id":draft.id()?,
-            "source_recall_verified":true,"dirty":self.current.dirty(),
+            "source_recall_verified":self.baseline != Baseline::Adopted,"dirty":self.current.dirty(),
             "working_sha256":digest(self.current.working_grid()),"observation_sha256":pin(&self.current)?,
             "active_scene":self.current.scene(),"saved":false,"h90_required":false,
-            "insertion_defaults":self.bound.describe(&self.defaults),
             "working":self.bound.describe(&self.actual),"pending_manual_changes":self.pending,
             "library_sha256":draft.library,"catalog_sha256":draft.doc.catalog_sha256,
             "permits_structure":false,"permits_insertions":false,"permits_routing":false,
             "permits_save":false,"permits_discard":false,"audio_verified":false});
+        let baseline = if self.baseline != Baseline::Insertion {
+            "adopted_baseline"
+        } else {
+            "insertion_defaults"
+        };
+        value[baseline] = self.bound.describe(&self.defaults);
+        if self.baseline != Baseline::Insertion {
+            value["adopted_working_grid"] = (self.baseline == Baseline::Adopted).into();
+            value["source_observations"] = 2.into();
+            value["source_overwrite_allowed"] = false.into();
+            value["editable_projection_only"] = true.into();
+            value["requires_original_session"] = true.into();
+            value["independent_saved_bytes_verified"] = false.into();
+        }
         if let Some(p) = &self.proposal {
             value["manual_revision"] = p.clone();
         }
         if draft.doc.routed() {
             draft.describe_route(&mut value)?;
+        }
+        sidechain::status(draft, self.current.working_grid(), &mut value)?;
+        if let Some(route) = self.bound.saved_route(self.current.working_grid())? {
+            value["checked_route"] = route;
         }
         self.bound.pin_mic_scope(&mut value)?;
         Ok(value)
@@ -235,11 +282,17 @@ impl Reopened {
         observed: &CreatedGrid,
     ) -> Result<(Binding, Delta)> {
         catalog.check_trial_device(observed.device())?;
-        ensure!(
-            !sidechain::explicit(draft),
-            "connected sidechain edits require a vacant working catalog session"
-        );
         let next = self.bound.continuation(draft, catalog, Purpose::Working)?;
+        ensure!(
+            self.bound.saved_route(observed.working_grid())?
+                == next.saved_route(observed.working_grid())?,
+            "keep the verified QC route when editing a reopened preset"
+        );
+        ensure!(
+            self.baseline == Baseline::Insertion
+                || self.bound.assignments.len() == next.assignments.len(),
+            "keep the original scene assignments of the adopted QC preset"
+        );
         let actual = Delta::observed(
             &self.bound,
             &self.actual,
@@ -321,7 +374,7 @@ impl Reopened {
         Ok(())
     }
 
-    pub(in crate::qc) fn original(&self) -> &CreatedGrid {
+    pub fn original(&self) -> &CreatedGrid {
         &self.source
     }
     pub(in crate::qc) fn library(&self) -> Option<&AssetLibrary> {
@@ -347,7 +400,11 @@ impl Reopened {
         let mut doc = draft.doc.clone();
         doc.name = name.into();
         let changed = Draft::parse(&serde_json::to_vec(&doc)?, catalog)?;
-        let bound = Binding::new(&changed, catalog, Purpose::Working)?;
+        // A variation retains the saved route. Placement-only restrictions
+        // (Normal and no sidechain) would reject this already checked grid.
+        let current = self.bound.continuation(draft, catalog, Purpose::Working)?;
+        current.saved_route(self.current.working_grid())?;
+        let bound = Binding::checked(&changed, catalog, Purpose::Working)?;
         ensure!(
             bound.library == self.bound.library && bound.requested(&self.defaults) == self.actual,
             "QC variation settings or assets changed"
@@ -362,7 +419,20 @@ impl Reopened {
         receipt: Value,
     ) -> Result<SavedTone> {
         self.bound.draft = draft;
-        SavedTone::verified(self.bound, self.defaults, recalled, receipt)
+        let baseline = match self.baseline {
+            Baseline::Insertion => Baseline::Insertion,
+            _ => Baseline::AdoptedVariation,
+        };
+        let mut saved =
+            SavedTone::verified(self.bound, self.defaults, recalled, receipt, baseline)?;
+        // Only a direct edit of a twice-observed preset is an adoption.
+        // Reopening a recalled copy is a regular visit, even with opaque defaults.
+        saved.variation_source = Some(if self.baseline == Baseline::Adopted {
+            "adopted"
+        } else {
+            "reopened"
+        });
+        Ok(saved)
     }
 }
 

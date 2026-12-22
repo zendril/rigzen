@@ -9,10 +9,12 @@ use crate::{
     },
 };
 
+mod adopt;
 mod inverse;
+mod routing;
 
 const ALT: u8 = 11;
-const TITLE: &str = "Variation";
+const TITLE: &str = "Blue Echo 04";
 const LEVEL: &str = "Level (dB)";
 const MIX: &str = "R3.mixer";
 
@@ -69,6 +71,7 @@ fn inventory_keeps_catalog_save_instances_private_and_separate() -> Result<()> {
     let (catalog, _, save, _) = source()?;
     let primary = Builder::new(Some(&catalog))?.finish()?;
     let mut builder = Builder::new(Some(&catalog))?;
+    assert!(builder.add_qc_variation(&save).is_err());
     builder.add_qc_save(&save)?;
     assert!(builder.add_qc_save(&save).is_err());
     let report = builder.finish()?;
@@ -299,9 +302,14 @@ fn manual_control_conflict_blocks_and_other_edits_preserve_it() -> Result<()> {
 
 fn edited() -> Result<(Catalog, Draft, Reopened)> {
     let (c, d, s) = open()?;
+    let (draft, updated) = edit_mixer(&c, &d, s)?;
+    Ok((c, draft, updated))
+}
+
+fn edit_mixer(c: &Catalog, d: &Draft, s: Reopened) -> Result<(Draft, Reopened)> {
     let prior = fresh(s.current(), 57);
-    let draft = d.revise(&c, MIX, "LEVEL A (dB)", Some('B'), json!(0))?;
-    let update = s.preview(&draft, &c, fresh(&prior, 57))?;
+    let draft = d.revise(c, MIX, "LEVEL A (dB)", Some('B'), json!(0))?;
+    let update = s.preview(&draft, c, fresh(&prior, 57))?;
     assert_eq!(update.review()["scene_selections"], json!(["B", "A"]));
     assert_eq!(update.review()["request_count"], 3);
     let mut changed = fresh(&prior, 60);
@@ -323,8 +331,8 @@ fn edited() -> Result<(Catalog, Draft, Reopened)> {
         },
         fresh(&changed, 62),
     )?;
-    assert_eq!(s.preview_cached(&draft, &c)?["request_count"], 0);
-    Ok((c, draft, s))
+    assert_eq!(s.preview_cached(&draft, c)?["request_count"], 0);
+    Ok((draft, s))
 }
 
 #[test]
@@ -336,9 +344,7 @@ fn variation_cannot_reuse_a_title_or_position() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn variation_checks_the_original_and_the_recall_and_reopens_itself() -> Result<()> {
-    let (c, d, s) = edited()?;
+fn variation_reads(s: &Reopened) -> Result<VariationEvidence> {
     let before = fresh(s.current(), 63);
     let mut created = fresh(&before, 64);
     insert(&mut created, ALT, TITLE);
@@ -348,7 +354,7 @@ fn variation_checks_the_original_and_the_recall_and_reopens_itself() -> Result<(
     let mut original = fresh(s.original(), 65);
     original.listing = created.listing.clone();
     let recalled = fresh(&created, 66);
-    let mut e = VariationEvidence {
+    Ok(VariationEvidence {
         before,
         created,
         original,
@@ -357,7 +363,13 @@ fn variation_checks_the_original_and_the_recall_and_reopens_itself() -> Result<(
             outputs: std::array::from_fn(|_| output()),
             libraries: [None, None],
         },
-    };
+    })
+}
+
+#[test]
+fn variation_checks_the_original_and_the_recall_and_reopens_itself() -> Result<()> {
+    let (c, d, s) = edited()?;
+    let mut e = variation_reads(&s)?;
     let plan = VariationPlan::new(s, &d, &c, ALT, TITLE, Isolation::default())?;
     assert_eq!(plan.review()["create_count"], 1);
     assert_eq!(plan.review()["overwrite"], false);
@@ -382,6 +394,9 @@ fn variation_checks_the_original_and_the_recall_and_reopens_itself() -> Result<(
     let saved = plan.saved_tone(e)?;
     let mut inventory = crate::inventory::Builder::new(Some(&c))?;
     assert!(inventory.add_qc_save(&saved).is_err());
+    assert_eq!(saved.variation_source, Some("reopened"));
+    inventory.add_qc_variation(&saved)?;
+    assert!(inventory.add_qc_variation(&saved).is_err());
     assert!(saved.check_definition(&d).is_err());
     let next = saved.reopen(&alt, &c, &new, fresh(&new, 68))?;
     assert_eq!(next.position(), ALT);

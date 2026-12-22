@@ -1,5 +1,5 @@
-//! Resolve an operator-supplied factory menu against a specific, reviewed
-//! cabinet and selector. These menus can drive an isolated trial. Only
+//! Resolve a private menu or an exact pair of declared channel defaults
+//! against a specific cabinet. These menus can drive an isolated trial. Only
 //! completed device evidence makes choices available to catalog sessions.
 use super::*;
 use crate::qc::{Catalog as ModelCatalog, preset::ParamValue, wire::catalog_compare};
@@ -11,6 +11,10 @@ pub(in crate::qc) struct Menu {
     pub index: usize,
     pub default_key: String,
     pub choices: BTreeMap<String, String>,
+    // Operator maps cannot assert a generated layout. Only the declaration
+    // resolver below can create a pair for the exchange trial.
+    #[serde(skip_serializing_if = "Option::is_none", skip_deserializing)]
+    exchange_parameters: Option<usize>,
 }
 
 pub(in crate::qc) fn menus(
@@ -47,6 +51,7 @@ pub(in crate::qc) fn menus(
             model: id,
             index,
             default_key,
+            exchange_parameters: None,
             choices: entries
                 .iter()
                 .map(|m| (m.key.clone(), m.label.clone()))
@@ -63,7 +68,69 @@ pub(in crate::qc) fn menus(
     Ok(channels)
 }
 
+pub(in crate::qc) fn key(index: usize) -> String {
+    format!("IR SELECTOR [{index}]")
+}
+
+pub(in crate::qc) fn selector(id: u32, name: &str) -> Option<usize> {
+    if models::model(id).is_some() {
+        mics::selector(id, name)
+    } else if matches!(id / 1000, 12 | 32) {
+        [1, 9].into_iter().find(|&i| name == key(i))
+    } else {
+        None
+    }
+}
+
+pub(in crate::qc) fn exchange(
+    model: u32,
+    parameters: usize,
+    defaults: [&str; 2],
+) -> Result<BTreeMap<usize, Menu>> {
+    let group = factory::group(defaults[0]).context("invalid first QC microphone default")?;
+    ensure!(
+        matches!(model / 1000, 12 | 32)
+            && matches!(parameters, 21 | 28 | 31)
+            && defaults[0] != defaults[1]
+            && factory::group(defaults[1]) == Some(group),
+        "expected two distinct QC factory defaults on one speaker"
+    );
+    let choices: BTreeMap<_, _> = defaults
+        .iter()
+        .map(|key| (key.to_string(), key[group.len() + 1..].to_owned()))
+        .collect();
+    Ok([1, 9]
+        .into_iter()
+        .zip(defaults)
+        .map(|(index, key)| {
+            (
+                index,
+                Menu {
+                    model,
+                    index,
+                    default_key: key.to_owned(),
+                    choices: choices.clone(),
+                    exchange_parameters: Some(parameters),
+                },
+            )
+        })
+        .collect())
+}
+
 impl Menu {
+    pub fn exchange_only(&self) -> bool {
+        self.exchange_parameters.is_some()
+    }
+
+    pub(in crate::qc::source::install) fn generated_pair(&self) -> bool {
+        self.exchange_only()
+            && models::model(self.model).is_none()
+            && matches!(self.model / 1000, 12 | 32)
+            && matches!(self.index, 1 | 9)
+            && self.choices.len() == 2
+            && self.choices.contains_key(&self.default_key)
+    }
+
     pub fn resolve(&self, value: &Value) -> Result<String> {
         let entry = value
             .as_object()
@@ -93,6 +160,9 @@ impl Menu {
 
     pub fn packet(&self, id: u64, row: u8, column: u8, from: &str, to: &str) -> Result<Vec<u8>> {
         ensure!(id != 0, "invalid microphone request ID");
+        if self.generated_pair() {
+            return sparse::declared_mic(id, self, row, column, from, to);
+        }
         let selection = FactoryMic::catalog(self, row, column, from, to)?;
         sparse::factory_mic(id, &selection)
     }
@@ -102,7 +172,7 @@ impl Menu {
             matches!(row, 0 | 2 | 3)
                 && column < 8
                 && matches!(self.index, 1 | 9)
-                && models::factory_cabinet(self.model)
+                && (models::factory_cabinet(self.model) || self.generated_pair())
                 && self.choices.contains_key(to),
             "invalid QC microphone destination"
         );
@@ -111,6 +181,10 @@ impl Menu {
             .chains
             .get(row as usize)
             .and_then(|lane| lane.models.get(column as usize))
+            .filter(|model| {
+                self.exchange_parameters
+                    .is_none_or(|n| model.params.len() == n + 1)
+            })
             .and_then(|model| model.params.get(self.index))
             .context("missing QC microphone parameter")?;
         ensure!(

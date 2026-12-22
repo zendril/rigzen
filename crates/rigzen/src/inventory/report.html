@@ -79,7 +79,7 @@ details{text-align:left;font-weight:400}summary{color:var(--accent);font-weight:
 const $ = id => document.getElementById(id)
 const {header:h,rows} = JSON.parse($("data").textContent)
 const groups = {
-  qc_chain:"QC chain edits", qc_block:"QC blocks", qc_bypass:"QC bypass", qc_parameter:"QC block parameters",
+  qc_chain:"QC chain edits", qc_structure:"QC routing edits", qc_block:"QC blocks", qc_bypass:"QC bypass", qc_parameter:"QC block parameters",
   qc_group:"QC coupled settings",qc_sidechain:"QC sidechains",
   qc_save:"QC saved examples",qc_saved_block:"QC recalled blocks",
   qc_other:"QC lanes and other entries", qc_other_parameter:"QC other declarations",
@@ -193,6 +193,13 @@ for(const a of h.roadmap) {
     const label=node(check,"summary",o.action)
     node(label,"span",names(o.status), "badge "+o.status)
     node(check,"p",o.scope)
+    if(o.evidence) {
+      const e=o.evidence
+      const tally=Object.entries(e.counts).map(([key,n])=>number(n)+" "+names(key).toLowerCase())
+      node(check,"p",[names(e.kind), names(e.stage), number(e.total)+" checked", ...tally].join(" · "),"note")
+    } else {
+      node(check,"p","Roadmap assessment · no per-row measure","note")
+    }
     node(check,"p","Test · "+names(o.test),"tiny")
     if(term || $("need").value || $("scope").value)check.open=true
   }

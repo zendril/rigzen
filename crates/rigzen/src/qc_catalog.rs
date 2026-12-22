@@ -102,8 +102,27 @@ fn load(path: &Path) -> Result<Catalog> {
 }
 
 pub(crate) fn with_evidence(mut book: Catalog, paths: Vec<PathBuf>) -> Result<Catalog> {
-    use std::io::Read;
     ensure!(paths.len() <= 1024, "too many QC trial folders");
+    let mut sidechains = vec![];
+    let mut ordinary = vec![];
+    for dir in paths {
+        // Sidechain placements are replayed against the supplied ordinary
+        // model evidence regardless of the order of the input paths.
+        if dir.join(crate::tone::SIDECHAIN_TRIAL).try_exists()? {
+            sidechains.push(dir);
+            continue;
+        }
+        ordinary.push(dir);
+    }
+    book = ordinary_evidence(book, &ordinary)?;
+    for dir in sidechains {
+        crate::tone::import_sidechain_trial(&mut book, &dir, &ordinary)?;
+    }
+    Ok(book)
+}
+
+pub(crate) fn ordinary_evidence(mut book: Catalog, paths: &[PathBuf]) -> Result<Catalog> {
+    use std::io::Read;
     for dir in paths {
         let before = archive::checked(&dir.join("before"))?;
         let log = std::fs::File::open(dir.join("events.jsonl"))?;

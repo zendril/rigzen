@@ -18,13 +18,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod adopt;
 mod chain;
 mod journal;
+mod qualify;
+pub use qualify::QualifySidechain;
+pub(crate) use qualify::{DIR as SIDECHAIN_TRIAL, import_sidechain_trial};
 mod reopen;
 mod variation;
-pub(crate) use reopen::original_save;
 pub(super) use reopen::reopen;
+pub(crate) use reopen::{original_save, variation_save};
 mod transport;
+pub use adopt::Adopt;
 pub use chain::Chain;
 use journal::Journal;
 
@@ -97,7 +102,11 @@ pub(super) fn run(
         "start with tone preview, a new --session folder, --device and --position"
     );
     let journal = Journal::open(dir, catalog)?;
-    journal.editing()?;
+    if task == Task::Discard {
+        journal.discardable()?;
+    } else {
+        journal.editing()?;
+    }
     let count = journal.count()?;
     if count == 0 {
         ensure!(

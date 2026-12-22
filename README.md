@@ -42,6 +42,8 @@ For the H90, use `rigzen tone models --h90` to discover controls and `rigzen ton
 
 ## Existing presets and paired rigs
 
+Start a private variation from a [selected QC preset](docs/qc-adoption.md) or an [archived H90 program](docs/h90-native.md#make-a-variation-from-a-saved-h90-program). Both workflows protect the original and keep the decision to save separate.
+
 On Windows, Rigzen has built, saved and recalled a supported dual-amp preset on a full-size Quad Cortex running CorOS 4.1.0 and verified the resulting H90 selection. Separate unsaved single-row trials verified a stereo cab and latching footswitch, then a different amp, mono cab, graphic EQ and VCA compressor. It has [created, recalled and checked H90 programs](docs/h90.md#reviewed-effect-layouts) in three series layouts on firmware 1.13.3.91. The [model registries](docs/install.md#extending-model-support) describe which settings each operation supports.
 
 To create both H90 programs and the preset together, [survey the original collection and targets](docs/install.md#survey-possible-destinations) and [prepare one private installation session](docs/install.md#review-one-complete-installation) with `rig-prepare`. Reopen, inspect and verify it offline with `rig-install`. A Windows trial verified both H90 saves and the [QC installation](docs/qc-usb.md#install-and-verify-a-paired-qc-preset), including the automatic and manual pairings. The combined installer stopped during its first direct H90 recall. The remaining steps were verified separately. An uninterrupted `rig-install` run and macOS hardware verification remain open.

@@ -32,6 +32,88 @@ fn legacy_payloads_stay_on_the_observed_side_even_without_separate_mappings() ->
 }
 
 #[test]
+fn a_controller_free_side_transfer_is_explicit_complete_and_pinned() -> Result<()> {
+    use crate::h90::Buffer;
+    let (mut lib, _) = samples()?;
+    // Room uses registered controls. Use a complete legacy layout for this path.
+    let mut examples = lib.examples.remove("Room").unwrap();
+    let source = &mut examples[0].effect;
+    source.code = 5964802;
+    source.label = "Synthetic".into();
+    source.payload = Some(serde_json::to_vec(&json!({
+        "algorithm_name":"Mod Delay","product_id":"com.eventide.h9.moddelay","version":"3",
+        "mmix":25.0,"dmix":10.0,"dlya":600.0,"dlyb":750.0,"fbka":10.0,"fbkb":25.0,
+        "mshp":0.0,"mdpt":20.0,"mspd":10.0,"fltr":1000.0,
+        "dmix_start_exp":0.25,"dmix_end_exp":0.75,"fbka_hot_switch":0.25
+    }))?);
+    let mut data = [0u8; 32];
+    data[..16].copy_from_slice(&[0, 0, 3, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 2, 0, 0]);
+    for (i, value) in [0.0f32, 1.0, 0.25, 0.75].into_iter().enumerate() {
+        data[16 + i * 4..20 + i * 4].copy_from_slice(&value.to_le_bytes());
+    }
+    source.assignments = vec![crate::h90::builder::Assignment {
+        kind: 1,
+        target: "tjknobs-knob9".into(),
+        data,
+    }];
+    lib.examples.insert("Mod Delay".into(), examples);
+    let doc = json!({"format":draft::FORMAT,"version":1,"name":"Opposite","routing":"series",
+        "a":{"algorithm":"Rotary","reference":2},
+        "b":{"algorithm":"Mod Delay","reference":{"without_controllers":3}}});
+    let compile = |doc: &Value| lib.compile(&serde_json::to_vec(doc)?, None);
+    let copy = compile(&doc)?;
+    let origin = &lib.examples["Mod Delay"][0];
+    assert_eq!(origin.effect.assignments.len(), 1);
+    assert!(copy.program.effects[1].assignments.is_empty());
+    assert_eq!(copy.report["assignment_actions"][1]["removed"], 1);
+    assert_eq!(
+        copy.report["controller_free_copies"],
+        json!([{"algorithm":"Mod Delay","from":"A","to":"B",
+        "reference":3,"removed_assignments":1,"mapping_preserved_on_copy":false,"changes_original":false}])
+    );
+    let pin = &copy.report["definition"]["b"]["reference"]["without_controllers"];
+    assert_eq!(pin["side"], "A");
+    let retained = Buffer::algorithm(copy.program.effects[1].payload.as_ref().unwrap())?;
+    let mut fields = Buffer::algorithm(origin.effect.payload.as_ref().unwrap())?;
+    fields.retain(|k, _| {
+        !k.ends_with("_start_exp") && !k.ends_with("_end_exp") && !k.ends_with("_hot_switch")
+    });
+    assert_eq!(retained, fields);
+    assert!(compile(&copy.report["definition"])?.program == copy.program);
+    for (key, value) in [
+        ("reference", json!(3)),
+        ("reference", json!({"without_controllers":2})),
+        ("controls", json!({"Mix":11})),
+        ("assignments", json!({})),
+    ] {
+        let mut broken = doc.clone();
+        broken["b"][key] = value;
+        assert!(compile(&broken).is_err());
+    }
+    let mut stale = copy.report["definition"].clone();
+    stale["b"]["reference"]["without_controllers"]["sha256"] = "stale".into();
+    assert!(compile(&stale).is_err());
+    lib.examples.get_mut("Mod Delay").unwrap()[0]
+        .effect
+        .assignments[0]
+        .data[11] ^= 1;
+    assert!(lib.compile(&serde_json::to_vec(&doc)?, None).is_err());
+    Ok(())
+}
+
+#[test]
+fn registered_transfer_requires_each_exact_assignment_and_its_mirrors() -> Result<()> {
+    let (mut lib, _) = samples()?;
+    let room = &mut lib.examples.get_mut("Room").unwrap()[0];
+    let copy = room.without_controllers("Room")?;
+    assert!(copy.assignments.is_empty());
+    assert_eq!(room.effect.assignments.len(), 2);
+    room.effect.assignments[1].data[11] ^= 1;
+    assert!(room.without_controllers("Room").is_err());
+    Ok(())
+}
+
+#[test]
 fn private_effects_pin_the_source_and_preserve_every_other_setting() -> Result<()> {
     let (lib, ids) = samples()?;
     let summary = lib.summary(None);
@@ -85,6 +167,13 @@ fn private_effects_pin_the_source_and_preserve_every_other_setting() -> Result<(
     assert_eq!(repeat.report["native_sha256"], next.report["native_sha256"]);
     assert_eq!(lib.regression(Some(3))?["algorithms"], 3);
     assert!(lib.regression(Some(4)).is_err());
+    let pairs = lib.pair_matrix(None)?;
+    assert_eq!(
+        pairs["ordered_pairs"].as_u64().unwrap(),
+        pairs["position_a"].as_u64().unwrap() * pairs["position_b"].as_u64().unwrap()
+    );
+    assert!(pairs["ordered_pairs"].as_u64().unwrap() > 1);
+    assert!(lib.pair_matrix(Some(4)).is_err());
     Ok(())
 }
 

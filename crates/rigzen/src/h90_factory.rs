@@ -33,6 +33,9 @@ pub(crate) struct ReadLibrary {
     /// Desired number of examples per algorithm (0 reads just the index, default 1).
     #[arg(long,requires="device",value_parser=clap::value_parser!(u8).range(0..=8))]
     examples_per_algorithm: Option<u8>,
+    /// Include missing A and B references alongside the requested sample.
+    #[arg(long, requires = "device")]
+    both_sides: bool,
     /// Verify a local library offline.
     #[arg(long)]
     verify: Option<PathBuf>,
@@ -44,6 +47,8 @@ struct Index {
     format: String,
     version: u8,
     examples_per_algorithm: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    both_sides: Option<bool>,
     count: String,
     directory: String,
     identity: String,
@@ -73,7 +78,8 @@ fn open(path: &Path, profile: Option<&DeviceProfile>) -> Result<Library> {
     let idx: Index = serde_json::from_slice(&record)?;
     ensure!(
         idx.format == "rigzen.h90-library-index"
-            && idx.version == 1
+            && matches!((idx.version, idx.both_sides), (1, None) | (2, Some(true)))
+            && (idx.version == 1 || idx.examples_per_algorithm > 0)
             && idx.examples_per_algorithm <= 8
             && idx.programs.len() <= 8192
             && record == serde_json::to_vec_pretty(&idx)?,
@@ -97,9 +103,10 @@ fn open(path: &Path, profile: Option<&DeviceProfile>) -> Result<Library> {
         remaining -= bytes.len();
         programs.insert(n, bytes);
     }
-    Library::replay(
+    Library::replay_selection(
         &target,
         idx.examples_per_algorithm.into(),
+        idx.both_sides.unwrap_or(false),
         checked(path, "count.syx", &idx.count)?,
         checked(path, "directory.syx", &idx.directory)?,
         programs,
@@ -107,22 +114,40 @@ fn open(path: &Path, profile: Option<&DeviceProfile>) -> Result<Library> {
 }
 
 pub(crate) fn load(path: &Path, profile: &DeviceProfile) -> Result<Library> {
+    // An explicit archive manifest opts into private, slot-indexed references.
+    // A broken library directory must never fall back to a different source.
+    if path.file_name().is_some_and(|n| n == "manifest.json") {
+        let dir = path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("missing H90 archive directory"))?;
+        let playlist = crate::archive::checked(dir)?.installation_playlist()?;
+        ensure!(
+            playlist.device_profile()? == profile,
+            "different H90 playlist target"
+        );
+        return Library::from_playlist(playlist);
+    }
     open(path, Some(profile))
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-fn collect(path: &Path, examples: u8) -> Result<Library> {
+fn collect(path: &Path, examples: u8, both_sides: bool) -> Result<Library> {
     use crate::{stage, write_new};
+    ensure!(
+        !both_sides || examples > 0,
+        "--both-sides requires a nonzero example count"
+    );
     stage::create(path)?;
-    let (target, data) = crate::live::h90_library(examples.into())?;
+    let (target, data) = crate::live::h90_library(examples.into(), both_sides)?;
     let store = |file: &str, bytes: &[u8]| -> Result<String> {
         write_new(&path.join(file), bytes)?;
         Ok(digest(bytes))
     };
     let index = Index {
         format: "rigzen.h90-library-index".into(),
-        version: 1,
+        version: if both_sides { 2 } else { 1 },
         examples_per_algorithm: examples,
+        both_sides: both_sides.then_some(true),
         identity: store("identity.syx", &target.identity)?,
         effects: store("effects.syx", &target.effects)?,
         count: store("count.syx", &data.count)?,
@@ -154,7 +179,12 @@ impl ReadLibrary {
                 .as_deref()
                 .filter(|_| self.device)
                 .ok_or_else(|| anyhow::anyhow!("expected --device and --out"))?;
-            let mut r = collect(path, self.examples_per_algorithm.unwrap_or(1))?.summary();
+            let mut r = collect(
+                path,
+                self.examples_per_algorithm.unwrap_or(1),
+                self.both_sides,
+            )?
+            .summary();
             r["device_access"] = true.into();
             r["working_and_playlist_unchanged"] = true.into();
             Ok(r)
@@ -177,6 +207,8 @@ mod tests {
             )
         };
         assert!(parse(&["--verify", "private"]).is_ok());
+        assert!(parse(&["--device", "--out", "new", "--both-sides"]).is_ok());
+        assert!(parse(&["--verify", "private", "--both-sides"]).is_err());
         assert!(parse(&["--device", "--out", "private"]).is_ok());
         for invalid in [
             &[][..],

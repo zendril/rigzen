@@ -121,3 +121,103 @@ fn sync_scene_keeps_note_and_time_shared_and_requires_explicit_proof() -> Result
     );
     Ok(())
 }
+
+#[test]
+fn sync_group_requires_unchanged_shared_timing_through_assignment_and_repeat() -> Result<()> {
+    let xml = concat!(
+        r#"<?xml version="1.0" ?><Models><Category id="7" name="Synthetic"><Model id="7006" name="Test">"#,
+        r#"<Parameter hidden="true" name="Unused" type="float"/>"#,
+        r#"<Parameter defaultValue="5" max="10" min="0" name="SPEED" toggleOff="4" type="float" units="Hz"/>"#,
+        r#"<Parameter hidden="true" name="Unused" type="float"/>"#,
+        r#"<Parameter hidden="true" name="Unused" type="float"/>"#,
+        r#"<Parameter defaultValue="0" max="1" min="0" name="SYNC" stepNames="Off,On" steps="2" type="switch"/>"#,
+        r#"<Parameter hidden="true" name="SYNC NOTE" toggleOn="4" type="rotarySwitch"/>"#,
+        "</Model></Category></Models>"
+    );
+    let mut book = measure_id(&synthetic_repo(xml), 7006, None)?;
+    let pins = [(1, 0.5f32.to_bits()), (4, 0), (5, 0.25f32.to_bits())];
+    let grant = |book: &mut Catalog| -> Result<()> {
+        book.record_sync_starts("proof", [(7006, pins.into())].into());
+        let mut trial = book.trial(7006)?;
+        trial.probes = book.sync_group_probes(7006)?.0;
+        book.record_sync_group(&book.target_sha()?, &digest(b"synthetic"), &trial)
+    };
+    for changed in [
+        xml.replace("SPEED", "RATE"),
+        xml.replace(r#"name="Unused""#, r#"name="Unused" toggleOn="4""#),
+        xml.replace(r#"toggleOn="4""#, r#"toggleOn="4,1""#),
+        xml.replace(
+            r#"name="SYNC NOTE""#,
+            r#"linkedSceneMode="4" name="SYNC NOTE""#,
+        ),
+    ] {
+        assert!(
+            measure_id(&synthetic_repo(&changed), 7006, None)
+                .and_then(|mut book| grant(&mut book))
+                .is_err()
+        );
+    }
+    grant(&mut book)?;
+    let base = draft(&book, json!({"R1C1":{"id":7006}}))?;
+    let next = base.revise(&book, "R1C1", "SYNC", Some('A'), json!(true))?;
+    let speed = "SPEED (Hz)";
+    let change = base.revise(&book, "R1C1", speed, None, json!(4))?;
+    assert!(Binding::new(&change, &book, Purpose::Working).is_ok());
+    assert!(
+        next.revise(&book, "R1C1", speed, None, json!(4))
+            .and_then(|d| Binding::new(&d, &book, Purpose::Working))
+            .is_err()
+    );
+    let placed = Binding::new(&base, &book, Purpose::Working)?;
+    let insertion = rehearsal::inserted(&placed)?;
+    let defaults = placed.inspect(&insertion, true)?;
+    let assigned = placed.continuation(&next, &book, Purpose::Working)?;
+    let delta = Delta::new(&defaults, &defaults, &defaults, &assigned, &insertion, None)?;
+    assert_eq!(delta.steps.len(), 2);
+    let after = assigned.inspect(&delta.projected, false)?;
+    assert!(
+        Delta::new(&after, &after, &defaults, &assigned, &delta.projected, None)?
+            .steps
+            .is_empty()
+    );
+    for index in [1, 5] {
+        let mut grid = crate::qc::decode_binary(&delta.projected)?;
+        grid.chains[0].models[0].params[index]
+            .param_values
+            .fill(ParamValue::from_float(0.9));
+        assert!(assigned.inspect(&grid.encode_to_vec(), false).is_err());
+        let mut grid = crate::qc::decode_binary(&insertion)?;
+        grid.chains[0].models[0].params[index].scene_mode = true;
+        // Insertion inspection reads scalar settings. The assignment
+        // projection must also reject a read-only companion in scene mode.
+        assert!(
+            crate::tone::catalog_session::scenes::check_inserted(
+                &assigned,
+                &assigned.assignments[0],
+                &grid.encode_to_vec()
+            )
+            .is_err()
+        );
+        assert!(
+            Delta::new(
+                &defaults,
+                &defaults,
+                &defaults,
+                &assigned,
+                &grid.encode_to_vec(),
+                None
+            )
+            .is_err()
+        );
+    }
+    for name in ["SYNC", speed] {
+        let mut drift = defaults.clone();
+        drift.insert(
+            (Slot::cell(0, 0), Key::Numeric(name.into(), None)),
+            Raw::Number(1f32.to_bits()),
+        );
+        assert!(Delta::new(&defaults, &drift, &defaults, &assigned, &insertion, None).is_err());
+        assert!(Delta::new(&drift, &drift, &defaults, &assigned, &insertion, None).is_err());
+    }
+    Ok(())
+}

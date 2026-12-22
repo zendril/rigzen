@@ -306,15 +306,7 @@ impl Step {
             }
             (Key::Numeric(key, None), Raw::Number(bits)) => {
                 let index = bound.controls[c].numeric[key].index;
-                compare::scalar_at(
-                    grid,
-                    row,
-                    usize::from(col),
-                    model,
-                    index,
-                    f32::from_bits(*bits),
-                )?
-                .1
+                sidechain::scalar(&bound.draft, grid, *c, model, index, f32::from_bits(*bits))?
             }
             (Key::Bypass(Some(scene)), Raw::Bypass(bypass)) => {
                 compare::scene_bypass(grid, row, col, model, scenes::index(*scene)?, *bypass)?

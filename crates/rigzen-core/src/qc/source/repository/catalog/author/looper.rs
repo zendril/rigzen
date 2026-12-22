@@ -89,6 +89,9 @@ impl Catalog {
             {
                 t.probes.extend(self.mic_bypass_trial(id)?.probes);
             }
+            if self.room_verified(id) {
+                t.probes.extend(self.room_trial(id)?.probes);
+            }
             self.extend_two_switch_session(&mut t)?;
             Ok(t)
         }

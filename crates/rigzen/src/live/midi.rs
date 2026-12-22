@@ -393,6 +393,7 @@ impl MidiSession {
     pub(crate) fn read_library(
         &mut self,
         examples: usize,
+        both_sides: bool,
     ) -> Result<(
         rigzen_core::h90::install::TargetRead,
         rigzen_core::h90::factory::Library,
@@ -400,7 +401,10 @@ impl MidiSession {
         use rigzen_core::h90::{factory, install::read_target};
         let first = read_target(|q| self.query(q))?;
         let before = self.read(false, false)?;
-        let library = factory::read_library(&first.profile()?, examples, |q| self.query(q))?;
+        let library =
+            factory::read_library_selection(&first.profile()?, examples, both_sides, |q| {
+                self.query(q)
+            })?;
         let after = self.read(false, false)?;
         let last = read_target(|q| self.query(q))?;
         ensure!(

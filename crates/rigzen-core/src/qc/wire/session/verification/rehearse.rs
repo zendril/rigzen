@@ -35,6 +35,7 @@ pub(in crate::qc) fn synthetic(t: &Trial) -> Block {
         ..Default::default()
     };
     t.synthetic_looper(&mut block);
+    t.synthetic_room(&mut block);
     for field in t.assets.iter().flat_map(|a| a.fields()) {
         block.params[field.index]
             .param_values
@@ -172,6 +173,7 @@ fn dual_ir_updates_touch_only_matching_keys_and_automatic_names() -> Result<()> 
             probes: vec![],
             bypass: None,
             bypass_test: false,
+            hidden_room: false,
             assets: library.resolve(29004, &[ir(1).name, ir(n).name])?,
         };
         Ok(plan::Revision {

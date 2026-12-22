@@ -14,7 +14,9 @@ use std::{
 
 mod assistant;
 mod catalog_device;
-pub(crate) use catalog_device::original_save;
+pub(crate) use catalog_device::{
+    SIDECHAIN_TRIAL, import_sidechain_trial, original_save, variation_save,
+};
 mod catalog_save;
 mod device;
 mod h90;
@@ -55,6 +57,19 @@ pub enum Action {
         #[arg(long)]
         mic_map: Option<PathBuf>,
     },
+    /// Make a private, separately named draft from a complete H90 saved program.
+    H90Adopt {
+        /// Verified 99-program H90 target archive. Working edits are excluded.
+        #[arg(long)]
+        capture: PathBuf,
+        #[arg(long,value_parser=clap::value_parser!(u8).range(1..=99))]
+        slot: u8,
+        #[arg(long)]
+        name: String,
+        /// Print only the variation. Keep it with its private archive.
+        #[arg(long)]
+        yaml: bool,
+    },
     /// Check or revise a rigzen.h90.draft arrangement without device access.
     H90Draft {
         file: PathBuf,
@@ -82,6 +97,9 @@ pub enum Action {
     },
     /// Exercise all reviewed H90 programs and reversible controls offline.
     H90Regression {
+        /// Compile every ordered combination offline, including explicitly unmapped copies.
+        #[arg(long, requires = "h90_library")]
+        all_pairs: bool,
         /// Prepare numbered private YAML cases for separately approved device tests.
         #[arg(long, requires = "h90_library")]
         cases: Option<PathBuf>,
@@ -141,8 +159,12 @@ pub enum Action {
     Adjust(revise::Adjustment),
     /// Propose a catalog block insertion, move, replacement or removal offline.
     Chain(catalog_device::Chain),
+    /// Inspect or explicitly approve a reversible sidechain trial on a new QC catalog session.
+    QualifySidechain(catalog_device::QualifySidechain),
     /// Model one player adjustment in a QC or H90 simulation. No device access or change to accepted YAML.
     SimulateTurn(revise::Turn),
+    /// Read a clean, selected QC preset into a protected session for a separate variation.
+    Adopt(catalog_device::Adopt),
     /// Check a saved catalog tone or reopen it for in-place revisions on the selected QC.
     Reopen(Reopen),
     /// Calculate changes without applying them. Defaults to a simulated empty QC.
@@ -581,6 +603,19 @@ impl Action {
                     )?
                 }
             }
+            Self::H90Adopt {
+                capture,
+                slot,
+                name,
+                yaml,
+            } => {
+                let report = h90::adopt(&capture, slot, &name)?;
+                if yaml {
+                    print!("{}", report["yaml"].as_str().context("missing H90 YAML")?);
+                    return Ok(());
+                }
+                report
+            }
             Self::H90Draft {
                 file,
                 h90_library,
@@ -608,6 +643,7 @@ impl Action {
                 report
             }
             Self::H90Regression {
+                all_pairs,
                 cases,
                 capture,
                 h90_library,
@@ -621,6 +657,7 @@ impl Action {
                         expect_algorithms,
                         h90_library.as_deref(),
                         cases.as_deref(),
+                        all_pairs,
                     )?,
                     None,
                 )
@@ -698,7 +735,9 @@ impl Action {
             }
             Self::Adjust(args) => return args.run(),
             Self::Chain(args) => return args.run(),
+            Self::QualifySidechain(args) => args.run()?,
             Self::SimulateTurn(args) => args.run()?,
+            Self::Adopt(args) => args.run()?,
             Self::Reopen(args) => args.run()?,
             Self::Preview(args) => args.run(Task::Preview)?,
             Self::Apply(args) => args.run(Task::Apply)?,

@@ -3,6 +3,9 @@
 use super::*;
 use crate::h90::tone::NativeLibrary;
 
+#[path = "assignments.rs"]
+mod assignments;
+
 impl LiveSession {
     fn writer(&self, library: &Library) -> Result<NativeLibrary> {
         let writer = NativeLibrary::new(library)?;
@@ -47,6 +50,7 @@ impl LiveSession {
     fn discovery(&self, library: &Library) -> Result<(Value, Option<LiveRequest>)> {
         let writer = self.writer(library)?;
         let mut report = self.controls()?;
+        self.describe_assignments(&writer, &mut report)?;
         let rows = report["controls"]
             .as_array_mut()
             .context("missing H90 controls")?;
@@ -76,7 +80,7 @@ impl LiveSession {
                         // label cannot yet be rebound on a fresh selection.
                         row["save_restriction"] = json!("dependent_label");
                         skipped.push(json!({"side":target.side,"control":target.control,"reason":"dependent_label"}));
-                    } else if target.guarded_choice()
+                    } else if target.standalone()
                         || target.measured_time()
                         || target.measured_key().is_some()
                     {
@@ -90,9 +94,11 @@ impl LiveSession {
                         }
                         skipped.push(json!({"side":target.side,"control":target.control,"reason":"standalone_revision"}));
                     } else if let Some(advice) = recall_checks::precision(target, value) {
-                        if advice["known_nonexact_recall"] == true {
-                            row["save_restriction"] = json!("known_nonexact_recall");
-                        }
+                        row["save_restriction"] = if advice["known_nonexact_recall"] == true {
+                            json!("known_nonexact_recall")
+                        } else {
+                            json!("position_rounding")
+                        };
                         row["recall_check"] = advice.clone();
                         skipped.push(advice);
                     } else if knob {
@@ -108,6 +114,9 @@ impl LiveSession {
                 "no_probe"
             };
             row["save_probe"] = result.into();
+            if row.get("additional_measured_point").is_some() {
+                row["save_probe_value"] = json!(target.probe());
+            }
             if let Some(label) = target.draft_control {
                 row["draft_control"] = label.into();
             }
@@ -122,11 +131,13 @@ impl LiveSession {
         if !skipped.is_empty() {
             coverage["omitted_from_trial"] = Value::Array(skipped);
         }
+        let mut intermittent = false;
         for row in report["read_only_controls"]
             .as_array_mut()
             .context("missing H90 read-only controls")?
         {
             if let Some(check) = recall_checks::subdivision(row) {
+                intermittent |= check["known_intermittent_recall"] == true;
                 row["recall_check"] = check;
             }
         }
@@ -134,7 +145,9 @@ impl LiveSession {
         // qualifying knobs may use a small input gain reduction. No bypass,
         // imports or selections. The operator reviews the exact revision.
         let mut proposal = None;
-        if self.chain == self.selection {
+        if intermittent {
+            coverage["trial_restriction"] = "unstored_subdivision".into();
+        } else if self.chain == self.selection {
             // Leave the selector in the verified active mode when the
             // combined revision exercises an amount that requires it.
             let rows = wire_live::rows(&self.current.working_data)?;
@@ -221,6 +234,8 @@ impl LiveSession {
                 .collect::<Vec<_>>();
             if warnings.iter().any(|w| w["known_nonexact_recall"] == true) {
                 result["save_restriction"] = json!("known_nonexact_recall");
+            } else if warnings.iter().any(|w| w["check"] == "position_rounding") {
+                result["save_restriction"] = json!("position_rounding");
             }
             if !warnings.is_empty() {
                 result["recall_checks"] = Value::Array(warnings);

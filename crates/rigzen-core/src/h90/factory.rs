@@ -80,8 +80,10 @@ pub struct Library {
     pub count: Vec<u8>,
     pub directory: Vec<u8>,
     pub programs: BTreeMap<u32, Vec<u8>>,
+    pub(in crate::h90) playlist: Option<std::sync::Arc<super::install::Playlist>>,
     profile: DeviceProfile,
     examples: usize,
+    both_sides: bool,
     rows: BTreeMap<u32, Row>,
 }
 
@@ -297,6 +299,31 @@ fn choose(rows: &BTreeMap<u32, Row>, examples: usize) -> BTreeSet<u32> {
     picked
 }
 
+// Retain the original deterministic selection first. Adding another
+// reference must never silently drop one the player may have pinned.
+fn select(rows: &BTreeMap<u32, Row>, examples: usize, both_sides: bool) -> BTreeSet<u32> {
+    let mut selected = choose(rows, examples);
+    if both_sides {
+        let mut seen = BTreeSet::new();
+        fn sides(row: &Row) -> impl Iterator<Item = (usize, &String)> {
+            row.names
+                .iter()
+                .enumerate()
+                .filter(|(_, name)| name.as_str() != BOOK.thru.name)
+        }
+        for row in selected.iter().map(|key| &rows[key]) {
+            seen.extend(sides(row));
+        }
+        for (&ordinal, row) in rows {
+            if sides(row).any(|key| !seen.contains(&key)) {
+                selected.insert(ordinal);
+                seen.extend(sides(row));
+            }
+        }
+    }
+    selected
+}
+
 impl Library {
     /// Reconstruct the selection from verified directory data. Missing,
     /// unexpected or substituted files fail before any examples are used.
@@ -307,12 +334,31 @@ impl Library {
         directory: Vec<u8>,
         programs: BTreeMap<u32, Vec<u8>>,
     ) -> Result<Self> {
+        Self::replay_selection(
+            profile,
+            examples_per_algorithm,
+            false,
+            count,
+            directory,
+            programs,
+        )
+    }
+
+    /// Reconstruct the exact requested side coverage as well as the baseline.
+    pub fn replay_selection(
+        profile: &DeviceProfile,
+        examples_per_algorithm: usize,
+        both_sides: bool,
+        count: Vec<u8>,
+        directory: Vec<u8>,
+        programs: BTreeMap<u32, Vec<u8>>,
+    ) -> Result<Self> {
         ensure!(
-            examples_per_algorithm <= MAX_EXAMPLES,
-            "too many H90 library examples"
+            examples_per_algorithm <= MAX_EXAMPLES && (!both_sides || examples_per_algorithm != 0),
+            "invalid H90 library selection"
         );
         let rows = directory_rows(profile, count_rows(&count)?, &directory)?;
-        let picked = choose(&rows, examples_per_algorithm);
+        let picked = select(&rows, examples_per_algorithm, both_sides);
         ensure!(
             programs.keys().eq(picked.iter()),
             "unexpected H90 library file set"
@@ -332,8 +378,70 @@ impl Library {
             programs,
             profile: profile.clone(),
             examples: examples_per_algorithm,
+            both_sides,
+            playlist: None,
             rows,
         })
+    }
+
+    // A verified playlist supplies its own private, slot-indexed references.
+    // The two binding values are scoped to this archive. They are never sent
+    // to the pedal or exported as directory replies.
+    pub fn from_playlist(playlist: super::install::Playlist) -> Result<Self> {
+        let profile = playlist.device_profile()?.clone();
+        let mut rows = BTreeMap::new();
+        let mut programs = BTreeMap::new();
+        let mut remaining = MAX_BYTES;
+        for slot in 1..=99 {
+            let Some((raw, names)) = playlist.adoption_source(slot)? else {
+                continue;
+            };
+            remaining = remaining
+                .checked_sub(raw.len())
+                .context("H90 playlist exceeds export limit")?;
+            let ordinal = u32::from(slot);
+            let row = Row {
+                id: Ids::read(raw)?.0.program,
+                title: program(raw)?.name,
+                names,
+            };
+            row.check(&profile, raw)?;
+            rows.insert(ordinal, row);
+            programs.insert(ordinal, raw.to_vec());
+        }
+        ensure!(
+            !programs.is_empty(),
+            "no unique, rebuildable H90 program in this archive"
+        );
+        let directory = serde_json::to_vec(&(
+            "rigzen.playlist-references",
+            1,
+            programs
+                .iter()
+                .map(|(slot, raw)| (*slot, crate::digest(raw)))
+                .collect::<Vec<_>>(),
+        ))?;
+        Ok(Self {
+            count: b"rigzen.playlist-references.v1".to_vec(),
+            directory,
+            programs,
+            profile,
+            examples: 0,
+            both_sides: false,
+            rows,
+            playlist: Some(std::sync::Arc::new(playlist)),
+        })
+    }
+
+    // Extra examples can have earlier directory ordinals. Keep their choice
+    // numbers after the original sample in reports and profile comparisons.
+    pub(crate) fn reference_order(&self) -> Vec<u32> {
+        let mut ordinals: Vec<_> = self.programs.keys().copied().collect();
+        if self.both_sides {
+            let baseline = choose(&self.rows, self.examples);
+            ordinals.sort_by_key(|n| !baseline.contains(n));
+        }
+        ordinals
     }
 
     pub fn profile(&self) -> &DeviceProfile {
@@ -355,12 +463,20 @@ impl Library {
 
     pub fn summary(&self) -> Value {
         let mut coverage = BTreeMap::new();
+        let mut sides = BTreeMap::new();
         for name in self.profile.algorithm_names() {
             if name != BOOK.thru.name {
                 coverage.insert(name, [0usize; 2]);
+                sides.insert(name, [[0usize; 2]; 2]);
             }
         }
         for (ordinal, row) in &self.rows {
+            for (side, name) in row.names.iter().enumerate() {
+                if let Some(counts) = sides.get_mut(name.as_str()) {
+                    counts[side][0] += 1;
+                    counts[side][1] += usize::from(self.programs.contains_key(ordinal));
+                }
+            }
             for name in row.effects() {
                 if let Some(counts) = coverage.get_mut(name) {
                     counts[0] += 1;
@@ -378,11 +494,16 @@ impl Library {
             if captured > 0 {
                 covered += 1;
             }
-            examples.insert(name, json!({"available":available,"captured":captured}));
+            let [a, b] =
+                sides[name].map(|[total, taken]| json!({"available":total,"captured":taken}));
+            examples.insert(
+                name,
+                json!({"available":available,"captured":captured,"A":a,"B":b}),
+            );
         }
         json!({"format":"rigzen.h90-library","version":1,
             "algorithms":self.profile.algorithm_count(),"directory_programs":self.rows.len(),
-            "examples_per_algorithm":self.examples,"programs":self.programs.len(),
+            "examples_per_algorithm":self.examples,"both_sides":self.both_sides,"playlist_references":self.playlist.is_some(),"programs":self.programs.len(),
             "algorithms_available":examples.len()-missing.len(),"algorithms_covered":covered,
             "missing_algorithms":missing,"examples":examples,
             "defaults_verified":false,"save_verified":false,"device_write_allowed":false})
@@ -394,11 +515,22 @@ impl Library {
 pub fn read_library(
     profile: &DeviceProfile,
     examples_per_algorithm: usize,
+    exchange: impl FnMut(&[u8]) -> Result<Vec<u8>>,
+) -> Result<Library> {
+    read_library_selection(profile, examples_per_algorithm, false, exchange)
+}
+
+/// Extend the baseline with the first missing examples on each physical
+/// side. Never substitute a different side for a mapped controller.
+pub fn read_library_selection(
+    profile: &DeviceProfile,
+    examples_per_algorithm: usize,
+    both_sides: bool,
     mut exchange: impl FnMut(&[u8]) -> Result<Vec<u8>>,
 ) -> Result<Library> {
     ensure!(
-        examples_per_algorithm <= MAX_EXAMPLES,
-        "too many H90 library examples"
+        examples_per_algorithm <= MAX_EXAMPLES && (!both_sides || examples_per_algorithm != 0),
+        "invalid H90 library selection"
     );
     let count = exchange(&count_request())?;
     let n = count_rows(&count)?;
@@ -407,7 +539,7 @@ pub fn read_library(
     let rows = directory_rows(profile, n, &directory)?;
     let mut programs = BTreeMap::new();
     let mut remaining = MAX_BYTES;
-    for ordinal in choose(&rows, examples_per_algorithm) {
+    for ordinal in select(&rows, examples_per_algorithm, both_sides) {
         let row = &rows[&ordinal];
         let raw = (|| -> Result<_> {
             let reply = exchange(&wire::saved_query(&row.id))?;
@@ -431,6 +563,8 @@ pub fn read_library(
         programs,
         profile: profile.clone(),
         examples: examples_per_algorithm,
+        both_sides,
+        playlist: None,
         rows,
     })
 }

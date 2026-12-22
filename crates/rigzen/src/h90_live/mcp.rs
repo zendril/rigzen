@@ -55,7 +55,7 @@ struct Preview {
     /// Review a change, repeat and exact reversal for every eligible effect knob.
     #[serde(default)]
     exercise_knobs: bool,
-    /// Review reversible legacy position trials. Optional changes must exactly match position_trial entries.
+    /// Review reversible legacy position trials. Use listed position_trial entries, or one additional_position_trial alone.
     #[serde(default)]
     exercise_positions: bool,
     /// Propose the working-only save trial from h90_controls immediately after recall.
@@ -112,6 +112,38 @@ pub(super) fn live_changes(
 struct Apply {
     /// Exact edit_id of the approved latest preview.
     edit_id: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AssignmentDraft {
+    /// A new title for the separate, offline H90 draft.
+    name: String,
+    /// Effect side A or B from h90_controls.
+    side: char,
+    /// Exact assigned control name on the selected side.
+    control: String,
+    /// One listed assignment_draft action. Use {"preserve":true}, {"remove":true},
+    /// {"remove_all":true}, {"restore":true} or the verified replacement shape.
+    assignment: Value,
+    /// Optional number or exact choice label only with removal and a listed setting_after_removal domain.
+    setting: Option<Amount>,
+}
+
+impl AssignmentDraft {
+    pub(super) fn plan(self, session: &LiveSession, library: &Library) -> Result<Value> {
+        session.assignment_draft(
+            library,
+            &self.name,
+            self.side,
+            &self.control,
+            self.assignment,
+            self.setting.map(|v| match v {
+                Amount::Number(n) => json!(n),
+                Amount::Display(s) => json!(s),
+            }),
+        )
+    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -311,7 +343,7 @@ impl Server {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "List sides, units, ranges, original and working values plus save_probe for each eligible control. Check activation before describing an effect on the sound. Only exercise can use exercise_only entries from read_only_controls. save_coverage.test_revision is an optional working test proposal. Only the specified probe value is checked against the pinned writer. No device access.",
+        description = "List sides, units, ranges, original and working values plus save_probe for each eligible control. Check activation before describing an effect on the sound. Only exercise can use exercise_only entries from read_only_controls. save_coverage.test_revision is an optional working test proposal. Only the specified probe value is checked against the pinned writer. Assigned controls can offer assignment_draft actions for h90_assignment_draft. No device access.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -323,7 +355,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Preview 1 to 64 changes, a complete tone_yaml, restore, exercise_knobs, exercise_positions, or save_trial for the checked working proposal immediately after recall. Set exercise with changes for a reversible test, including exact exercise_only probes. For exercise_positions, only use exact position_trial entries from h90_controls. Use measured raw values or the exact display_choices from h90_controls for subsequent edits. Complete tones revert omitted edits and protect manual changes. Check save_projection before auditioning. Saving requires separate review. This replaces the previous preview. No device access.",
+        description = "Preview 1 to 64 changes, a complete tone_yaml, restore, exercise_knobs, exercise_positions, or save_trial for the checked working proposal immediately after recall. Set exercise with changes for a reversible test, including exact exercise_only probes. For exercise_positions use exact position_trial entries from h90_controls, or one additional_position_trial alone. An additional_measured_point is working-only. Use measured raw values or the exact display_choices from h90_controls for subsequent edits. Complete tones revert omitted edits and protect manual changes. Check save_projection before auditioning. Saving requires separate review. This replaces the previous preview. No device access.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -332,6 +364,27 @@ impl Server {
     )]
     fn h90_preview(&self, Parameters(preview): Parameters<Preview>) -> Response {
         Ok(self.call(|s| s.preview(preview)))
+    }
+
+    #[tool(
+        description = "Return a separately named private YAML draft for one assigned control. Use only actions listed by h90_controls for that exact side and control. Includes checked restoration for changed assignments. Cancels any pending edit. No hardware, file writes, edit approval or save.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    fn h90_assignment_draft(&self, Parameters(input): Parameters<AssignmentDraft>) -> Response {
+        Ok(self.call(|s| {
+            if let Some(log) = &mut s.journal {
+                log.pending = None;
+                ensure!(
+                    !log.stopped,
+                    "H90 session stopped. Inspect the journal before continuing"
+                );
+            }
+            input.plan(&s.session, &s.library)
+        }))
     }
 
     #[tool(
@@ -501,8 +554,9 @@ mod tests {
             assert_eq!(router.has_route("h90_apply"), attached);
             assert_eq!(router.has_route("h90_refresh"), attached);
             assert!(router.has_route("h90_save_preview"));
+            assert!(router.has_route("h90_assignment_draft"));
             assert!(!router.has_route("h90_save"));
-            assert_eq!(router.list_all().len(), 3 + 2 * usize::from(attached));
+            assert_eq!(router.list_all().len(), 4 + 2 * usize::from(attached));
         }
         let changes = json!([{"side":"A","control":"Gain","value":-1},{"side":"B","control":"Mix","value":35}]);
         let parse = |data| serde_json::from_value::<Preview>(data);

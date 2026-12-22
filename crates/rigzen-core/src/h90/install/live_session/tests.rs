@@ -1,4 +1,8 @@
 use super::*;
+#[path = "tests/additional.rs"]
+mod additional;
+#[path = "tests/assignments.rs"]
+mod assignments;
 #[path = "tests/rounded_time.rs"]
 mod rounded_time;
 use crate::h90::{

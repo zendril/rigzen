@@ -103,14 +103,8 @@ impl<'a> LibraryCreation<'a> {
             !draft.guarded_position || live.is_some(),
             "a measured H90 point requires an exercised working selection and live save"
         );
-        let name = draft.program.name.trim().to_lowercase();
         ensure!(
-            !name.is_empty()
-                && name != "init program"
-                && target
-                    .entries
-                    .values()
-                    .all(|e| e.name.trim().to_lowercase() != name),
+            target.available_name(&draft.program.name),
             "reserved or existing H90 program name"
         );
         let mut reserved = target.reserved();
@@ -172,6 +166,9 @@ impl<'a> LibraryCreation<'a> {
         });
         if let Some(actions) = draft.report.get("assignment_actions") {
             preview["assignment_actions"] = actions.clone();
+        }
+        if let Some(copies) = draft.report.get("controller_free_copies") {
+            preview["controller_free_copies"] = copies.clone();
         }
         if let Some(session) = live {
             preview["format"] = "rigzen.h90.live-save".into();
@@ -719,6 +716,205 @@ b: {algorithm: Spring, reference: 2}
         assert!(review.verify(log).is_err());
         returning.log.after.edit_marker = Some(1);
         assert!(review.verify(&returning.log).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn adopt_only_an_exact_native_save_and_keep_its_source_protected() -> Result<()> {
+        let (base, library) = fixture()?;
+        let slot = 42;
+        let review = LibraryCreation::prepare(&base, &library, SOURCE, slot, None)?;
+        let mut creation = Probe::new(base.clone(), slot, "ok");
+        let id = review.preview()["create_id"].as_str().unwrap().to_owned();
+        review.authorize(&id, true, true)?.deliver(&mut creation)?;
+        let (saved, _, _) = observation(&creation.sim.state, 99, &[])?;
+        let references = Library::from_playlist(saved.clone())?;
+        let native = NativeLibrary::new(&references)?;
+        let variation = native.adopt(slot, "Private variation")?;
+        assert_eq!(variation["adoption"]["original_verified"], true);
+        assert_eq!(variation["adoption"]["working_edits_included"], false);
+        assert_eq!(variation["device_writes"], 0);
+        assert_eq!(variation["recall_verified"], false);
+        assert_eq!(variation["changed_assignments"], json!([0, 0]));
+        let yaml = variation["yaml"].as_str().unwrap().as_bytes();
+        let mut expected = NativeLibrary::new(&library)?.compile(SOURCE, None)?.program;
+        expected.name = "Private variation".into();
+        assert!(native.compile(yaml, None)?.program == expected);
+        assert!(native.adopt(slot, " New PAIR ").is_err());
+        assert!(native.adopt(1, "Private variation").is_err());
+        assert!(
+            NativeLibrary::new(&library)?
+                .adopt(slot, "Private variation")
+                .is_err()
+        );
+        assert!(NativeLibrary::new(&library)?.compile(yaml, None).is_err());
+        assert!(LibraryCreation::prepare(&saved, &references, yaml, slot, None).is_err());
+        let mut stale = variation["definition"].clone();
+        stale["a"]["reference"]["sha256"] = "stale".into();
+        assert!(native.compile(&serde_json::to_vec(&stale)?, None).is_err());
+        let mut aliases = saved.clone();
+        aliases.entries.insert(41, aliases.entries[&slot].clone());
+        assert!(aliases.adoption_source(slot)?.is_none());
+        let mut no_manifest = saved;
+        no_manifest.manifest = None;
+        assert!(Library::from_playlist(no_manifest).is_err());
+        Ok(())
+    }
+
+    fn adoption_fixture(
+        base: &Playlist,
+        library: &Library,
+        bpm: f32,
+        thru_kill_dry: Option<u32>,
+    ) -> Result<(Library, builder::NativeProgram)> {
+        use crate::h90::source::PropertyValue;
+        let slot = 42;
+        let one = std::str::from_utf8(SOURCE)?.split_once("\nb:").unwrap().0;
+        let source = if thru_kill_dry.is_some() {
+            one.as_bytes()
+        } else {
+            SOURCE
+        };
+        let review = LibraryCreation::prepare(base, library, source, slot, None)?;
+        let ids = Ids::read(review.candidate())?.0;
+        let mut saved = base.clone();
+        let mut program = NativeLibrary::new(library)?.compile(source, None)?.program;
+        program.program.get_mut(&23).unwrap().scalar = PropertyValue::Float(bpm);
+        if let Some(n) = thru_kill_dry {
+            program.effects[1].properties.get_mut(&6).unwrap().scalar = PropertyValue::Integer(n);
+        }
+        let raw = program.build_with(&ids)?;
+        saved.entries.insert(
+            slot,
+            Entry::decode_target(raw.into(), base.device_profile()?)?,
+        );
+        let (verified, _, _) = observation(&saved, 99, &[])?;
+        Ok((Library::from_playlist(verified)?, program))
+    }
+
+    #[test]
+    fn adopted_thru_keeps_its_own_verified_kill_dry_without_widening_the_editor() -> Result<()> {
+        use crate::h90::source::PropertyValue;
+        let (base, library) = fixture()?;
+        for (bpm, choice, label) in [(126.123, 1, "off"), (127.5, 2, "on")] {
+            let (references, mut expected) = adoption_fixture(&base, &library, bpm, Some(choice))?;
+            let native = NativeLibrary::new(&references)?;
+            let adoption = native.adopt(42, "Thru variation")?;
+            let doc = &adoption["definition"];
+            assert!(doc.get("b").is_none());
+            assert_eq!(doc["program"]["thru_b"]["kill_dry"], label);
+            assert_eq!(
+                doc["program"]["thru_b"]["sha256"],
+                doc["a"]["reference"]["sha256"]
+            );
+            expected.name = "Thru variation".to_owned();
+            let compile = |source: &Value| native.compile(&serde_json::to_vec(source)?, None);
+            assert!(compile(doc)?.program == expected);
+            let mut edit = doc.clone();
+            edit["program"]["tempo_bpm"] = json!(115.25);
+            expected.program.get_mut(&23).unwrap().scalar = PropertyValue::Float(115.25);
+            assert!(compile(&edit)?.program == expected);
+            for (key, val) in [
+                ("inherit_saved", json!(41)),
+                ("sha256", json!("changed")),
+                ("kill_dry", json!("global")),
+                ("bypass", json!(true)),
+            ] {
+                let mut changed = edit.clone();
+                changed["program"]["thru_b"][key] = val;
+                assert!(compile(&changed).is_err(), "{key}");
+            }
+            edit["b"] = doc["a"].clone();
+            assert!(compile(&edit).is_err());
+        }
+        let (unsupported, _) = adoption_fixture(&base, &library, 120., Some(3))?;
+        assert!(
+            NativeLibrary::new(&unsupported)?
+                .adopt(42, "Thru variation")
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn adopted_tempo_requires_the_exact_source_and_keeps_the_entry_grid() -> Result<()> {
+        use crate::h90::source::PropertyValue;
+        use crate::source::Adjustment;
+        let (base, library) = fixture()?;
+        let slot = 42;
+        let archive = |bpm| adoption_fixture(&base, &library, bpm, None);
+        let (references, mut expected) = archive(126.123)?;
+        let native = NativeLibrary::new(&references)?;
+        let report = native.adopt(slot, "Tempo variation")?;
+        let doc = &report["definition"];
+        let marker = &doc["program"]["tempo_bpm"];
+        assert_eq!(marker["inherit_saved"], slot);
+        assert_eq!(marker["bpm"], "126.123");
+        assert_eq!(marker["sha256"], doc["a"]["reference"]["sha256"]);
+        assert_eq!(report["adoption"]["original_verified"], true);
+        assert_eq!(report["device_writes"], 0);
+        let yaml = report["yaml"].as_str().unwrap().as_bytes();
+        expected.name = "Tempo variation".to_owned();
+        assert!(native.compile(yaml, None)?.program == expected);
+        let revision = |at: &str, control: &str, value| {
+            native.compile(
+                yaml,
+                Some(&[Adjustment {
+                    at: at.into(),
+                    control: control.into(),
+                    value,
+                    scene: None,
+                }]),
+            )
+        };
+        let revised = revision("layout", "routing", json!("series"))?;
+        expected.routing = "series".to_owned();
+        assert!(revised.program == expected);
+        assert!(
+            native
+                .compile(revised.report()["yaml"].as_str().unwrap().as_bytes(), None)?
+                .program
+                == expected
+        );
+        let edited = revision("program", "tempo_bpm", json!(112.25))?;
+        assert!(edited.program.program[&23].scalar == PropertyValue::Float(112.25));
+        assert_eq!(
+            edited.report()["definition"]["program"]["tempo_bpm"],
+            112.25
+        );
+        assert!(revision("program", "tempo_bpm", json!(126.123)).is_err());
+        assert!(revision("program", "output_gain_db", marker.clone()).is_err());
+        for (path, value) in [
+            ("/program/tempo_bpm/bpm", json!("126.124")),
+            ("/program/tempo_bpm/sha256", json!("changed")),
+            ("/program/tempo_bpm/inherit_saved", json!(41)),
+            ("/program/tempo_bpm", json!(126.123)),
+            ("/a/reference", json!(slot)),
+            ("/b/reference", json!(slot)),
+            ("/b/reference/side", json!("A")),
+            ("/b", Value::Null),
+        ] {
+            let mut changed = doc.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            assert!(
+                native
+                    .compile(&serde_json::to_vec(&changed)?, None)
+                    .is_err(),
+                "{path}"
+            );
+        }
+        assert!(NativeLibrary::new(&library)?.compile(yaml, None).is_err());
+        let (other, _) = archive(126.124)?;
+        assert!(NativeLibrary::new(&other)?.compile(yaml, None).is_err());
+        let (ordinary, _) = archive(126.25)?;
+        let normal = NativeLibrary::new(&ordinary)?.adopt(slot, "Tempo variation")?;
+        assert_eq!(normal["definition"]["program"]["tempo_bpm"], 126.25);
+        let (out_of_range, _) = archive(19.999)?;
+        assert!(
+            NativeLibrary::new(&out_of_range)?
+                .adopt(slot, "Tempo variation")
+                .is_err()
+        );
         Ok(())
     }
 

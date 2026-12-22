@@ -1,7 +1,9 @@
 //! One connected QC grid with a known empty return position.
 //! Creation and revisions have separate approvals. A session can be
 //! reconstructed only by checking every original native readback.
-use super::{Address, Draft, Operation, action::Action, blank_review, mics, setting_key, sparse};
+use super::{
+    Address, Draft, Operation, action::Action, blank_review, catalog_mic, setting_key, sparse,
+};
 use crate::{
     digest,
     qc::{
@@ -27,12 +29,15 @@ mod rehearsal;
 mod reopen;
 mod routing;
 pub(in crate::qc) use lanes::scope as mixer_scope;
-pub(super) use sidechain::candidate as sidechain_candidate;
-pub(in crate::qc) use sidechain::{require_no_sidechain, scope as sidechain_scope};
+pub(in crate::qc) use sidechain::qualification::trial_scope as sidechain_trial_scope;
+use sidechain::require_no_sidechain;
+pub(in crate::qc) use sidechain::scope as sidechain_scope;
+pub(super) use sidechain::{Selector as SidechainSelector, candidate as sidechain_candidate};
 mod scenes;
 mod sidechain;
+pub use sidechain::qualification::{QualifiedSidechain, SidechainTrial};
 pub(super) mod stereo;
-pub(in crate::qc) use stereo::scope as stereo_scope;
+pub(in crate::qc) use stereo::discovery as stereo_scope;
 mod start;
 #[cfg(test)]
 mod tests;
@@ -53,6 +58,9 @@ pub struct Placement {
 }
 
 struct History {
+    // Reconstructed only from a verified extension. The next structural
+    // change supersedes this value even if the final shape looks similar.
+    last_structure: Option<&'static str>,
     baseline: VacantGrid,
     defaults: Settings,
     start_id: String,
@@ -95,6 +103,7 @@ impl Placement {
             .verified(Some((record, receipt)), read, independent)?;
         let defaults = phase.bound.inspect(phase.current.working_grid(), true)?;
         let history = History {
+            last_structure: None,
             baseline: self.baseline,
             defaults: defaults.clone(),
             revision: 0,
@@ -250,8 +259,12 @@ impl Session {
         self,
         draft: &Draft,
     ) -> Result<(VacantGrid, VacantGrid, Value, Option<AssetLibrary>)> {
-        ensure!(!self.bound.stereo(), "QC stereo control is working-only");
-        self.into_discard(draft)
+        let route = self.bound.saved_route(self.current.working_grid())?;
+        let (original, current, mut state, library) = self.into_discard(draft)?;
+        if let Some(route) = route {
+            state["checked_route"] = route;
+        }
+        Ok((original, current, state, library))
     }
 
     pub(in crate::qc) fn into_discard(

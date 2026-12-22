@@ -8,13 +8,25 @@ use crate::qc::{
     wire::catalog_rehearse::synthetic,
 };
 
+mod trials;
+
+const PARAM: usize = 6;
+
 fn fixture() -> Result<(Catalog, Draft, Preset)> {
-    let mut catalog = Catalog::from_target(&sidechain_catalog())?;
+    fixture_for(MODEL)
+}
+
+fn fixture_for(sink: u32) -> Result<(Catalog, Draft, Preset)> {
+    fixture_with(sink, &sidechain_catalog())
+}
+
+fn fixture_with(sink: u32, raw: &[u8]) -> Result<(Catalog, Draft, Preset)> {
+    let mut catalog = Catalog::from_target(raw)?;
     catalog.add_observations(
         &catalog.target_sha()?,
         &digest(b"device"),
         [(
-            MODEL,
+            sink,
             Measurement {
                 bypass: true,
                 ..Default::default()
@@ -23,13 +35,15 @@ fn fixture() -> Result<(Catalog, Draft, Preset)> {
         .into(),
     )?;
     let draft = Draft::parse(
-        br#"format: rigzen.tone
+        r#"format: rigzen.tone
 version: 1
 name: Key
 blocks:
   R1C1: {id: 10}
   R1C3: {id: 5018}
-"#,
+"#
+        .replace("5018", &sink.to_string())
+        .as_bytes(),
         &catalog,
     )?;
     let mut grid = Preset::decode(neutral_grid()?.as_slice())?;
@@ -50,7 +64,7 @@ blocks:
         }
         r.input_control[0].sidechain_source_flag = Some(false);
     }
-    for (col, id) in [(0, 10), (2, MODEL)] {
+    for (col, id) in [(0, 10), (2, sink)] {
         let b = &mut grid.chains[0].models[col];
         *b = synthetic(&catalog.trial(id)?);
         b.sidechain_source_flag = Some(false);
@@ -59,8 +73,9 @@ blocks:
         grid.bypass[0].columns[col].scenes = vec![Flag { bypass: false }; 8];
     }
     let b = &mut grid.chains[0].models[2];
-    b.params.resize_with(9, Default::default);
-    b.params[6] = Param {
+    b.params
+        .resize_with(catalog.native_parameter_count(sink)?, Default::default);
+    b.params[catalog.sidechain_control(sink).unwrap().0] = Param {
         expression: Some(0),
         expression_min: Some(0.0),
         expression_max: Some(1.0),
@@ -80,11 +95,75 @@ blocks:
     Ok((catalog, draft, grid))
 }
 
+impl Session {
+    pub(in crate::qc) fn sidechain_save_sample() -> Result<(Self, Draft, Catalog)> {
+        let (catalog, draft, mut grid) = fixture()?;
+        let target = draft.revise(&catalog, "R1C3", "sidechain", None, json!("R1C1"))?;
+        let observed = grid.encode_to_vec();
+        enable(&mut grid);
+        let enabled = grid.encode_to_vec();
+        let read = |t, pos, dirty, raw: &[u8]| {
+            VacantGrid::example(
+                t,
+                pos,
+                dirty,
+                super::super::tests::listing(),
+                &sidechain_catalog(),
+                raw.to_vec(),
+            )
+        };
+        let make = || {
+            let bound = Binding::new(&draft, &catalog, Purpose::Working)?;
+            let defaults = bound.inspect(&observed, true)?;
+            let session = Session {
+                history: History {
+                    last_structure: None,
+                    baseline: read(1, 4, false, &rehearsal::blank(true)?.encode_to_vec())?,
+                    defaults: defaults.clone(),
+                    start_id: digest(b"synthetic start"),
+                    revision: 1,
+                },
+                current: read(2, 7, true, &observed)?,
+                actual: defaults,
+                bound,
+                pending: json!([]),
+                manual_revision: None,
+            };
+            session.preview(&target, &catalog, read(3, 7, true, &observed)?)
+        };
+        let edit = make()?;
+        let id = edit.review()["build_id"].as_str().unwrap().to_owned();
+        let mut permit = edit.authorize(&id)?;
+        let reads = |n| {
+            read(
+                4 + n as u64,
+                7,
+                true,
+                if n == 0 { &observed } else { &enabled },
+            )
+        };
+        let record = permit.record()?;
+        permit.begin(reads(0)?)?;
+        permit.request(1)?;
+        permit.accept(reads(1)?)?;
+        let receipt = serde_json::to_vec_pretty(&permit.completed_report()?)?;
+        let session = make()?.verify(
+            Some((&record, &receipt)),
+            reads,
+            read(6, 7, true, &enabled)?,
+        )?;
+        Ok((session, target, catalog))
+    }
+}
+
 fn enable(p: &mut Preset) {
     p.chains[0].models[0].sidechain_source_flag = Some(true);
     let sink = &mut p.chains[0].models[2];
     sink.sidechain_sink_flag = Some(true);
-    sink.params[6]
+    sink.params
+        .iter_mut()
+        .find(|p| !p.dynamic_steps.is_empty())
+        .unwrap()
         .param_values
         .fill(ParamValue::from_float(1.0));
 }
@@ -148,6 +227,68 @@ fn existing_verified_pair_can_choose_the_one_observed_source_and_turn_it_off() -
     assert_eq!(current["working"]["R1C3"]["sidechain"], "R1C1");
     let physical = d.revise(&c, "R1C3", "sidechain", None, json!("In 1"))?;
     assert!(old.continuation(&physical, &c, Purpose::Working).is_err());
+    Ok(())
+}
+
+#[test]
+fn matching_sources_check_the_real_sink_and_never_send_a_catalog_ordinal() -> Result<()> {
+    for (id, index) in [
+        (5018, 6),
+        (5019, 6),
+        (5020, 6),
+        (5021, 6),
+        (16007, 1),
+        (16008, 6),
+        (16013, 6),
+        (24004, 10),
+        (24007, 10),
+    ] {
+        let (catalog, draft, mut grid) = fixture_for(id)?;
+        let proposed = draft.revise(&catalog, "R1C3", "sidechain", None, json!("R1C1"))?;
+        let current = Binding::new(&draft, &catalog, Purpose::Working)?;
+        let next = current.continuation(&proposed, &catalog, Purpose::Working)?;
+        let before = grid.encode_to_vec();
+        let initial = current.inspect(&before, false)?;
+        let delta = Delta::new(&initial, &initial, &initial, &next, &before, Some(&catalog))?;
+        assert_eq!(delta.review["sidechain"]["model"], id);
+        assert_eq!(delta.steps.len(), 1);
+        let (_, request) = delta.steps[0].request(&next, 2, 0)?;
+        wire::match_scalar(&request, 2, 0, 2, index, 1.0)?;
+        enable(&mut grid);
+        let after = grid.encode_to_vec();
+        delta.steps[0].compare(&next, &before, &after)?;
+        assert_eq!(next.saved_route(&after)?.unwrap()["model"], id);
+        assert!(scalar(&proposed, &after, Slot::cell(0, 2), id, index, 0.0).is_err());
+        let off = proposed.revise(&catalog, "R1C3", "sidechain", None, json!("Off"))?;
+        let cleared = next.continuation(&off, &catalog, Purpose::Working)?;
+        let undo = Delta::new(
+            &initial,
+            &initial,
+            &initial,
+            &cleared,
+            &after,
+            Some(&catalog),
+        )?;
+        assert_eq!(undo.projected, before);
+        let (_, request) = undo.steps[0].request(&cleared, 3, 0)?;
+        wire::match_scalar(&request, 3, 0, 2, index, 0.)?;
+        grid.chains[0].models[2].hash = if id == MODEL { 5021 } else { MODEL };
+        assert!(next.saved_route(&grid.encode_to_vec()).is_err());
+        grid.chains[0].models[2].hash = id;
+        grid.chains[0].models[2].params.pop();
+        assert!(next.saved_route(&grid.encode_to_vec()).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn another_shape_or_different_declaration_is_not_an_authorized_selector() -> Result<()> {
+    let catalog = Catalog::from_target(&sidechain_catalog())?;
+    for id in [16011, 16012] {
+        assert!(catalog.sidechain_control(id).is_some());
+        assert!(Selector::declared(&catalog, id).is_none());
+        assert!(scope(&catalog, id).is_none());
+    }
     Ok(())
 }
 

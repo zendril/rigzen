@@ -100,6 +100,15 @@ impl<'a> Journal<'a> {
     }
 
     pub(super) fn editing(&self) -> Result<()> {
+        self.discardable()?;
+        ensure!(
+            !self.dir.join(qualify::DIR).try_exists()?,
+            "a QC sidechain trial was attempted. Only a fully verified trial can be discarded"
+        );
+        Ok(())
+    }
+
+    pub(super) fn discardable(&self) -> Result<()> {
         ensure!(
             !self.dir.join("finish").try_exists()? && !self.dir.join("discard").try_exists()?,
             "a save or discard was attempted. Read tone status offline. Do not repeat"
@@ -126,7 +135,14 @@ impl<'a> Journal<'a> {
             let kind = item.file_type()?;
             match key {
                 START | "tone.yaml" | "session.lock" if kind.is_file() => continue,
-                "before" | "check" | "switch" | "placement" | "defaults" | "finish" | "discard"
+                qualify::DIR
+                | "before"
+                | "check"
+                | "switch"
+                | "placement"
+                | "defaults"
+                | "finish"
+                | "discard"
                     if kind.is_dir() =>
                 {
                     continue;
@@ -142,6 +158,11 @@ impl<'a> Journal<'a> {
             }
         }
         ensure!(count <= 999999, "excessive session length");
+        ensure!(
+            !self.dir.join(qualify::DIR).try_exists()?
+                || (count == 1 && !self.dir.join("finish").try_exists()?),
+            "unexpected competing QC sidechain trial and edits or save"
+        );
         for n in 1..=count {
             ensure!(
                 self.revision(n).symlink_metadata()?.is_dir(),
@@ -498,6 +519,20 @@ impl<'a> Journal<'a> {
         count_writes(result, requests, 0)
     }
 
+    fn plan_discard(
+        &self,
+        session: Session,
+        draft: &Draft,
+        isolation: Isolation,
+    ) -> Result<CatalogDiscard> {
+        let trial = self.dir.join(qualify::DIR);
+        if trial.try_exists()? {
+            qualify::checked(&trial, self.catalog, session)?.discard(draft, isolation)
+        } else {
+            CatalogDiscard::new(session, draft, isolation)
+        }
+    }
+
     pub(super) fn discard(
         &self,
         session: Session,
@@ -505,8 +540,8 @@ impl<'a> Journal<'a> {
         isolation: Isolation,
         approval: Option<&str>,
     ) -> Result<Value> {
-        self.editing()?;
-        let plan = CatalogDiscard::new(session, draft, isolation)?;
+        self.discardable()?;
+        let plan = self.plan_discard(session, draft, isolation)?;
         let Some(id) = approval else {
             return Ok(plan.review().clone());
         };
@@ -524,7 +559,7 @@ impl<'a> Journal<'a> {
         );
         let review: Value = serde_json::from_slice(&archive::member(&dir, "build.json")?)?;
         let isolation = serde_json::from_value(review["isolation"].clone())?;
-        let plan = CatalogDiscard::new(session, draft, isolation)?;
+        let plan = self.plan_discard(session, draft, isolation)?;
         equal(
             &dir,
             "build.json",
@@ -563,7 +598,21 @@ impl<'a> Journal<'a> {
                 ));
             }
         };
-        let mut report = session.status()?;
+        let trial = self.dir.join(qualify::DIR);
+        let mut report = if trial.try_exists()? {
+            match qualify::checked(&trial, self.catalog, self.reload(n)?) {
+                Ok(proof) => proof.status()?,
+                Err(e) => {
+                    return Ok(interrupted(
+                        "sidechain_qualification",
+                        Some(session.status()?),
+                        &format!("{e:#}"),
+                    ));
+                }
+            }
+        } else {
+            session.status()?
+        };
         report["last_verified_only"] = true.into();
         report["device_access"] = false.into();
         let finish = self.dir.join("finish");

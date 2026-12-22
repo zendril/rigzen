@@ -11,7 +11,7 @@ pub(super) fn id() -> u32 {
     models::lane(Role::Mixer)
 }
 
-fn controls() -> impl Iterator<Item = (usize, String)> {
+pub(super) fn controls() -> impl Iterator<Item = (usize, String)> {
     models::fields(id())
         .into_iter()
         .flatten()

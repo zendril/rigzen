@@ -195,10 +195,20 @@ fn parallel_save() -> Result<(
     CatalogSaveEvidence,
 )> {
     let (session, draft) = crate::tone::catalog_session::Session::parallel_save_sample()?;
+    let evidence = saved_reads(&session)?;
+    Ok((session, draft, evidence))
+}
+
+fn saved_reads(session: &crate::tone::catalog_session::Session) -> Result<CatalogSaveEvidence> {
+    let title = session.status()?["name"].as_str().unwrap().to_owned();
     let (prior, catalog) = session.current().target_data();
     let start = prior.len() - (256 - usize::from(POS)) * 2;
     let mut saved = prior.to_vec();
-    let row = [field(10, b"Test.pb"), field(26, b"Test")].concat();
+    let row = [
+        field(10, format!("{title}.pb").as_bytes()),
+        field(26, title.as_bytes()),
+    ]
+    .concat();
     saved.splice(start..start + 2, field(58, &row));
     let working = session.current().working_grid();
     let created = |time: u64, preset: Vec<u8>| CreatedGrid {
@@ -211,7 +221,7 @@ fn parallel_save() -> Result<(
         catalog: catalog.to_vec(),
     };
     let mut recalled = Preset::decode(working)?;
-    recalled.name = "Test".into();
+    recalled.name = title;
     let evidence = CatalogSaveEvidence {
         before: VacantGrid::example(51, POS, true, prior.to_vec(), catalog, working.to_vec())?,
         created: created(52, working.to_vec()),
@@ -229,7 +239,7 @@ fn parallel_save() -> Result<(
             libraries: [None, None],
         },
     };
-    Ok((session, draft, evidence))
+    Ok(evidence)
 }
 
 #[test]

@@ -188,7 +188,7 @@ pub(super) fn available(
     effect: &Effect,
     name: &str,
     side: char,
-) -> impl Iterator<Item = (String, Value)> {
+) -> impl Iterator<Item = (String, String, Value)> {
     groups(effect, name, side)
         .unwrap_or_default()
         .into_iter()
@@ -199,7 +199,7 @@ pub(super) fn available(
             if let Some(domain) = group.setting {
                 info["setting_after_removal"] = json!(domain);
             }
-            (label.to_owned(), info)
+            (group.records[0].target.clone(), label.to_owned(), info)
         })
 }
 
@@ -348,7 +348,7 @@ pub(super) fn named(
     effect: &Effect,
     name: &str,
     profile: &DeviceProfile,
-) -> impl Iterator<Item = (String, Value)> {
+) -> impl Iterator<Item = (String, String, Value)> {
     native_edit::mapped_objects(name, effect, profile)
         .into_iter()
         .map(|(label, (key, domain))| {
@@ -358,6 +358,7 @@ pub(super) fn named(
                 .filter(|r| r.target == key)
                 .count();
             (
+                key.to_owned(),
                 label.to_owned(),
                 json!({"kind":"existing_controllers","records":count,
             "remove":count==1,"remove_all":count>1,"restore":true,"working_write":false,

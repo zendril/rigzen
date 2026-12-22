@@ -56,6 +56,8 @@ impl Slot {
 
 pub(super) struct Binding {
     pub draft: Draft,
+    /// True only on a route reconstructed from a full verified recall.
+    pub reopened: bool,
     pub blocks: BTreeMap<Slot, Trial>,
     pub controls: BTreeMap<Slot, SessionControls>,
     pub coupled: coupled::Groups,
@@ -87,7 +89,7 @@ impl Binding {
         );
         Self::checked(draft, catalog, purpose)
     }
-    fn checked(draft: &Draft, catalog: &Catalog, purpose: Purpose) -> Result<Self> {
+    pub(super) fn checked(draft: &Draft, catalog: &Catalog, purpose: Purpose) -> Result<Self> {
         let checked = Draft::parse(&serde_json::to_vec(&draft.doc)?, catalog)?;
         ensure!(
             checked.id()? == draft.id()? && checked.library == draft.library,
@@ -147,6 +149,7 @@ impl Binding {
         };
         Ok(Self {
             draft: checked,
+            reopened: false,
             mixer,
             blocks,
             controls,
@@ -160,7 +163,15 @@ impl Binding {
     pub fn continuation(&self, draft: &Draft, catalog: &Catalog, purpose: Purpose) -> Result<Self> {
         self.draft.check_retained(draft)?;
         sidechain::continuation(&self.draft, draft, catalog, purpose)?;
-        let next = Self::checked(draft, catalog, purpose)?;
+        ensure!(
+            !self.reopened
+                || draft
+                    .sidechain_selector
+                    .is_none_or(|s| s.qualified_grid.is_none()),
+            "qualified sidechain edits require a new vacant session"
+        );
+        let mut next = Self::checked(draft, catalog, purpose)?;
+        next.reopened = self.reopened;
         ensure!(
             self.stereo() == next.stereo()
                 && !self.draft.changes_routing(&next.draft)
@@ -242,6 +253,7 @@ impl Binding {
             }
             let (row, c) = (usize::from(column.row()), column.column());
             block.check_looper(bytes, row, c.into(), insertion)?;
+            block.check_room(bytes, row, c.into(), insertion)?;
             self.coupled
                 .inspect(column, bytes, insertion, &mut values)?;
             self.microphones
@@ -366,7 +378,7 @@ impl Binding {
                 Key::Bypass(None) => block["bypass"] = display,
                 Key::Bypass(Some(s)) => block["bypass"][s.to_string()] = display,
                 Key::File(i) => block["assets"][*i] = display,
-                Key::Mic(i) => block["controls"][setting_key(self.blocks[column].id, *i)] = display,
+                Key::Mic(i) => block["controls"][catalog_mic::key(*i)] = display,
                 Key::Multivoicer => {
                     if let Some(fields) = display.as_object() {
                         for (key, value) in fields {
@@ -412,7 +424,7 @@ impl Binding {
             }
             Key::Stereo => row["control"] = stereo::KEY.into(),
             Key::Bypass(_) => row["control"] = "bypass".into(),
-            Key::Mic(i) => row["control"] = setting_key(self.blocks[column].id, *i).into(),
+            Key::Mic(i) => row["control"] = catalog_mic::key(*i).into(),
             Key::Multivoicer => {
                 row["control"] = "Multivoicer group".into();
                 row["affected_settings"] = 5.into();
@@ -498,7 +510,7 @@ impl Binding {
                 }
                 Key::File(channel) => block.assets[*channel] = serde_json::from_value(value)?,
                 Key::Mic(i) => {
-                    block.controls.insert(setting_key(block.id, *i), value);
+                    block.controls.insert(catalog_mic::key(*i), value);
                 }
                 Key::Multivoicer => {
                     let Raw::Multivoicer(active) = raw else {

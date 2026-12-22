@@ -487,7 +487,7 @@ impl Document {
         let selector = self
             .blocks
             .get(at)
-            .is_some_and(|b| mics::selector(b.id, key).is_some());
+            .is_some_and(|b| catalog_mic::selector(b.id, key).is_some());
         if let Some(letter) = scene {
             ensure!(
                 !selector && SCENES.contains(&letter),
@@ -540,7 +540,7 @@ impl Document {
 
     fn edit(&mut self, at: &str, key: &str, scene: Option<char>, value: Value) -> Result<()> {
         if let Some(block) = self.blocks.get_mut(at)
-            && mics::selector(block.id, key).is_some()
+            && catalog_mic::selector(block.id, key).is_some()
         {
             ensure!(
                 scene.is_none() && value.is_object(),

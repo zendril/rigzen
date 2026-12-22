@@ -29,11 +29,24 @@ The controls report includes `save_projection.status` for the current sound. Pre
 
 Check `save_projection.recall_checks` even when the draft round-trips. A `position_rounding` warning shows the requested Flanger Speed Mod value, its normalized position and the value obtained by converting that position back on the 0–99 scale in single precision. An `unstored_subdivision` warning identifies a linked timing control with sync off and no matching saved subdivision. Verify the full working data after selection in both cases. Neither warning predicts the firmware's behavior or changes the requested value.
 
+New saves reject Flanger Speed Mod entries that lose precision on that scale. Only 55 has the specific repeated failure recorded below. Review `alternative_requests` and audition a new value before a new save. When VocalShift Delay C lacks a stored subdivision, `known_intermittent_recall` identifies the affected control and `save_coverage.trial_restriction` explains why Rigzen omits the combined trial. An explicit edit can still be reviewed and saved. Compare the complete recall including the inactive subdivision.
+
 A control can have a successful offline probe and a separate `save_restriction`. For MicroPitch Shape, the alternate label on the rate control prevents binding the same controls after a fresh selection. The projection stays `working_only` until Shape returns to LFO. The automatic test skips that selector and any Flanger probe with a rounding warning. Check `save_coverage.omitted_from_trial` for these exceptions.
 
 Some controls require a standalone edit after a successful exercise in the current selection. For Pump Control, Auto Engage and Retrig Src, use the offered selector exercise. For the measured times on Wormhole and SP2016 Reverb, use the offered position trial with tempo sync off. The original and edited points must keep the same dormant zero subdivision. After a complete reversal, preview just the one change and check its projection. A fresh selection needs fresh evidence. The combined trial omits these controls.
 
-The same standalone rule applies to the measured Compressor on Sculpt, Treble and Compressor on EQ Compressor, Sustain on CrushStation, Toe A and Toe B on PitchFlex, Head 1–4 Div on Head Space and the unsynced Instant Flanger LFO Rate. Each requires a complete position exercise on the current selection, including the repeat and exact return. Use the offered point only. Restore all other changes before saving. A missing or nonzero stored timing subdivision blocks this save.
+The same standalone rule applies to the measured Compressor on Sculpt, Treble and Compressor on EQ Compressor, Sustain on CrushStation, Toe A and Toe B on PitchFlex, Head 1–4 Div on Head Space and the unsynced Instant Flanger LFO Rate. Each requires a complete position exercise on the current selection, including the repeat and exact return. Use the offered point only. Restore all other changes before saving. A missing or changed stored timing subdivision blocks the save.
+
+Five other measured controls can preserve a nonzero subdivision with sync off. The profile specifies the exact stored code for each control. The reference, both working measurements, the saved object and the new recall must all retain that code. Use the normal single-control exercise and save review. The subdivision itself cannot be changed by this operation.
+
+| Algorithm | Measured control | Stored subdivision |
+| --- | --- | --- |
+| PolySynth | Freeze Rel | 20 |
+| PolySynth | LFO Rate | 18 |
+| PolyFlex | Flex Time, Return Time | 18 |
+| Sticky Tape | Flange Length | 6 |
+
+A different code on a different example needs its own evidence. These checks do not establish physical recall of a changed timing value.
 
 The private saved definition retains the exact `measured` scalar and includes `position` only for fields that store both. Keep both fields unchanged. Reopening that definition can compare the saved file for recall. It cannot authorize another import or supply exercise evidence. The original working display and position must still match on recall, including on effects that store only the scalar.
 
@@ -120,7 +133,7 @@ On 38 recalled examples from firmware 1.13.3.91, all 286 previously successful e
 
 A later profile check on the same 38 examples added 49 successful independent save probes. The 14 measured knobs and one restricted selector in those histories bring that set to **431 of 441**. The other ten controls have an extra saved taper field. A working-only preview may report a `preserved_taper_test` after testing a scalar change and preserving that field byte for byte on a copy. The additional value might override the change on the pedal. Rigzen excludes these cases from automatic proposals and ordinary saves.
 
-After the [additional exercises](h90-native.md#additional-verified-timing-and-menu-controls), **455 of 470** editable knobs passed an offline save probe on the same 38 examples. This includes 11 more measured endpoints whose private definitions are bound to the exact pinned reference. Of the 15 remaining readings, ten have the extra taper field described above. Five have a nonzero inactive subdivision, covering PolySynth Freeze Rel and LFO Rate, PolyFlex Flex Time and Return Time, and Sticky Tape Flange Length. All 15 stay working-only. Rigzen still blocks a live save with the MicroPitch label change or a change to Flanger Speed Mod 55 even when the field itself can be encoded.
+After the [additional exercises](h90-native.md#additional-verified-timing-and-menu-controls), **455 of 470** editable knobs passed an offline save probe on the same 38 examples. This includes 11 more measured endpoints whose private definitions are bound to the exact pinned reference. Of the 15 remaining readings, ten have the extra taper field described above. Five have a nonzero inactive subdivision, covering PolySynth Freeze Rel and LFO Rate, PolyFlex Flex Time and Return Time, and Sticky Tape Flange Length. Those 15 readings were working-only in that check. The five timing controls now have the separate checks described above. The ten controls with an unverified taper field remain working-only. A saved pair for a different position or an unchanged value in another program cannot establish the correct companion for a new scalar. Rigzen still blocks a live save with the MicroPitch label change or a change to Flanger Speed Mod 55 even when the field itself can be encoded.
 
 The probes verify one change and an exact return on a copy. The complete proposed revision has its own `save_projection`. Only a verified creation followed by a separate successful recall establishes persistence of that specific audition on the pedal.
 

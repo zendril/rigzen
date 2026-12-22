@@ -49,7 +49,7 @@ pub(super) fn compare_action(
 
 /// Check the registered lane models independently of the catalog cells.
 /// Dynamic controls in a grid block cannot be interpreted as lane data.
-fn centered(grid: &mut Preset, row: usize) -> Result<()> {
+pub(super) fn centered(grid: &mut Preset, row: usize) -> Result<()> {
     let mut lane = std::mem::take(&mut grid.chains[row]);
     lane.models.iter_mut().for_each(|m| *m = Default::default());
     let upper = Row::read(lane, std::mem::take(&mut grid.bypass[row]))?;
@@ -63,7 +63,7 @@ fn centered(grid: &mut Preset, row: usize) -> Result<()> {
     Ok(())
 }
 
-fn grid(bytes: &[u8]) -> Result<Preset> {
+pub(super) fn grid(bytes: &[u8]) -> Result<Preset> {
     let grid = decode_binary(bytes)?;
     ensure!(
         grid.chains.len() == 4
@@ -82,7 +82,7 @@ fn ports(grid: &Preset) -> [(u32, u32); 4] {
 // Full-size 4.1.0 blanks can set the preset follow bit with no active
 // sidechain. In that layout we require explicit negative flags at all
 // 32 cells and all four inputs. The route comparison retains the bit.
-fn no_active_sidechains(grid: &Preset) -> bool {
+pub(super) fn no_active_sidechains(grid: &Preset) -> bool {
     let explicit = grid.side_chain_follow_exists == Some(true);
     grid.chains.iter().all(|lane| {
         let complete = !explicit

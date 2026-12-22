@@ -16,6 +16,32 @@ Look in `native_library.effects`. The `A` and `B` counts show how many examples 
 
 An example with controller assignments stays on its observed side. Legacy JSON effects also stay on that side because they can contain expression and HotSwitch settings even when the assignment list is empty. Other examples without assignments can be used on either side. A missing example cannot be replaced by a display profile or loose `.pgm90` file.
 
+A side with no mapping-preserving reference can sometimes use a new copy with its controllers removed. Look for `without_controllers_on` on the specific choice. Set the reference explicitly on the listed destination side. For example, if example 12 permits a copy to B, use the following bank in a draft.
+
+```yaml
+b:
+  algorithm: Mod Delay
+  reference: {without_controllers: 12}
+```
+
+The draft pins the source program, side and digest. Check `controller_free_copies` and the removal counts before approving a creation. The original retains all its controllers. A copy drops all recognized controller records and embedded endpoints. It accepts shared effect settings only. Unknown layouts, partial endpoint pairs and attempts to override knobs or assignments fail. Ordinary reference selection never removes mappings.
+
+## Make a variation from a saved H90 program
+
+Use a complete target archive with the 99 saved programs and effect directory. Pick a unique source and a fresh name. This operation uses saved settings only. Preserve any unsaved working edits before selecting another program.
+
+```sh
+rigzen tone h90-adopt --capture TARGET --slot 12 --name "Room study" --yaml > study.yaml
+rigzen tone h90-draft study.yaml --capture TARGET --h90-library TARGET/manifest.json
+rigzen tone mcp --h90 --capture TARGET --h90-library TARGET/manifest.json
+```
+
+The manifest opts into playlist references. With that input, `h90_adopt` accepts `slot` and `name`. Pass the returned YAML to `h90_draft` with `native: true`. Keep the source archive alongside the private draft. INIT, ambiguous references and programs that cannot be rebuilt exactly are refused. The original program must match in full before renaming. Adoption sends nothing to the pedal and supplies no recall evidence.
+
+An offline check with a verified 99-program archive adopted all 98 populated programs and refused the remaining INIT. For each populated program, changing the route preserved controller assignments. A repeated revision made no further change. Each variation passed a simulated creation in a private copy of the playlist. This check made no hardware saves.
+
+An inherited `tempo_bpm` retains a saved value between the ordinary BPM steps. To change the tempo, supply a valid numeric BPM. A `thru_b` marker can preserve a nondefault Kill Dry setting on Thru when B is omitted. Keep inherited markers and source references intact. Rigzen verifies them against the original archive. For a separate [creation review](#save-a-reviewed-draft), provide the original `TARGET/manifest.json` as the library and a fresh verified playlist for the destination.
+
 ## Make a pair
 
 Choose effects available on the requested sides. For example, when the library includes WeedWacker on A and MicroPitch on B, put this in `pair.yaml`.
@@ -86,6 +112,28 @@ If the chosen Room A reference lists Mix as an editable control and Diffusion as
 
 Use the array as `--changes` or as the assistant's `changes` argument. The result counts `preserved_assignments` and `changed_assignments` on A and B relative to their references.
 
+### Make a separate draft from an assigned working control
+
+In `h90-live` or the session’s `h90_controls`, find the exact side and control under `read_only_controls`. The `assignment_draft` entry lists the actions available for this pinned example. The assigned knob remains protected on the pedal. If `preserve` is the only action, `reason` explains why the controller cannot be edited. Resolve interrupted or protected work first. Any net working changes must also pass the ordinary native projection.
+
+For example, use this request only when the selected effect lists Diffusion with a replaceable expression mapping.
+
+```sh
+rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --assignment-draft '{"name":"Room pedal","side":"A","control":"Diffusion","assignment":{"expression":[1,0.25]}}'
+```
+
+Pass the same request object to the session’s `h90_assignment_draft` MCP tool. Include each existing `--history` entry in the CLI command. Choose a different name. Check the offered action before supplying `assignment`.
+
+| Action | Request |
+| --- | --- |
+| Keep the selected mapping | `{"preserve":true}` |
+| Replace a single verified mapping | Use the same shape as `current`, with the supported range or HotSwitch endpoint |
+| Remove one mapping | `{"remove":true}` |
+| Remove the complete group | `{"remove_all":true}` |
+| Restore the pinned mapping | `{"restore":true}` |
+
+When `setting_after_removal` is present, include a numeric `setting` or an exact choice label next to `assignment` to set the knob during removal. Other settings and controller records are preserved. Review the returned `yaml` as a new private definition. For an assignment edit, `assignment_restore.yaml` is a checked inverse that restores the reference mapping and clears the knob change enabled by removal. No file or device is written. The MCP request cancels a pending edit preview. Use the separate [save review](#save-a-reviewed-draft) if you decide to keep the new program.
+
 ## Use an offline assistant
 
 ```sh
@@ -100,7 +148,13 @@ Use `h90_models` for choices and `h90_draft` with `native: true`, the inline def
 rigzen tone h90-regression --capture TARGET --h90-library LIBRARY --expect-algorithms 75
 ```
 
+Add `--all-pairs` to check every ordered A/B combination in the selected library. With `--expect-algorithms 75`, both sides must contain the same 75 algorithms. The matrix prefers mapping-preserving examples and reports how many pairs require an explicitly unmapped copy. Each pair runs through series and parallel native encoding, simulated identity reassignment and an unchanged repeat. This test uses one source per algorithm on each side and sends nothing to the device.
+
+One paired-side capture on H90 firmware 1.13.3.91 provided 73 algorithms on A and 65 on B with original mappings. All 63 in the intersection could use either side directly. With explicit copies for the remaining 12, the regression checked all 5,625 ordered pairs in both routes, including repeated algorithms. Of those pairs, 4,745 retained all mappings and 880 needed one or more unmapped copies. These results describe the tested library. Run the matrix on a different archive to determine its coverage.
+
 The count excludes Thru. With a library, both the target directory and the native regression must meet the expected count. The regression builds each available side in a series pair, changes it to parallel, revises the mix and effect gain and checks a repeated revision. It simulates reassignment of program and effect IDs while checking the exact algorithm references and every preserved assignment. It also exercises supported control and assignment changes. This samples pairings and reports each side separately. The results establish local encoding and readback only. Pedal acceptance, recall and listening require independent evidence.
+
+A separate replay of 38 recalled programs found 217 knob readings with controller assignments. All 217 could retain their assignments in a draft. Of these, 86 allowed a single removal and 18 required removing the whole group. Rigzen could restore all 104 and adjust the underlying knob in 17 cases. Five offered a replacement mapping. These are independent capabilities. The regression checked 574 requests, including 120 expected refusals. It made no physical controller measurements.
 
 The `native_library.assignments` totals count distinct replacement controls by algorithm and side. Use `by_example` to check all controller targets on each pinned reference. The regression tries every listed addition type, removes single records and complete groups, changes eligible knobs after removal and checks replacement endpoints. It repeats each revision and restores the exact native reference twice. When the first endpoint already matches a knob, the regression also tests the other endpoint.
 
@@ -114,6 +168,8 @@ On Windows, close other H90 clients. Keep monitoring muted and the pedal idle. U
 rigzen read h90 --playlist --target --out TARGET
 rigzen h90-library --device --examples-per-algorithm 4 --out LIBRARY
 ```
+
+Use `--both-sides` together with a positive example count to look for both A and B examples. The reader keeps the ordinary sample first and adds missing sides when available. This can increase the number of programs read. A directory may have examples on only one side for some algorithms. Verify the placements offered by `tone models` for this archive.
 
 The library directory includes user programs. It is separate from the active 99-position playlist. Keep the original private library alongside the definition so the pinned examples remain available.
 
@@ -321,6 +377,14 @@ On a matching Stutter selection, look for a separate `exercise_only` proposal fo
 
 Include the completed exercise in the history of the same selection. A subsequent separate revision may then switch between Chance and Envelope. Check the active mode again before changing a dependent amount. Manual and saving this selector remain unavailable. For a full return, Rigzen restores and verifies adjusted amounts before returning the selector.
 
+### Exercise one numeric control
+
+The profile can offer a single `exercise_only` change for Hall Decay and for selected feedback controls. Review that exact object under `read_only_controls` and pass it as the only element of `--changes` with `--exercise`. Use a clean selection, isolated monitoring and the [normal exercise procedure](#exercise-and-restore-controls). Automatic knob exercises and combined save trials skip these controls.
+
+For feedback, the proposal reduces a nonnegative setting or moves one step above zero. It excludes high regeneration settings above three quarters of the lesser of the upper bound and 100. For Hall Decay, the original numeric display must preserve the exact seconds, and the proposed point is the next lower whole second above zero. A fractional feedback display requires an exactly reversible starting position. Review the return method in the second step.
+
+Include the complete exercise journal in this selection’s history. Only the original and tested numbers in `allowed_values` can then be used in a standalone change. The limits on the widget identify the control. They do not grant additional values. A save needs its own independent projection and approval. An interrupted exercise or a different selection grants no working edit.
+
 ### Measure a legacy display knob
 
 Some legacy knobs show a blend, note or other label with no verified text input. Look in `read_only_controls` for a `position_trial`. The knob stays read-only for ordinary changes until the trial passes. Only the specific proposed position can be tested. These tests can make large changes. Start at the original working sound with monitoring isolated.
@@ -338,7 +402,9 @@ rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --history TEST
 
 In MCP use `h90_preview` with `exercise_positions: true` and the same `changes` array. Omitting the array in either interface selects the trials eligible for a batch. For a standalone trial, pass only that control’s listed proposal. A replay-only position is unavailable for new trials. The `value` in a trial is the proposed position. Rigzen reads the resulting scalar and label from the pedal. It checks all three fields in the notification and independent observation, reads again without another edit, then requires an exact return before testing the next knob.
 
-After a complete exercise, keep its journal in the history of this selection. For `mode: measured_position`, choose one of the two `measured_points` by its display and pass its numeric `value` to an ordinary change. The original value and tested value are the only allowed settings. Each readback must match the recorded value, position and display. Check `save_probe` and the complete save projection separately. A tone file alone cannot authorize a measured point after a new recall. An interrupted exercise unlocks no controls.
+After a complete exercise, keep its journal in the history of this selection. For `mode: measured_position`, choose one of the two `measured_points` by its display and pass its numeric `value` to an ordinary change. These are the only allowed settings until an additional trial passes. Each readback must match the recorded value, position and display. Check `save_probe` and the complete save projection separately. A tone file alone cannot authorize a measured point after a new recall. An interrupted exercise unlocks no controls.
+
+After a verified return, some independent 0–100 widgets offer one `additional_position_trial` in `controls`. To test it, use that object alone in the changes array, keeping the first exercise in history. Automatic tests skip this proposal. A fresh notification, readback, repeat and complete reversal must confirm a distinct point. Keep both journals in order. Use the exact numeric `value` from `additional_measured_point` for working edits. This extra value cannot be saved. The original `measured_points`, display choices and `save_probe_value` still refer to the first pair. No intermediate value is inferred.
 
 If the [qualified profile](device-profiles.md#qualify-a-specific-operation) also lists `display_choices` on that control, the exact string from that list is a valid `value` in `--changes` and in an ordinary MCP `h90_preview` change. Rigzen looks up the corresponding measured number before generating the preview. It never parses, rounds or interpolates display text. Use numeric values in exercises, revision documents and saved tone definitions. A different selection or a missing measurement removes the display choices.
 

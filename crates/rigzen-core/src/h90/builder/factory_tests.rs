@@ -218,6 +218,53 @@ fn selects_distinct_examples_and_replays_exact_ordinals_without_exposing_titles(
 }
 
 #[test]
+fn both_sides_adds_the_other_spring_without_substituting_a_pinned_source() -> Result<()> {
+    use crate::h90::factory::read_library_selection;
+    let (profile, directory, files) = setup()?;
+    assert!(read_library_selection(&profile, 0, true, |_| panic!("invalid request")).is_err());
+    let mut requests = vec![];
+    let data = read_library_selection(&profile, 1, true, |frame| {
+        let (kind, body) = wire::decode(frame, &mut 512)?;
+        Ok(match kind {
+            0x61 => count(3),
+            0x65 => directory.clone(),
+            0x2e => {
+                let b = Buffer(&body);
+                let id = b.text(b.payload(kind)?, 0)?;
+                let index = files
+                    .iter()
+                    .position(|file| Ids::read(file).unwrap().0.program == id)
+                    .unwrap();
+                requests.push(index);
+                saved(&files[index])
+            }
+            _ => panic!("unexpected library request"),
+        })
+    })?;
+    assert_eq!(requests, vec![0, 1, 2]);
+    let summary = data.summary();
+    assert_eq!(summary["examples"]["Spring"]["A"]["captured"], 1);
+    assert_eq!(summary["examples"]["Spring"]["B"]["captured"], 1);
+    assert_eq!(summary["examples"]["Room"]["B"]["available"], 0);
+    assert_eq!(summary["both_sides"], true);
+    assert_eq!(data.reference_order(), vec![2, 3, 1]);
+    let replay = |both, files| {
+        Library::replay_selection(&profile, 1, both, count(3), directory.clone(), files)
+    };
+    assert_eq!(replay(true, data.programs.clone())?.summary(), summary);
+    assert!(replay(false, data.programs.clone()).is_err());
+    let mut subset = data.programs;
+    subset.remove(&1);
+    assert!(replay(true, subset.clone()).is_err());
+    let legacy = replay(false, subset)?;
+    assert_eq!(legacy.summary()["examples"]["Spring"]["A"]["captured"], 0);
+    for (n, file) in legacy.programs {
+        assert_eq!(files[n as usize - 1], file);
+    }
+    Ok(())
+}
+
+#[test]
 fn rejects_stale_duplicate_and_substituted_evidence_before_further_reads() -> Result<()> {
     let (profile, dir, files) = setup()?;
     let mut calls = 0;

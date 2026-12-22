@@ -11,6 +11,7 @@ pub struct Draft {
     pub(super) doc: Document,
     signal: Vec<Value>,
     pub(super) library: Option<String>,
+    pub(super) sidechain_selector: Option<catalog_session::SidechainSelector>,
 }
 
 fn bypass(value: &Value, scenes: bool) -> bool {
@@ -57,7 +58,9 @@ fn copy_scene(doc: &mut Document, source: char, target: char) -> Result<()> {
         block
             .controls
             .iter_mut()
-            .filter_map(move |(key, value)| mics::selector(id, key).is_none().then_some(value))
+            .filter_map(move |(key, value)| {
+                catalog_mic::selector(id, key).is_none().then_some(value)
+            })
             .chain(block.bypass.iter_mut())
     });
     for table in blocks
@@ -185,21 +188,25 @@ impl Draft {
                 row["external_io_required"] = true.into();
             }
             let cabinet = spec.take_cabinet_settings(&mut b.controls)?;
-            if spec.generated() {
-                spec.bind(at, &mut b.controls, &mut row)?;
-            } else {
-                let menus = catalog.verified_mics(b.id);
-                for (name, value) in &mut b.controls {
-                    if let Some(index) = mics::selector(b.id, name) {
-                        let menu = menus.get(&index).with_context(|| {
-                            format!("{at}.{name} requires verified microphone trial evidence for this cabinet and channel")
-                        })?;
-                        let key = menu
-                            .resolve(value)
-                            .with_context(|| format!("{at}.{name}"))?;
-                        *value = json!({"key":key});
-                    }
+            let menus = catalog.verified_mics(b.id);
+            let mut microphones = BTreeMap::new();
+            for (name, value) in &b.controls {
+                if let Some(index) = catalog_mic::selector(b.id, name) {
+                    let menu = menus.get(&index).with_context(|| {
+                        format!("{at}.{name} requires verified microphone trial evidence for this cabinet and channel")
+                    })?;
+                    let key = menu
+                        .resolve(value)
+                        .with_context(|| format!("{at}.{name}"))?;
+                    microphones.insert(name.clone(), json!({"key":key}));
                 }
+            }
+            if spec.generated() {
+                b.controls.retain(|k, _| !microphones.contains_key(k));
+                spec.bind(at, &mut b.controls, &mut row)?;
+                b.controls.extend(microphones);
+            } else {
+                b.controls.extend(microphones);
                 conditions::bind(at, b)?;
                 verify_controls(at, b.id, &b.controls, (!migration).then_some(catalog))?;
             }
@@ -249,10 +256,16 @@ impl Draft {
             .library()
             .filter(|_| doc.blocks.values().any(|b| !b.assets.is_empty()))
             .map(|library| library.sha256.clone());
+        let sidechain_selector = doc
+            .blocks
+            .values()
+            .find(|block| block.sidechain.is_some())
+            .and_then(|block| catalog_session::SidechainSelector::declared(catalog, block.id));
         Ok(Self {
             doc,
             signal,
             library,
+            sidechain_selector,
         })
     }
 
@@ -361,7 +374,7 @@ impl Draft {
             self.doc.blocks.values().all(|b| b
                 .controls
                 .keys()
-                .all(|key| mics::selector(b.id, key).is_none())),
+                .all(|key| catalog_mic::selector(b.id, key).is_none())),
             "catalog microphone evidence cannot be transferred to a standalone tone"
         );
         let blocked = self

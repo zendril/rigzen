@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 mod cabinet;
 mod coupled;
+mod effects;
 mod eq;
 mod extended;
 mod looper;
@@ -76,7 +77,9 @@ pub(crate) struct Spec<'a> {
     pub(crate) assets: Option<Assets>,
     fields: Option<Vec<Field<'a>>>,
     cabinet: Vec<Field<'a>>,
+    room: Vec<cabinet::room::Setting<'a>>,
     coupled: Vec<coupled::Group<'a>>,
+    effects: Vec<verification::Probe>,
     pub(crate) category: u32,
 }
 
@@ -107,7 +110,9 @@ fn fields(index: &Index, id: u32) -> std::result::Result<Spec<'_>, &'static str>
         assets: None,
         fields: None,
         cabinet: vec![],
+        room: vec![],
         coupled: vec![],
+        effects: vec![],
         category,
     };
     if let Some(registered) = models::model(id) {
@@ -259,7 +264,7 @@ impl Spec<'_> {
             return "requires_asset";
         }
         match self.fields.as_deref() {
-            Some([]) => "placement_only",
+            Some([]) if self.effects.is_empty() => "placement_only",
             Some(_) => "catalog",
             None if self.role == Role::Cell => "reviewed",
             None => "lane",
@@ -306,6 +311,10 @@ impl Spec<'_> {
         }
         let mut positions = json!({});
         for (key, v) in controls {
+            if let Some(setting) = self.effects.iter().find(|p| p.key == *key) {
+                setting.effect_default(v)?;
+                continue;
+            }
             if self.coupled.iter().any(|group| group.member(key)) {
                 continue;
             }
@@ -386,7 +395,9 @@ impl Spec<'_> {
             row
         };
         self.describe_cabinet(&mut row)?;
+        self.describe_room(&mut row)?;
         row["authoring"] = self.scope().into();
+        self.describe_effects(&mut row)?;
         row["category_id"] = self.category.into();
         row["plugin_dependencies"] = json!(self.plugins);
         if let Some(assets) = &self.assets {
@@ -414,9 +425,27 @@ impl Catalog {
             return;
         }
         let mut keys = Vec::new();
+        let measured = self.6.measured_mic == Some(id);
+        let declared = if measured {
+            self.exchange_mics(id).ok()
+        } else {
+            None
+        };
+        // A generated authoring view lists only supported controls. Its
+        // vector positions are unrelated to the native parameter indices.
+        let sparse = row.get("catalog_session").is_some() && !models::factory_cabinet(id);
+        let Some(controls) = row["controls"].as_array_mut() else {
+            return;
+        };
         for (&index, menu) in channels {
-            let key = crate::qc::source::author::setting_key(id, index);
-            let Some(field) = row["controls"].get_mut(index) else {
+            let key = crate::qc::catalog_mic::key(index);
+            let field = if sparse {
+                controls.push(json!({"index":index,"catalog_default":menu.default_key}));
+                controls.last_mut()
+            } else {
+                controls.get_mut(index)
+            };
+            let Some(field) = field else {
                 continue;
             };
             field["key"] = json!(key);
@@ -435,7 +464,18 @@ impl Catalog {
                 "by":"exact key or unique label within this cabinet and selector",
                 "requires_fresh_insertion":true,"device_write_allowed":false
             });
+            if let Some(original) = &declared {
+                field["catalog_default"] = json!(original[&index].default_key);
+                field["selector"]["measured_pair_only"] = true.into();
+                field["selector"]["matches_declaration"] =
+                    (original[&index].default_key == menu.default_key).into();
+            } else if menu.exchange_only() {
+                field["selector"]["declared_pair_only"] = true.into();
+            }
             keys.push(key);
+        }
+        if sparse {
+            controls.sort_by_key(|f| f["index"].as_u64());
         }
         if let Some(scope) = row.get_mut("catalog_session") {
             scope["mic_keys"] = json!(keys);
@@ -494,6 +534,36 @@ impl Catalog {
             }
             spec.cabinet = verified;
         }
+        if self.room_verified(id) {
+            spec.room = self.room_fields(id).map_err(|_| "invalid_hidden_room")?;
+            for r in &spec.room {
+                if spec
+                    .fields
+                    .iter()
+                    .flatten()
+                    .chain(&spec.cabinet)
+                    .any(|f| f.index == r.field.index || f.key == r.field.key)
+                {
+                    return Err("ambiguous_room_control");
+                }
+            }
+        }
+        if self.effects_verified(id) {
+            spec.effects = self
+                .effect_probes(id)
+                .map_err(|_| "invalid_hidden_effects")?;
+            if !spec.cabinet.is_empty()
+                || !spec.room.is_empty()
+                || spec.effects.iter().any(|p| {
+                    spec.fields
+                        .iter()
+                        .flatten()
+                        .any(|f| p.index == f.index || p.key == f.key)
+                })
+            {
+                return Err("ambiguous_hidden_effects");
+            }
+        }
         for group in &mut spec.coupled {
             group.reversal = self.multivoicer_restore_writes(group.selector);
         }
@@ -526,7 +596,7 @@ impl Catalog {
     pub(super) fn availability(&self, id: u32) -> Value {
         match self.classify(id) {
             Ok(s) => {
-                json!({"scope":s.scope(),"editable":s.fields.as_ref().map(Vec::len),
+                json!({"scope":s.scope(),"editable":s.fields.as_ref().map(|v|v.len()+s.effects.len()),
                     "required_assets":s.assets,"scene_bypass":self.scene_bypass_index(id).is_some()})
             }
             Err(reason) => json!({"scope":"excluded","reason":reason}),

@@ -27,7 +27,10 @@ pub struct VerificationPlan {
 
 impl VerificationPlan {
     pub(super) fn records_scalar_grids(&self) -> bool {
-        matches!(self.review["version"].as_u64(), Some(6 | 7 | 9..=12))
+        matches!(
+            self.review["version"].as_u64(),
+            Some(6 | 7 | 9..=12 | 17 | 19)
+        )
     }
     /// Separately approved reversible tests for switches, exact choices
     /// and controls with a single binary dependency. Never clear edits.
@@ -51,6 +54,17 @@ impl VerificationPlan {
         Self::for_schema(source, spare, ids, 0, false, isolation, 11)
     }
 
+    /// Hidden shared room parameters only. A trial proves exact values,
+    /// never an audible effect, plugin authorization or a scene assignment.
+    pub fn hidden_room(
+        source: VacantGrid,
+        spare: u8,
+        ids: &[u32],
+        isolation: Isolation,
+    ) -> Result<Self> {
+        Self::for_schema(source, spare, ids, 0, false, isolation, 17)
+    }
+
     /// Verify both mic switches separately, with a reversal after each.
     pub fn mic_bypass(
         source: VacantGrid,
@@ -59,6 +73,17 @@ impl VerificationPlan {
         isolation: Isolation,
     ) -> Result<Self> {
         Self::for_schema(source, spare, &[id], 0, false, isolation, 10)
+    }
+
+    /// V19 tests an exact pair for each reviewed hidden delay or reverb
+    /// control. Meter data, linked switches and transport are excluded.
+    pub fn hidden_effects(
+        source: VacantGrid,
+        spare: u8,
+        ids: &[u32],
+        isolation: Isolation,
+    ) -> Result<Self> {
+        Self::for_schema(source, spare, ids, 0, false, isolation, 19)
     }
 
     /// A separate approval for plugin blocks observed bypassed on insertion.
@@ -136,10 +161,10 @@ impl VerificationPlan {
         }
         let catalog = crate::qc::Catalog::from_target(raw)?;
         ensure!(
-            matches!(version, 1..=6 | 8..=12)
-                && (!matches!(version, 5 | 6 | 9..=12) || !discard_existing)
+            matches!(version, 1..=6 | 8..=12 | 17 | 19)
+                && (!matches!(version, 5 | 6 | 9..=12 | 17 | 19) || !discard_existing)
                 && (version != 10 || (per_model == 0 && ids.len() == 1))
-                && (!matches!(version, 9 | 11 | 12)
+                && (!matches!(version, 9 | 11 | 12 | 17 | 19)
                     || (per_model == 0 && (1..=16).contains(&ids.len()))),
             "unsupported QC trial"
         );
@@ -162,10 +187,14 @@ impl VerificationPlan {
         );
         let mut trials = vec![];
         for &id in &selected {
-            let mut trial = if version == 11 {
+            let mut trial = if version == 17 {
+                catalog.room_trial(id)?
+            } else if version == 11 {
                 catalog.cabinet_trial(id)?
             } else if version == 10 {
                 catalog.mic_bypass_trial(id)?
+            } else if version == 19 {
+                catalog.effects_trial(id)?
             } else if version == 12 {
                 let mut t = catalog.ordinary_bypass_trial(id)?;
                 ensure!(
@@ -211,10 +240,23 @@ impl VerificationPlan {
                 "Test shared switches, exact choices and dependent settings on the disconnected row. Require insertion, change and full reversal readbacks. No asset, transport, audio or preset operations."
             );
         }
-        if version == 6 {
+        if matches!(version, 6 | 19) {
             gated::review(&trials, &mut review)?;
         }
-        if version == 11 {
+        if version == 19 {
+            review["hidden_effects"] = true.into();
+            review["measured_values_only"] = true.into();
+            review["audio_verified"] = false.into();
+            review["controls"] = json!(trials.iter().map(|t|Ok(json!({
+                "id":t.id,"plugin_dependencies":catalog.spec(t.id)?.plugins,
+                "settings":t.probes.iter().map(|p|json!({"index":p.index,"key":p.key,"unit":p.unit,
+                    "test":p.tested_value(),"expected_start":p.measured_start})).collect::<Vec<_>>()
+            }))).collect::<Result<Vec<_>>>()?);
+            review["method"] = json!(
+                "Verify all hidden effect starting values before changing a shared delay or reverb setting. Restore the full disconnected grid after each change. No meter, scene, bypass or audio operations."
+            );
+        }
+        if matches!(version, 11 | 17) {
             gated::review(&trials, &mut review)?;
             review["method"] = json!(
                 "Check visible cabinet controls one at a time on a disconnected row. Read and reverse each shared mic level, mic bypass or room setting separately. No IR selection, grid mode, plugin mode or block bypass edits."
@@ -229,6 +271,20 @@ impl VerificationPlan {
                         })).collect::<Vec<_>>()
                     }))
                     .collect::<Vec<_>>()
+            );
+        }
+        if version == 17 {
+            review["hidden_room"] = true.into();
+            review["measured_values_only"] = true.into();
+            review["audio_verified"] = false.into();
+            review["plugin_dependencies"] = json!(
+                selected
+                    .iter()
+                    .map(|&id| { Ok(json!({"model":id,"requires":catalog.spec(id)?.plugins})) })
+                    .collect::<Result<Vec<_>>>()?
+            );
+            review["method"] = json!(
+                "Check all five hidden defaults and plugin mode or empty loader before any change. Test and reverse one shared setting at a time on a disconnected row. No audio, assets, plugin mode or room switch edits."
             );
         }
         if version == 10 {
@@ -392,7 +448,7 @@ impl VerificationPlan {
 
     pub(super) fn needs_complete_journal(&self) -> bool {
         self.structure.is_some()
-            || !self.microphones.is_empty()
+            || self.review["format"] == microphones::FORMAT
             || self.review["format"] == coupled::FORMAT
             || self.review["format"] == looper::FORMAT
             || self.review["format"] == scene_control::FORMAT
