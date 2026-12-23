@@ -1,0 +1,141 @@
+//! Operator-only input selection. The assistant gets a fixed offline report.
+use super::*;
+use crate::{archive, private_files};
+use rigzen_core::sound::{
+    deployment::{self, Device, Inventory, Scope},
+    recovery::Review,
+};
+use std::fs;
+
+#[derive(Args)]
+#[command(group(clap::ArgGroup::new("selection").args(["sound","device","setlist","collection"])))]
+pub(super) struct Inputs {
+    /// Versioned rigzen.deployment YAML or JSON.
+    layout: PathBuf,
+    /// Plan one logical sound and its prerequisites.
+    #[arg(long)]
+    sound: Option<String>,
+    /// Limit proposed creations to one device. Other dependencies are checked only.
+    #[arg(long,value_parser=["qc","h90"])]
+    device: Option<String>,
+    /// Plan one named QC setlist and its programs.
+    #[arg(long)]
+    setlist: Option<String>,
+    /// Plan one named group and its dependencies.
+    #[arg(long)]
+    collection: Option<String>,
+    /// Checked QC target archive. Repeat once per setlist.
+    #[arg(long)]
+    qc_capture: Vec<PathBuf>,
+    /// Checked H90 target archive with a complete saved playlist.
+    #[arg(long)]
+    h90_capture: Option<PathBuf>,
+    /// Prior corresponding H90 target archive for comparing managed drift.
+    #[arg(long, requires = "h90_capture")]
+    baseline_h90: Option<PathBuf>,
+    /// Rehearse placement assuming all destinations are empty.
+    #[arg(long,conflicts_with_all=["simulation","qc_capture","h90_capture"])]
+    simulate_empty: bool,
+    /// Explicit synthetic records for an offline comparison.
+    #[arg(long,conflicts_with_all=["qc_capture","h90_capture"])]
+    simulation: Option<PathBuf>,
+    /// Private content-pinned asset manifest.
+    #[arg(long)]
+    assets: Option<PathBuf>,
+    /// Source QC catalog for model and plugin checks.
+    #[arg(long)]
+    catalog: Option<PathBuf>,
+    /// Destination QC catalog for model comparisons.
+    #[arg(long)]
+    target_catalog: Option<PathBuf>,
+    /// Local QC library associated with the destination catalog.
+    #[arg(long, requires = "target_catalog")]
+    target_library: Option<PathBuf>,
+    /// Optional proposed destination QC profile.
+    #[arg(long)]
+    qc_target: Option<PathBuf>,
+    /// Optional proposed destination H90 profile.
+    #[arg(long)]
+    h90_target: Option<PathBuf>,
+}
+
+/// Components have passed the core portable-name checks. Match spelling
+/// exactly even on case-insensitive volumes. Never follow a member link.
+fn member(layout: &Path, relative: &str) -> Result<Vec<u8>> {
+    let mut path = layout
+        .parent()
+        .context("missing deployment directory")?
+        .to_owned();
+    let mut parts = relative.split('/').peekable();
+    while let Some(part) = parts.next() {
+        let mut found = false;
+        for entry in fs::read_dir(&path)? {
+            if entry?.file_name() == part {
+                found = true;
+                break;
+            }
+        }
+        ensure!(found, "missing deployment member {relative}");
+        path.push(part);
+        if parts.peek().is_some() {
+            private_files::directory(&path, false)?;
+        }
+    }
+    ensure!(path != layout, "deployment cannot include itself");
+    private_files::read(&path)
+}
+
+impl Inputs {
+    pub(super) fn review(self) -> Result<Value> {
+        let scope = if let Some(key) = self.sound {
+            Scope::Sound(key)
+        } else if let Some(name) = self.collection {
+            Scope::Collection(name)
+        } else if let Some(name) = self.setlist {
+            Scope::Setlist(name)
+        } else if let Some(device) = self.device {
+            Scope::Device(if device == "qc" {
+                Device::Qc
+            } else {
+                Device::H90
+            })
+        } else {
+            Scope::Rig
+        };
+        let bytes = private_files::read(&self.layout)?;
+        let layout = self.layout.canonicalize()?;
+        let qc = self
+            .qc_capture
+            .iter()
+            .map(|dir| archive::checked(dir)?.qc())
+            .collect::<Result<Vec<_>>>()?;
+        let playlist = |path: &Path| archive::checked(path)?.installation_playlist();
+        let h90 = self.h90_capture.as_deref().map(playlist).transpose()?;
+        let baseline = self.baseline_h90.as_deref().map(playlist).transpose()?;
+        let inventory = if self.simulate_empty {
+            Inventory::simulated_empty()
+        } else if let Some(file) = self.simulation {
+            Inventory::simulation(&private_files::read(&file)?)?
+        } else {
+            Inventory::archives(&qc, h90.as_ref(), baseline.as_ref())?
+        };
+        let qc_target = self.qc_target.as_deref().map(target).transpose()?;
+        let h90_target = self.h90_target.as_deref().map(target).transpose()?;
+        let catalog = tone::snapshot(self.catalog.as_deref(), None)?;
+        let target_catalog = tone::snapshot(
+            self.target_catalog.as_deref(),
+            self.target_library.as_deref(),
+        )?;
+        let assets = self.assets.as_deref().map(recovery::assets).transpose()?;
+        let review = Review {
+            qc_target: qc_target.as_ref(),
+            h90_target: h90_target.as_ref(),
+            catalog: catalog.as_ref(),
+            target_catalog: target_catalog.as_ref(),
+            assets: assets.as_ref(),
+        };
+        deployment::plan(&bytes, scope, &inventory, &review, |file| {
+            member(&layout, file)
+        })
+    }
+}

@@ -41,7 +41,7 @@ pub(super) struct Inputs {
     h90_library: Option<PathBuf>,
 }
 
-fn assets(file: &Path) -> Result<Assets> {
+pub(super) fn assets(file: &Path) -> Result<Assets> {
     let data = read(file)?;
     let path = file.canonicalize()?;
     let root = path.parent().context("missing asset directory")?;

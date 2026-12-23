@@ -14,7 +14,9 @@ use std::collections::{BTreeMap, BTreeSet};
 mod catalog;
 use catalog::{Catalog, EMPTY, codes, fresh_id, synthetic};
 mod delivery;
+mod deployment;
 pub use delivery::{CaptureStep, Creation, Delivery, Permit, Submission};
+pub(crate) use deployment::ProgramGoal;
 mod device;
 #[cfg(test)]
 pub(crate) use device::tests::{guarded_target, scene_targets};

@@ -28,6 +28,157 @@ rigzen source recipe sample/collection.json --preset split --move-stomp 2 5 --ou
 rigzen source plan sample/collection.json --preset split move.json
 ```
 
+## Plan a managed rig
+
+Use `rigzen profiles deployment` to answer “What would need to change on
+this rig?” It reads files only. A plan cannot install, replace or delete
+anything. Keep the layout and the definitions in private Git. Keep device
+archives, comparison reports and recovery evidence outside version control.
+
+### Try a layout offline
+
+Generate the [synthetic collection](#try-the-synthetic-collection) with
+`rigzen source example --out sample`. Put the following in `rig.yaml`
+beside the `sample` directory. The layout references the existing members
+directly. The original collection index stays unchanged.
+
+```yaml
+format: rigzen.deployment
+version: 1
+devices:
+  qc: {family: quad-cortex}
+  h90: {family: h90, channel: 6, first_pc: 0}
+programs:
+  main-room: {source: sample/first.json, slot: 1}
+  alternate: {source: sample/second.json, slot: 12}
+presets:
+  split:
+    source: sample/qc.json
+    setlist: Live
+    position: 8
+    on_load: {h90: main-room}
+    scenes:
+      F: {h90: alternate, selection: manual}
+collections:
+  show: [split]
+protected:
+  - {device: h90, slot: 99}
+  - {device: qc, setlist: Live, position: 0}
+```
+
+```sh
+rigzen profiles deployment rig.yaml --simulate-empty
+rigzen profiles deployment rig.yaml --simulate-empty --collection show --out plan.json
+rigzen profiles deployment rig.yaml --simulate-empty --sound split --mcp
+```
+
+The first command proposes three placements. `main-room` goes to H90
+slot 1. Loading `split` sends Program Change 0 on channel 6. Scene F
+calls for manual selection of slot 12. Changing to F alone sends no new
+program change. Try moving `main-room` to slot 3 in the layout and check
+that the projected load message changes to PC 2. Each preset that uses
+that program receives the same new mapping.
+
+The empty rehearsal assumes vacant destinations for placement analysis.
+`placement_projection` compares the resulting settings digests again and
+checks that other supplied records are unchanged. This example can also
+report missing catalog or installation evidence. **Check the blockers
+even when the second comparison needs zero changes.** Use
+[the installation rehearsal](#start-with-the-collection-alone) to exercise
+simulated device operations for a supported source collection.
+
+### Define the managed scope
+
+- Reference one full single-device definition per key. You can use the
+  [private sound library](source.md#keep-a-sound-in-a-private-library),
+  including independent H90 programs. Resolve working drafts first.
+  Use relative paths such as `sounds/clean.yaml` with exact spelling,
+  slash separators and no links or parent traversal.
+- QC positions are 0 through 255 per named setlist. H90 playlist slots
+  are 1 through 99. The H90 channel defaults to 1 and `first_pc` to 0.
+  The load message uses `first_pc + slot - 1`, up to 127. Only an empty
+  table or one bank-free PC at index zero can be mapped. Other MIDI
+  stops planning. Both the source revision and the projected settings
+  digest appear in the plan.
+- List each shared program once and refer to its key from any number of
+  presets. The `used_by` field lists affected presets throughout the layout.
+  Declare only the devices you use. Add any positions to leave untouched
+  under `protected`.
+
+Omit scope flags to include every declared sound, including unused H90
+programs. Otherwise choose one scope.
+
+| Flag | Selected changes |
+| --- | --- |
+| `--sound split` | One preset or program and its prerequisites |
+| `--device qc` | QC presets only. Referenced H90 programs must already match |
+| `--device h90` | Declared H90 programs only |
+| `--setlist Live` | All presets in that setlist and the programs they require |
+| `--collection show` | The named group of sound keys and their prerequisites |
+
+### Compare with target archives
+
+Supply recent, complete [target archives](#target-reads) for a private
+review. Repeat `--qc-capture` once per named setlist from the same unit.
+The H90 archive must include the effect directory and all 99 saved
+programs. Omitted inventories give unknown positions. An invalid archive
+stops the comparison. Captures describe prior observations. Recheck live
+conditions separately before any physical operation.
+
+```sh
+rigzen profiles deployment rig.yaml --qc-capture qc-live --h90-capture pedal --catalog source-catalog.json
+rigzen profiles deployment rig.yaml --device h90 --h90-capture pedal --baseline-h90 prior-pedal
+```
+
+1. Read `blockers` and `dependencies`. The [recovery review](device-profiles.md#review-recovery-dependencies)
+   checks firmware, models, licensing requirements, assets and routing.
+   Use `--qc-target` and `--h90-target` for proposed profiles, `--assets`
+   for content pins, and `--target-catalog` with optional `--target-library`
+   for the proposed QC environment. The dependency manifest retains the
+   checks for each standalone source. The top-level `blockers` list takes
+   the layout's resolved MIDI assignments into account. Resolve missing
+   evidence and unsupported layouts before proceeding.
+2. Follow `steps` in order. Each `depends_on` names earlier checks.
+   `create` is a proposal for a vacant position. `skip` requires matching
+   settings. A title alone never proves ownership. An occupied QC record
+   remains unverified because a working grid does not establish saved
+   contents.
+3. A checked H90 baseline can identify drift when the same unique program
+   on the same device and playlist previously matched the full definition
+   in that slot. `update` flags this conflict for review. Replacement
+   remains blocked and needs separate verified support and approval.
+   Preserve unrelated, protected, ambiguous and damaged positions.
+4. Review the relationship, recall and preservation checks still needed.
+   No review digest authorizes execution. `--out` writes a new report.
+   With `--mcp`, `profile_report` returns the same result fixed at startup.
+   Restart after changing any input.
+
+### Rehearse a damaged destination
+
+Use this synthetic `scenario.yaml` with
+`rigzen profiles deployment rig.yaml --simulation scenario.yaml`.
+The unreadable slot blocks the plan. No occupied position is cleared.
+
+```yaml
+format: rigzen.deployment-simulation
+version: 1
+records:
+  - destination: {device: h90, slot: 1}
+    observation: {state: vacant}
+  - destination: {device: h90, slot: 12}
+    observation: {state: unreadable}
+  - destination: {device: qc, setlist: Live, position: 8}
+    observation: {state: vacant}
+```
+
+Additional states are `corrupt`, `protected`, `ambiguous` and `occupied`.
+An occupied observation requires a synthetic `identity` and the
+`settings_sha256` to compare with the plan's `desired_settings_sha256`.
+An optional top-level `managed` map associates keys with synthetic
+identities, for example `{alternate: demo-12}`. Repeated identities are
+ambiguous. Unlisted destinations remain unknown. Simulated inputs cannot
+be mixed with target archives.
+
 ## Start with the collection alone
 
 Run these commands in a clean checkout of your private collection. Use a new directory for each output. Substitute your own filenames and keys for the examples throughout this guide.

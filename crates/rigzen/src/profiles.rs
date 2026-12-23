@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 mod assistant;
+mod deployment;
 mod recovery;
 mod store;
 
@@ -288,6 +289,8 @@ enum Action {
     },
     /// Check the dependencies of a sound or collection and propose offline migrations.
     Recovery(Box<recovery::Inputs>),
+    /// Compare a versioned rig layout with archived targets or a simulation offline.
+    Deployment(Box<deployment::Inputs>),
     /// Revalidate a tone across two pinned profiles. Defaults to preview only.
     Migrate {
         #[arg(long)]
@@ -314,6 +317,7 @@ impl Inputs {
     pub(crate) fn run(self) -> Result<()> {
         let report = match self.action {
             Action::Recovery(inputs) => inputs.review()?,
+            Action::Deployment(inputs) => inputs.review()?,
             Action::Diff { from, to, captures } => {
                 let (from, to) = (load(&from)?, target(&to)?);
                 captures.attach(data::compare::diff(&from, &to)?, &from, &to)?

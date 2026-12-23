@@ -155,6 +155,8 @@ rigzen source mcp-config collection.json --preset main
 
 Run `rigzen profiles recovery collection.json --collection` to [review the whole library offline](docs/device-profiles.md#review-recovery-dependencies). Check required models, assets and assignments, then compare proposed firmware profiles without changing any definition. For one sound, use `rigzen profiles recovery rig.yaml`.
 
+To [plan a managed rig](docs/install.md#plan-a-managed-rig), version the desired QC setlists, H90 slots and shared MIDI relationships in `rig.yaml`. Run `rigzen profiles deployment rig.yaml --simulate-empty` for a placement rehearsal or supply private target archives to compare existing positions. Planning stays offline and grants no permission to replace a sound.
+
 Use a [firmware review and installation rehearsal](docs/install.md) to check the complete collection from its index and declared source files alone.
 
 ```sh

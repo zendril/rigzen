@@ -1,0 +1,208 @@
+//! Deterministic topological order. An action describes the desired change,
+//! never permission to execute it. A single conflict holds the entire plan.
+use super::*;
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Action {
+    Verify,
+    Create,
+    Skip,
+    Update,
+    Blocked,
+}
+
+#[derive(Default)]
+struct Graph {
+    nodes: Vec<Value>,
+    ids: BTreeSet<String>,
+}
+
+impl Graph {
+    fn add(&mut self, id: &str, action: Action, after: Vec<String>, detail: Value) -> Result<()> {
+        ensure!(
+            after.iter().all(|p| self.ids.contains(p)) && self.ids.insert(id.into()),
+            "duplicate or out-of-order deployment step"
+        );
+        self.nodes
+            .push(json!({"id":id,"action":action,"depends_on":after,"detail":detail}));
+        Ok(())
+    }
+}
+
+fn step(key: &str) -> String {
+    format!("sound/{}", super::super::path_key(key))
+}
+
+fn resolution(state: Finding) -> &'static str {
+    match state {
+        Finding::Unresolved => "Resolve an independent definition and review its dependencies.",
+        Finding::Unknown => "Supply a complete target inventory covering this destination.",
+        Finding::Vacant => {
+            "Check vacancy and protected records again before a separate creation review."
+        }
+        Finding::Matching => "Keep the existing settings. Verify recall separately.",
+        Finding::ModifiedManaged => {
+            "Preserve the modified sound. Replacement requires verified support and separate approval."
+        }
+        Finding::Unrelated => "Preserve this sound and select a verified vacant destination.",
+        Finding::OccupiedUnverified => {
+            "Obtain independent saved evidence or choose a vacant position."
+        }
+        Finding::Corrupt | Finding::Unreadable => {
+            "Preserve the original evidence and investigate before replanning."
+        }
+        Finding::Ambiguous => "Resolve conflicting identities before selecting a destination.",
+        Finding::Protected => "Leave the protected position unchanged.",
+    }
+}
+
+pub(super) fn build(
+    layout: &Layout,
+    items: &[Member],
+    scope: Scope,
+    inventory: &Inventory<'_>,
+    dependencies: Value,
+    layout_sha256: String,
+) -> Result<Value> {
+    let mut graph = Graph::default();
+    let mut blockers: BTreeSet<String> = serde_json::from_value(dependencies["blockers"].clone())?;
+    let mut conflicts = BTreeSet::new();
+    let mut creates = BTreeSet::new();
+    let mut skips = 0;
+    let mut names = BTreeSet::new();
+    let mut placements = Vec::new();
+    let mut pairings = Vec::new();
+    let mut cross_checks = Vec::new();
+    let devices = dependencies["manifest"]["devices"]
+        .as_object()
+        .context("missing device dependencies")?;
+    for device in devices.keys() {
+        graph.add(
+            &format!("profile/{device}"),
+            Action::Verify,
+            vec![],
+            json!({"device":device,"checks":["firmware","runtime_profile","migration"]}),
+        )?;
+        graph.add(&format!("dependencies/{device}"),Action::Verify,vec![format!("profile/{device}")],
+            json!({"device":device,"checks":if device=="qc" {json!(["models","plugins","licenses","assets","routing"])} else {json!(["algorithms","layouts","effect_references"])} }))?;
+    }
+    for item in items {
+        let key = &item.sound.logical_id.0;
+        let target = match &item.place {
+            Place::Qc { setlist, .. } => {
+                if let Some(q) = &item.qc
+                    && !names.insert((setlist, q.name.to_lowercase()))
+                {
+                    conflicts.insert(format!("{key}: duplicate QC title in the same setlist"));
+                }
+                "qc"
+            }
+            Place::H90 { .. } => "h90",
+        };
+        let observed = inventory.compare(item, &mut blockers)?;
+        let state = if layout.protected(&item.place) {
+            Finding::Protected
+        } else {
+            observed
+        };
+        if !item.verify_only && state != Finding::Matching {
+            inventory.installation_blockers(item, layout, &mut blockers)?;
+        }
+        let action = match state {
+            Finding::Vacant if !item.verify_only => {
+                creates.insert(key.clone());
+                Action::Create
+            }
+            Finding::Matching => {
+                skips += 1;
+                Action::Skip
+            }
+            Finding::ModifiedManaged if !item.verify_only => {
+                conflicts.insert(format!(
+                    "{key}: replacement requires verified support and separate approval"
+                ));
+                Action::Update
+            }
+            _ => {
+                conflicts.insert(if item.verify_only {
+                    format!("{key}: verify the required H90 program outside the QC-only scope")
+                } else {
+                    format!("{key}: no safe placement ({state:?})")
+                });
+                Action::Blocked
+            }
+        };
+        let mut after = vec![format!("dependencies/{target}")];
+        after.extend(item.references.iter().map(|p| step(p)));
+        let id = step(key);
+        let users = layout
+            .presets
+            .iter()
+            .filter_map(|(name, p)| p.references().contains(key.as_str()).then_some(name))
+            .collect::<Vec<_>>();
+        graph.add(&id,action,after,json!({
+            "key":key,"destination":item.place,"name":item.sound.name,"source_revision":item.sound.revision,
+            "desired_settings_sha256":item.settings,"state":state,"observed":observed,
+            "verify_only":item.verify_only,"used_by":users,"links":item.links,
+            "replacement_allowed":false,
+            "next_check":if item.verify_only && state!=Finding::Matching {
+                "Confirm this program independently before planning the QC-only change."
+            } else {resolution(state)}
+        }))?;
+        placements.push(id.clone());
+        if !item.links.is_empty() {
+            let mut required = vec![id];
+            required.extend(item.references.iter().map(|p| step(p)));
+            pairings.push((key, required, &item.links));
+        }
+    }
+    for (key, required, links) in pairings {
+        let id = format!("relationships/{}", super::super::path_key(key));
+        graph.add(
+            &id,
+            Action::Verify,
+            required,
+            json!({"preset":key,"roles":links}),
+        )?;
+        cross_checks.push(id);
+    }
+    cross_checks.extend(placements);
+    graph.add(
+        "recall",
+        Action::Verify,
+        cross_checks,
+        json!({"requires":"independent_saved_readback_and_recall","verified":false}),
+    )?;
+    graph.add(
+        "preservation",
+        Action::Verify,
+        vec!["recall".into()],
+        json!({"scope":"all_destinations_except_proposed_creations","verified":false}),
+    )?;
+
+    // Replaying addresses and hashes does not assert model availability.
+    // Keep every recovery blocker even if placement is idempotent.
+    let projection = if conflicts.is_empty() {
+        inventory.rehearse(items, &creates)?
+    } else {
+        Value::Null
+    };
+    blockers.extend(conflicts);
+    if dependencies["proposal"]["review_required"] == true {
+        blockers.insert("Review the proposed profile migration before deployment".into());
+    }
+    let mut result = json!({
+        "format":"rigzen.deployment-plan","version":1,"scope":scope,"layout_sha256":layout_sha256,
+        "inventory":inventory.describe(),"dependencies":dependencies,"steps":graph.nodes,
+        "summary":{"selected":items.len(),"proposed_creates":creates.len(),"matching":skips,
+            "configuration_changes_if_clear":blockers.is_empty().then_some(creates.len())},
+        "blockers":blockers,"placement_projection":projection,
+        "offline_only":true,"device_access":false,"device_writes":0,"device_write_allowed":false,
+        "execution_allowed":false,"hardware_ready":false,"saved":false,"recall_verified":false,
+        "requires_fresh_preflight":true,"automatic_retry":false
+    });
+    result.sort_all_objects();
+    result["review_sha256"] = fingerprint("deployment-review-v1", &result)?.into();
+    Ok(result)
+}

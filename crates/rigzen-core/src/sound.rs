@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 mod adapters;
+pub mod deployment;
 mod reconstruction;
 pub mod recovery;
 mod replacement;

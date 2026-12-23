@@ -168,6 +168,82 @@ fn check_profile_server(f: &Fixture, flags: &[&str], mutate: &str) {
 }
 
 #[test]
+fn deployment_reviews_a_fixed_private_layout_over_cli_and_mcp() {
+    let f = Fixture::empty();
+    fs::create_dir(f.0.join("sounds")).unwrap();
+    let original = rigzen_core::h90::tone::EXAMPLE;
+    fs::write(f.0.join("sounds/room.yaml"), original).unwrap();
+    fs::write(f.0.join("rig.yaml"),"format: rigzen.deployment\nversion: 1\ndevices:\n  h90: {family: h90}\nprograms:\n  room: {source: sounds/room.yaml, slot: 12}\n").unwrap();
+    let flags = [
+        "profiles",
+        "deployment",
+        "rig.yaml",
+        "--simulate-empty",
+        "--sound",
+        "room",
+    ];
+    let report = f.json(&flags);
+    assert_eq!(report["format"], "rigzen.deployment-plan");
+    assert_eq!(report["summary"]["proposed_creates"], 1);
+    assert_eq!(report["device_write_allowed"], false);
+    assert_eq!(
+        report["placement_projection"]["repeat_configuration_changes"],
+        0
+    );
+    assert_eq!(f.json(&flags[..3])["summary"]["proposed_creates"], 0);
+    f.ok(&[&flags[..], &["--out", "review.json"]].concat());
+    assert_eq!(get(&f.0.join("review.json")), report);
+    f.fail(
+        &[&flags[..], &["--out", "rig.yaml"]].concat(),
+        "without overwriting",
+    );
+    for extra in [
+        ["--device", "h90"],
+        ["--simulation", "other.yaml"],
+        ["--qc-capture", "qc"],
+        ["--h90-capture", "h90"],
+    ] {
+        f.fail(&[&flags[..], &extra].concat(), "cannot be used with");
+    }
+    check_profile_server(&f, &flags, "rig.yaml");
+    assert_eq!(
+        fs::read_to_string(f.0.join("sounds/room.yaml")).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn deployment_scope_avoids_other_definitions_and_rejects_unsafe_member_paths() {
+    let f = Fixture::empty();
+    fs::write(f.0.join("room.yaml"), rigzen_core::h90::tone::EXAMPLE).unwrap();
+    let mut layout = json!({"format":"rigzen.deployment","version":1,
+        "devices":{"qc":{"family":"quad-cortex"},"h90":{"family":"h90"}},
+        "programs":{"room":{"source":"room.yaml","slot":1}},
+        "presets":{"clean":{"setlist":"Live","position":0,"source":"missing.yaml","on_load":{"h90":"room"}}}});
+    let file = f.0.join("rig.json");
+    save(&file, layout.clone());
+    let args = ["profiles", "deployment", "rig.json", "--device", "h90"];
+    f.fail(&args[..3], "missing deployment member");
+    assert_eq!(f.json(&args)["summary"]["selected"], 1);
+    layout["programs"]["room"]["source"] = json!("../room.yaml");
+    save(&file, layout.clone());
+    f.fail(&args, "portable adjacent source filename");
+    layout["programs"]["room"]["source"] = json!("Room.yaml");
+    save(&file, layout);
+    f.fail(&args, "missing deployment member");
+    #[cfg(unix)]
+    {
+        let other = Fixture::empty();
+        fs::write(other.0.join("room.yaml"), rigzen_core::h90::tone::EXAMPLE).unwrap();
+        std::os::unix::fs::symlink(&other.0, f.0.join("sub")).unwrap();
+        let mut layout = get(&file);
+        layout["programs"]["room"]["source"] = json!("sub/room.yaml");
+        save(&file, layout);
+        f.fail(&args, "private directory without links");
+    }
+}
+
+#[test]
 fn recovery_review_is_fixed_across_cli_and_mcp_and_preserves_inputs() {
     let f = Fixture::empty();
     let original = rigzen_core::h90::tone::EXAMPLE;

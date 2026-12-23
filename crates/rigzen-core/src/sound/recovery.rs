@@ -51,6 +51,32 @@ impl Plan {
 }
 
 impl Review<'_> {
+    /// The deployment resolver checks each external PC against a logical
+    /// program before delegating the rest of the dependency checks here.
+    pub(super) fn deployment<'a>(
+        &self,
+        members: impl Iterator<Item = &'a SoundDefinition>,
+    ) -> Result<Value> {
+        let mut needs = Needs::default();
+        let mut plan = Plan::default();
+        for sound in members {
+            needs.add(sound, self.catalog, &mut plan, true)?;
+        }
+        // A device-scoped plan may reuse the rig's startup inputs. Do
+        // not introduce dependencies on the unselected device.
+        let mut selected = Self { ..*self };
+        if needs.models.is_empty() {
+            selected.qc_target = None;
+            selected.catalog = None;
+            selected.target_catalog = None;
+            selected.assets = None;
+        }
+        if needs.algorithms.is_empty() {
+            selected.h90_target = None;
+        }
+        selected.finish(needs, plan, Value::Null)
+    }
+
     pub fn sound(&self, sound: &SoundDefinition) -> Result<Value> {
         let mut needs = Needs::default();
         let mut plan = Plan::default();

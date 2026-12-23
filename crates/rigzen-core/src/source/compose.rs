@@ -3,7 +3,7 @@
 use super::*;
 
 impl Load {
-    pub(super) fn message(self) -> Result<qc::MidiMessage> {
+    pub(crate) fn message(self) -> Result<qc::MidiMessage> {
         ensure!(
             (1..=16).contains(&self.channel)
                 && self.first_pc < 128

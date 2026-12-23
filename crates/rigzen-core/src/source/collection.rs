@@ -70,7 +70,7 @@ impl CollectionReview {
     }
 }
 
-pub(super) fn filename(file: &str) -> Result<()> {
+pub(crate) fn filename(file: &str) -> Result<()> {
     let stem = file
         .strip_suffix(".json")
         .or_else(|| file.strip_suffix(".yaml"))

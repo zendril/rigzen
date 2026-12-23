@@ -404,6 +404,7 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 
 ## Firmware and source installation
 
+- [x] [Plan a managed rig offline](install.md#plan-a-managed-rig) by sound, device, setlist, collection or full layout. Test shared H90 slot moves, manual scenes, blocked destinations and zero additional creations on simulated replay. Keep occupied QC contents unverified and block all replacements.
 - [x] [Review firmware and model layouts](install.md#firmware-and-migration) for a full-size QC on CorOS 4.1.0 and the H90 1.13.3.91 profile. Separate version metadata from changed settings and reject unreviewed targets.
 - [x] [Rehearse source installation](install.md#start-with-the-collection-alone) from JSON alone in the CLI and read-only MCP. Exercise typed QC control messages, simulated saves and both pairing modes. Verify all outputs in the CLI.
 - [x] [Create detached trial sources](install.md#prepare-a-detached-trial) and protect all other collection users. Check a paired rehearsal against copies of target inventories, including a changing shared INIT group and 255 unrelated QC directory digests.

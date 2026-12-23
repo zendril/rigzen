@@ -27,6 +27,7 @@ pub use install::{
 mod review;
 pub(crate) mod strict;
 mod variation;
+pub(crate) use collection::filename as member_filename;
 pub use collection::{CollectionReview, convert_collection, resolve_collection};
 pub use review::{Adaptation, Revision, Session};
 #[cfg(test)]

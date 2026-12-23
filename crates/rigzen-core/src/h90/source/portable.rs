@@ -28,6 +28,16 @@ pub(crate) struct PortableProgram {
 }
 
 impl PortableProgram {
+    /// Compare the entire independent program with a saved playlist entry
+    /// whose references were resolved by the target effect directory.
+    pub(in crate::h90) fn matches_saved(&self, bytes: &[u8], names: [&str; 2]) -> Result<bool> {
+        if self.names() != names {
+            return Ok(false);
+        }
+        let saved = Self::from_native(&NativeProgram::decode(bytes)?, names)?;
+        Ok(serde_json::to_value(saved)? == serde_json::to_value(self)?)
+    }
+
     pub(crate) fn from_source(source: &crate::h90::source::Definition) -> Result<Self> {
         let name = |side: &crate::h90::source::Side| -> Result<_> {
             match &side.algorithm {
@@ -41,7 +51,7 @@ impl PortableProgram {
         )
     }
 
-    fn names(&self) -> [&str; 2] {
+    pub(in crate::h90) fn names(&self) -> [&str; 2] {
         [&self.a.algorithm, &self.b.algorithm]
     }
 

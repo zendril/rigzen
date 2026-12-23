@@ -235,3 +235,35 @@ and [process tests](../crates/rigzen/tests/profiles/sound.rs) use synthetic
 inputs. See the [private library guide](source.md#keep-a-sound-in-a-private-library)
 for the protocol, supported edits and recovery steps. A successful local
 reopen establishes no physical device or listening result.
+
+## Phase 6
+
+The [deployment planner](../crates/rigzen-core/src/sound/deployment.rs)
+extends the collection workflow with a separate versioned layout.
+It reads each selected definition once, resolves shared programs and
+projects MIDI into a copy of each complete grid. The independent sound
+revision stays stable when a destination moves. The settings digest
+includes the projected PC. Manual scene choices stay in the placement
+graph. The planner decodes the resulting grid and checks its MIDI table.
+
+The [scope resolver](../crates/rigzen-core/src/sound/deployment/configuration.rs)
+validates the complete declaration before requesting any files.
+The [operator interface](../crates/rigzen/src/profiles/deployment.rs)
+confines members to the layout directory tree and supplies checked target
+archives or a separate hypothetical inventory. Both CLI and read-only MCP
+use the same plan.
+
+The [QC adapter](../crates/rigzen-core/src/capture/deployment.rs) uses
+directory bindings and model declarations. It leaves occupied saved
+contents unknown. The [H90 adapter](../crates/rigzen-core/src/h90/install/deployment.rs)
+checks saved settings and aliases. An optional prior inventory can
+establish a previous exact match under the same identity. A change to
+occupied material always blocks replacement.
+
+The [ordered checks](../crates/rigzen-core/src/sound/deployment/plan.rs)
+retain the recovery review and name prerequisites for every sound.
+An in-memory projection checks that repeating the desired placements
+requires no more creations and preserves other records. This phase
+issues no execution token or device receipt. Fresh preflight, physical
+creation, interruption recovery and recall remain separate work.
+See the [offline guide](install.md#plan-a-managed-rig).
