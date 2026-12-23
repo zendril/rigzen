@@ -116,9 +116,14 @@ fn assistant_keeps_the_validated_snapshot_without_path_or_write_tools() {
     let f = Fixture::empty();
     f.ok(&["profiles", "export", "qc", "--out", "q.json"]);
     let flags = ["--device-profile", "q.json", "profiles", "status"];
-    let expected = f.json(&flags);
+    check_profile_server(&f, &flags, "q.json");
+    f.fail(&flags, "invalid device profile");
+}
+
+fn check_profile_server(f: &Fixture, flags: &[&str], mutate: &str) {
+    let expected = f.json(flags);
     let mut child = f
-        .command(&flags)
+        .command(flags)
         .arg("--mcp")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -139,10 +144,15 @@ fn assistant_keeps_the_validated_snapshot_without_path_or_write_tools() {
         json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}),
     );
     send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
-    fs::write(f.0.join("q.json"), b"invalid after startup").unwrap();
+    fs::write(f.0.join(mutate), b"invalid after startup").unwrap();
     let list = send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}));
     assert_eq!(list["tools"].as_array().unwrap().len(), 2);
-    for (i, name) in ["profile_status", "profile_report"].iter().enumerate() {
+    let tools = if flags.contains(&"status") {
+        vec!["profile_status", "profile_report"]
+    } else {
+        vec!["profile_report"]
+    };
+    for (i, name) in tools.iter().enumerate() {
         let call = |id: usize, args: Value| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":args}});
         assert_eq!(
             send(call(3 + 2 * i, json!({})))["structuredContent"],
@@ -155,7 +165,69 @@ fn assistant_keeps_the_validated_snapshot_without_path_or_write_tools() {
     }
     drop(input);
     assert!(child.wait().unwrap().success());
-    f.fail(&flags, "invalid device profile");
+}
+
+#[test]
+fn recovery_review_is_fixed_across_cli_and_mcp_and_preserves_inputs() {
+    let f = Fixture::empty();
+    let original = rigzen_core::h90::tone::EXAMPLE;
+    fs::write(f.0.join("sound.yaml"), original).unwrap();
+    let mut profile = embedded("h90").unwrap();
+    profile.sections.get_mut("models").unwrap()["algorithms"][0]["initial"]["size"] = json!(75);
+    put(&f, "next.json", &profile);
+    let args = [
+        "profiles",
+        "recovery",
+        "sound.yaml",
+        "--h90-target",
+        "next.json",
+    ];
+    let report = f.json(&args);
+    assert_eq!(
+        report["manifest"]["devices"]["h90"]["target"]["sha256"],
+        profile.sha256()
+    );
+    assert_eq!(report["proposal"]["review_required"], true);
+    assert_eq!(report["device_write_allowed"], false);
+    f.ok(&[&args[..], &["--out", "plan.json"]].concat());
+    assert_eq!(get(&f.0.join("plan.json")), report);
+    f.fail(
+        &[&args[..], &["--out", "sound.yaml"]].concat(),
+        "without overwriting",
+    );
+    check_profile_server(&f, &args, "next.json");
+    assert_eq!(
+        fs::read_to_string(f.0.join("sound.yaml")).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn recovery_collection_validates_adjacent_members_and_confines_private_assets() {
+    let f = Fixture::empty();
+    let collection = rigzen_core::source::example().unwrap();
+    for (file, content) in collection.files {
+        fs::write(f.0.join(file), content).unwrap();
+    }
+    let args = [
+        "profiles",
+        "recovery",
+        "collection.json",
+        "--collection",
+        "--assets",
+        "assets.json",
+    ];
+    fs::create_dir(f.0.join("ir")).unwrap();
+    fs::write(f.0.join("ir/file.bin"), b"synthetic").unwrap();
+    let mut doc = json!({"format":"rigzen.assets","version":1,
+        "assets":[{"kind":"ir","name":"A","file":"ir/file.bin","sha256":digest(b"synthetic")}]});
+    save(&f.0.join("assets.json"), doc.clone());
+    let report = f.json(&args);
+    assert_eq!(report["manifest"]["members"].as_object().unwrap().len(), 3);
+    assert_eq!(report["manifest"]["collection"]["candidate_count"], 3);
+    doc["assets"][0]["file"] = json!("ir/../collection.json");
+    save(&f.0.join("assets.json"), doc);
+    f.fail(&args, "portable file");
 }
 
 #[test]

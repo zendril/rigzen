@@ -696,14 +696,14 @@ fn save(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-struct IndexFiles {
-    bytes: Vec<u8>,
+pub(crate) struct IndexFiles {
+    pub(crate) bytes: Vec<u8>,
     path: PathBuf,
     names: std::collections::BTreeSet<std::ffi::OsString>,
 }
 
 impl IndexFiles {
-    fn open(index: &std::path::Path) -> Result<Self> {
+    pub(crate) fn open(index: &std::path::Path) -> Result<Self> {
         ensure!(
             fs::symlink_metadata(index)?.is_file(),
             "expected a collection index file"
@@ -721,7 +721,7 @@ impl IndexFiles {
         })
     }
 
-    fn member(&self, file: &str) -> Result<Vec<u8>> {
+    pub(crate) fn member(&self, file: &str) -> Result<Vec<u8>> {
         let parent = self.path.parent().context("missing collection directory")?;
         ensure!(
             self.names.contains(std::ffi::OsStr::new(file)),

@@ -183,3 +183,23 @@ tests file reconstruction. The physical working reply, firmware rounding,
 controller response and sound still require separate device evidence.
 The larger private library pairing totals describe the earlier draft
 workflow. Independent coverage depends on the specific selected layouts.
+
+## Phase 4
+
+The [offline recovery review](device-profiles.md#review-recovery-dependencies)
+derives a manifest from checked `SoundDefinition` values. The
+[core review](../crates/rigzen-core/src/sound/recovery.rs) validates
+collections with the existing resolver, retains the checked pairings
+and reads each declared file once. It keeps the original spelling of
+compact definitions long enough to distinguish implicit defaults from
+explicit choices. The existing source and approval digests keep their
+original meanings.
+
+The CLI supplies local files. Core validates logical asset names, kinds,
+channels and content pins. The proposal compares the used declarations
+and preserves original settings. The review digest includes the proposed
+profiles, content check results and blockers. It never enters a save or
+deployment path. The [tests](../crates/rigzen-core/src/sound/recovery/tests.rs)
+exercise synthetic replacements, dependency changes and untouched inputs.
+Installation on a replacement, entitlement, recall and listening still
+require independent evidence.

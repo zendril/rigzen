@@ -151,6 +151,8 @@ rigzen source mcp-config collection.json --preset main
 
 [Review changes across the collection](docs/source.md#review-edits-across-a-collection) and see every affected preset before writing a revision. Separate proposals cover QC [scene](docs/source.md#change-an-assigned-qc-switch-or-bypass) and [shared](docs/source.md#change-a-shared-qc-switch-or-bypass) switches and bypass, [H90 routing and assignments](docs/source.md#review-h90-routing-and-assignments), and [logical program moves](docs/source.md#move-a-logical-h90-slot). Use [`source diff`](docs/source.md#compare-two-source-revisions) to see which settings, mappings and output files changed.
 
+Run `rigzen profiles recovery collection.json --collection` to [review the whole library offline](docs/device-profiles.md#review-recovery-dependencies). Check required models, assets and assignments, then compare proposed firmware profiles without changing any definition. For one sound, use `rigzen profiles recovery rig.yaml`.
+
 Use a [firmware review and installation rehearsal](docs/install.md) to check the complete collection from its index and declared source files alone.
 
 ```sh

@@ -30,7 +30,7 @@ pub(super) fn references(paths: Vec<PathBuf>) -> Result<References> {
     Ok(references)
 }
 
-pub(super) fn library(
+pub(crate) fn library(
     dir: Option<&Path>,
     obs: Option<&WorkingObservation>,
 ) -> Result<Option<format::NativeLibrary>> {
@@ -65,7 +65,7 @@ pub(super) fn models(
     Ok(report)
 }
 
-pub(super) fn target_observation(path: Option<&Path>) -> Result<Option<WorkingObservation>> {
+pub(crate) fn target_observation(path: Option<&Path>) -> Result<Option<WorkingObservation>> {
     path.map(|p| archive::checked(p)?.working_observation())
         .transpose()
 }

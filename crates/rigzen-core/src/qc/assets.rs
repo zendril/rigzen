@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     CaptureV1,
     CaptureV2,
     Ir,
@@ -170,6 +170,11 @@ impl AssetLibrary {
             );
         }
         Ok(json!({"summary":self.summary(),"results":results,"next_after":next}))
+    }
+
+    /// A name match in metadata says nothing about the contents of a file.
+    pub(crate) fn has_unique_name(&self, id: u32, name: &str) -> bool {
+        self.find(id, name).is_ok()
     }
 
     fn find(&self, id: u32, name: &str) -> Result<&Asset> {

@@ -354,6 +354,32 @@ fn verify_controls(
 }
 
 impl Document {
+    pub(crate) fn recovery_routing(&self, ids: &mut BTreeSet<u32>) -> Value {
+        let mut lanes = BTreeMap::from([
+            ("R1.input", models::lane(Role::Input)),
+            (
+                if self.linked() {
+                    "R3.output"
+                } else {
+                    "R1.output"
+                },
+                models::lane(Role::Output),
+            ),
+        ]);
+        if self.splits().next().is_some() {
+            for (role, name) in [
+                (Role::Splitter, "splitter"),
+                (Role::CombinedSplitter, "combined_splitter"),
+                (Role::Mixer, "mixer"),
+            ] {
+                lanes.insert(name, models::lane(role));
+            }
+        }
+        ids.extend(lanes.values().copied());
+        json!({"lanes":lanes,"linked":self.linked(),"parallel":self.parallel,"parallel_r1":self.parallel_r1,
+            "overrides":self.lanes,"ports_inherited":true})
+    }
+
     fn lane(&self, key: &str) -> Result<u32> {
         let role = match key {
             "R1.input" => Role::Input,

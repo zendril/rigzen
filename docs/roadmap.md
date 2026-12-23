@@ -342,6 +342,7 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 
 - [x] Load [versioned QC and H90 profiles](device-profiles.md) at startup. Validate and compare declarations, stage independent local updates and roll back by device. Verify that the exported profiles reproduce the existing capability inventory exactly.
 - [x] Build pending firmware reviews, plan verification from checked evidence and preview migration of standalone QC tones, catalog drafts and supported H90 definitions. Test stale identities, omitted settings, mapping conflicts and refusal of unverified hardware access offline.
+- [x] [Review dependencies and migration proposals offline](device-profiles.md#review-recovery-dependencies) for one sound or a whole collection. Check private asset hashes, distinguish inherited defaults from explicit values and flag missing models, changed control domains and unsupported releases. Keep installation, entitlement and recall checks separate.
 - [x] [Qualify individual profile changes](device-profiles.md#qualify-a-specific-operation) on the same firmware. Rebuild QC copy requests or H90 display choices from private trials, review the digest and replay the evidence before allowing the approved scope. Reject a changed journal, device or mapping. Continue to require a separate review before sending an edit.
 - [ ] Qualify each new physical release against its exact identity, transport, declarations, operation readbacks and saved recalls. A pending candidate cannot establish these results.
 

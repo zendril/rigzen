@@ -862,6 +862,21 @@ impl Catalog {
         Ok(report)
     }
 
+    /// Include inherited plugin/SKU pairs even for a model without an
+    /// authoring adapter. Do not expose device or session identities.
+    pub(crate) fn recovery_model(&self, id: u32) -> Result<Value> {
+        let index = &self.0.definitions;
+        let model = index.models.get(&id).context("missing QC model")?;
+        let mut parents = vec![];
+        let parameters = index.layout(id, &mut parents)?;
+        Ok(
+            json!({"name":model.name,"category":model.category,"parents":parents,
+            "registry_status":index.view(id,true,self.0.firmware == COROS)["status"],
+            "parameters":parameters,"plugin_dependencies":dependencies(index,id,&parents),
+            "external_io_required":model.category==13}),
+        )
+    }
+
     /// Compare effective layouts, including inherited defaults and plugin dependencies.
     /// Neither the hash nor the comparison includes opaque per-session blobs.
     pub fn diff(&self, newer: &Self) -> Result<Value> {

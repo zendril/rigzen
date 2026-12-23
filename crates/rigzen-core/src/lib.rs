@@ -187,9 +187,13 @@ impl Rig {
 
 pub fn digest(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
+    digest_hex(Sha256::digest(bytes))
+}
+
+fn digest_hex(bytes: sha2::digest::Output<sha2::Sha256>) -> String {
     use std::fmt::Write;
     let mut hex = String::with_capacity(64);
-    for octet in Sha256::digest(bytes) {
+    for octet in bytes {
         write!(hex, "{octet:02x}").expect("writing to a String");
     }
     hex

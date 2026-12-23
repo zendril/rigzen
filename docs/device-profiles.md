@@ -107,6 +107,64 @@ The report is available read-only with `--mcp`. Only a higher revision with ever
 
 On the tested archives, replay qualified 123 shared controls on verified QC copies for CorOS 4.1.0 and 16 H90 measured display pairs for firmware 1.13.3.91. These counts describe the specific proposals and their evidence. The checks ran offline. Rebuild proposals from your own observations for a different device or library.
 
+## Review recovery dependencies
+
+Before replacing a unit, run the review from a clean checkout of your private library. Start with the same Rigzen release and profiles you used to author the sound. Keep those profiles with the private configuration if you rely on a particular revision. Save the review privately. It can contain model and asset names, controller assignments, routes, program slots and fingerprints.
+
+```sh
+rigzen profiles recovery rig.yaml
+rigzen profiles recovery program.yaml --h90-target pending-h90.json
+rigzen profiles recovery collection.json --collection --qc-target pending-qc.json --h90-target pending-h90.json --out review.json
+rigzen profiles recovery collection.json --collection --mcp
+```
+
+Use a standalone source, a QC or H90 tone, or an [independent H90 program](h90.md#keep-an-independent-h90-program). For a [source collection](source.md#share-programs-across-a-collection), pass its index with `--collection`. The resolver checks every adjacent member, including unused programs. A shared program has one definition and a list of users. Check both the preset-load and manual roles.
+
+The active profiles validate the original. Each optional target accepts a complete profile or a pending candidate for comparison. Omit a target to use the active profile for that device. CLI and MCP run the same checks offline. The MCP tool `profile_report` returns the result fixed at startup. Restart after changing any input. Use `--out` to write a new JSON file instead of serving MCP.
+
+Read the report in this order.
+
+1. Check `manifest.members` for the sound revision, inherited settings, assignments, physical ports, MIDI links and unresolved requirements. A draft can still depend on insertion values or a private reference. A resolved collection mapping can satisfy the external program change reported for a standalone member.
+2. In `manifest.devices`, check the source and destination firmware, profile revision and SHA-256. Inspect the required QC model layouts, plugin and SKU pairs, H90 algorithm identities and construction layouts. Object-based H90 effects carry their ordered fields and native code where a product or version string is unavailable.
+3. Check `manifest.assets` and `blockers`. A successful command means the review ran. Also inspect each member's separate deployment blockers. No offline result establishes installed licenses, physical wiring, a successful save or a listening result.
+4. Inspect `proposal.changes` for differences at each affected declaration. For example, if Room Size was omitted and its starting value changes from 74 to 75, `pin_inherited_value` proposes an explicit 74. An explicit setting stays intact. Resolve changed units, scales, layout positions and removed capabilities before rebuilding. Rigzen never guesses a conversion.
+
+Repeat with the same inputs to reproduce `review_sha256`. The proposal leaves every definition in place. It grants no permission and cannot be applied to a device. For supported editable tone formats use [the separate migration command](#migrate-a-private-tone) to export reviewed changes to a new file.
+
+### Check private asset content
+
+```sh
+rigzen profiles recovery draft.yaml --catalog source-catalog.json --assets assets/manifest.yaml
+rigzen profiles recovery draft.yaml --catalog source-catalog.json --target-catalog next-catalog.json --target-library next-library.json --assets assets/manifest.yaml
+```
+
+Supply the matching private QC catalog for a catalog draft. A standalone QC tone can use `--mics` for a local microphone menu. H90 drafts that reference examples need the original local `--capture` archive and `--h90-library`. An independent program needs neither. Catalogs and libraries are local inputs. These commands never connect to the devices.
+
+Keep one `rigzen.assets` manifest in private storage. Version only content you can retain. Leave trial logs, captures of device traffic, credentials and generated presets out of source control. This example uses the SHA-256 of the three synthetic bytes `abc`. Replace the example name, file and digest with your own.
+
+```yaml
+format: rigzen.assets
+version: 1
+assets:
+  - kind: ir
+    name: Example cabinet
+    file: ir/example.wav
+    sha256: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+  - kind: capture_v2
+    name: Example amp
+```
+
+Use the exact logical name and one of `ir`, `capture_v1` or `capture_v2`. The sound determines the loader and one-based channel order. Use a regular file directly under `ir/` or `captures/` beside the manifest. Use a portable filename containing letters, digits, hyphens, underscores or periods. File entries need a lowercase SHA-256. Omit the file if the content is unavailable. Keep its known hash when possible. The review flags missing files, empty files, digest mismatches and content that was never archived.
+
+To consider a replacement, add both names and their hashes under `assets` and add an optional top-level list like this.
+
+```yaml
+substitutions:
+  - {kind: ir, from: Example cabinet, to: Alternative cabinet}
+```
+
+Both entries must have the same kind and generation. A substitution is a listening and editing decision. It never satisfies the original requirement. A destination library can confirm an unambiguous name in its inventory. Only the archived file bytes can pass the local checksum check. Rigzen cannot extract or reinstall IRs or Neural Captures. Verify their installation, plugin entitlements and sound separately.
+
 ## Migrate a private tone
 
 ```sh

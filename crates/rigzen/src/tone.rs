@@ -20,6 +20,7 @@ pub(crate) use catalog_device::{
 mod catalog_save;
 mod device;
 mod h90;
+pub(crate) use h90::{library as h90_library, target_observation};
 mod offline;
 mod revise;
 use offline::{Offline, Recipe};
@@ -411,7 +412,7 @@ fn microphones(path: Option<&Path>) -> Result<MicMap> {
         .map(Option::unwrap_or_default)
 }
 
-fn snapshot(path: Option<&Path>, library: Option<&Path>) -> Result<Option<Catalog>> {
+pub(crate) fn snapshot(path: Option<&Path>, library: Option<&Path>) -> Result<Option<Catalog>> {
     path.map(|p| {
         let c = Catalog::load(&read(p)?)?;
         if let Some(file) = library {
