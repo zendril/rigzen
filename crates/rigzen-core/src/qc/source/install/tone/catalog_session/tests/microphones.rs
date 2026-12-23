@@ -40,7 +40,12 @@ impl Fixture {
 
     fn initial(&self, draft: &Draft) -> Result<Update> {
         let bound = Binding::new(draft, &self.catalog, Purpose::Working)?;
-        let data = rehearsal::inserted(&bound)?;
+        // The sparse receiver uses 0.5 for unmeasured parameters, which
+        // is invalid for a switch. Use the complete synthetic cabinet.
+        let mut grid = Preset::decode(rehearsal::inserted(&bound)?.as_slice())?;
+        let mut full = Preset::decode(catalog_mic::fixture()?.0.as_slice())?;
+        grid.chains[0].models[1] = full.chains[0].models.remove(1);
+        let data = grid.encode_to_vec();
         let defaults = bound.inspect(&data, true)?;
         let history = History {
             last_structure: None,
@@ -161,6 +166,7 @@ fn two_shared_channels_verify_only_their_own_steps_and_omission_restores_each_de
     let applied =
         f.initial(&pair)?
             .verify(Some((&intent, &receipt)), capture, f.observe(8, &second)?)?;
+    independent(&applied, &pair)?;
     let status = applied.status()?;
     assert_eq!(
         status["insertion_defaults"]["R1C2"]["controls"][LEFT],

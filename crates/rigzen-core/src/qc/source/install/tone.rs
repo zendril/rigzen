@@ -20,6 +20,8 @@ pub(super) use mics::FactoryMic;
 pub use mics::MicMap;
 pub(in crate::qc) use mics::catalog_mic;
 mod parameters;
+mod portable;
+pub use portable::Resolution;
 mod reconcile;
 mod simulation;
 #[cfg(test)]

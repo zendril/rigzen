@@ -360,6 +360,15 @@ fn apply_update(
     result.context("reopened QC update not confirmed. Preserve the journal and inspect the working grid. Never resend an uncertain edit")
 }
 
+pub(super) fn resolve(dir: &Path, catalog: &Catalog, expected: &str) -> Result<tone::Resolution> {
+    let visit = Visit::open(dir, catalog, 0)?;
+    let result = visit.session.resolve_sound(expected)?;
+    if dir.join("finish").try_exists()? {
+        variation::saved(&dir.join("finish"), visit.session, catalog)?;
+    }
+    Ok(result)
+}
+
 pub(super) fn status(dir: &Path, catalog: &Catalog) -> Result<Value> {
     let visit = match Visit::open(dir, catalog, 0) {
         Ok(v) => v,
@@ -478,6 +487,10 @@ fn attached(editor: &Editor) -> Result<Visit<'_>> {
         "reopened QC session changed. Attach again after reviewing the new state"
     );
     Ok(visit)
+}
+
+pub(super) fn attached_resolve(editor: &Editor, expected: &str) -> Result<tone::Resolution> {
+    attached(editor)?.session.resolve_sound(expected)
 }
 
 pub(super) fn attached_status(editor: &Editor) -> Result<Value> {

@@ -135,9 +135,49 @@ blocks:
     let status = call("tone_status", json!({}));
     let count = || fs::read_dir(dir.join("work")).unwrap().count();
     let before = count();
+    let id = status["definition_id"].as_str().unwrap();
+    let accept = |expected: &str, out: &str| {
+        tone(&dir)
+            .args([
+                "resolve",
+                "--session",
+                "work",
+                "--definition-id",
+                expected,
+                "--out",
+                out,
+            ])
+            .output()
+            .unwrap()
+    };
+    assert!(!accept("wrong", "accepted.yaml").status.success());
+    assert!(!dir.join("accepted.yaml").exists());
+    assert!(!accept(id, "work/bad.yaml").status.success());
+    let mut resolved = call("tone_resolve", json!({"definition_id":id}));
+    let cli_result = report(accept(id, "accepted.yaml"));
+    let expected = resolved
+        .as_object_mut()
+        .unwrap()
+        .remove("yaml")
+        .expect("complete YAML");
+    assert_eq!(cli_result, resolved);
+    assert_eq!(
+        cli_result["reconstruction"]["native_sha256"]["qc"],
+        working["working_sha256"]
+    );
+    assert_eq!(cli_result["saved_on_device"], false);
+    assert!(!accept(id, "accepted.yaml").status.success());
+    let accepted = fs::read_to_string(dir.join("accepted.yaml")).unwrap();
+    assert_eq!(accepted, expected);
+    assert_eq!(count(), before);
     let stale = call(
         "tone_adjust",
         json!({"at":"R1C5","control":"LEVEL (dB)","value":-8}),
+    );
+    assert!(
+        call("tone_resolve", json!({"definition_id":id}))
+            .get("error")
+            .is_some()
     );
     for bad in [
         json!({"DELAY TIME L (ms)":"310"}),
@@ -175,5 +215,43 @@ blocks:
     assert!(!run("save").status.success());
     drop(call);
     assert!(server.wait().unwrap().success());
+    // Destroy all editing state and start a new assistant with only the
+    // accepted source. A second application must leave the receiver alone.
+    fs::remove_dir_all(dir.join("work")).unwrap();
+    fs::remove_file(file).unwrap();
+    let (mut replacement, mut fresh) = assistant(&dir, &[]);
+    let replay = report(
+        tone(&dir)
+            .args(["rehearse", "accepted.yaml"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(
+        replay,
+        fresh("tone_rehearse", json!({"definition":accepted}))
+    );
+    assert_eq!(replay["qc_sha256"], working["working_sha256"]);
+    assert_eq!(replay["first"]["creates"], 1);
+    assert_eq!(replay["repeat"]["configuration_operations"], 0);
+    assert_eq!(replay["repeat"]["creates"], 0);
+    assert_eq!(replay["device_access"], false);
+    assert!(
+        !tone(&dir)
+            .args(["rehearse", "accepted.yaml", "--coros", "0.0.0"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(
+        fresh(
+            "tone_rehearse",
+            json!({"definition":accepted,"coros":"0.0.0"})
+        )
+        .get("error")
+        .is_some()
+    );
+    drop(fresh);
+    assert!(replacement.wait().unwrap().success());
     fs::remove_dir_all(dir).unwrap();
 }

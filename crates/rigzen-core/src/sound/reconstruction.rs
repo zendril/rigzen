@@ -50,7 +50,7 @@ impl Reconstruction {
         }
     }
 
-    pub(super) fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self {
             status: Status::Portable,
             requirements: Vec::new(),
@@ -61,7 +61,7 @@ impl Reconstruction {
         }
     }
 
-    pub(super) fn require(
+    pub(crate) fn require(
         &mut self,
         status: Status,
         path: impl Into<String>,

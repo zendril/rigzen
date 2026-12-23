@@ -459,6 +459,11 @@ impl Editor {
         Ok(data)
     }
 
+    pub(super) fn resolve(&self, expected: &str) -> Result<tone::Resolution> {
+        let (_journal, session) = self.open()?;
+        session.resolve_sound(expected)
+    }
+
     pub(super) fn preview(&self, tone: &Tone) -> Result<Value> {
         let (journal, session) = self.open()?;
         let update = observe(
@@ -593,8 +598,24 @@ pub(super) fn interrupted(phase: &str, previous: Option<Value>, reason: &str) ->
         "action":"Preserve the device and journal. Inspect before recovery. Never resend a possible write, selection or save."})
 }
 
+pub(super) fn resolve(dir: &Path, expected: &str) -> Result<tone::Resolution> {
+    let journal = Journal::open(dir)?;
+    if dir.join("finish").try_exists()? {
+        ensure!(
+            verified_status(&journal)?["saved"] == true,
+            "incomplete QC save evidence"
+        );
+    }
+    journal.reload(journal.count()?)?.resolve_sound(expected)
+}
+
 pub(super) fn status(dir: &Path) -> Result<Value> {
     let journal = Journal::open(dir)?;
+    verified_status(&journal)
+}
+
+fn verified_status(journal: &Journal<'_>) -> Result<Value> {
+    let dir = journal.dir;
     let n = journal.count()?;
     let finish = dir.join("finish");
     if n == 0 {

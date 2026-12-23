@@ -151,6 +151,10 @@ impl Pairings {
 }
 
 impl Source {
+    pub(crate) fn from_qc(definition: qc::source::Definition) -> Result<Self> {
+        Self::assemble(Some(definition), None, None, None, None)
+    }
+
     pub fn draft(
         qc: Option<&[u8]>,
         h90: Option<&[u8]>,

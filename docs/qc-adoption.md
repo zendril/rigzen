@@ -34,7 +34,13 @@ Neither path establishes a save or recall. Check
 Copy `visit/tone.yaml` to a separate file such as `variation.yaml`. Keep
 the original file and the rest of the journal intact. The YAML describes
 editable controls. The session retains native values outside that scope.
-Preserving those values requires the original session.
+Keep this session for further protected edits. To keep an independent
+copy of the sound, [resolve the accepted revision](source.md#keep-an-accepted-qc-sound)
+from the visit with its original catalog and evidence. A successful
+resolution includes the protected values in the complete YAML. If a
+field depends on the original grid or inventory, the result identifies
+the requirement and leaves the session intact. Neither result verifies
+that the preset was saved.
 
 Keep the current title, model locations, routing and existing scene
 assignments. Change supported controls, existing scene values or labels in

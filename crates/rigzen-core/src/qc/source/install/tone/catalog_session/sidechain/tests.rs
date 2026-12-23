@@ -156,6 +156,31 @@ impl Session {
     }
 }
 
+#[test]
+fn resolve_keeps_dynamic_sidechain_metadata_in_the_protected_session() -> Result<()> {
+    let (session, draft, _) = Session::sidechain_save_sample()?;
+    let before = session.status()?;
+    let result = session.resolve_sound(&draft.id()?)?;
+    assert!(result.yaml.is_none());
+    assert_eq!(
+        result.reconstruction.status,
+        crate::sound::Status::RequiresSession
+    );
+    for field in ["dynamic_steps", "dynamic_icons", "dynamic_metadata"] {
+        assert!(
+            result
+                .reconstruction
+                .requirements
+                .iter()
+                .any(
+                    |r| r.path.starts_with("/qc/blocks/R1C3/controls/") && r.reason.contains(field)
+                )
+        );
+    }
+    assert_eq!(session.status()?, before);
+    Ok(())
+}
+
 fn enable(p: &mut Preset) {
     p.chains[0].models[0].sidechain_source_flag = Some(true);
     let sink = &mut p.chains[0].models[2];

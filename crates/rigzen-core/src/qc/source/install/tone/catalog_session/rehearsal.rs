@@ -26,7 +26,18 @@ fn apply(binding: &Binding, delta: &Delta, grid: &[u8]) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 pub(super) fn inserted(binding: &Binding) -> Result<Vec<u8>> {
-    let grid = blank(binding.draft.doc.routed())?;
+    let mut grid = blank(binding.draft.doc.routed())?;
+    if !binding.draft.doc.routed() {
+        // Session replay tests need a complete observation, including the
+        // neutral lanes and tempo model omitted by the sparse rehearsal.
+        grid = crate::qc::decode_binary(
+            &super::super::simulation::neutral_grid("Test", false)?.encode()?,
+        )?;
+        grid.name.clear();
+        grid.chains[0].in_portid = 1;
+        grid.chains[0].out_portid = 19;
+        grid.scene_labels = vec![String::new(); 8];
+    }
     insert(binding, grid, None).map(|(data, _)| data)
 }
 

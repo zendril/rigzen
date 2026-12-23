@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 
 mod adapters;
 mod reconstruction;
+mod replacement;
 pub use reconstruction::{Reconstruction, Requirement, Status};
+pub use replacement::rehearse_qc;
 #[cfg(test)]
 mod tests;
 
@@ -206,6 +208,6 @@ fn fingerprint(scope: &str, value: &impl Serialize) -> Result<String> {
     ))?))
 }
 
-fn path_key(key: &str) -> String {
+pub(crate) fn path_key(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }

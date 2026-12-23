@@ -204,6 +204,8 @@ Launch `rigzen tone mcp` over stdio with no arguments for a fresh in-memory rehe
 | `tone_adjust` | Try `{"at":"R1C2","control":"GAIN","value":4.1}`. Optional `scene` is a letter A–H. For a group, supply `changes` instead. Returns the revised YAML and one preview. |
 | `tone_apply` | Supply the latest `preview_id`. A preview is consumed on the first attempt. |
 | `tone_status` | `{}` returns the current definition and YAML. |
+| `tone_resolve` | Supply the applied `definition_id` to [keep a complete QC sound](#keep-an-accepted-qc-sound). Returns independent YAML when possible, or the fields and dependencies that still need the protected session or target inventory. |
+| `tone_rehearse` | Supply the complete YAML as `definition` to rebuild it on a fresh simulated QC and check for zero changes on repeat. Optional inputs are a synthetic `receiver` label, a `coros` profile and inline `defaults` from a separate placement. |
 | `tone_save` | Simulation only. Supply the current `definition_id` to simulate save and recall. |
 
 The default assistant also offers [H90 discovery and authoring](h90.md#use-the-h90-assistant) through `h90_models`, `h90_check` and `h90_adjust`. Hardware authorization applies to one device and session.
@@ -254,6 +256,77 @@ rigzen tone status --session SESSION
 The exact applied definition must match with no pending manual changes. Rigzen rechecks the grid and vacancy, creates the preset once, checks the directory, switches to the original clean alternate and recalls the new sound. It verifies the recalled name and settings and the other directory records. A complete round trip closes the session. This checks persistence across recall. Independent extraction of the saved file and a listening judgment remain separate.
 
 If delivery is uncertain, stop. Preserve the QC state, definition and private journal. Use `tone status` offline to check completed evidence. An incomplete last revision or recall returns a failure and, where available, a historical `last_verified` definition. The current grid and save outcome remain unknown. Never resend a possible save or infer success from a partially written journal. There is no automatic rollback.
+
+## Keep an accepted QC sound
+
+The small `rigzen.tone` file describes changes relative to an insertion
+or an adopted preset. When the player accepts a revision, use the
+`definition_id` from the last apply or status. Resolution reads the last
+verified session state locally. It cannot see a knob moved after that
+observation. Reconcile any manual changes first.
+
+This PowerShell example uses a new folder in a private library and a
+simulated QC. The simulation uses synthetic defaults.
+
+```powershell
+rigzen tone example --out draft.yaml
+rigzen tone apply draft.yaml --simulate --session work
+# Refine draft.yaml and repeat apply as needed.
+$state = rigzen tone status --session work | ConvertFrom-Json
+rigzen tone resolve --session work --definition-id $state.definition_id --out accepted.yaml
+rigzen tone rehearse accepted.yaml --receiver replacement
+```
+
+For a catalog session or [adopted visit](qc-adoption.md), supply the same
+`--catalog`, `--library` and repeated `--evidence` inputs used for status,
+as applicable. A verified adoption can be resolved before the first edit.
+An interrupted journal, an unapplied definition or unresolved manual
+changes stop acceptance. The session stays available for editing under
+its original permissions. Resolution never starts a save.
+
+With MCP, call `tone_resolve` with `definition_id` after applying the
+preview. When `reconstruction.status` is `portable`, keep the returned
+`yaml` as the versioned definition. Pass that text as `definition` to
+`tone_rehearse`, even in a new offline assistant. These tools accept no
+file paths. The CLI returns the same YAML in JSON when `--out` is omitted.
+With `--out`, it creates a new file outside the session only for a complete
+result. Existing files are never overwritten.
+
+### What survives
+
+The complete file uses the existing [rig source format](#author-a-complete-rig-in-yaml).
+It retains explicit final settings, including inherited values, switches,
+choices, scene tables, bypass, microphone selectors, row ports, splitters
+and mixers. Rigzen recompiles the YAML and compares the complete
+identity-free QC encoding. Catalog-only numeric controls can travel as
+protected native values when the offline receiver can reconstruct them
+exactly. An unverified layout still blocks device installation. Never
+put the journal, captures, original catalog or personal sounds in this
+public repository.
+
+| Result | What to do |
+| --- | --- |
+| `portable` | Version the complete file privately. Review deployment blockers separately. |
+| `requires_reference` | A catalog draft alone has no full working grid. Resolve from the verified editing session. |
+| `requires_assets` | Match the named dependency in a fresh target inventory. Local capture or IR selectors are specific to one QC. |
+| `requires_session` | Keep the protected session for the listed fields, including dynamic sidechain menus. |
+
+### Rehearse a replacement
+
+Each rehearsal creates an empty, isolated receiver. Its binding depends
+on the simulation label, CorOS profile, revision and any placement
+comparison. It cannot authorize a device operation. The receiver builds
+the grid, creates a simulated record and recalls it. The next application
+reads that record again and must report zero configuration operations and
+zero creates. A different record at the position stops the operation.
+
+Use `--defaults placement.yaml` or the MCP `defaults` text to compare
+an independent placement against the accepted values. Review missing
+models, protected differences and parameters with encoders in
+`defaults_comparison`. Differences can include intentional edits. They
+never replace accepted values. Without a placement, the comparison is
+null. The optional `--coros` or MCP `coros` profile must match the
+supported release. Firmware migration requires a separate review.
 
 ## Author a complete rig in YAML
 

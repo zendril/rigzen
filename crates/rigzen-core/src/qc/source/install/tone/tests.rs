@@ -51,6 +51,55 @@ fn the_simulated_player_can_move_the_same_knob_again_without_changing_the_accept
 }
 
 #[test]
+fn resolve_requires_exact_applied_tone_and_no_pending_knobs() -> Result<()> {
+    let mut qc = Simulation::default();
+    let tone = example()?;
+    let id = tone.id()?;
+    assert!(qc.resolve_sound(&id).is_err());
+    let applied = qc.apply(&tone, None)?;
+    assert!(qc.resolve_sound("wrong").is_err());
+    let result = qc.resolve_sound(&id)?;
+    assert!(result.yaml.is_some(), "{:?}", result.reconstruction);
+    assert_eq!(
+        result.reconstruction.native_sha256["qc"],
+        applied["working_sha256"]
+    );
+    qc.simulate_turn("R1C2", "GAIN", None, json!(4.1))?;
+    assert!(qc.resolve_sound(&id).is_err());
+    Ok(())
+}
+
+#[test]
+fn replacement_detects_changed_inherited_parameters_without_rebasing_the_sound() -> Result<()> {
+    let tone = Tone::parse(
+        br#"{"format":"rigzen.tone","version":1,"name":"Test","blocks":{"R1C1":{"id":1139}}}"#,
+    )?;
+    let mut qc = Simulation::default();
+    let applied = qc.apply(&tone, None)?;
+    let yaml = qc.resolve_sound(&tone.id()?)?.yaml.unwrap();
+    let compare = |placement: &str| {
+        crate::sound::rehearse_qc(yaml.as_bytes(), "new", None, Some(placement.as_bytes()))
+    };
+    let same = compare(&yaml)?;
+    let changed = tone.revise("R1C1", "GAIN", None, json!(3.2))?;
+    qc.apply(&changed, None)?;
+    let fresh = qc.resolve_sound(&changed.id()?)?.yaml.unwrap();
+    let drift = compare(&fresh)?;
+    assert_eq!(
+        same["defaults_comparison"]["presets"]["source"]["parameters_with_encoder"],
+        0
+    );
+    assert_eq!(
+        drift["defaults_comparison"]["presets"]["source"]["parameters_with_encoder"],
+        1
+    );
+    assert_ne!(same["binding_id"], drift["binding_id"]);
+    assert_eq!(same["revision"], drift["revision"]);
+    assert_eq!(drift["qc_sha256"], applied["working_sha256"]);
+    Ok(())
+}
+
+#[test]
 fn conversation_uses_one_grid_then_explicit_save() -> Result<()> {
     let mut tone = example()?;
     let mut qc = Simulation::default();

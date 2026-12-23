@@ -24,6 +24,51 @@ mod scenes;
 
 const LEVEL: &str = "Level (dB)";
 
+fn independent(session: &Session, draft: &Draft) -> Result<String> {
+    let result = session.resolve_sound(&draft.id()?)?;
+    let yaml = result
+        .yaml
+        .unwrap_or_else(|| panic!("{:?}", result.reconstruction));
+    let source = crate::source::Source::parse(yaml.as_bytes())?;
+    let mut grid = crate::qc::source::install::decode_working(session.current.working_grid())?;
+    grid.name = draft.doc.name.clone();
+    assert_eq!(
+        source.build()?.report["qc"]["sha256"],
+        digest(&grid.encode()?)
+    );
+    Ok(yaml)
+}
+
+#[test]
+fn resolve_catalog_accepts_observed_defaults_only_after_verification() -> Result<()> {
+    let cat = measured("device", 0.25)?;
+    let d = sound(&cat)?;
+    assert!(placed(&cat, &d, 0.25)?.resolve_sound(&d.id()?).is_err());
+    let session = active(&cat, &d)?;
+    assert!(session.resolve_sound("stale").is_err());
+    let yaml = independent(&session, &d)?;
+    assert!(!yaml.contains(&digest(b"device")));
+    assert!(!yaml.contains("catalog_sha256"));
+    let rebuilt = crate::sound::rehearse_qc(yaml.as_bytes(), "other", None, None)?;
+    assert_eq!(rebuilt["repeat"]["configuration_operations"], 0);
+    assert_eq!(rebuilt["device_write_allowed"], false);
+    assert!(
+        rebuilt["deployment_blockers"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("unverified_qc_model_layouts"))
+    );
+    let mut offline = crate::tone::DraftGrid::default();
+    offline.apply(&d, None)?;
+    let result = offline.resolve_sound(&d.id()?)?;
+    assert!(result.yaml.is_none());
+    assert_eq!(
+        result.reconstruction.status,
+        crate::sound::Status::RequiresReference
+    );
+    Ok(())
+}
+
 fn measured(device: &str, observed: f32) -> Result<Catalog> {
     let mut cat = Catalog::from_target(&verification_catalog())?;
     let defaults = json!({"index":0,"insertion_normalized":observed});
@@ -433,6 +478,7 @@ fn three_way_changes_preserve_untouched_values_and_stop_on_conflict() -> Result<
     };
     assert!(verify()?.into_save(&next).is_err());
     let session = verify()?;
+    assert!(session.resolve_sound(&next.id()?).is_err());
     let state = session.status()?;
     assert_eq!(state["manual_revision"]["status"], "proposed");
     let adopted = Draft::parse(

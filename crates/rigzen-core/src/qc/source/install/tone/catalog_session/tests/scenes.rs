@@ -428,6 +428,7 @@ fn permit_replays_each_scene_and_returns_to_a_before_save() -> Result<()> {
     let c = Catalog::from_target(&scene_catalog())?;
     let first = lead(&c)?;
     let session = applied(&c, &first)?;
+    independent(&session, &first)?;
     let status = session.status()?;
     assert_eq!(status["active_scene"], "A");
     assert_eq!(status["working"]["scenes"]["B"], "Lead");

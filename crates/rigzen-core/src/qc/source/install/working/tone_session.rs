@@ -406,17 +406,30 @@ impl Session {
         })
     }
 
-    pub fn save_plan(self, tone: &Tone) -> Result<SavePlan> {
-        tone.require_device_controls()?;
+    fn require_applied(&self, tone: &Tone) -> Result<()> {
         ensure!(
             self.revision > 0 && self.tone.id()? == tone.id()?,
-            "apply and verify this exact definition before saving"
+            "apply and verify this exact definition first"
         );
-        let e = self.evidence;
-        let actual = start::decode_working(e.current.working_grid())?;
+        let actual = start::decode_working(self.evidence.current.working_grid())?;
         tone.diff(Some(&self.tone), &self.defaults, &actual)?
-            .save_ready()?;
-        let plan = WorkingPlan::preview(e)?;
+            .save_ready()
+    }
+
+    pub fn resolve_sound(&self, expected: &str) -> Result<super::super::tone::Resolution> {
+        self.require_applied(&self.tone)?;
+        super::super::tone::Resolution::reviewed(
+            "working",
+            &self.tone,
+            expected,
+            self.evidence.current.working_grid(),
+        )
+    }
+
+    pub fn save_plan(self, tone: &Tone) -> Result<SavePlan> {
+        tone.require_device_controls()?;
+        self.require_applied(tone)?;
+        let plan = WorkingPlan::preview(self.evidence)?;
         plan.save_qc_only()
     }
 }

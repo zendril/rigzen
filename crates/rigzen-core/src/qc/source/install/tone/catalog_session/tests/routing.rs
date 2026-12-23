@@ -223,6 +223,7 @@ impl Session {
 fn two_identical_positions_keep_independent_sparse_edits_and_mixer_defaults() -> Result<()> {
     let f = Fixture::new()?;
     let d = f.draft()?;
+    independent(&f.active()?, &d)?;
     let c = &f.cat;
     let info = c.tone_models(Some(11000))?;
     assert_eq!(

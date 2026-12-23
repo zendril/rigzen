@@ -81,6 +81,10 @@ fn resolved(source: Source) -> Result<Parts> {
         .deployment_blockers
         .iter()
         .any(|b| b == "unverified_qc_model_layouts")
+        // Unknown controls remain protected and block deployment. They
+        // can still travel as typed values if the independent receiver
+        // reconstructs every field without a catalog or native template.
+        && config.qc.as_ref().is_none_or(|d| qc::source::install::assemble(d).is_err())
     {
         let catalog = &report["qc"]["coverage"]["catalog"];
         reconstruction.require(

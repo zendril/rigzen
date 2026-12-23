@@ -222,6 +222,26 @@ impl Reopened {
     pub fn draft(&self) -> &Draft {
         &self.bound.draft
     }
+
+    pub fn resolve_sound(&self, expected: &str) -> Result<super::super::Resolution> {
+        ensure!(
+            self.pending == json!([])
+                && self.actual == self.bound.requested(&self.defaults)
+                && self.actual == self.bound.inspect(self.current.working_grid(), false)?,
+            "reconcile manual QC settings before acceptance"
+        );
+        let origin = if self.baseline == Baseline::Adopted {
+            "adopted"
+        } else {
+            "reopened"
+        };
+        super::super::Resolution::catalog(
+            origin,
+            self.draft(),
+            expected,
+            self.current.working_grid(),
+        )
+    }
     pub fn position(&self) -> u8 {
         self.current.position()
     }

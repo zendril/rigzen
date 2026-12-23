@@ -211,9 +211,21 @@ struct Apply {
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct Save {
-    /// The applied definition_id. Saving closes this simulation.
+struct AppliedDefinition {
+    /// The exact definition_id returned by apply or status.
     definition_id: String,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Replacement {
+    /// Complete QC-only YAML or JSON from tone_resolve.
+    definition: String,
+    /// Optional simulation label. Never supply a physical identifier.
+    receiver: Option<String>,
+    coros: Option<String>,
+    /// Optional independent placement YAML or JSON for comparing defaults.
+    defaults: Option<String>,
 }
 
 type Response = std::result::Result<CallToolResult, ErrorData>;
@@ -552,7 +564,7 @@ impl Server {
             open_world_hint = false
         )
     )]
-    fn h90_save(&self, Parameters(input): Parameters<Save>) -> Response {
+    fn h90_save(&self, Parameters(input): Parameters<AppliedDefinition>) -> Response {
         Ok(self.update(|s| {
             s.pedal_pending = None;
             let Pedal::Rehearsal(state) = &mut s.pedal else {
@@ -742,7 +754,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read the current simulation and standalone YAML for the private sound library.",
+        description = "Read the current simulation and sparse YAML. Use tone_resolve to accept a complete QC sound.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -765,6 +777,44 @@ impl Server {
     }
 
     #[tool(
+        description = "Resolve the accepted QC sound from the last verified grid. Returns independent YAML or specific reconstruction requirements. No device read or save.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    fn tone_resolve(&self, Parameters(input): Parameters<AppliedDefinition>) -> Response {
+        Ok(self.update(|s| {
+            ensure!(s.pending.is_none(), "apply the pending preview first");
+            let id = &input.definition_id;
+            let result = match &s.qc {
+                Engine::Offline(qc) => qc.resolve(id)?,
+                Engine::Attached(editor) => editor.resolve(id)?,
+                Engine::Catalog(editor) => editor.resolve(id)?,
+            };
+            Ok(serde_json::to_value(result)?)
+        }))
+    }
+
+    #[tool(
+        description = "Rebuild a complete QC rig on an empty simulated receiver and reapply it. No session, paths or device access.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    fn tone_rehearse(&self, Parameters(input): Parameters<Replacement>) -> Response {
+        Ok(reply(rigzen_core::sound::rehearse_qc(
+            input.definition.as_bytes(),
+            input.receiver.as_deref().unwrap_or("replacement"),
+            input.coros.as_deref(),
+            input.defaults.as_deref().map(str::as_bytes),
+        )))
+    }
+
+    #[tool(
         description = "Explicitly simulate a single save and recall of the exact applied tone. Closes this simulation. Never saves to hardware.",
         annotations(
             read_only_hint = false,
@@ -772,7 +822,7 @@ impl Server {
             open_world_hint = false
         )
     )]
-    fn tone_save(&self, Parameters(input): Parameters<Save>) -> Response {
+    fn tone_save(&self, Parameters(input): Parameters<AppliedDefinition>) -> Response {
         Ok(self.update(|s| {
             ensure!(s.pending.is_none(), "apply the pending preview first");
             let Engine::Offline(qc) = &mut s.qc else {
@@ -819,7 +869,7 @@ fn routes(access: Access) -> ToolRouter<Server> {
         for (name, description, device_read, device_write) in [
             (
                 "tone_status",
-                "Read last verified QC settings, insertion defaults, accepted YAML and permissions offline. Check permits_insertions, permits_structure and verified_structural_operations. A manual_revision needs a fresh zero-write preview.",
+                "Read last verified QC settings, insertion defaults, sparse YAML and permissions offline. Use tone_resolve for an independent source. Check permits_insertions, permits_structure and verified_structural_operations. A manual_revision needs a fresh zero-write preview.",
                 false,
                 false,
             ),
@@ -1165,7 +1215,7 @@ fn check_attached_routes(access: Access) {
     assert!(!router.has_route("tone_simulate_turn"));
     assert_eq!(router.has_route("tone_catalog"), access == Access::Catalog);
     assert_eq!(router.has_route("tone_chain"), access == Access::Catalog);
-    assert_eq!(tools.len(), if access == Access::Catalog { 8 } else { 6 });
+    assert_eq!(tools.len(), if access == Access::Catalog { 10 } else { 8 });
     for tool in tools {
         let schema = &tool.input_schema;
         if let Some(params) = schema.get("properties") {

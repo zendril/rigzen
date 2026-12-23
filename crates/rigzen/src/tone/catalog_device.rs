@@ -44,6 +44,22 @@ fn write_checked(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     equal(dir, name, bytes)
 }
 
+pub(super) fn resolve(dir: &Path, catalog: &Catalog, expected: &str) -> Result<tone::Resolution> {
+    if reopen::exists(dir)? {
+        return reopen::resolve(dir, catalog, expected);
+    }
+    let journal = Journal::open(dir, catalog)?;
+    if dir.join("finish").try_exists()? {
+        ensure!(
+            journal.status()?["saved"] == true,
+            "incomplete QC catalog save evidence"
+        );
+    } else {
+        journal.editing()?;
+    }
+    journal.reload(journal.count()?)?.resolve_sound(expected)
+}
+
 pub(super) fn status(dir: &Path, catalog: &Catalog) -> Result<Value> {
     if reopen::exists(dir)? {
         return reopen::status(dir, catalog);
@@ -253,6 +269,14 @@ impl Editor {
             "QC catalog checkpoint changed"
         );
         Ok((journal, session))
+    }
+
+    pub(super) fn resolve(&self, expected: &str) -> Result<tone::Resolution> {
+        if self.reopened {
+            return reopen::attached_resolve(self, expected);
+        }
+        let (_journal, session) = self.open()?;
+        session.resolve_sound(expected)
     }
 
     pub(super) fn status(&self) -> Result<Value> {

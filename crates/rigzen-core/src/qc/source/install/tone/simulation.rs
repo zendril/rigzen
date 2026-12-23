@@ -253,6 +253,15 @@ impl State {
 pub struct Simulation(Option<State>);
 
 impl Simulation {
+    pub fn resolve_sound(&self, expected: &str) -> Result<Resolution> {
+        let s = self.0.as_ref().context("apply a tone first")?;
+        ensure!(
+            s.manual()?.is_none(),
+            "reconcile manual QC settings before acceptance"
+        );
+        Resolution::reviewed("simulation", &s.definition, expected, &s.working)
+    }
+
     pub fn current(&self) -> Result<&Tone> {
         Ok(&self.0.as_ref().context("apply a tone first")?.definition)
     }

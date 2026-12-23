@@ -137,6 +137,21 @@ status in the following order.
 the derived MIDI message from the typed link and destination, then repeats
 the source checks and compares every rebuilt role's digest.
 
-Hardware readiness and write permission are always false here. No CLI or
-MCP command, inventory schema, device protocol or journal format changes
-are required to use the core API.
+Hardware readiness and write permission are always false here.
+
+## Phase 2
+
+The [acceptance and replacement guide](source.md#keep-an-accepted-qc-sound)
+describes how to keep an independent QC source. Resolution starts
+at the last fully verified grid in the editing session. It uses the
+existing source compiler and checks its output against the accepted
+configuration. No native template, device identity or session permission
+enters the YAML.
+
+The [CLI and MCP regression](../crates/rigzen/tests/tone_iteration.rs)
+deletes its synthetic journal and draft and starts a new assistant.
+The [receiver test](../crates/rigzen-core/src/sound/replacement.rs)
+checks two simulated identities and refusal to overwrite other content.
+These tests establish offline reconstruction only. A replacement QC
+still needs its own observations, permissions, asset checks, independent
+save and recall evidence and a listening test.

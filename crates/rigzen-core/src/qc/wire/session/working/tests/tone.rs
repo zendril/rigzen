@@ -133,6 +133,8 @@ fn placement_and_revisions_reuse_one_guarded_grid_then_create_and_recall() -> Re
         |_| unreachable!(),
         observation(45, true, changed(4)?, 0)?,
     )?;
+    let resolved = session.resolve_sound(&final_tone.id()?)?;
+    assert!(resolved.yaml.is_some(), "{:?}", resolved.reconstruction);
     let save = session.save_plan(&final_tone)?;
     let review = save.review();
     assert_eq!(review["reads_h90"], false);
@@ -230,6 +232,7 @@ fn a_manual_setting_can_be_kept_and_adopted_without_writing_it_back() -> Result<
     assert_eq!(accepted.id()?, requested(2)?.id()?);
     assert_eq!(info["definition_id"], initial()?.id()?);
     assert_eq!(s.status()?, info);
+    assert!(s.resolve_sound(&initial()?.id()?).is_err());
     assert!(s.save_plan(&initial()?).is_err());
 
     let different = initial()?.revise("R1C1", "BASS", None, json!(6.0))?;

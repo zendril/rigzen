@@ -177,6 +177,35 @@ pub enum Action {
     Save(Iteration),
     /// Review leaving just this verified, unsaved catalog trial for its original blank.
     Discard(Iteration),
+    /// Resolve one applied QC definition to independent YAML using local evidence only.
+    Resolve {
+        #[arg(long)]
+        session: PathBuf,
+        /// Exact definition_id returned by apply or status.
+        #[arg(long)]
+        definition_id: String,
+        #[arg(long)]
+        catalog: Option<PathBuf>,
+        #[arg(long, requires = "catalog")]
+        library: Option<PathBuf>,
+        #[arg(long, requires = "catalog")]
+        evidence: Vec<PathBuf>,
+        /// Create a new private YAML file if complete. Otherwise return the YAML in JSON.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Rebuild a QC-only rig twice on an isolated simulated replacement.
+    Rehearse {
+        file: PathBuf,
+        /// Arbitrary simulation label, never a hardware identifier.
+        #[arg(long, default_value = "replacement")]
+        receiver: String,
+        #[arg(long)]
+        coros: Option<String>,
+        /// Optional independent placement definition for comparing insertion defaults.
+        #[arg(long)]
+        defaults: Option<PathBuf>,
+    },
     /// Verify a working session or save from local evidence only.
     Status {
         #[arg(long)]
@@ -744,6 +773,59 @@ impl Action {
             Self::Confirm(args) => args.run(Task::Confirm)?,
             Self::Save(args) => args.run(Task::Save)?,
             Self::Discard(args) => args.run(Task::Discard)?,
+            Self::Resolve {
+                session,
+                definition_id,
+                catalog,
+                library,
+                evidence,
+                out,
+            } => {
+                ensure!(session.try_exists()?, "session does not exist");
+                let book = verified_snapshot(catalog.as_deref(), library.as_deref(), evidence)?;
+                let mut result = if catalog_device::exists(&session)? {
+                    let c = book
+                        .as_ref()
+                        .context("supply the original QC catalog and evidence")?;
+                    catalog_device::resolve(&session, c, &definition_id)?
+                } else if device::exists(&session)? {
+                    ensure!(book.is_none(), "unexpected catalog for this QC session");
+                    device::resolve(&session, &definition_id)?
+                } else {
+                    ensure!(!h90::exists(&session)?, "resolve requires a QC session");
+                    simulation(&session, book.as_ref())?
+                        .0
+                        .resolve(&definition_id)?
+                };
+                if let Some(path) = out
+                    && let Some(yaml) = result.yaml.take()
+                {
+                    let parent = path
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or(Path::new("."));
+                    ensure!(
+                        !parent.canonicalize()?.starts_with(session.canonicalize()?),
+                        "write the accepted sound outside the session folder"
+                    );
+                    write_new(&path, yaml.as_bytes())?;
+                }
+                serde_json::to_value(result)?
+            }
+            Self::Rehearse {
+                file,
+                receiver,
+                coros,
+                defaults,
+            } => {
+                let placement = defaults.as_deref().map(read).transpose()?;
+                rigzen_core::sound::rehearse_qc(
+                    &read(&file)?,
+                    &receiver,
+                    coros.as_deref(),
+                    placement.as_deref(),
+                )?
+            }
             Self::Status {
                 library,
                 session,

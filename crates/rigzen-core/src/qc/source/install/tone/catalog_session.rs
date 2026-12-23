@@ -267,19 +267,36 @@ impl Session {
         Ok((original, current, state, library))
     }
 
-    pub(in crate::qc) fn into_discard(
-        self,
-        draft: &Draft,
-    ) -> Result<(VacantGrid, VacantGrid, Value, Option<AssetLibrary>)> {
+    fn require_applied(&self) -> Result<()> {
         ensure!(
             self.history.revision > 0
-                && self.bound.draft.id()? == draft.id()?
-                && draft.library == self.bound.draft.library
                 && self.pending == json!([])
                 && self.actual == self.bound.requested(&self.history.defaults)
                 && self.actual == self.bound.inspect(self.current.working_grid(), false)?,
             "apply the exact catalog definition and resolve all manual settings first"
         );
+        Ok(())
+    }
+
+    pub fn resolve_sound(&self, expected: &str) -> Result<super::Resolution> {
+        self.require_applied()?;
+        super::Resolution::catalog(
+            "catalog_working",
+            &self.bound.draft,
+            expected,
+            self.current.working_grid(),
+        )
+    }
+
+    pub(in crate::qc) fn into_discard(
+        self,
+        draft: &Draft,
+    ) -> Result<(VacantGrid, VacantGrid, Value, Option<AssetLibrary>)> {
+        ensure!(
+            self.bound.draft.id()? == draft.id()? && draft.library == self.bound.draft.library,
+            "apply the exact catalog definition and resolve all manual settings first"
+        );
+        self.require_applied()?;
         let status = self.status()?;
         Ok((
             self.history.baseline,

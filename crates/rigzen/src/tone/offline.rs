@@ -98,6 +98,12 @@ impl Offline {
             Self::Catalog(q) => Ok(Recipe::Catalog(q.current()?.clone())),
         }
     }
+    pub(super) fn resolve(&self, expected: &str) -> Result<tone::Resolution> {
+        match self {
+            Self::Receiver(q) => q.resolve_sound(expected),
+            Self::Catalog(q) => q.resolve_sound(expected),
+        }
+    }
     pub(super) fn preview(&self, recipe: &Recipe) -> Result<Value> {
         match (self, recipe) {
             (Self::Receiver(q), Recipe::Reviewed(t)) => q.preview(t),

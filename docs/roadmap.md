@@ -194,6 +194,8 @@ For the first clean amp and plate request, search the models declared by the tar
 
 ### P1 Keep the accepted sound
 
+- [x] [Resolve and rehearse a QC sound offline](source.md#keep-an-accepted-qc-sound). Accept the verified values, remove the synthetic editing history, rebuild on a fresh simulated QC and confirm an exact recall and zero configuration changes on repeat. Identify session and asset dependencies that prevent independent export.
+- [ ] With separate hardware approval, verify replacement on a different QC using fresh bindings, save and recall checks and a listening comparison.
 - [x] Exercise a separate QC-only save review, fresh preflight, single creation, switch away and verified recall against synthetic device observations. Refuse a changed grid, pending manual differences or an alternate with MIDI.
 - [x] With separate approval, save the **same** working sound once on hardware. Verify [five in-place revisions and a real recall](qc-catalog.md#connected-coverage-on-coros-410) against the final private YAML. Confirm the title, settings and file selections after switching away and back. Preserve the other 255 directory records.
 - [x] [Reopen a saved QC catalog tone](qc-reopen.md) on the selected preset using the original journal, catalog and accepted definition. Check three edits, a zero-request repeat and a separate variation in a vacant position. Verify the original grid and the recalled variation on hardware. Check manual edit adoption and conflicts with synthetic observations.

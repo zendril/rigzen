@@ -68,6 +68,9 @@ fn switch_precedes_active_setting_and_follows_its_restoration() -> Result<()> {
     let delta = Delta::new(&defaults, &defaults, &defaults, &sync, &inserted, None)?;
     assert_eq!(keys(&delta), vec!["Sync", "Note"]);
     let after = sync.inspect(&delta.projected, false)?;
+    let accepted =
+        crate::tone::Resolution::catalog("simulation", &note, &note.id()?, &delta.projected)?;
+    assert!(accepted.yaml.is_some(), "{:?}", accepted.reconstruction);
     let free = sync.continuation(&time, &cat, Purpose::Working)?;
     let change = Delta::new(&after, &after, &defaults, &free, &delta.projected, None)?;
     assert_eq!(keys(&change), vec!["Note", "Sync", "Time (ms)"]);

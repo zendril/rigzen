@@ -108,7 +108,19 @@ fn existing_serial_loader_requires_this_units_library_and_exact_file_selectors()
     let read = |c: &Catalog, s: &CreatedGrid| Reopened::adopt(c, POS, fresh(s, 55), fresh(s, 56));
     assert!(read(&catalog, &g).is_err());
     let catalog = catalog.with_library(&library.encode()?)?;
-    let status = read(&catalog, &g)?.status()?;
+    let session = read(&catalog, &g)?;
+    let status = session.status()?;
+    let result = session.resolve_sound(&session.draft().id()?)?;
+    assert!(result.yaml.is_none());
+    assert_eq!(
+        result.reconstruction.status,
+        crate::sound::Status::RequiresAssets
+    );
+    assert_eq!(
+        result.reconstruction.requirements[0].path,
+        "/blocks/R1C1/assets/0"
+    );
+    assert!(!serde_json::to_string(&result)?.contains(&"a".repeat(64)));
     assert_eq!(
         status["definition"]["blocks"]["R1C1"]["assets"],
         json!(["One"])
@@ -122,9 +134,39 @@ fn existing_serial_loader_requires_this_units_library_and_exact_file_selectors()
 }
 
 #[test]
+fn adopted_lane_with_opaque_metadata_stays_editable_without_exporting_it() -> Result<()> {
+    let (c, mut first) = independent()?;
+    mutate(&mut first, |p| {
+        p.chains[0].output_control[0].params[0]
+            .dynamic_icons
+            .push("synthetic-private".into());
+    })?;
+    let second = fresh(&first, 56);
+    let session = Reopened::adopt(&c, POS, first, second)?;
+    let draft = session.draft();
+    let result = session.resolve_sound(&draft.id()?)?;
+    assert!(result.yaml.is_none());
+    assert!(
+        result
+            .reconstruction
+            .requirements
+            .iter()
+            .any(|r| r.path.starts_with("/qc/rows/0/output/controls/")
+                && r.reason.contains("dynamic_icons"))
+    );
+    assert!(!serde_json::to_string(&result)?.contains("synthetic-private"));
+    assert_eq!(session.preview_cached(draft, &c)?["request_count"], 0);
+    Ok(())
+}
+
+#[test]
 fn adopts_named_parallel_grid_without_save_proof() -> Result<()> {
     let (catalog, session) = adopted()?;
     let status = session.status()?;
+    let result = session.resolve_sound(&session.draft().id()?)?;
+    assert!(result.yaml.is_some(), "{:?}", result.reconstruction);
+    assert_eq!(serde_json::to_value(&result)?["saved_on_device"], false);
+    assert_eq!(session.status()?, status);
     assert_eq!(status["source_recall_verified"], false);
     assert_eq!(status["adopted_working_grid"], true);
     assert_eq!(status["saved"], false);

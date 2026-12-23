@@ -176,6 +176,7 @@ fn stereo_working_replay_verifies_both_tables_repeats_and_returns_to_normal() ->
     let start = || structure::session(&f, &normal);
     let applied = || transition(&f, &normal, &split, true, 10, start()?, start()?);
     let active = applied()?;
+    independent(&active, &split)?;
     assert_eq!(
         active.status()?["working"][AT]["controls"]["STEREO"],
         "Split"
