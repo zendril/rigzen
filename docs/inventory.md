@@ -76,6 +76,7 @@ Each workflow operation identifies its evidence or marks its scope as editorial.
 - A QC microphone pair covers the measured original and one alternative for that channel. Complete menu verification has separate evidence. Hidden settings can be restricted to two measured values.
 - QC routing separates supported working changes from saves. A transfer, collapse or unlink counts for persistence only if it was the final structural operation in a replayed session with a verified departure and return. A saved Normal selector cannot demonstrate an active Split.
 - H90 side counts retain controller mappings by default. An explicit controller-free copy can increase the number of available placements. The pair matrix tests encoding offline.
+- An H90 knob can report a successful offline `native_roundtrip` and a blocked save. Check `save_restriction` and `recall_check` for a known recall error at the offered value. A measured third point can also be working-only while the original pair has a save probe.
 - Assigned H90 knob rows list draft actions separately from independent working edits. A complete group removal can still leave the knob read-only. Physical pedal response requires a controller test.
 
 | Stage | Meaning in this inventory |

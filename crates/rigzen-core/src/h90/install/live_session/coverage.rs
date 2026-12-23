@@ -80,6 +80,14 @@ impl LiveSession {
                         // label cannot yet be rebound on a fresh selection.
                         row["save_restriction"] = json!("dependent_label");
                         skipped.push(json!({"side":target.side,"control":target.control,"reason":"dependent_label"}));
+                    } else if let Some(advice) = recall_checks::precision(target, value) {
+                        row["save_restriction"] = if advice["known_nonexact_recall"] == true {
+                            json!("known_nonexact_recall")
+                        } else {
+                            json!("position_rounding")
+                        };
+                        row["recall_check"] = advice.clone();
+                        skipped.push(advice);
                     } else if target.standalone()
                         || target.measured_time()
                         || target.measured_key().is_some()
@@ -93,14 +101,6 @@ impl LiveSession {
                             row["save_restriction"] = json!("standalone_revision");
                         }
                         skipped.push(json!({"side":target.side,"control":target.control,"reason":"standalone_revision"}));
-                    } else if let Some(advice) = recall_checks::precision(target, value) {
-                        row["save_restriction"] = if advice["known_nonexact_recall"] == true {
-                            json!("known_nonexact_recall")
-                        } else {
-                            json!("position_rounding")
-                        };
-                        row["recall_check"] = advice.clone();
-                        skipped.push(advice);
                     } else if knob {
                         knobs.push((target, value));
                     } else if target.control == "input_gain_db" && value < target.current {

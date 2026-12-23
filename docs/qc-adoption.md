@@ -68,6 +68,14 @@ definition and keep the session for later `tone reopen`. If an attempt
 is interrupted, inspect `tone status` with the same session and catalog
 before taking any further action. Never retry an uncertain creation.
 
+## Offline results
+
+On CorOS 4.1.0 observations, two existing presets passed offline adoption
+and definition checks. One used parallel paths. The check rejected a
+duplicate observation and a pair supplied in reverse time order. No
+editing session was started. A separate device test is still needed to
+verify a variation from an adopted preset.
+
 ## Limits
 
 Adoption requires supported controls, matching device and catalog data,

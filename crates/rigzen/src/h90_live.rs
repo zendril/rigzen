@@ -260,9 +260,37 @@ fn resume(
     Ok(session)
 }
 
-/// A return may follow an interrupted position movement only after the
-/// retained repeat and both full reads were checked, then a complete
-/// separate restoration. Never promote a partial or discarded exercise.
+// Only called with strict replay results. The core has verified the delivery
+// evidence, original notification and both complete reads. The missing
+// repeat can close a prior session only when the final, separate restoration
+// delivered the exact inverse from that one-movement exercise. For position
+// probes the UI units may differ, so compare the encoded property.
+fn closed_probe(probe: &Value, restore: &Value) -> bool {
+    let checked = &probe["rechecked_probe"];
+    let inverse = &probe["steps"][1];
+    let actual = &restore["steps"][0];
+    matches!(
+        probe["request"]["operation"].as_str(),
+        Some("exercise" | "exercise_positions")
+    ) && probe["edit_count"] == 2
+        && probe["require_restoration"] == true
+        && probe["interrupted_after"] == 1
+        && checked["step"] == 1
+        && checked["restoration_required"] == true
+        && probe["verification"]["steps"][0]["verified"] == true
+        && probe["verification"]["working_restored"] == false
+        && inverse["reverse"] == true
+        && inverse["property_sha256"].is_string()
+        && restore["request"]["operation"] == "restore"
+        && restore["edit_count"] == 1
+        && actual["reverse"] == true
+        && actual["property_sha256"] == inverse["property_sha256"]
+        && restore["verification"]["steps"][0]["verified"] == true
+        && restore["verification"]["working_restored"] == true
+}
+
+/// Replay the prior session only to validate its return. No measurements
+/// from that session transfer to the next audition.
 pub(crate) fn prior_restoration(
     draft: &NativeDraft,
     first: &RecallObservation,
@@ -277,13 +305,24 @@ pub(crate) fn prior_restoration(
     let clean = archive::checked(&selection.join("after"))?.working_observation()?;
     let mut session = draft.audition_session(first, clean, previous)?;
     let mut needs_restore = false;
-    for dir in history {
+    for (i, dir) in history.iter().enumerate() {
         let complete = crate::h90_library_create::result_recorded(dir)?;
         let checked = replay(&mut session, dir, true)?;
         ensure!(
             !needs_restore || complete && checked["request"]["operation"] == "restore",
             "missing completed H90 restoration after a stopped position"
         );
+        if !complete && checked["rechecked_probe"].is_object() {
+            let [restore] = &history[i + 1..] else {
+                anyhow::bail!("expected one final H90 restoration after the stopped exercise");
+            };
+            ensure!(
+                crate::h90_library_create::result_recorded(restore)?
+                    && closed_probe(&checked, &replay(&mut session, restore, true)?),
+                "missing completed inverse of the stopped H90 exercise"
+            );
+            break;
+        }
         needs_restore = !complete;
         ensure!(
             complete || checked["rechecked_position_probe"].is_object(),
@@ -851,6 +890,51 @@ mod tests {
         assert!(super::check_retained_probe(&edit, &wrong, b"original").is_err());
         fs::remove_dir_all(&root)?;
         Ok(())
+    }
+
+    #[test]
+    fn a_rechecked_forward_probe_must_end_with_its_original_inverse() {
+        use serde_json::json;
+        let mut probe = json!({
+            "request":{"operation":"exercise"}, "edit_count":2, "require_restoration":true,
+            "interrupted_after":1, "rechecked_probe":{"step":1, "restoration_required":true},
+            "steps":[{},{"reverse":true,"property_sha256":"inverse"}],
+            "verification":{"steps":[{"verified":true}],"working_restored":false}
+        });
+        let restore = json!({
+            "request":{"operation":"restore"}, "edit_count":1,
+            "steps":[{"reverse":true,"property_sha256":"inverse"}],
+            "verification":{"steps":[{"verified":true}],"working_restored":true}
+        });
+        for op in ["exercise", "exercise_positions"] {
+            probe["request"]["operation"] = op.into();
+            assert!(super::closed_probe(&probe, &restore));
+        }
+        for field in [
+            "/request/operation",
+            "/edit_count",
+            "/interrupted_after",
+            "/rechecked_probe",
+            "/verification/steps/0/verified",
+            "/steps/1/property_sha256",
+            "/verification/working_restored",
+        ] {
+            let mut altered = probe.clone();
+            *altered.pointer_mut(field).unwrap() = serde_json::Value::Null;
+            assert!(!super::closed_probe(&altered, &restore), "{field}");
+        }
+        for field in [
+            "/request/operation",
+            "/edit_count",
+            "/steps/0/reverse",
+            "/steps/0/property_sha256",
+            "/verification/working_restored",
+            "/verification/steps/0/verified",
+        ] {
+            let mut altered = restore.clone();
+            *altered.pointer_mut(field).unwrap() = "different".into();
+            assert!(!super::closed_probe(&probe, &altered), "{field}");
+        }
     }
 
     #[test]

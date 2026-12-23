@@ -127,12 +127,26 @@ const observed = k => h.totals[k]?.live.supported ?? 0
 const scope = [h.qc ? "Quad Cortex · CorOS "+h.qc.firmware+" · "+number(h.qc.entries)+" entries" : "QC inputs absent",
   h.h90 ? "H90 · "+h.h90.firmware+" · "+h.h90.examples+" selections" : "H90 inputs absent"]
 $("profile").textContent=scope.join("    /    ")
+const working = rows.filter(r=>r.kind==="qc_parameter" && r.stages.live==="supported")
+const measured = working.filter(r=>r.evidence.measured_values_only)
+const shared = working.filter(r=>r.evidence.session_key)
+card("QC · Editable settings",working.length,h.kinds.qc_parameter,
+  "Of the editable settings, "+number(measured.length)+" allow only measured values. Declarations include internal fields and selectors.")
+card("QC · Scene settings",shared.filter(r=>r.stages.scene==="supported").length,shared.length,
+  "Shared settings that also support changes by scene. This count excludes microphone selectors and block bypass.")
 card("QC · Shared bypass",observed("qc_bypass"),h.kinds.qc_bypass,"Blocks available for whole-tone bypass edits.")
 card("QC · Scene bypass",h.totals.qc_bypass?.scene.supported??0,h.kinds.qc_bypass,"Blocks available for separate A–H bypass states.")
 card("QC · Working recall",h.totals.qc_save?.recall.supported??0,h.kinds.qc_save,"Verified creations with matching settings after departure and recall. The QC stored file was not extracted.")
+const placements = rows.filter(r=>r.kind==="h90_algorithm" && r.evidence.both_sides_with_explicit_removal)
+const direct = placements.filter(r=>r.stages.author==="supported").length
+card("H90 · Draft on either side",placements.length,h.kinds.h90_algorithm,
+  number(direct)+" algorithms keep their mappings on either side. "+number(placements.length-direct)+" require an explicitly unmapped copy on at least one side.")
 card("H90 · Editable knobs",h.h90?.editable_knobs,h.kinds.h90_knob,"Includes "+(h.h90?.restricted_knobs??0)+" restricted to specific values. Of these editable knobs, "+(h.h90?.inactive_editable??0)+" are inactive and "+(h.h90?.unknown_activation??0)+" have an unresolved mode.")
 card("H90 · Reversed edits",h.h90?.editable_reversed,h.h90?.editable_knobs,"Editable knobs with a verified change and reversal. Exercise-only probes stay outside this count.")
-card("H90 · Offline save probes",h.h90?.save_probes_passed,h.h90?.editable_knobs,"Editable knobs with one tested value in a rebuilt native file. Actual recall is a separate check.")
+const recallGaps = rows.filter(r=>r.kind==="h90_knob" && r.evidence.save_probe==="native_roundtrip" &&
+  r.evidence.save_restriction==="known_nonexact_recall")
+card("H90 · Offline save probes",h.h90?.save_probes_passed,h.h90?.editable_knobs,
+  "Editable knobs with one tested value in a rebuilt native file. "+number(recallGaps.length)+" of these probes have a known recall difference that blocks saving at that value.")
 card("H90 · Exact recall",h.totals.h90_save?.recall.supported??0,h.kinds.h90_save,"Complete recalled working states that matched the audition. Each saved example has its own evidence.")
 if (h.h90?.position_trials) {
   const box=node($("cards"),"article")

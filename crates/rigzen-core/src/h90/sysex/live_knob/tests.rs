@@ -733,6 +733,18 @@ impl Sample {
         position: f32,
         subdivision: u32,
     ) -> Result<Self> {
+        Self::timing_point_with_max(at, label, key, value, position, subdivision, 10.)
+    }
+
+    pub(in crate::h90) fn timing_point_with_max(
+        at: Address,
+        label: &str,
+        key: &str,
+        value: f32,
+        position: f32,
+        subdivision: u32,
+        max: f32,
+    ) -> Result<Self> {
         let scalar = |v: f32| Property::Float(v.to_bits());
         let text = |s: &str| Property::Text(Some(s.into()));
         Self::read(
@@ -742,7 +754,7 @@ impl Sample {
                 (-65526, text(key)),
                 (-65520, Property::Integer(42)),
                 (-65535, scalar(1.)),
-                (-65534, scalar(10.)),
+                (-65534, scalar(max)),
                 (-65533, scalar(1.)),
                 (-65522, scalar(0.)),
                 (-65521, scalar(1.)),

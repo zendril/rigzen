@@ -38,7 +38,7 @@ rigzen tone mcp --h90 --capture TARGET --h90-library TARGET/manifest.json
 
 The manifest opts into playlist references. With that input, `h90_adopt` accepts `slot` and `name`. Pass the returned YAML to `h90_draft` with `native: true`. Keep the source archive alongside the private draft. INIT, ambiguous references and programs that cannot be rebuilt exactly are refused. The original program must match in full before renaming. Adoption sends nothing to the pedal and supplies no recall evidence.
 
-An offline check with a verified 99-program archive adopted all 98 populated programs and refused the remaining INIT. For each populated program, changing the route preserved controller assignments. A repeated revision made no further change. Each variation passed a simulated creation in a private copy of the playlist. This check made no hardware saves.
+An offline check with a verified 99-program archive adopted all 98 populated programs and refused the remaining INIT. For each populated program, changing the route preserved controller assignments. A repeated revision made no further change. Each variation passed a simulated creation in a private copy of the playlist. A later archive had all 99 programs populated. Each passed adoption, a routing change with assignments intact and a repeat with no further change. There was no vacant program for a simulated creation in the second archive. Both archive checks ran offline.
 
 An inherited `tempo_bpm` retains a saved value between the ordinary BPM steps. To change the tempo, supply a valid numeric BPM. A `thru_b` marker can preserve a nondefault Kill Dry setting on Thru when B is omitted. Keep inherited markers and source references intact. Rigzen verifies them against the original archive. For a separate [creation review](#save-a-reviewed-draft), provide the original `TARGET/manifest.json` as the library and a fresh verified playlist for the destination.
 
@@ -225,7 +225,7 @@ rigzen h90-select pair.yaml --library LIBRARY --playlist FRESH --slot N --after-
 rigzen h90-select pair.yaml --library LIBRARY --playlist FRESH --slot N --verify NEXT
 ```
 
-Omit the history flags if there were no working revisions. Include every journal in order when there were changes or exercises. A stopped position test requires its checked repeat, two independent reads and a complete separate restoration. A discarded edit or uncertain delivery cannot start another audition.
+Omit the history flags if there were no working revisions. Include every journal in order when there were changes or exercises. A stopped position test requires its checked repeat, two independent reads and a complete separate restoration. If the repeat is missing from a single forward exercise, Rigzen can verify a closed session from the original delivery record and notification, any retained snapshot, two matching full reads and a final, complete restoration using the exact planned inverse. Keep both full reads and the original journals. The interrupted exercise grants no settings in the next session. A discarded edit or uncertain delivery cannot start another audition.
 
 Review the new selection ID. To deliver that single Program Change, repeat the preview with `--execute --selection-id NEW_ID --muted --confirm-clean --confirm-pc-map --out NEXT` under the same isolation requirements. Use a new sibling folder. Keep its private `previous-audition.json` and the original journals intact. Rigzen replays earlier evidence when verifying, opening `h90-live --selection NEXT`, building an inventory or checking a profile. Start with no new history and repeat any required exercises. For the return use `--playlist FRESH --slot ORIGINAL --return-trial NEXT` and include only the new session's ordered `--live-history` entries. The chain supports up to 16 prior returns. Each prior return leads to just one new selection ID.
 
@@ -560,11 +560,19 @@ The MicroPitch trial stopped before the repeat. Two complete reads reproduced th
 
 A later pass on the same 38 examples brought the total to **470 editable readings out of 911**, each with a verified adjustment and reversal. Of these, 40 offer only two measured points on that selection. Two additional controls have reversal evidence but stay inactive. Replay exposed no change to any saved program. The connected tests returned to the original working snapshot. This pass made no saves or listening comparisons.
 
-The inventory marks 427 of these 470 readings as supported and 43 as partial. The partial group includes the 40 measured pairs and three other restricted controls. Inspect the permitted values before proposing a revision. The remaining 441 of 911 readings stay read-only, including 217 assigned to controllers.
+At that stage the inventory marked 427 of these 470 readings as supported and 43 as partial. The partial group includes the 40 measured pairs and three other restricted controls. Inspect the permitted values before proposing a revision. The remaining 441 of 911 readings stay read-only, including 217 assigned to controllers.
 
 The remaining four timing trials that Rigzen can propose have no confirmed edit permission on these examples. A selection notification was incomplete before either Quadravox+ trial. Stutter Length and PolySynth Attack returned to their original settings, but incomplete reads prevented a full receipt. The retained observations allowed a safe return without introducing an editable value.
 
 Three separate timing probes returned the same normalized position and display but a raw value one floating-point step lower. A fourth moved below the displayed precision. All four are withdrawn from new trials. The [recovery checks](#exercise-and-restore-controls) preserve those discrepancies.
+
+### Feedback, decay and additional points
+
+On firmware 1.13.3.91, 16 sessions completed 48 reversible exercises. Each checked the requested working change, a repeat with no further edit, restoration and all 99 saved programs. A stopped exercise contributed no new values. After independent observations, a separate verified restoration and a clean return, fresh sessions completed the affected exercises.
+
+Comparing all 911 knob readings on the same 38 programs retained every previous edit and added Hall Decay, 17 feedback readings and Room Reflection. All **489 editable readings** have reversal evidence. The inventory lists 427 with their supported domains and 62 with restricted choices. Among the latter, 35 measured position controls offer two points and six offer three. Other limited controls include selectors and the newly exercised numeric choices. Of the 422 unavailable readings, 217 are assigned to controllers and 156 still lack a verified numeric domain.
+
+The six extra working values cover Octaver Oct-Fuzz Mix, Filter Pong and Mod Delay Delay Mix, Synthonizer Vox Mix, and Crystals and H910 H949 Pitch Mix. These values require the original pair and the additional exercise in the same selection. They do not extend the [save projection](h90-live-save.md#expanded-offline-save-checks).
 
 ### Working control results
 

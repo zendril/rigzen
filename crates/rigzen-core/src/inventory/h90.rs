@@ -67,6 +67,24 @@ fn assignment_actions_keep_endpoint_values_private() {
 }
 
 #[test]
+fn a_failed_exact_recall_overrides_offline_encoding_for_save_status() -> Result<()> {
+    let mut builder = Builder::default();
+    let report = json!({"device_writes":0,"selection_id":"one","read_only_controls":[],
+    "knobs":{"editable":1,"read_only":0},"controls":[{
+        "address":[0,6,1],"side":"A","algorithm":"Effect","control":"Length",
+        "save_probe":"native_roundtrip","mode":"measured_position","allowed_values":[8,12],
+        "save_restriction":"known_nonexact_recall","recall_check":{"check":"measured_position_mismatch"}
+    }]});
+    builder.example(&report, ["Effect", "Thru"], &BTreeMap::new())?;
+    let row = &builder.rows[0];
+    assert_eq!(row.stages.live, Partial);
+    assert_eq!(row.stages.save, Blocked);
+    assert_eq!(row.evidence["save_probe"], "native_roundtrip");
+    assert_eq!(row.evidence["recall_check"], "measured_position_mismatch");
+    Ok(())
+}
+
+#[test]
 fn optional_extra_neither_extends_the_native_probe_nor_exposes_a_command() -> Result<()> {
     let mut builder = Builder::default();
     let mut report = json!({"device_writes":0,"selection_id":"one","read_only_controls":[],
@@ -305,6 +323,11 @@ impl Builder {
                         Unverified
                     },
                     save: match reason {
+                        "native_roundtrip"
+                            if row["save_restriction"] == "known_nonexact_recall" =>
+                        {
+                            Blocked
+                        }
                         "native_roundtrip" => Partial,
                         "no_native_field" | "native_check_failed" => Blocked,
                         _ => Unverified,

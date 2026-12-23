@@ -96,6 +96,22 @@ impl LiveSaved<'_> {
             .into_iter()
             .find(|(t, _)| t.address == address)?;
         let warning = recall_checks::precision(target, requested)?;
+        if warning["check"] == "measured_position_mismatch" {
+            return (p["field"] == "position"
+                && p["pattern"] == "repeated"
+                && p["scalar_unchanged"] == true
+                && p["display_unchanged"] == true
+                && p["auditioned_position"] == warning["position"]
+                && p["saved_scalar"] == warning["requested"]
+                && p["observed"]
+                    .as_array()?
+                    .iter()
+                    .all(|v| *v == warning["recalled_position"]))
+            .then(|| {
+                json!({"finding":"repeated_measured_position_difference",
+                    "first_recall_verified":false,"check":warning,"automatic_retry":false})
+            });
+        }
         if p["field"] != "scalar"
             || p["pattern"] != "repeated"
             || p["position_unchanged"] != true

@@ -443,6 +443,8 @@ rigzen qc-catalog verify --capture private/blank --spare 8 --id 6014 --scene-bat
 
 Review the version 20 plan separately with the [isolated test procedure](#verify-individual-settings). Each model needs one insertion, one switch assignment, a change on A and a reversal. Confirm `shared_child_writes` is zero and check every address in `preserve_shared`. All companions must start at the recorded shared values and stay there. A complete replay of both trials can enable the SYNC switch by scene. Omit the controls in `scene_sync.keep_shared_at_insertion` from the tone. This trial grants no edits to them.
 
+On CorOS 4.1.0, five group trials verified the remaining 17 shared Sync switches by scene. All 59 dependent settings stayed shared and unchanged. Each trial changed and restored Scene A, preserved B through H and returned to a clean blank without changing the directory. Together with the 44 earlier switches this covers all 61 Sync switches in this set.
+
 #### Connected scene coverage on CorOS 4.1.0
 
 On a full-size QC, 77 completed batches verified 4,512 distinct model and control pairs across 553 models. Each test assigned the control to scenes, changed scene A, checked that B through H stayed unchanged and reversed the value. Every batch restored the original blank and preserved the entire preset directory.
@@ -459,7 +461,9 @@ The offline assistant exposed every verified control by name. These checks cover
 
 A subsequent pass on the same QC took the catalog from 4,680 to 5,042 working scene settings before the cabinet batches. The 362 additions included 227 previously shared settings, 85 controls in the required operating mode, six delay controls with two prerequisites and 44 Sync switches. For the six delay controls, each shared reversal preceded its separate scene test. The three models were 6025, 6026 and 6030. All groups restored their blank starting state and preserved the directory.
 
-The [cabinet and IR tests](#verify-cabinet-levels-and-room-controls) added 706 distinct scene settings. The other 90 already had scene evidence. In the combined inventory, 5,748 of the 5,840 shared control keys support scene changes. The remaining 92 are shared only. Four factory microphone selectors are counted separately, giving 5,844 editable parameter addresses across the 599 models.
+The [cabinet and IR tests](#verify-cabinet-levels-and-room-controls) added 706 distinct scene settings. The other 90 already had scene evidence. At that point, 5,748 of the 5,840 shared control keys supported scene changes. Four factory microphone selectors brought the total to 5,844 editable addresses.
+
+After the additional Sync, cabinet and effects trials, 5,765 of 6,273 shared control keys have scene evidence. The other 508 remain shared only. The 348 microphone selectors are counted separately. In total, 6,621 of the 8,339 declared parameter addresses permit a working change. The 777 additions are limited to measured values. They comprise 344 microphone pairs, 260 room controls and 173 effects controls. Use each control’s offered choices when revising a sound.
 
 ### Test switches and dependent controls
 
@@ -488,6 +492,8 @@ rigzen qc-catalog verify --capture private/blank --spare 8 --id 6001 --hidden-ef
 Check each address, setting, plugin requirement and predicted insertion value in the version 19 plan. Use a separate approval and the [isolated test procedure](#verify-individual-settings) with up to 16 IDs. Rigzen checks the initial shared values, changes and reverses each setting independently and reads the grid after each change. A complete replay through the return to the clean blank is required.
 
 Supply the completed trial as another `--evidence` folder. Inspect `tone models` for the two allowed values under each hidden control's `domain.choices`. Use those exact shared values, including any mode label. Hidden controls remain unavailable by scene. A reversal verifies stored values only. It cannot establish an audible effect, plugin activation or the calibration of other positions.
+
+On CorOS 4.1.0, seven isolated groups verified 173 shared controls across 25 models. The checks included dynamic mode, depth, attack, release, knee and threshold on 14 models, modulation depth on 14 and high-pass filter settings on 11. Both observed values on each control passed independent readback. Every trial restored its starting blank and preserved the directory.
 
 ### Verify controls with more than one prerequisite
 

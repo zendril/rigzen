@@ -56,3 +56,5 @@ Keep `saved_yaml` from the successful result as the definition of the new variat
 ## Connected result
 
 On a full-size QC running CorOS 4.1.0, a Windows session reopened a verified two-split save. Three changes across two blocks and one mixer took five requests, including visits to Scene B and back to A. A repeat preview requested zero writes. One CREATE and two selections verified the edited variation in a different vacant position, the original preset's working bytes and all 255 unrelated directory records. These checks did not assess audio or extract an independent file from storage.
+
+A separate test saved the row 3 stereo splitter in Normal mode. After departure and recall, all eight scene values matched on both mirrored selectors and all 255 unrelated records were unchanged. Reopening checked the selectors again. The unchanged definition required zero writes. An offline preview against that visit requested one edit for a tone change and rejected a switch to Split, both alone and alongside the tone change.

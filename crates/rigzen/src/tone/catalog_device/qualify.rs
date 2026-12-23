@@ -148,8 +148,12 @@ fn replay(
     complete: bool,
 ) -> Result<QualifiedSidechain> {
     let mut members = BTreeSet::from(["phase".into(), "verified".into()]);
+    let rechecked = complete && dir.join("discard-check").try_exists()?;
     if complete {
         members.insert("result.json".into());
+    }
+    if rechecked {
+        members.extend(["discard-check".into(), "discard-repeat".into()]);
     }
     ensure!(
         qc_build::members(dir)? == members,
@@ -173,6 +177,12 @@ fn replay(
             "result.json",
             &serde_json::to_vec_pretty(proof.receipt())?,
         )?;
+    }
+    if rechecked {
+        return proof.recheck_for_discard(
+            vacant(&dir.join("discard-check"))?,
+            vacant(&dir.join("discard-repeat"))?,
+        );
     }
     Ok(proof)
 }

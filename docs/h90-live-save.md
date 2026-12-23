@@ -135,6 +135,8 @@ A later profile check on the same 38 examples added 49 successful independent sa
 
 After the [additional exercises](h90-native.md#additional-verified-timing-and-menu-controls), **455 of 470** editable knobs passed an offline save probe on the same 38 examples. This includes 11 more measured endpoints whose private definitions are bound to the exact pinned reference. Of the 15 remaining readings, ten have the extra taper field described above. Five have a nonzero inactive subdivision, covering PolySynth Freeze Rel and LFO Rate, PolyFlex Flex Time and Return Time, and Sticky Tape Flange Length. Those 15 readings were working-only in that check. The five timing controls now have the separate checks described above. The ten controls with an unverified taper field remain working-only. A saved pair for a different position or an unchanged value in another program cannot establish the correct companion for a new scalar. Rigzen still blocks a live save with the MicroPitch label change or a change to Flanger Speed Mod 55 even when the field itself can be encoded.
 
+Replaying the [feedback and timing exercises](h90-native.md#feedback-decay-and-additional-points) brought the offline total to **479 of 489** editable knob readings on those examples. The ten extra taper fields remain unverified. Check `save_restriction` and `recall_check` even when the offline result is `native_roundtrip`. A saved timing value can decode correctly while the recalled knob position differs.
+
 The probes verify one change and an exact return on a copy. The complete proposed revision has its own `save_projection`. Only a verified creation followed by a separate successful recall establishes persistence of that specific audition on the pedal.
 
 ### Broader live-save trials
@@ -162,9 +164,19 @@ Use `--compare-recall` on the recorded trial to inspect differences and recovery
 
 The [inventory](inventory.md) replayed 41 H90 working saves including the Hall trial. All 41 saved files passed verification. **39 of 41** first recalls matched the complete audition. Of 188 edited settings, 176 belonged to exact recalls. Another 11 matched in the two programs with differences. The remaining edited setting was Speed Mod at 55. Each entry describes one observed example. These results do not establish general recall for every knob or an audible difference.
 
+### A recalled timing position differed
+
+A separate PolySynth Freeze Rel exercise moved from 1,250 to 1,316 ms with sync off, repeated without another edit and reversed exactly. A new working edit to the same tested point required zero further changes. One creation in a verified INIT position preserved the working edit and all 98 other programs.
+
+On first recall and a separate selection after returning home, the value and display were 1,316 ms. The inactive subdivision remained 20. Both selections reported position 0.374926894903183 instead of the auditioned 0.375. Both returns restored the original working program. The first recall stays failed. Audibility remains untested.
+
+The firmware profile records the measured discrepancy in `recall_position_mismatches`. A new save at the same value and auditioned position is blocked. The live control stays available, and `recall_check` reports the different position. Rigzen never substitutes the recalled position for the one you requested. Earlier journals still verify offline. Use `--compare-recall` with both selections to inspect the repeated difference.
+
+The inventory now covers **42 verified saves and 39 exact first recalls**. Among 189 changed settings, 176 belonged to full matches, 11 matched within programs with another discrepancy, and two differed. These counts refer to the tested examples only.
+
 ## If an operation stops
 
-Keep all folders and adjacent attempt records together. Do not retry an uncertain operation, change programs or discard a marker. Inspect the pedal before taking any further action. Use the matching offline `--verify` command. A missing final receipt can be recomputed from the complete original intent, notifications and independent archives. A contradictory receipt or missing notification blocks verification. A snapshot alone cannot verify a save. Offline replay establishes agreement of the recorded observations only.
+Keep all folders and adjacent attempt records together. Do not retry an uncertain operation, change programs or discard a marker. An initial preflight failure occurs before Rigzen records intent or sends an import. The two candidate files alone are preparation. Inspect the original journal and its sibling attempt record, then compare fresh full reads with the reviewed edit and playlist. If a claim exists or delivery is uncertain, never start another import from that review. Inspect the pedal before taking any further action. Use the matching offline `--verify` command. A missing final receipt can be recomputed from the complete original intent, notifications and independent archives. A contradictory receipt or missing notification blocks verification. A snapshot alone cannot verify a save. Offline replay establishes agreement of the recorded observations only.
 
 ### Inspect differences after a recall
 

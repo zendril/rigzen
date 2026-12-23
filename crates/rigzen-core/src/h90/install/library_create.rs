@@ -372,11 +372,21 @@ impl<'a> LibraryCreation<'a> {
             self.preview["frame_sha256"] == digest(&frame),
             "changed H90 request"
         );
-        let before = session.observe(CaptureStep::Before)?;
-        self.check_before(&before)?;
+        let before = session
+            .observe(CaptureStep::Before)
+            .and_then(|before| {
+                self.check_before(&before)?;
+                Ok(before)
+            })
+            .context("H90 preflight stopped before recording intent or sending an import")?;
         let intent = self.intent();
-        session.journal(&intent)?;
-        self.check_before(&session.observe(CaptureStep::Check)?)?;
+        session
+            .journal(&intent)
+            .context("H90 intent recording failed. Preserve any attempt record")?;
+        session
+            .observe(CaptureStep::Check)
+            .and_then(|check| self.check_before(&check))
+            .context("H90 final check failed after recording intent. Keep the attempt record")?;
         let response = session.submit(Submission { frame: &frame });
         // Always attempt the independent full read, even after a timeout.
         let after = session.observe(CaptureStep::After);
@@ -1022,6 +1032,9 @@ b: {algorithm: Spring, reference: 2}
             self.reads += 1;
             let mut state = self.sim.observe(step)?;
             match (step, self.fault) {
+                (CaptureStep::Before, "unstable") => {
+                    anyhow::bail!("working program changed during read")
+                }
                 (CaptureStep::Before, "stale") | (CaptureStep::Check, "race") => {
                     state.working_sha256 = digest(b"different");
                 }
@@ -1112,6 +1125,7 @@ b: {algorithm: Spring, reference: 2}
         let review = LibraryCreation::prepare(&base, &library, SOURCE, slot, None)?;
         let id = review.preview()["create_id"].as_str().unwrap();
         for fault in [
+            "unstable",
             "stale",
             "race",
             "journal",
@@ -1134,13 +1148,24 @@ b: {algorithm: Spring, reference: 2}
             )?
             .authorize(id, true, true)?;
             let result = permit.deliver(&mut session);
-            if matches!(fault, "stale" | "race" | "journal") {
+            if matches!(fault, "unstable" | "stale" | "race" | "journal") {
                 assert_eq!(session.submissions, 0, "{fault}");
             } else {
                 assert_eq!((session.submissions, session.reads), (1, 3), "{fault}");
             }
             if fault != "ok" {
-                assert!(result.is_err(), "{fault}");
+                let error = result.unwrap_err().to_string();
+                let initial = matches!(fault, "unstable" | "stale");
+                assert_eq!(
+                    error.contains("before recording intent"),
+                    initial,
+                    "{fault}"
+                );
+                assert_eq!(session.intent.is_empty(), initial || fault == "journal");
+                assert_eq!(
+                    error.contains("outcome uncertain"),
+                    session.submissions == 1
+                );
                 continue;
             }
             let after = &session.sim.state;

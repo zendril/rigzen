@@ -6,6 +6,9 @@ use super::*;
 /// position round trip. The calculation is a risk check, never an alternate
 /// request, a prediction of the firmware, or a tolerance for readback.
 pub(super) fn precision(t: &Target, value: f32) -> Option<Value> {
+    if t.measured_time() {
+        return timing::position_warning(t, value);
+    }
     if t.algorithm != "Flanger"
         || t.control != "Speed Mod"
         || t.address[1..] != [6, 7]
@@ -43,11 +46,19 @@ pub(super) fn precision(t: &Target, value: f32) -> Option<Value> {
 /// Reject new imports when the verified scale loses precision. Replaying
 /// an old, independently captured failure never calls this guard.
 pub(super) fn check_new_save(t: &Target, v: f32) -> Result<()> {
-    ensure!(
-        precision(t, v).is_none(),
+    let Some(warning) = precision(t, v) else {
+        return Ok(());
+    };
+    if warning["check"] == "measured_position_mismatch" {
+        anyhow::bail!(
+            "{} {} at {v} recalled a different knob position. Restore the control before saving",
+            t.algorithm,
+            t.control
+        );
+    }
+    anyhow::bail!(
         "Flanger Speed Mod {v} loses precision on the position scale. Audition a listed exact alternative before saving, or restore the control"
-    );
-    Ok(())
+    )
 }
 
 /// A working time control with an independent scalar can have no saved
