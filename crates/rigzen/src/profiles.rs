@@ -92,6 +92,7 @@ impl Selection {
         // changed declarations. Guard the transport boundary independently.
         let offline = match command {
             Command::Profiles(_)
+            | Command::Sound(_)
             | Command::Models { .. }
             | Command::Inspect(_)
             | Command::Summary(_)

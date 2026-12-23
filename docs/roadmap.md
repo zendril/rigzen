@@ -194,6 +194,9 @@ For the first clean amp and plate request, search the models declared by the tar
 
 ### P1 Keep the accepted sound
 
+- [x] [Reopen a private sound by key](source.md#keep-a-sound-in-a-private-library) through a shared offline QC and H90 session. Check simulated edits and conflicts, separate acceptance from file publication and continue from one independent definition after restart. Verify the CLI and MCP together and stop when a second writer changes the file. Physical save and recall have separate checks.
+- [ ] Connect the shared sound session to an explicitly authorized working device. Recheck live state and the exact physical destination before any change. Keep device save approval separate from library publication.
+
 - [x] [Resolve and rehearse an H90 program offline](h90.md#keep-an-independent-h90-program). Build all nine ordered pairs of Room, Spring and Rotary with both routes in synthetic tests. Preserve supported mappings, exact tempo and linked timing fields. Drop the example library, bind new simulated identities, compare saved and recalled settings and repeat without configuration changes.
 - [x] [Review supported hand edits](h90-native.md#accept-working-settings-offline) against the pinned program and full working history. Require an unchanged refresh after review for export. Keep live protections and save approval separate.
 - [ ] With separate hardware approval, validate independent H90 deployment on a replacement. Check the actual saved readback, working recall, controller response and sound. Track layouts that still require examples.

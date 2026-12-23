@@ -5,6 +5,8 @@ mod device;
 mod h90;
 #[path = "../../rigzen-core/tests/support/qc.rs"]
 mod qc;
+#[path = "profiles/sound.rs"]
+mod sound;
 #[path = "support/source.rs"]
 mod source;
 use base64::{Engine, engine::general_purpose::STANDARD};

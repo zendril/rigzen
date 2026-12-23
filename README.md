@@ -22,6 +22,8 @@ For a paired rig, [map QC scenes to saved H90 programs](docs/scene-map.md). Rigz
 
 ## Create a sound without a device
 
+Use [one private sound library](docs/source.md#keep-a-sound-in-a-private-library) for QC and H90 conversations. Start `rigzen sound --library sounds --mcp --allow-library-write` with an existing private folder. The assistant can simulate changes, show a separate save preview and reopen the accepted definition by key in a later session. Omit `--allow-library-write` for read-only library access. This workflow stays offline.
+
 Build the development branch with `cargo build --locked --release` and put `target/release/rigzen` or `target\release\rigzen.exe` on your PATH. Try asking for a warm clean sound with a short plate and a final level control.
 
 ```sh

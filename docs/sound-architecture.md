@@ -203,3 +203,35 @@ deployment path. The [tests](../crates/rigzen-core/src/sound/recovery/tests.rs)
 exercise synthetic replacements, dependency changes and untouched inputs.
 Installation on a replacement, entitlement, recall and listening still
 require independent evidence.
+
+## Phase 5
+
+The [sound session](../crates/rigzen-core/src/sound/session.rs) owns one
+offline conversation. The [CLI and MCP entry points](../crates/rigzen/src/sound.rs)
+share request types and dispatch. The operator chooses the directory
+and grants at startup. Only validated keys cross into the file adapter.
+Device transports, selection commands and physical save permissions are
+absent from this interface.
+
+Creating or opening validates the draft immediately. The adapter resolves
+a complete independent QC grid or H90 program, verifies its native rebuild
+and exposes settings for review. Each revision uses the existing QC
+variation or H90 portable program checks. The [working simulation](../crates/rigzen-core/src/sound/session/working.rs)
+compares the previous application, current draft and simulated receiver.
+It checks the complete projection after preserving hand edits and blocks
+acceptance until they are reconciled.
+
+A fresh, expiring session issues single-use decisions bound to the sound,
+revision, operation and review. Acceptance returns a definition. A
+separate library review retains the exact bytes to publish. The
+[file adapter](../crates/rigzen/src/sound/library.rs) rechecks the original
+under an exclusive staging name and publishes in the same directory.
+[Readback and recovery](../crates/rigzen-core/src/sound/session/persistence.rs)
+compare bytes and rebuild settings. An uncertain publication requires
+inspection before any further changes.
+
+The [conversation tests](../crates/rigzen-core/src/sound/session/tests.rs)
+and [process tests](../crates/rigzen/tests/profiles/sound.rs) use synthetic
+inputs. See the [private library guide](source.md#keep-a-sound-in-a-private-library)
+for the protocol, supported edits and recovery steps. A successful local
+reopen establishes no physical device or listening result.

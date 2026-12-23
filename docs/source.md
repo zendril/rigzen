@@ -257,6 +257,125 @@ The exact applied definition must match with no pending manual changes. Rigzen r
 
 If delivery is uncertain, stop. Preserve the QC state, definition and private journal. Use `tone status` offline to check completed evidence. An incomplete last revision or recall returns a failure and, where available, a historical `last_verified` definition. The current grid and save outcome remain unknown. Never resend a possible save or infer success from a partially written journal. There is no automatic rollback.
 
+## Keep a sound in a private library
+
+Use `rigzen sound` to draft, revise and keep a QC sound or H90 program
+with an assistant. One process holds one conversation. The library holds
+one independent definition per sound. **Audition and recall here are
+offline simulations.** This command has no device connection or audio
+output. A physical H90 audition can require persistent creation first.
+Arrange that separately with explicit approval.
+
+Choose an existing, dedicated folder under your control in a private
+repository. For example, from that repository run one of these commands.
+
+```sh
+rigzen sound --library sounds --mcp --allow-library-write
+rigzen sound --library sounds --allow-library-write
+```
+
+The first starts an MCP server on standard input and output. The second
+accepts one JSON request per line. The MCP tool name is the CLI `op` and
+the tool arguments are `args`. Omit `--allow-library-write` for read-only
+library access. The assistant can still simulate edits and return YAML.
+The MCP server omits `sound_save` in that mode. Grants expire after one
+hour by default. Set `--ttl-seconds` between 1 and 86400 at startup.
+
+### Try a conversation
+
+Ask the assistant to find a clean amp and plate, add a little drive and
+show what changed. These requests use the same [starting sound](#write-the-first-definition).
+Send them in order, replacing each placeholder with the indicated ID from
+the preceding reply. Keep the same process running.
+
+```jsonl
+{"op":"sound_discover","args":{"device":"qc","model":1139}}
+{"op":"sound_create","args":{"key":"warm-clean","definition":"format: rigzen.tone\nversion: 1\nname: Warm Clean\nblocks:\n  R1C2: {id: 1139, controls: {GAIN: 3.2, TREBLE: 5.2, \"OUTPUT (dB)\": -9}}\n  R1C3: {id: 12033}\n  R1C5: {id: 8012, controls: {\"MIX (%)\": 12, \"DECAY (%)\": 28}}\n  R1C7: {id: 16005, controls: {\"LEVEL (dB)\": -2}}"}}
+{"op":"sound_preview","args":{}}
+{"op":"sound_audition","args":{"preview_id":"FIRST_PREVIEW_ID"}}
+{"op":"sound_adjust","args":{"changes":[{"at":"R1C2","control":"GAIN","value":4.1}]}}
+{"op":"sound_preview","args":{}}
+{"op":"sound_audition","args":{"preview_id":"SECOND_PREVIEW_ID"}}
+{"op":"sound_accept","args":{"audition_id":"AUDITION_ID"}}
+```
+
+Check the complete settings when starting from a compact draft. The QC
+simulator supplies synthetic insertion defaults. Later edits use that
+complete grid. The second preview above changes only gain. Repeat the
+preview and audition without another edit for zero simulated changes.
+Use the latest `audition_id` when accepting. Acceptance returns YAML and
+leaves the folder unchanged.
+
+Ask the player before keeping the revision. Review the destination,
+semantic changes and hashes, then use the exact `save_preview_id` once.
+
+```jsonl
+{"op":"sound_save_preview","args":{}}
+{"op":"sound_save","args":{"save_preview_id":"SAVE_PREVIEW_ID"}}
+{"op":"sound_recall","args":{}}
+{"op":"sound_close","args":{}}
+```
+
+The local readback checks the bytes and rebuilt settings.
+`library_recall_verified` describes the file alone. Keep
+`sounds/warm-clean.yaml` under private version control. Rigzen leaves
+Git history to you. Exit, restart with the same folder, then continue.
+
+```jsonl
+{"op":"sound_open","args":{"key":"warm-clean"}}
+{"op":"sound_dependencies","args":{}}
+{"op":"sound_adjust","args":{"changes":[{"at":"R1C5","control":"MIX (%)","value":18}]}}
+{"op":"sound_preview","args":{}}
+```
+
+For H90, ask `sound_discover` with `{"device":"h90","algorithm":"Room"}`.
+Pass its `program_yaml` as the definition under a fresh key. Try
+`{"changes":[{"at":"A","control":"Mix","value":22}]}` with `sound_adjust`.
+The same preview, audition, acceptance and library decisions apply.
+Use `--allow-routing` at startup to permit H90 `layout` edits to
+`routing` (`series` or `parallel`). QC adjustments support registered
+controls at grid and lane addresses, supported bypasses and optional
+scene letters. Neither session can insert or swap blocks after creation.
+
+### Handle conflicts and interruptions
+
+- Inspect `sound_status` for permissions, expiry, phase and pending edits.
+  To try a hand adjustment after audition, send `sound_simulate_turn`
+  with `{"at":"R1C2","control":"BASS","value":6.25}`. A revision to
+  another control preserves it. A different requested bass setting
+  blocks audition. Review the previous, working and requested values.
+  Match the working value to keep it or return the draft to the previous
+  value to leave the choice pending.
+- Use `sound_refresh` with `{}` to inspect the simulated state. After
+  review, `{"adopt_manual":true}` includes compatible pending adjustments
+  in the draft. Preview and audition again before acceptance. Adjusting,
+  refreshing or closing invalidates earlier decisions.
+- A changed library file stops the session before replacement. Preserve
+  any wanted edits before closing and reopening. For
+  `verification_incomplete`, refresh to check whether the exact reviewed
+  bytes reached disk. Rigzen never retries an uncertain save. If the
+  original is intact, refresh the interrupted session and review again.
+  After expiry or a crash, reopen the key in a new process and check the
+  file before trying another save.
+- Use lowercase ASCII letters, digits, hyphens and underscores in keys.
+  Start with a letter or digit and use at most 80 characters. Paths,
+  reserved names, links and ambiguous extensions are rejected. New files
+  use `.yaml`. Existing `.yaml` and `.json` retain their format. An
+  unchanged independent file retains its exact bytes. Changed files are
+  rendered from validated settings and can lose comments and formatting.
+- Use a local filesystem that supports hard links and atomic rename.
+  Rigzen writers reserve `.rigzen-<key>.pending` and recheck the original
+  before publication. Avoid simultaneous edits in other programs during
+  a save. After a crash, inspect any remaining staging file privately
+  and confirm all writers have stopped before moving it aside. Keep
+  staging files and session output out of Git.
+
+Supported drafts must resolve without a live session, pinned library
+examples or missing assets. For an existing connected sound, resolve
+the [QC grid](#keep-an-accepted-qc-sound) or
+[H90 program](h90.md#keep-an-independent-h90-program) separately first.
+Use the existing device workflows for physical audition, save and recall.
+
 ## Keep an accepted QC sound
 
 The small `rigzen.tone` file describes changes relative to an insertion

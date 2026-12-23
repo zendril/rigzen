@@ -36,7 +36,7 @@ const FORMAT: &str = "rigzen.source";
 
 /// One display-unit override in a conversational revision. The full list
 /// is validated together before a preview or any working operation.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Adjustment {
     pub at: String,

@@ -4,7 +4,7 @@
 use super::*;
 use crate::qc::models;
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Changes {
     name: Option<String>,
@@ -271,6 +271,63 @@ impl Definition {
 
     pub(crate) fn vary(&mut self, change: Changes) -> Result<()> {
         self.apply_changes(change, BTreeSet::new())
+    }
+
+    /// Resolve exact addresses against this complete source, preserving
+    /// every unmentioned field. The variation editor owns all permissions.
+    pub(crate) fn adjusted(&self, edits: &[crate::source::Adjustment]) -> Result<Self> {
+        let mut ids = BTreeMap::new();
+        self.visit_layout(|at, model, _| {
+            ids.insert(at, model.id);
+        });
+        let mut changes = Changes::default();
+        for edit in edits {
+            let at = &edit.at;
+            let control = &edit.control;
+            let &id = ids
+                .get(at)
+                .with_context(|| format!("unknown QC position {at}"))?;
+            ensure!(
+                !edit.value.is_object() && !edit.value.is_array() && !edit.value.is_null(),
+                "supply a single display value and optional scene"
+            );
+            let field = if lane_address(at).is_some() {
+                let lane = changes.lanes.entry(at.clone()).or_insert_with(|| Lane {
+                    id,
+                    controls: BTreeMap::new(),
+                });
+                lane.controls.entry(control.clone()).or_default()
+            } else {
+                let block = changes.blocks.entry(at.clone()).or_insert_with(|| Block {
+                    id,
+                    controls: BTreeMap::new(),
+                    bypass: None,
+                    latch: None,
+                });
+                if control == "bypass" {
+                    block.bypass.get_or_insert_default()
+                } else {
+                    block.controls.entry(control.clone()).or_default()
+                }
+            };
+            if let Some(scene) = edit.scene {
+                ensure!(
+                    field.is_null()
+                        || (field.is_object() && field.get(scene.to_string()).is_none()),
+                    "overlapping QC settings for {at}.{control}"
+                );
+                field[scene.to_string()] = edit.value.clone();
+            } else {
+                ensure!(
+                    field.is_null(),
+                    "overlapping QC settings for {at}.{control}"
+                );
+                *field = edit.value.clone();
+            }
+        }
+        let mut next = self.clone();
+        next.vary(changes)?;
+        Ok(next)
     }
 
     // Do not change the editable fields or checksums of complete sources.

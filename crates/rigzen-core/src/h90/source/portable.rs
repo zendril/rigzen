@@ -28,6 +28,19 @@ pub(crate) struct PortableProgram {
 }
 
 impl PortableProgram {
+    pub(crate) fn from_source(source: &crate::h90::source::Definition) -> Result<Self> {
+        let name = |side: &crate::h90::source::Side| -> Result<_> {
+            match &side.algorithm {
+                Some(a) => Ok(BOOK.code(a.code).context("unknown H90 algorithm")?.name),
+                None => Ok(BOOK.thru.name),
+            }
+        };
+        Self::from_native(
+            &NativeProgram::decode(&source.encode()?)?,
+            [name(&source.a)?, name(&source.b)?],
+        )
+    }
+
     fn names(&self) -> [&str; 2] {
         [&self.a.algorithm, &self.b.algorithm]
     }
@@ -151,7 +164,7 @@ impl PortableProgram {
         Self::from_native(&program, [&self.b.algorithm, &self.a.algorithm])
     }
 
-    fn revised(&self, changes: &[Adjustment]) -> Result<Self> {
+    pub(crate) fn revised(&self, changes: &[Adjustment]) -> Result<Self> {
         ensure!(!changes.is_empty(), "supply H90 changes");
         let mut program = self.compile()?;
         let mut seen = BTreeSet::new();

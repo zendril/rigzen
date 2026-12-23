@@ -12,6 +12,7 @@ mod h90_select;
 mod inventory;
 #[cfg(any(windows, target_os = "macos"))]
 mod live;
+mod private_files;
 mod profile;
 mod profiles;
 mod qc_build;
@@ -22,6 +23,7 @@ const DELIVERY_INTENT: &[u8] = br#"{"delivery":"unknown","automatic_retry":false
 mod rig_audit;
 mod rig_install;
 mod rig_scene;
+mod sound;
 mod stage;
 mod survey;
 mod tone;
@@ -155,6 +157,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Start one offline QC or H90 conversation over JSON lines or MCP.
+    Sound(Box<sound::Inputs>),
     /// Manage and review device support data offline.
     Profiles(Box<profiles::Inputs>),
     /// Rebuild the offline capability inventory and gap list from private inputs.
@@ -848,6 +852,7 @@ fn main() -> Result<()> {
 #[inline(never)]
 fn dispatch(command: Command, profiles: profiles::Selection) -> Result<()> {
     match command {
+        Command::Sound(inputs) => inputs.run()?,
         Command::Profiles(inputs) => inputs.run()?,
         Command::Inventory(inputs) => inputs.run()?,
         Command::QcCatalog(action) => action.run()?,
