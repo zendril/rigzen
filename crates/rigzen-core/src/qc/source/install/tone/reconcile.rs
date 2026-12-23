@@ -1,13 +1,37 @@
 //! Three-way comparison in decoded, native-quantized units. Only an explicit
 //! change of intent owns a setting. Never adopt unrelated opaque state.
 use super::*;
+use crate::sound::revision::{Decision, compare};
 
 pub(in crate::qc::source::install) struct Delta {
     pub(in crate::qc::source::install) goal: Definition,
     pub(in crate::qc::source::install) steps: Vec<Action>,
     pub(in crate::qc::source::install) report: Value,
+    conflicts: Vec<Conflict>,
+    selectors_resolved: bool,
     // Keep typed addresses independently of the human-readable diff.
     pending: Vec<ManualEdit>,
+}
+
+#[derive(Clone, serde::Serialize)]
+pub(super) struct ManualChange {
+    control: String,
+    previous: Value,
+    working: Value,
+    requested: Value,
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub(super) enum Conflict {
+    Setting(ManualChange),
+    Mode {
+        control: String,
+        reason: &'static str,
+        working: bool,
+        requested: bool,
+        required_by: String,
+    },
 }
 
 struct ManualEdit {
@@ -21,10 +45,10 @@ struct ManualEdit {
 struct Merge {
     candidate_levels: BTreeSet<String>,
     mic_menus: BTreeMap<(String, usize), MicMap>,
-    manual: Vec<Value>,
-    pending: Vec<Value>,
+    manual: Vec<ManualChange>,
+    pending: Vec<ManualChange>,
     edits: Vec<ManualEdit>,
-    conflicts: Vec<Value>,
+    conflicts: Vec<Conflict>,
 }
 
 impl Merge {
@@ -44,20 +68,25 @@ impl Merge {
             Some(letter) => format!("{at}.{control}.{letter}"),
             None => format!("{at}.{control}"),
         };
-        let detail =
-            json!({"control":key,"previous":show(old),"working":show(seen),"requested":show(next)});
+        let detail = ManualChange {
+            control: key,
+            previous: show(old),
+            working: show(seen),
+            requested: show(next),
+        };
+        let decision = compare(Some(old), seen, next);
         self.manual.push(detail.clone());
-        if next == old {
+        if decision == Decision::Preserve {
             next.clone_from(seen);
             self.edits.push(ManualEdit {
                 at: at.into(),
                 control: control.into(),
                 scene,
-                value: detail["working"].clone(),
+                value: detail.working.clone(),
             });
             self.pending.push(detail);
-        } else if next != seen {
-            self.conflicts.push(detail);
+        } else if decision == Decision::Conflict {
+            self.conflicts.push(Conflict::Setting(detail));
         }
         // Only these explained differences may disappear from the final
         // byte comparison with the previously authorized definition.
@@ -344,18 +373,28 @@ impl Delta {
         Ok(candidate)
     }
 
+    pub(super) fn can_apply(&self) -> bool {
+        self.selectors_resolved && self.conflicts.is_empty()
+    }
+    pub(super) fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
     pub(in crate::qc::source::install) fn ready(&self) -> Result<()> {
         ensure!(
-            self.report["can_apply"] == true,
+            self.selectors_resolved,
+            "resolve microphone dependencies first"
+        );
+        ensure!(
+            self.conflicts.is_empty(),
             "manual QC changes conflict with the requested controls: {}. No writes",
-            self.report["conflicts"]
+            json!(&self.conflicts)
         );
         Ok(())
     }
     pub(in crate::qc::source::install) fn save_ready(&self) -> Result<()> {
         self.ready()?;
         ensure!(
-            self.steps.is_empty() && self.report["pending_manual_changes"] == json!([]),
+            self.steps.is_empty() && !self.has_pending(),
             "reconcile manual settings in the tone and apply all pending changes before saving"
         );
         Ok(())
@@ -396,8 +435,8 @@ impl Tone {
                 let field = setting_key(id, i);
                 if !self.0.blocks[at].controls.contains_key(&field) {
                     let name = format!("{at}.{field}");
-                    if let Some(row) = merge.pending.iter().find(|v| v["control"] == name) {
-                        merge.conflicts.push(row.clone());
+                    if let Some(row) = merge.pending.iter().find(|v| v.control == name) {
+                        merge.conflicts.push(Conflict::Setting(row.clone()));
                     }
                 }
             }
@@ -425,17 +464,21 @@ impl Tone {
             .map(|step| describe(step, &current))
             .collect::<Result<Vec<_>>>()?;
         let mut report = json!({"definition_id":self.id()?,"name":self.name(),"changes":changes,
-            "request_count":steps.len(),"can_apply":ok,"manual_changes":merge.manual,
+            "request_count":steps.len(),"manual_changes":merge.manual,
             "pending_manual_changes":merge.pending,"conflicts":merge.conflicts,
             "rebuild":false,"saves":0,"preset_switches":0,"h90_required":false});
         self.annotate(&mut report);
-        self.mic_requirements(&mut report, Some(actual))?;
-        Ok(Delta {
+        let selectors_resolved = self.mic_requirements(&mut report, Some(actual))?;
+        let mut delta = Delta {
+            selectors_resolved,
             goal,
             steps,
             report,
             pending: merge.edits,
-        })
+            conflicts: merge.conflicts,
+        };
+        delta.report["can_apply"] = json!(delta.can_apply());
+        Ok(delta)
     }
 
     pub(in crate::qc::source::install) fn require_continuation(&self, next: &Self) -> Result<()> {

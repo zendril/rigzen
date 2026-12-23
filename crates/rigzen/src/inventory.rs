@@ -16,6 +16,9 @@ pub(crate) struct Inputs {
     /// Private JSON file containing QC inputs and/or H90 selections. Relative paths use its folder.
     #[arg(long)]
     manifest: Option<PathBuf>,
+    /// Check every sound in a private deployment layout in isolated simulated storage.
+    #[arg(long)]
+    deployment: Option<PathBuf>,
     /// Private QC catalog. Use a manifest instead to include H90 sessions.
     #[arg(long, conflicts_with = "manifest")]
     catalog: Option<PathBuf>,
@@ -45,7 +48,7 @@ pub(crate) struct Filter {
     /// Find an ID, model, key or reason.
     #[arg(long)]
     search: Option<String>,
-    /// Choose one of the eight stages.
+    /// Choose a stage listed in the current inventory summary.
     #[arg(long)]
     stage: Option<String>,
     /// Limit the selected stage to a single state.
@@ -157,7 +160,7 @@ impl Quad {
         qc_catalog::with_evidence(book, proof)
     }
 
-    fn load(self, root: &Path) -> Result<Builder> {
+    fn load(self, root: &Path) -> Result<(Builder, Catalog)> {
         ensure!(self.saves.len() <= 99, "too many saved QC examples");
         let book = Self::scope(root, &self.catalog, self.library.as_deref(), &self.evidence)?;
         let mut builder = Builder::new(Some(&book))?;
@@ -185,16 +188,30 @@ impl Quad {
             }
             .with_context(|| format!("invalid saved QC example {}", i + 1))?;
         }
-        Ok(builder)
+        Ok((builder, book))
     }
 }
 
 impl Manifest {
-    fn load(self, root: &Path) -> Result<Inventory> {
-        let mut builder = match self.qc {
-            Some(q) => q.load(root)?,
-            None => Builder::new(None)?,
+    fn load(self, root: &Path, layout: Option<&Path>) -> Result<Inventory> {
+        let (mut builder, catalog) = match self.qc {
+            Some(q) => {
+                let (builder, book) = q.load(root)?;
+                (builder, Some(book))
+            }
+            None => (Builder::new(None)?, None),
         };
+        if let Some(path) = layout {
+            let bytes = crate::private_files::read(path)?;
+            let layout = path.canonicalize()?;
+            let review = rigzen_core::sound::recovery::Review {
+                catalog: catalog.as_ref(),
+                ..Default::default()
+            };
+            builder.add_deployment(&bytes, &review, |file| {
+                crate::profiles::deployment_member(&layout, file)
+            })?;
+        }
         if let Some(h90) = self.h90 {
             ensure!(
                 (1..=99).contains(&h90.examples.len()),
@@ -249,13 +266,17 @@ impl Manifest {
 }
 
 pub(crate) fn from_manifest(path: &Path) -> Result<Inventory> {
+    load_manifest(path, None)
+}
+
+fn load_manifest(path: &Path, layout: Option<&Path>) -> Result<Inventory> {
     let m: Manifest =
         serde_json::from_value(rigzen_core::device_profile::strict_json(&read(path)?)?)?;
     ensure!(
         m.qc.is_some() || m.h90.is_some(),
         "empty inventory manifest"
     );
-    m.load(path.parent().context("missing manifest folder")?)
+    m.load(path.parent().context("missing manifest folder")?, layout)
 }
 
 impl Inputs {
@@ -267,7 +288,7 @@ impl Inputs {
             "use filters only for a CLI query"
         );
         let report = if let Some(path) = self.manifest {
-            from_manifest(&path)?
+            load_manifest(&path, self.deployment.as_deref())?
         } else {
             let qc = self.catalog.map(|catalog| Quad {
                 catalog,
@@ -275,7 +296,7 @@ impl Inputs {
                 evidence: self.evidence,
                 saves: Vec::new(),
             });
-            Manifest { qc, h90: None }.load(Path::new(""))?
+            Manifest { qc, h90: None }.load(Path::new(""), self.deployment.as_deref())?
         };
         if self.mcp {
             return assistant::serve(report);

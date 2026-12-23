@@ -2,7 +2,59 @@
 //! return. An interrupted publication can only be reconciled by rereading.
 use super::*;
 
-type Issues = BTreeMap<String, &'static str>;
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Issue {
+    Blocked,
+    Conflict,
+    DeliveryUncertain,
+    RecoveryRequired,
+    VerificationFailed,
+}
+pub(super) type Issues = BTreeMap<String, Issue>;
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Next {
+    PreserveAndInspect,
+    Skip,
+    Held,
+    ReconcileAndVerify,
+    VerifyWithoutSaving,
+    Create,
+    Verify,
+}
+
+struct Decision {
+    next: Next,
+    evidence: coverage::Evidence,
+}
+
+impl Phase {
+    fn decision(self, action: Action, problem: Option<&Issue>, held: bool) -> Decision {
+        use coverage::Evidence;
+        let next = match self {
+            _ if problem.is_some() => Next::PreserveAndInspect,
+            Phase::Complete => Next::Skip,
+            _ if held => Next::Held,
+            Phase::IntentRecorded => Next::ReconcileAndVerify,
+            Phase::DeliveryAttempted | Phase::ReadbackVerified | Phase::PersistenceVerified => {
+                Next::VerifyWithoutSaving
+            }
+            _ if action == Action::Create => Next::Create,
+            _ if action == Action::Skip => Next::Skip,
+            _ => Next::Verify,
+        };
+        let evidence = match self {
+            Phase::IntentRecorded => Evidence::Uncertain,
+            _ if problem.is_some() => Evidence::Held,
+            Phase::Complete => Evidence::SimulatedComplete,
+            Phase::ReadbackVerified | Phase::PersistenceVerified => Evidence::SimulatedReadback,
+            _ => Evidence::Pending,
+        };
+        Decision { next, evidence }
+    }
+}
 
 impl Graph {
     fn member<'a>(&self, job: &'a Job, id: &str) -> Option<&'a Member> {
@@ -21,23 +73,16 @@ impl Graph {
         let progress = log.progress();
         let mut issues = BTreeMap::new();
         if view.dirty {
-            issues.insert("working_edit".into(), "recovery_required");
+            issues.insert("working_edit".into(), Issue::RecoveryRequired);
         }
-        let devices = &self.review["dependencies"]["manifest"]["devices"];
-        for name in ["qc", "h90"] {
-            let profile = &devices[name];
-            if !profile.is_null()
-                && (profile["target"] != profile["source"]
-                    || profile["target"]["runtime_compatible"] != true)
-            {
-                issues.insert(format!("profile/{name}"), "blocked");
-            }
+        for name in &job.dependencies.incompatible {
+            issues.insert(format!("profile/{name}"), Issue::Blocked);
         }
         for c in &view.conflicts {
-            issues.insert(c.clone(), "conflict");
+            issues.insert(c.clone(), Issue::Conflict);
         }
-        if self.review["placement_projection"].is_null() {
-            issues.insert("placement".into(), "blocked");
+        if !self.placement_ok {
+            issues.insert("placement".into(), Issue::Blocked);
         }
         let mut expected = self.expected(job, log);
         let mut actual = view.slots.clone();
@@ -50,17 +95,17 @@ impl Graph {
             let prior = expected.remove(&name);
             let active = i == progress.completed.len() && progress.expected.is_some();
             let issue = if log.original.unreadable.contains(m.key()) {
-                Some("conflict")
+                Some(Issue::Conflict)
             } else if step.action == Action::Blocked {
-                Some("blocked")
+                Some(Issue::Blocked)
             } else if active && (found != progress.expected || view.invalid.contains(m.key())) {
                 Some(match progress.phase {
-                    Phase::IntentRecorded => "delivery_uncertain",
-                    Phase::DeliveryAttempted if found.is_none() => "recovery_required",
-                    _ => "verification_failed",
+                    Phase::IntentRecorded => Issue::DeliveryUncertain,
+                    Phase::DeliveryAttempted if found.is_none() => Issue::RecoveryRequired,
+                    _ => Issue::VerificationFailed,
                 })
             } else if !active && (prior != found || view.invalid.contains(m.key())) {
-                Some("conflict")
+                Some(Issue::Conflict)
             } else {
                 None
             };
@@ -69,7 +114,7 @@ impl Graph {
             }
         }
         if actual != expected {
-            issues.insert("preservation".into(), "conflict");
+            issues.insert("preservation".into(), Issue::Conflict);
         }
         issues
     }
@@ -82,6 +127,15 @@ impl Job {
         mode: Mode,
         stop: Option<Stop<'_>>,
     ) -> Result<Value> {
+        self.evaluate(store, mode, stop)?.report(self)
+    }
+
+    pub(super) fn evaluate(
+        &self,
+        store: &mut impl Storage,
+        mode: Mode,
+        stop: Option<Stop<'_>>,
+    ) -> Result<Outcome> {
         let write = matches!(mode, Mode::Start | Mode::Resume);
         let units = self.bindings(store)?;
         let view = self.observe(store, &units)?;
@@ -127,64 +181,64 @@ impl Job {
         );
         let fresh = self.observe(store, &log.original.units)?;
         let issues = graph.check(self, &log, &fresh);
+        Ok(Outcome {
+            graph,
+            log,
+            mode,
+            published,
+            before,
+            issues,
+            observations: fingerprint("simulated-receiver-view", &fresh.slots)?,
+        })
+    }
+}
+
+pub(super) struct Outcome {
+    pub graph: Graph,
+    pub log: Journal,
+    pub issues: Issues,
+    pub observations: String,
+    pub published: usize,
+    mode: Mode,
+    before: usize,
+}
+
+impl Outcome {
+    pub fn complete(&self) -> bool {
+        self.issues.is_empty() && self.log.progress().completed.len() == self.graph.steps.len()
+    }
+    fn report(self, job: &Job) -> Result<Value> {
+        let complete = self.complete();
+        let Self {
+            graph,
+            log,
+            mode,
+            published,
+            before,
+            issues,
+            observations,
+        } = self;
         let progress = log.progress();
         let cursor = progress.completed.len();
         let mut remaining = Vec::new();
         let mut actions = Vec::new();
         let mut outcomes = BTreeMap::new();
         for (index, step) in graph.steps.iter().enumerate() {
-            let state = if index < cursor {
-                Phase::Complete
-            } else if index == cursor {
-                progress.phase
-            } else {
-                Phase::Pending
-            };
+            let state = progress.at(index);
             let problem = issues.get(&step.id);
-            let uncertain = state == Phase::IntentRecorded;
-            let next = if problem.is_some() {
-                "preserve_and_inspect"
-            } else if state == Phase::Complete {
-                "skip"
-            } else if !issues.is_empty() {
-                "held"
-            } else if uncertain {
-                "reconcile_and_verify"
-            } else if matches!(
-                state,
-                Phase::DeliveryAttempted | Phase::ReadbackVerified | Phase::PersistenceVerified
-            ) {
-                "verify_without_saving"
-            } else if step.action == Action::Create {
-                "create"
-            } else if step.action == Action::Skip {
-                "skip"
-            } else {
-                "verify"
-            };
+            let Decision { next, evidence } =
+                state.decision(step.action, problem, !issues.is_empty());
             if index >= cursor && issues.is_empty() {
                 remaining.push(json!({"id":step.id,"action":next,"depends_on":step.depends_on}));
             }
-            let member = graph.member(self, &step.id);
+            let member = graph.member(job, &step.id);
             if let Some(m) = member {
-                use coverage::Evidence;
-                let status = if uncertain {
-                    Evidence::Uncertain
-                } else if problem.is_some() {
-                    Evidence::Held
-                } else if state == Phase::Complete {
-                    Evidence::SimulatedComplete
-                } else if matches!(state, Phase::ReadbackVerified | Phase::PersistenceVerified) {
-                    Evidence::SimulatedReadback
-                } else {
-                    Evidence::Pending
-                };
-                outcomes.insert(m.key().to_owned(), status);
+                outcomes.insert(m.key().to_owned(), evidence);
             }
             let disposition = if let Some(issue) = problem {
                 json!(issue)
-            } else if uncertain {
-                json!("delivery_uncertain")
+            } else if state == Phase::IntentRecorded {
+                json!(Issue::DeliveryUncertain)
             } else {
                 json!(state)
             };
@@ -195,24 +249,22 @@ impl Job {
                 "reconciled":progress.reconciled.contains(&step.id)}),
             );
         }
-        let complete = issues.is_empty() && cursor == graph.steps.len();
-        let observations = fingerprint("simulated-receiver-view", &fresh.slots)?;
         let configuration =
-            coverage::Report::new(&self.layout, &self.members, &self.scope, &graph.review)?
+            coverage::Report::new(&job.layout, &job.members, &job.scope, &graph.review)?
                 .rehearsal(outcomes, &issues, complete, log.head(), &observations)?;
         Ok(json!({
-            "format":"rigzen.restore-rehearsal","version":1,"scope":self.scope,
+            "format":"rigzen.restore-rehearsal","version":1,"scope":job.scope,
             "mode":"simulation","simulation_complete":complete,"steps":actions,
             "remaining":remaining,"issues":issues,"recovery_required":!issues.is_empty(),
             "simulated_saves_this_run":published,"verified_creations":progress.created.len(),
             "newly_verified_creations":progress.created.len()-before,
             "reconciled":progress.reconciled,"journal_head":log.head(),
-            "review_sha256":graph.review["review_sha256"],"full_replay":mode==Mode::Audit,
+            "review_sha256":graph.review_sha256,"full_replay":mode==Mode::Audit,
             "receiver_bindings":log.original.units,
             "observations_sha256":observations,"configuration_coverage":configuration,
             "recall_strategy":"reopen_independent_simulated_storage_by_position",
             "additional_persistent_writes":0,
-            "physical_blockers":graph.review["blockers"],
+            "physical_blockers":graph.blockers,
             "device_access":false,"device_writes":0,"device_write_allowed":false,"saved_on_device":false,
             "hardware_ready":false,"recall_verified":false,"audio_verified":false,
             "automatic_retry":false,"execution_allowed":false
@@ -266,9 +318,7 @@ impl<S: Storage> Runner<'_, S> {
                     .graph
                     .member(self.job, &s.id)
                     .context("missing member")?;
-                let bytes = member.construct(&self.log.original.units)?;
-                crate::check_size(&bytes)?;
-                member.verify(&self.log.original.units, &bytes)?;
+                let bytes = member.staged(&self.log.original.units)?;
                 ready.insert(s.id.clone(), bytes);
             }
         }
@@ -323,15 +373,23 @@ impl<S: Storage> Runner<'_, S> {
                         return Ok(());
                     }
                 }
-            } else if id == "recall" || id.starts_with("relationships/") {
-                self.job.recall(
-                    self.store,
-                    &self.log.original.units,
-                    &graph.expected(self.job, self.log),
-                    id.strip_prefix("relationships/"),
-                )?;
-            } else if id == "preservation" {
-                self.guard()?;
+            } else {
+                match &s.task {
+                    Task::Recall => self.job.recall(
+                        self.store,
+                        &self.log.original.units,
+                        &graph.expected(self.job, self.log),
+                        None,
+                    )?,
+                    Task::Relationships(key) => self.job.recall(
+                        self.store,
+                        &self.log.original.units,
+                        &graph.expected(self.job, self.log),
+                        Some(key),
+                    )?,
+                    Task::Preservation => self.guard()?,
+                    Task::Check | Task::Placement => {}
+                }
             }
             self.record(Complete, None, false)?;
             if self.pause(id, Boundary::Complete) {

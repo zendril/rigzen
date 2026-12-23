@@ -221,6 +221,14 @@ struct State {
     saved: bool,
 }
 
+struct RevisionPlan {
+    report: Value,
+    working: Vec<u8>,
+    preview_id: String,
+    can_apply: bool,
+    pending: bool,
+}
+
 impl State {
     // Store an exact, typed projection only when the simulated player has
     // changed something. Old checkpoints stay valid. Never load grid bytes.
@@ -334,10 +342,10 @@ impl Simulation {
     }
 
     pub fn preview(&self, tone: &Tone) -> Result<Value> {
-        Ok(self.plan(tone)?.0)
+        Ok(self.plan(tone)?.report)
     }
 
-    fn plan(&self, tone: &Tone) -> Result<(Value, Vec<u8>)> {
+    fn plan(&self, tone: &Tone) -> Result<RevisionPlan> {
         let defaults = placement(tone)?;
         let previous = self.0.as_ref().map(|s| &s.definition);
         let mut extended = None;
@@ -364,7 +372,9 @@ impl Simulation {
             )?,
         };
         let delta = tone.diff(extended.as_ref().or(previous), &defaults, &actual)?;
-        let next = if delta.report["can_apply"] == true {
+        let can_apply = delta.can_apply();
+        let pending = delta.has_pending();
+        let next = if can_apply {
             receive(&actual, &delta)?
         } else {
             actual.encode()?
@@ -389,21 +399,30 @@ impl Simulation {
             None => digest(&actual.encode()?),
         });
         summary["projected_sha256"] = json!(digest(&next));
-        summary["preview_id"] = json!(digest(&serde_json::to_vec(&summary)?));
-        Ok((summary, next))
+        let preview_id = digest(&serde_json::to_vec(&summary)?);
+        summary["preview_id"] = json!(preview_id);
+        Ok(RevisionPlan {
+            report: summary,
+            working: next,
+            preview_id,
+            can_apply,
+            pending,
+        })
     }
 
     pub fn apply(&mut self, tone: &Tone, expected: Option<&str>) -> Result<Value> {
-        let (mut report, working) = self.plan(tone)?;
+        let RevisionPlan {
+            mut report,
+            working,
+            preview_id,
+            can_apply,
+            pending,
+        } = self.plan(tone)?;
         ensure!(
-            expected.is_none_or(|id| report["preview_id"] == id),
+            expected.is_none_or(|id| preview_id == id),
             "stale tone preview"
         );
-        ensure!(
-            report["can_apply"] == true,
-            "working conflict: {}",
-            report["conflicts"]
-        );
+        ensure!(can_apply, "working conflict: {}", report["conflicts"]);
         // The operator can revise menu labels without changing the
         // canonical keys. Keep the old checkpoint for a no-op so CLI
         // session files and revision numbers still advance together.
@@ -430,7 +449,7 @@ impl Simulation {
             revision,
             saved: false,
         };
-        if report["pending_manual_changes"] != json!([]) {
+        if pending {
             candidate.manual()?;
         }
         self.0 = Some(candidate);

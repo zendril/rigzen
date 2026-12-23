@@ -3,7 +3,7 @@
 use super::*;
 
 fn profile(
-    device: &str,
+    device: &'static str,
     target: Option<&DeviceProfile>,
     plan: &mut Plan,
 ) -> Result<(DeviceProfile, Value)> {
@@ -16,7 +16,11 @@ fn profile(
     } else {
         dest.summary()?
     };
-    if to["runtime_compatible"] != true {
+    let compatible = dest.require_current().is_ok();
+    if !compatible || dest != &source {
+        plan.incompatible.insert(device);
+    }
+    if !compatible {
         plan.block(format!("Unsupported {device} firmware {}. Use {} or obtain reviewed support for the proposed release.",dest.firmware,source.firmware));
     }
     if to["requires_offline"] == true || from["requires_offline"] == true {

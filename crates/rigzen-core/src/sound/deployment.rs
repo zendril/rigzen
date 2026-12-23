@@ -147,12 +147,16 @@ pub fn plan(
     read: impl FnMut(&str) -> Result<Vec<u8>>,
 ) -> Result<Value> {
     let (layout, members, dependencies) = resolve(bytes, &scope, review, read)?;
-    let (mut result, positions) = plan::build(
+    let plan::Plan {
+        review: mut result,
+        positions,
+        ..
+    } = plan::build(
         &layout,
         &members,
         scope.clone(),
         inventory,
-        dependencies,
+        &dependencies,
         digest(bytes),
     )?;
     // Coverage is an independent report. Keep the v1 review fingerprint
@@ -167,7 +171,7 @@ fn resolve(
     scope: &Scope,
     review: &recovery::Review<'_>,
     mut read: impl FnMut(&str) -> Result<Vec<u8>>,
-) -> Result<(Layout, Vec<Member>, Value)> {
+) -> Result<(Layout, Vec<Member>, recovery::Assessment)> {
     let layout = Layout::parse(bytes)?;
     let selected = layout.select(scope)?;
     let mut members = Vec::new();

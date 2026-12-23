@@ -12,20 +12,60 @@ pub(super) enum Action {
     Blocked,
 }
 
+#[derive(Serialize)]
+pub(super) struct Step {
+    pub id: String,
+    pub action: Action,
+    pub depends_on: Vec<String>,
+    detail: Value,
+    #[serde(skip)]
+    pub task: Task,
+}
+
+pub(super) enum Task {
+    Check,
+    Placement,
+    Relationships(String),
+    Recall,
+    Preservation,
+}
+
+pub(super) struct Plan {
+    pub steps: Vec<Step>,
+    pub positions: Vec<Position>,
+    pub placements: BTreeMap<String, usize>,
+    pub placement_ok: bool,
+    pub blockers: BTreeSet<String>,
+    pub review_sha256: String,
+    pub review: Value,
+}
+
 #[derive(Default)]
 struct Graph {
-    nodes: Vec<Value>,
+    nodes: Vec<Step>,
     ids: BTreeSet<String>,
 }
 
 impl Graph {
-    fn add(&mut self, id: &str, action: Action, after: Vec<String>, detail: Value) -> Result<()> {
+    fn add(
+        &mut self,
+        task: Task,
+        id: &str,
+        action: Action,
+        after: Vec<String>,
+        detail: Value,
+    ) -> Result<()> {
         ensure!(
             after.iter().all(|p| self.ids.contains(p)) && self.ids.insert(id.into()),
             "duplicate or out-of-order deployment step"
         );
-        self.nodes
-            .push(json!({"id":id,"action":action,"depends_on":after,"detail":detail}));
+        self.nodes.push(Step {
+            id: id.into(),
+            action,
+            depends_on: after,
+            detail,
+            task,
+        });
         Ok(())
     }
 }
@@ -69,12 +109,13 @@ pub(super) fn build(
     items: &[Member],
     scope: Scope,
     inventory: &Inventory<'_>,
-    dependencies: Value,
+    dependencies: &recovery::Assessment,
     layout_sha256: String,
-) -> Result<(Value, Vec<Position>)> {
+) -> Result<Plan> {
     let mut positions = Vec::with_capacity(items.len());
     let mut graph = Graph::default();
-    let mut blockers: BTreeSet<String> = serde_json::from_value(dependencies["blockers"].clone())?;
+    let mut blockers = dependencies.blockers.clone();
+    let mut addresses = BTreeMap::new();
     let mut conflicts = BTreeSet::new();
     let mut creates = BTreeSet::new();
     let mut skips = 0;
@@ -82,20 +123,18 @@ pub(super) fn build(
     let mut placements = Vec::new();
     let mut pairings = Vec::new();
     let mut cross_checks = Vec::new();
-    let devices = dependencies["manifest"]["devices"]
-        .as_object()
-        .context("missing device dependencies")?;
-    for device in devices.keys() {
+    for &device in &dependencies.devices {
         graph.add(
+            Task::Check,
             &format!("profile/{device}"),
             Action::Verify,
             vec![],
             json!({"device":device,"checks":["firmware","runtime_profile","migration"]}),
         )?;
-        graph.add(&format!("dependencies/{device}"),Action::Verify,vec![format!("profile/{device}")],
+        graph.add(Task::Check,&format!("dependencies/{device}"),Action::Verify,vec![format!("profile/{device}")],
             json!({"device":device,"checks":if device=="qc" {json!(["models","plugins","licenses","assets","routing"])} else {json!(["algorithms","layouts","effect_references"])} }))?;
     }
-    for item in items {
+    for (index, item) in items.iter().enumerate() {
         let key = &item.sound.logical_id.0;
         let target = match &item.place {
             Place::Qc { setlist, .. } => {
@@ -154,7 +193,8 @@ pub(super) fn build(
             .iter()
             .filter_map(|(name, p)| p.references().contains(key.as_str()).then_some(name))
             .collect::<Vec<_>>();
-        graph.add(&id,action,after,json!({
+        addresses.insert(id.clone(), index);
+        graph.add(Task::Placement,&id,action,after,json!({
             "key":key,"destination":item.place,"name":item.sound.name,"source_revision":item.sound.revision,
             "desired_settings_sha256":item.settings,"state":state,"observed":observed,
             "verify_only":item.verify_only,"used_by":users,"links":item.links,
@@ -173,6 +213,7 @@ pub(super) fn build(
     for (key, required, links) in pairings {
         let id = format!("relationships/{}", super::super::path_key(key));
         graph.add(
+            Task::Relationships(key.clone()),
             &id,
             Action::Verify,
             required,
@@ -182,12 +223,14 @@ pub(super) fn build(
     }
     cross_checks.extend(placements);
     graph.add(
+        Task::Recall,
         "recall",
         Action::Verify,
         cross_checks,
         json!({"requires":"independent_saved_readback_and_recall","verified":false}),
     )?;
     graph.add(
+        Task::Preservation,
         "preservation",
         Action::Verify,
         vec!["recall".into()],
@@ -201,13 +244,14 @@ pub(super) fn build(
     } else {
         Value::Null
     };
+    let placement_ok = conflicts.is_empty() && inventory.simulated();
     blockers.extend(conflicts);
-    if dependencies["proposal"]["review_required"] == true {
+    if dependencies.migration {
         blockers.insert("Review the proposed profile migration before deployment".into());
     }
     let mut result = json!({
         "format":"rigzen.deployment-plan","version":1,"scope":scope,"layout_sha256":layout_sha256,
-        "inventory":inventory.describe(),"dependencies":dependencies,"steps":graph.nodes,
+        "inventory":inventory.describe(),"dependencies":dependencies.report,"steps":graph.nodes,
         "summary":{"selected":items.len(),"proposed_creates":creates.len(),"matching":skips,
             "configuration_changes_if_clear":blockers.is_empty().then_some(creates.len())},
         "blockers":blockers,"placement_projection":projection,
@@ -216,6 +260,15 @@ pub(super) fn build(
         "requires_fresh_preflight":true,"automatic_retry":false
     });
     result.sort_all_objects();
-    result["review_sha256"] = fingerprint("deployment-review-v1", &result)?.into();
-    Ok((result, positions))
+    let review_sha256 = fingerprint("deployment-review-v1", &result)?;
+    result["review_sha256"] = json!(review_sha256);
+    Ok(Plan {
+        steps: graph.nodes,
+        positions,
+        placements: addresses,
+        placement_ok,
+        blockers,
+        review_sha256,
+        review: result,
+    })
 }

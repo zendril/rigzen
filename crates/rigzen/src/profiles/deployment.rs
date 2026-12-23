@@ -135,7 +135,7 @@ impl Options {
 
 /// Components have passed the core portable-name checks. Match spelling
 /// exactly even on case-insensitive volumes. Never follow a member link.
-pub(super) fn member(layout: &Path, relative: &str) -> Result<Vec<u8>> {
+pub(crate) fn member(layout: &Path, relative: &str) -> Result<Vec<u8>> {
     let mut path = layout
         .parent()
         .context("missing deployment directory")?

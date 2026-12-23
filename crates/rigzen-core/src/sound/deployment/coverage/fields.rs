@@ -204,7 +204,7 @@ fn new_top_level_fields_cannot_inherit_an_automatic_management_claim() {
     assert_eq!(report["other"]["values"], 3);
 }
 
-pub(super) fn assess(item: &Member, requirements: &[Value]) -> Result<Value> {
+pub(super) fn assess(item: &Member, requirements: &[&crate::sound::Requirement]) -> Result<Value> {
     let mut fields = Fields::default();
     let mut inherited = Value::Null;
     let doc = if let Some(grid) = &item.qc {

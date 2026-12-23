@@ -54,7 +54,7 @@ pub(super) fn conflicts(
     next: &Tone,
     prior: &Tone,
     goal: &Definition,
-    out: &mut Vec<Value>,
+    out: &mut Vec<super::reconcile::Conflict>,
 ) -> Result<()> {
     for (at, b) in &next.0.blocks {
         let old = &prior.0.blocks[at].controls;
@@ -86,8 +86,13 @@ pub(super) fn conflicts(
                 .model;
             let actual = shared(model, gate)?;
             if actual != expected {
-                out.push(json!({"control":format!("{at}.{}",setting_key(b.id,gate)),
-                    "reason":"required_mode_changed","working":actual,"requested":expected,"required_by":key}));
+                out.push(super::reconcile::Conflict::Mode {
+                    control: format!("{at}.{}", setting_key(b.id, gate)),
+                    reason: "required_mode_changed",
+                    working: actual,
+                    requested: expected,
+                    required_by: key,
+                });
             }
         }
     }

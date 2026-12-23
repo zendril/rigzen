@@ -12,6 +12,7 @@ pub mod deployment;
 mod reconstruction;
 pub mod recovery;
 mod replacement;
+pub(crate) mod revision;
 pub mod session;
 pub use reconstruction::{Reconstruction, Requirement, Status};
 pub use replacement::{rehearse_h90, rehearse_qc};

@@ -498,21 +498,26 @@ impl Delta {
         for (key, value) in &requested {
             let previous = &old[key];
             let now = &actual[key];
-            if now == previous && now == value {
+            use crate::sound::revision::{Decision, compare};
+            let decision = compare(Some(previous), now, value);
+            if decision == Decision::Matched && previous == now {
                 continue;
             }
             let change = next.difference(key, previous, now, value);
             if now != previous {
                 manual.push(change.clone());
-                if now == value {
+            }
+            match decision {
+                Decision::Matched => continue,
+                Decision::Preserve => {
+                    pending.push(change);
                     continue;
                 }
-                if previous == value {
-                    pending.push(change)
-                } else {
-                    conflicts.push(change)
+                Decision::Conflict => {
+                    conflicts.push(change);
+                    continue;
                 }
-                continue;
+                Decision::Apply => {}
             }
             for step in Step::edits(next, key, now, value)? {
                 edits.entry(step.active_scene()).or_default().push(step);

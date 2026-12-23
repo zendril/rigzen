@@ -194,8 +194,9 @@ impl Tone {
         &self,
         result: &mut Value,
         actual: Option<&Definition>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let mut requirements = vec![];
+        let mut resolved = true;
         for (at, id, i, v) in self.microphones() {
             let mut item = self
                 .1
@@ -209,6 +210,7 @@ impl Tone {
                 item["scope"] = "shared".into();
                 item["requires_catalog_default"] = true.into();
             } else {
+                resolved = false;
                 item["device_write_allowed"] = false.into();
             }
             item["hardware_verified"] = false.into();
@@ -227,21 +229,16 @@ impl Tone {
             requirements.push(item);
         }
         if !requirements.is_empty() {
-            let unresolved = requirements
-                .iter()
-                .any(|v| v["status"] != "factory_selection");
             result["microphone_dependencies"] = json!(requirements);
-            if !unresolved {
-                return Ok(());
-            }
+        }
+        if !resolved {
             result["offline_only"] = true.into();
             result["device_write_allowed"] = false.into();
             if actual.is_some() {
-                result["can_apply"] = false.into();
                 result["blocked"] = json!("selector_dependency_only");
             }
         }
-        Ok(())
+        Ok(resolved)
     }
 }
 
@@ -295,7 +292,9 @@ mod tests {
             assert_eq!(r["can_apply"], false);
             assert_eq!(r["blocked"], "selector_dependency_only");
             assert_eq!(r["changes"], json!([]));
+            assert_eq!(r["working_sha256"], r["projected_sha256"]);
             assert!(sim.apply(&t, None).is_err());
+            assert!(sim.apply(&t, r["preview_id"].as_str()).is_err());
             assert_eq!(sim.snapshot()?["revision"], 0);
             let same = Tone::parse_with_mics(&tone(id, i, json!({"key":expected}))?, &map)?;
             assert_eq!(

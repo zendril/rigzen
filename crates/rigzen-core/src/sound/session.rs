@@ -80,6 +80,27 @@ enum Phase {
     VerificationIncomplete,
 }
 
+// Keep the operation and the exact reviewed publication in one single-use grant.
+enum Grant {
+    Audition,
+    Accept,
+    Publish(Stored),
+}
+
+impl Grant {
+    fn phase(&self) -> Phase {
+        match self {
+            Self::Audition => Phase::Previewed,
+            Self::Accept => Phase::Auditioning,
+            Self::Publish(_) => Phase::SavePreviewed,
+        }
+    }
+}
+struct Ticket {
+    id: String,
+    grant: Grant,
+}
+
 struct Track {
     key: Key,
     origin: Origin,
@@ -90,8 +111,7 @@ struct Track {
     working: Option<Doc>,
     manual: BTreeMap<String, Adjustment>,
     phase: Phase,
-    ticket: Option<String>,
-    reviewed: Option<Stored>,
+    ticket: Option<Ticket>,
     uncertain: Option<Stored>,
 }
 
@@ -99,18 +119,19 @@ impl Track {
     fn stage(&mut self, phase: Phase) {
         self.phase = phase;
         self.ticket = None;
-        self.reviewed = None;
     }
-    fn require(&mut self, phase: Phase, id: &str) -> Result<()> {
+    fn require(&mut self, phase: Phase, id: &str) -> Result<Grant> {
         ensure!(
             self.phase == phase,
             "no pending decision for this operation"
         );
-        if self.ticket.take().as_deref() != Some(id) {
-            self.stage(Phase::Validated);
-            anyhow::bail!("stale decision. Request a fresh preview");
+        match self.ticket.take() {
+            Some(ticket) if ticket.grant.phase() == phase && ticket.id == id => Ok(ticket.grant),
+            _ => {
+                self.stage(Phase::Validated);
+                anyhow::bail!("stale decision. Request a fresh preview")
+            }
         }
-        Ok(())
     }
 
     fn check_file(&mut self, library: &impl Library) -> Result<Option<Stored>> {
@@ -144,9 +165,10 @@ impl Authority {
         ensure!(self.valid(), "session expired. Start a new process");
         Ok(())
     }
-    fn issue(&mut self, t: &mut Track, phase: Phase, detail: &Value) -> Result<String> {
+    fn issue(&mut self, t: &mut Track, grant: Grant, detail: &Value) -> Result<String> {
         self.check()?;
         self.sequence = self.sequence.checked_add(1).context("session exhausted")?;
+        let phase = grant.phase();
         let id = fingerprint(
             "decision",
             &(
@@ -159,7 +181,10 @@ impl Authority {
             ),
         )?;
         t.stage(phase);
-        t.ticket = Some(id.clone());
+        t.ticket = Some(Ticket {
+            id: id.clone(),
+            grant,
+        });
         Ok(id)
     }
 }
@@ -311,7 +336,6 @@ impl<L: Library> Session<L> {
             manual: BTreeMap::new(),
             phase: Phase::Validated,
             ticket: None,
-            reviewed: None,
             uncertain: None,
         });
         result["status"] = self.status();

@@ -2,10 +2,12 @@
 //! into a simulated receiver. No live transport, permit or saved receipt.
 use super::*;
 use journal::{Header, Journal, Phase};
-use plan::Action;
+use plan::{Action, Plan as Graph, Task};
 use receiver::Observation;
 
 mod journal;
+mod memory;
+mod preflight;
 mod receiver;
 mod run;
 #[cfg(test)]
@@ -87,25 +89,12 @@ pub struct Stop<'a> {
 type Slots = BTreeMap<String, String>;
 type Bindings = BTreeMap<Area, String>;
 
-#[derive(Deserialize)]
-struct Step {
-    id: String,
-    action: Action,
-    depends_on: Vec<String>,
-}
-
-struct Graph {
-    steps: Vec<Step>,
-    review: Value,
-    placements: BTreeMap<String, usize>,
-}
-
 pub struct Job {
     layout: Layout,
     scope: Scope,
     layout_sha256: String,
     members: Vec<Member>,
-    dependencies: Value,
+    dependencies: recovery::Assessment,
 }
 
 impl Job {
@@ -115,14 +104,24 @@ impl Job {
         review: &recovery::Review<'_>,
         read: impl FnMut(&str) -> Result<Vec<u8>>,
     ) -> Result<Self> {
-        let (layout, members, dependencies) = resolve(bytes, &scope, review, read)?;
-        for m in &members {
+        let job = Self::load(bytes, scope, review, read)?;
+        for m in &job.members {
             ensure!(
                 m.settings.is_some(),
                 "resolve the complete source for {} before rehearsal",
                 m.key()
             );
         }
+        Ok(job)
+    }
+
+    fn load(
+        bytes: &[u8],
+        scope: Scope,
+        review: &recovery::Review<'_>,
+        read: impl FnMut(&str) -> Result<Vec<u8>>,
+    ) -> Result<Self> {
+        let (layout, members, dependencies) = resolve(bytes, &scope, review, read)?;
         Ok(Self {
             layout,
             scope,
@@ -151,9 +150,7 @@ impl Job {
     // and compared slot qualified as a match in the initial inventory.
     fn graph(&self, baseline: &Slots, unreadable: &BTreeSet<String>) -> Result<Graph> {
         let mut rows = Vec::new();
-        let mut placements = BTreeMap::new();
-        for (i, m) in self.members.iter().enumerate() {
-            placements.insert(plan::step(m.key()), i);
+        for m in &self.members {
             let address = m.address();
             let observation = if unreadable.contains(m.key()) {
                 json!({"state":"unreadable"})
@@ -167,19 +164,13 @@ impl Job {
         let inventory = Inventory::simulation(&serde_json::to_vec(&json!({
             "format":"rigzen.deployment-simulation","version":1,"records":rows
         }))?)?;
-        let (review, _) = plan::build(
+        plan::build(
             &self.layout,
             &self.members,
             self.scope.clone(),
             &inventory,
-            self.dependencies.clone(),
+            &self.dependencies,
             self.layout_sha256.clone(),
-        )?;
-        let steps = serde_json::from_value(review["steps"].clone())?;
-        Ok(Graph {
-            steps,
-            review,
-            placements,
-        })
+        )
     }
 }

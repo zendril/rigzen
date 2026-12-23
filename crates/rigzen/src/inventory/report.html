@@ -79,6 +79,7 @@ details{text-align:left;font-weight:400}summary{color:var(--accent);font-weight:
 const $ = id => document.getElementById(id)
 const {header:h,rows} = JSON.parse($("data").textContent)
 const groups = {
+  managed_sound:"Managed sounds",
   qc_chain:"QC chain edits", qc_structure:"QC routing edits", qc_block:"QC blocks", qc_bypass:"QC bypass", qc_parameter:"QC block parameters",
   qc_group:"QC coupled settings",qc_sidechain:"QC sidechains",
   qc_save:"QC saved examples",qc_saved_block:"QC recalled blocks",
@@ -88,7 +89,7 @@ const groups = {
   h90_effect:"H90 effect settings",h90_knob:"H90 knobs",h90_save:"H90 saved examples",h90_saved_control:"H90 saved controls"
 }
 const stages = {discover:"Find", understand:"Domain", author:"Draft", live:"Live",
-  scene:"Scene",reverse:"Reversal",save:"Save",recall:"Recall"}
+  scene:"Scene",reverse:"Reversal",save:"Save",recall:"Recall",portable:"Portable",reconstruct:"Rebuild (sim)",reopen:"Reopen (sim)",deploy:"Deploy (sim)",replacement:"Replacement hardware"}
 const states = {supported:"Supported",partial:"Partial",blocked:"Blocked",unsupported:"Unsupported",
   not_applicable:"N/A",unverified:"Unverified"}
 const names = v => groups[v] || stages[v] || states[v] || String(v).replaceAll("_"," ")
@@ -126,6 +127,7 @@ const kinds=Object.keys(groups).filter(k=>h.kinds[k])
 const observed = k => h.totals[k]?.live.supported ?? 0
 const scope = [h.qc ? "Quad Cortex · CorOS "+h.qc.firmware+" · "+number(h.qc.entries)+" entries" : "QC inputs absent",
   h.h90 ? "H90 · "+h.h90.firmware+" · "+h.h90.examples+" selections" : "H90 inputs absent"]
+if(h.deployment) scope.push(number(h.deployment.selected)+" managed sounds · simulation only")
 $("profile").textContent=scope.join("    /    ")
 const working = rows.filter(r=>r.kind==="qc_parameter" && r.stages.live==="supported")
 const measured = working.filter(r=>r.evidence.measured_values_only)
@@ -148,6 +150,9 @@ const recallGaps = rows.filter(r=>r.kind==="h90_knob" && r.evidence.save_probe==
 card("H90 · Offline save probes",h.h90?.save_probes_passed,h.h90?.editable_knobs,
   "Editable knobs with one tested value in a rebuilt native file. "+number(recallGaps.length)+" of these probes have a known recall difference that blocks saving at that value.")
 card("H90 · Exact recall",h.totals.h90_save?.recall.supported??0,h.kinds.h90_save,"Complete recalled working states that matched the audition. Each saved example has its own evidence.")
+if(h.deployment) {
+  card("Recovery · Simulated reopen",h.totals.managed_sound.reopen.supported??0,h.kinds.managed_sound,h.deployment.scope)
+}
 if (h.h90?.position_trials) {
   const box=node($("cards"),"article")
   node(box,"div","H90 · Position proposals","label")

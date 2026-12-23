@@ -62,9 +62,7 @@ impl<L: Library> Session<L> {
             "changes":t.baseline.as_ref().map(|old|diff(&old.fields,&t.draft.fields)),
             "new_entry":t.original.is_none(),"can_save":auth.allow_library_write});
         if auth.allow_library_write {
-            let id = auth.issue(t, Phase::SavePreviewed, &report)?;
-            // Retain exactly the bytes and format the operator reviewed.
-            t.reviewed = Some(next);
+            let id = auth.issue(t, Grant::Publish(next), &report)?;
             report["save_preview_id"] = id.into();
         }
         report["status"] = self.status();
@@ -77,8 +75,9 @@ impl<L: Library> Session<L> {
             auth.allow_library_write,
             "library updates disabled at startup"
         );
-        t.require(Phase::SavePreviewed, id)?;
-        let next = t.reviewed.take().context("missing reviewed definition")?;
+        let Grant::Publish(next) = t.require(Phase::SavePreviewed, id)? else {
+            anyhow::bail!("missing reviewed definition");
+        };
         t.stage(Phase::Accepted);
         let changed = t.original.as_ref() != Some(&next);
         auth.check()?;

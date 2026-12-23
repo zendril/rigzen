@@ -9,16 +9,18 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod deployment;
 mod h90;
 pub mod profile;
 mod qc;
 mod qc_saved;
 mod roadmap;
 mod saved;
+mod stages;
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum State {
     Supported,
@@ -40,6 +42,8 @@ struct Stages {
     reverse: State,
     save: State,
     recall: State,
+    #[serde(flatten)]
+    recovery: Option<stages::Recovery>,
 }
 
 impl Default for Stages {
@@ -53,6 +57,7 @@ impl Default for Stages {
             reverse: Unverified,
             save: Unverified,
             recall: Unverified,
+            recovery: None,
         }
     }
 }
@@ -100,6 +105,7 @@ impl Row {
 
 #[derive(Default)]
 pub struct Builder {
+    deployment: Option<Value>,
     scopes: BTreeMap<String, String>,
     rows: Vec<Row>,
     qc: Option<Value>,
@@ -115,6 +121,8 @@ pub struct Builder {
 
 #[derive(Serialize)]
 pub struct Inventory {
+    #[serde(skip)]
+    has_layout: bool,
     #[serde(skip)]
     direct: profile::qualification::Direct,
     // Pseudonymous input bindings only. The original inventory format is unchanged.
@@ -133,16 +141,6 @@ pub struct Query<'a> {
     pub offset: usize,
 }
 
-const STAGES: [&str; 8] = [
-    "discover",
-    "understand",
-    "author",
-    "live",
-    "scene",
-    "reverse",
-    "save",
-    "recall",
-];
 const LEGEND: [(&str, &str); 6] = [
     (
         "supported",
@@ -226,13 +224,19 @@ impl Builder {
     }
 
     pub fn finish(mut self) -> Result<Inventory> {
+        let has_layout = self.deployment.is_some();
+        if has_layout {
+            for row in &mut self.rows {
+                row.stages.recovery.get_or_insert(stages::Recovery::NA);
+            }
+        }
         self.rows.sort_by(|a, b| a.id.cmp(&b.id));
         ensure!(
             self.rows.windows(2).all(|w| w[0].id != w[1].id),
             "ambiguous inventory row"
         );
         let mut counts = BTreeMap::<_, usize>::new();
-        let mut totals = BTreeMap::<_, BTreeMap<String, BTreeMap<String, usize>>>::new();
+        let mut totals = BTreeMap::<_, BTreeMap<&'static str, BTreeMap<State, usize>>>::new();
         let mut reasons = BTreeMap::<_, BTreeMap<&str, usize>>::new();
         for row in &self.rows {
             *counts.entry(row.kind).or_default() += 1;
@@ -242,14 +246,11 @@ impl Builder {
                 .entry(&row.reason)
                 .or_default() += 1;
             let states = totals.entry(row.kind).or_default();
-            for (stage, value) in serde_json::to_value(row.stages)?
-                .as_object()
-                .context("invalid stages")?
-            {
+            for (name, read) in stages::stages(has_layout) {
                 *states
-                    .entry(stage.clone())
+                    .entry(name)
                     .or_default()
-                    .entry(value.as_str().context("invalid state")?.to_owned())
+                    .entry(read(row.stages))
                     .or_default() += 1;
             }
         }
@@ -326,18 +327,22 @@ impl Builder {
             );
             h90["algorithms_in_examples"] = json!(algorithms);
         }
-        let header = json!({
+        let mut header = json!({
             "format":"rigzen.inventory","version":1,"device_access":false,"device_write_allowed":false,
             "device_writes":0,"listening_verified":false,
             "qc":self.qc,"h90":self.h90,"rows":self.rows.len(),"kinds":counts,"totals":totals,"reasons":reasons,
-            "stages":STAGES,"legend":LEGEND.into_iter().collect::<BTreeMap<_,_>>(),
+            "stages":stages::names(has_layout),"legend":LEGEND.into_iter().collect::<BTreeMap<_,_>>(),
             "roadmap":roadmap::areas(&self.rows),
             "queue":{"h90":h90::gaps(&self.rows),
                 "qc_shared_bypass":self.shared.chunks(16).collect::<Vec<_>>(),
                 "qc_scene_bypass":self.scenes.chunks(16).collect::<Vec<_>>(),
                 "review_required":true,"executable":false},
         });
+        if let Some(info) = self.deployment {
+            header["deployment"] = info;
+        }
         Ok(Inventory {
+            has_layout,
             scopes: self.scopes,
             direct: self.direct,
             header,
@@ -357,32 +362,12 @@ impl Inventory {
             q.kind.is_none_or(|s| self.header["kinds"].get(s).is_some()),
             "unknown inventory kind"
         );
-        ensure!(q.stage.is_none_or(|s| STAGES.contains(&s)), "unknown stage");
-        ensure!(
-            q.state
-                .is_none_or(|s| q.stage.is_some() && self.header["legend"].get(s).is_some()),
-            "choose a stage and valid state"
-        );
-        ensure!(
-            q.search.is_none_or(|s| !s.trim().is_empty()
-                && s.len() <= 128
-                && !s.chars().any(char::is_control)),
-            "use 1 to 128 search bytes"
-        );
-        let term = q.search.map(|s| s.trim().to_lowercase());
+        let filter = q.filter(self.has_layout)?;
         let mut page = vec![];
         let mut count = 0;
         for row in &self.rows {
-            if q.kind.is_some_and(|k| row.kind != k)
-                || term.as_ref().is_some_and(|s| !row.search.contains(s))
-            {
+            if q.kind.is_some_and(|k| row.kind != k) || !filter.matches(row, row.stages) {
                 continue;
-            }
-            if let Some(stage) = q.stage {
-                let value = &serde_json::to_value(row.stages)?[stage];
-                if q.state.map_or(*value == "not_applicable", |s| *value != s) {
-                    continue;
-                }
             }
             if count >= q.offset && page.len() < 40 {
                 page.push(row);

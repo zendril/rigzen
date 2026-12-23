@@ -149,8 +149,15 @@ impl Document {
 
 // Paths refer to the human control projection. Missing fields and changes
 // of scope (for example a scalar becoming a scene table) are single edits.
-pub(super) fn diff(old: &Value, new: &Value) -> BTreeMap<String, Value> {
-    fn visit(path: &str, old: &Value, new: &Value, rows: &mut BTreeMap<String, Value>) {
+#[derive(Serialize)]
+pub(super) struct Change {
+    pub from: Value,
+    pub to: Value,
+}
+pub(super) type Changes = BTreeMap<String, Change>;
+
+pub(super) fn diff(old: &Value, new: &Value) -> Changes {
+    fn visit(path: &str, old: &Value, new: &Value, rows: &mut Changes) {
         if old == new {
             return;
         }
@@ -174,7 +181,13 @@ pub(super) fn diff(old: &Value, new: &Value) -> BTreeMap<String, Value> {
                 visit(&format!("{path}/{i}"), left, right, rows);
             }
         } else {
-            rows.insert(path.to_owned(), json!({"from":old,"to":new}));
+            rows.insert(
+                path.to_owned(),
+                Change {
+                    from: old.clone(),
+                    to: new.clone(),
+                },
+            );
         }
     }
     let mut rows = BTreeMap::new();

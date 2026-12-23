@@ -254,3 +254,49 @@ fn h90_selection_reversal_probe_and_failed_recall_are_separate() -> Result<()> {
     assert_eq!(condition["stages"]["live"], "blocked");
     Ok(())
 }
+
+#[test]
+fn new_models_reuse_declared_domains_without_inheriting_device_evidence() -> Result<()> {
+    let inventory = Builder::new(None)?.finish()?;
+    for family in ["qc", "h90"] {
+        let baseline = device_profile::current(family)?;
+        let mut target = baseline.clone();
+        target.revision += 1;
+        let data = target.sections.get_mut("models").unwrap();
+        if family == "qc" {
+            data["layouts"].as_array_mut().unwrap().push(json!({"id":991001,"controls":[
+                {"name":"LEVEL","domain":{"kind":"continuous","min":-12,"max":12,"skew":1,"unit":"dB","step_size":0.5}}
+            ]}));
+            data["models"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id":991002,"layout":991001,
+                "role":"cell","name":"Synthetic Example"}));
+        } else {
+            let mut shape = data["algorithms"][0].clone();
+            shape["code"] = json!(991003);
+            shape["product"] = json!("org.example.synthetic");
+            shape["name"] = json!("Synthetic Example");
+            for field in ["working_mix_trial", "working_inputs"] {
+                shape.as_object_mut().unwrap().remove(field);
+            }
+            data["algorithms"].as_array_mut().unwrap().push(shape);
+        }
+        let page = plan(
+            &inventory,
+            &baseline,
+            Some(&target),
+            Some(Query {
+                search: Some("Synthetic Example"),
+                ..Default::default()
+            }),
+        )?;
+        let rows = page["cases"].as_array().unwrap();
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|r| r["status"] == "declaration_only"
+            && r["stages"]["live"] == "unverified"
+            && r["stages"]["recall"] == "unverified"));
+        assert_eq!(page["executable"], false);
+    }
+    Ok(())
+}

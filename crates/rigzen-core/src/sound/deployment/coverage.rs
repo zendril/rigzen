@@ -118,10 +118,8 @@ impl Report {
         for item in items {
             let key = item.key();
             let dependencies = &manifest["members"][key];
-            let requirements = dependencies["requirements"]
-                .as_array()
-                .context("missing reconstruction requirements")?;
-            let mut value = json!({"definition":fields::assess(item,requirements)?,
+            let requirements = item.sound.reconstruction.remaining(true);
+            let mut value = json!({"definition":fields::assess(item,&requirements)?,
                 "destination":item.place,"verify_only":item.verify_only,
                 "source_revision":item.sound.revision,"desired_settings_sha256":item.settings,
                 "relationships":item.links,"physical_restore_verified":false});
@@ -169,7 +167,7 @@ impl Report {
     pub(super) fn rehearsal(
         mut self,
         evidence: BTreeMap<String, Evidence>,
-        issues: &BTreeMap<String, &str>,
+        issues: &impl Serialize,
         complete: bool,
         head: &str,
         observations: &str,

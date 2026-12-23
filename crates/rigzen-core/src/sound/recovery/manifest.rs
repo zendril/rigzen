@@ -22,18 +22,7 @@ impl Needs {
             "offline_build_sha256":sound.reconstruction.native_sha256,
             "destination":sound.destination,"inherited":sound.inherited,
             "deployment_blockers":sound.reconstruction.deployment_blockers});
-        // A standalone QC member with an external PC is resolved by the
-        // collection's checked pairing. No other external link is waived.
-        let requirements: Vec<_> = sound
-            .reconstruction
-            .requirements
-            .iter()
-            .filter(|r| {
-                !(collection
-                    && r.path == "/qc/midi/on_load"
-                    && r.status == Status::RequiresReference)
-            })
-            .collect();
+        let requirements = sound.reconstruction.remaining(collection);
         if !requirements.is_empty() {
             plan.block(format!(
                 "Resolve the listed reconstruction requirements for {key}."

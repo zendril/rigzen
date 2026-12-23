@@ -50,6 +50,17 @@ impl Reconstruction {
         }
     }
 
+    /// A checked deployment binding or collection supplies exactly the load PC.
+    /// No other reference or missing asset is resolved by placement.
+    pub(super) fn remaining(&self, paired: bool) -> Vec<&Requirement> {
+        self.requirements
+            .iter()
+            .filter(|r| {
+                !(paired && r.path == "/qc/midi/on_load" && r.status == Status::RequiresReference)
+            })
+            .collect()
+    }
+
     pub(crate) fn empty() -> Self {
         Self {
             status: Status::Portable,

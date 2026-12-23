@@ -69,6 +69,41 @@ Use a local JSON manifest for repeatable runs. Paths are relative to the manifes
 
 An optional `h90.authoring_library` can point to a newer library for drafting. Use the same device and firmware. Keep `h90.library` bound to the original selections and saves, since a new directory can renumber references. The report marks the separate authoring scope. A newer example cannot supply missing live or recall evidence for an older program.
 
+## Check the sounds in a deployment
+
+Use the [example layout](install.md#try-a-layout-offline) or your private
+`rigzen.deployment` file. Use `--deployment` alone or alongside a QC catalog
+or inventory manifest. Supply the original layout at startup. Exported
+reports cannot be used as evidence.
+
+```sh
+rigzen inventory --deployment rig.yaml
+rigzen inventory --deployment rig.yaml --kind managed_sound --stage portable --state partial
+rigzen inventory --deployment rig.yaml --stage deploy --state blocked
+rigzen inventory --deployment rig.yaml --stage replacement --state unverified
+rigzen inventory --deployment rig.yaml --html recovery.html
+rigzen inventory --deployment rig.yaml --mcp
+```
+
+Each `managed_sound` row uses the logical key and device family. It adds
+five stages to the summary, search and HTML view. Other row kinds have
+no result for those stages.
+
+| Stage | What the check establishes |
+| --- | --- |
+| `portable` | The standalone definition rebuilds from its own data. A QC that relies on the layout to bind an external program change is partial here. |
+| `reconstruct` | Rigzen can construct this resolved sound in an empty simulated receiver and verify its native settings. |
+| `reopen` | The isolated receiver can read back the simulated file at the intended position and compare the settings again. |
+| `deploy` | The entire layout clears the simulated placement, profile, reconstruction and relationship checks. A protected destination holds all placements. |
+| `replacement` | Confirmation on physical replacement hardware remains unverified. |
+
+For example, a preset can require a logical H90 binding, reconstruct
+successfully with that binding and still be blocked from placement.
+The simulated checks leave the existing live, save and recall evidence
+unchanged. Check `deployment.physical_blocker_count` and
+[review configuration coverage](install.md#check-configuration-coverage)
+for prerequisites and manual work. Keep the report private.
+
 ## Interpret the results
 
 Each workflow operation identifies its evidence or marks its scope as editorial. A count applies to the selected population only. Missing evidence leaves a check unverified. Review the following distinctions when choosing a next test.

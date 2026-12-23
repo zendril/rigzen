@@ -1,9 +1,38 @@
 use super::*;
 
+use super::super::revision::{Decision, compare};
+use document::Changes;
+
+#[derive(Serialize)]
+struct Conflict {
+    previous: Value,
+    working: Value,
+    requested: Value,
+}
+
 struct Projection {
-    report: Value,
+    changes: Option<Changes>,
+    preserved: Changes,
+    conflicts: BTreeMap<String, Conflict>,
     next: Option<Doc>,
     pending: BTreeMap<String, Adjustment>,
+}
+
+impl Projection {
+    fn operations(&self) -> usize {
+        self.changes.as_ref().map_or(1, Changes::len)
+    }
+
+    fn report(&self, t: &Track) -> Value {
+        let Some(changes) = &self.changes else {
+            return json!({"can_apply":true,"initial_placement":true,
+                "settings":t.draft.fields,"simulated_operations":1,"conflicts":{},"preserved":{}});
+        };
+        let seen = t.working.as_ref().map(|d| &d.sound.revision);
+        json!({"initial_placement":false,"can_apply":self.next.is_some(),"simulated_operations":self.operations(),
+            "changes":changes,"preserved":self.preserved,"conflicts":self.conflicts,
+            "working_revision":seen,"projected_revision":self.next.as_ref().map(|d|&d.sound.revision).or(seen)})
+    }
 }
 
 impl Track {
@@ -13,8 +42,9 @@ impl Track {
     fn plan(&self) -> Result<Projection> {
         let Some(base) = &self.applied else {
             return Ok(Projection {
-                report: json!({"can_apply":true,"initial_placement":true,
-                "settings":self.draft.fields,"simulated_operations":1,"conflicts":{},"preserved":{}}),
+                changes: None,
+                preserved: Changes::new(),
+                conflicts: BTreeMap::new(),
                 next: Some(self.draft.clone()),
                 pending: BTreeMap::new(),
             });
@@ -33,19 +63,25 @@ impl Track {
                 .fields
                 .pointer(&path)
                 .context("manual control disappeared")?;
-            if requested == &row["to"] {
-                continue;
-            }
-            if requested != &row["from"] {
-                conflicts.insert(
-                    path,
-                    json!({"previous":row["from"],"working":row["to"],"requested":requested}),
-                );
-                continue;
+            match compare(Some(&row.from), &row.to, requested) {
+                Decision::Matched => continue,
+                Decision::Conflict => {
+                    conflicts.insert(
+                        path,
+                        Conflict {
+                            previous: row.from,
+                            working: row.to,
+                            requested: requested.clone(),
+                        },
+                    );
+                    continue;
+                }
+                Decision::Preserve => {}
+                Decision::Apply => anyhow::bail!("unexpected unchanged manual control"),
             }
             *expected
                 .pointer_mut(&path)
-                .context("missing manual setting")? = row["to"].clone();
+                .context("missing manual setting")? = row.to.clone();
             let edit = self
                 .manual
                 .get(&path)
@@ -68,11 +104,10 @@ impl Track {
             next
         };
         let changes = diff(&seen.fields, &next.fields);
-        let report = json!({"initial_placement":false,"can_apply":ready,"simulated_operations":changes.len(),
-            "changes":changes,"preserved":preserved,"conflicts":conflicts,
-            "working_revision":seen.sound.revision,"projected_revision":next.sound.revision});
         Ok(Projection {
-            report,
+            changes: Some(changes),
+            preserved,
+            conflicts,
             next: ready.then_some(next),
             pending,
         })
@@ -97,9 +132,9 @@ impl<L: Library> Session<L> {
         let (auth, t) = self.active()?;
         t.stage(Phase::Validated);
         let plan = t.plan()?;
-        let mut report = plan.report;
+        let mut report = plan.report(t);
         if plan.next.is_some() {
-            let id = auth.issue(t, Phase::Previewed, &report)?;
+            let id = auth.issue(t, Grant::Audition, &report)?;
             report["preview_id"] = id.into();
         } else {
             t.stage(Phase::Conflict);
@@ -113,19 +148,23 @@ impl<L: Library> Session<L> {
         t.require(Phase::Previewed, id)?;
         t.stage(Phase::Interrupted);
         let plan = t.plan()?;
-        let next = plan.next.context("reconcile working conflicts first")?;
+        let next = plan
+            .next
+            .as_ref()
+            .context("reconcile working conflicts first")?;
         // A fresh round trip checks all settings, including protected fields.
         // No working bytes, captures or approvals enter the library.
         let bytes = next.encode(Format::Yaml)?;
         let actual = Document::canonical(&t.key, &bytes)?;
         ensure!(next.same(&actual), "incomplete simulated readback");
-        let accepted = auth.issue(t, Phase::Auditioning, &plan.report)?;
+        let accepted = auth.issue(t, Grant::Accept, &plan.report(t))?;
+        let operations = plan.operations();
         t.working = Some(actual);
         t.applied = Some(t.draft.clone());
         t.manual = plan.pending;
         Ok(
-            json!({"audition_id":accepted,"simulated_operations":plan.report["simulated_operations"],
-            "simulated_readback_matches":true,"preserved":plan.report["preserved"],"status":self.status()}),
+            json!({"audition_id":accepted,"simulated_operations":operations,
+            "simulated_readback_matches":true,"preserved":plan.preserved,"status":self.status()}),
         )
     }
 
@@ -146,7 +185,7 @@ impl<L: Library> Session<L> {
         );
         if let Some((path, row)) = changes.first_key_value() {
             ensure!(
-                !row["to"].is_object() && !row["to"].is_array(),
+                !row.to.is_object() && !row.to.is_array(),
                 "a turn cannot create a scene assignment"
             );
             if seen.fields.pointer(path) == base.fields.pointer(path) {
@@ -173,6 +212,7 @@ impl<L: Library> Session<L> {
         t.check_file(&self.library)?;
         t.stage(Phase::Validated);
         let plan = t.plan()?;
+        let observed = plan.report(t);
         match plan.next {
             None => t.stage(Phase::Conflict),
             Some(next) if adopt_manual => {
@@ -182,7 +222,7 @@ impl<L: Library> Session<L> {
             Some(_) => {}
         }
         Ok(
-            json!({"observed":plan.report,"adopted":adopt_manual && t.phase!=Phase::Conflict,
+            json!({"observed":observed,"adopted":adopt_manual && t.phase!=Phase::Conflict,
             "requires_new_preview":true,"status":self.status()}),
         )
     }

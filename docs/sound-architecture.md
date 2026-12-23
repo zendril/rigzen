@@ -327,3 +327,33 @@ Changing the underlying layout still changes the review.
 
 See the [coverage guide](install.md#check-configuration-coverage) and
 [synthetic tests](../crates/rigzen-core/src/sound/deployment/coverage/tests.rs).
+
+## Phase 9
+
+The [three-way comparison](../crates/rigzen-core/src/sound/revision.rs)
+compares intent and fresh state after each adapter handles its own units
+and quantization. A matching request needs no operation. An unrelated
+manual edit is preserved. Divergent edits to the same setting block the
+revision. The H90 still checks its selected baseline, and the QC still
+checks its scene scopes, model dependencies and protected bytes.
+
+A [conversation](../crates/rigzen-core/src/sound/session.rs) binds each
+single-use decision to the session, sequence, key, operation, revision
+and preview. A publication grant carries the exact bytes reviewed.
+The grant is consumed before publishing. A missing reply requires a
+fresh read before another decision.
+
+The [planner](../crates/rigzen-core/src/sound/deployment/plan.rs)
+retains typed actions, task kinds, placement findings and profile
+compatibility. The simulator consumes these directly. The same journal
+progress drives the next action, the readback assessment and the
+human-facing report. The serialized version 1 graph and its review
+digest retain their original meaning.
+
+The [layout preflight](../crates/rigzen-core/src/sound/deployment/restore/preflight.rs)
+uses the same encoders, position checks and simulated readbacks.
+[Inventory stages](inventory.md#check-the-sounds-in-a-deployment)
+keep those results separate from hardware evidence. A firmware
+declaration can introduce a model using an existing domain. Each new
+operation or protocol encoding still needs its own validation and
+evidence. Declaration-only tests cover both device families.

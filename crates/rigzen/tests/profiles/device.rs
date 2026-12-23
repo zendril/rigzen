@@ -122,6 +122,9 @@ fn assistant_keeps_the_validated_snapshot_without_path_or_write_tools() {
 
 fn check_profile_server(f: &Fixture, flags: &[&str], mutate: &str) {
     let expected = f.json(flags);
+    let inventory = flags.contains(&"inventory");
+    let page = inventory
+        .then(|| f.json(&[flags, &["--stage", "replacement", "--state", "unverified"]].concat()));
     let mut child = f
         .command(flags)
         .arg("--mcp")
@@ -147,7 +150,14 @@ fn check_profile_server(f: &Fixture, flags: &[&str], mutate: &str) {
     fs::write(f.0.join(mutate), b"invalid after startup").unwrap();
     let list = send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}));
     assert_eq!(list["tools"].as_array().unwrap().len(), 2);
-    let tools = if flags.contains(&"status") {
+    let tools = if let Some(page) = page {
+        let query = send(
+            json!({"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"inventory_query","arguments":{"stage":"replacement","state":"unverified"}}}),
+        );
+        assert_eq!(query["structuredContent"], page);
+        assert_eq!(page["matches"], 1);
+        vec!["inventory_summary"]
+    } else if flags.contains(&"status") {
         vec!["profile_status", "profile_report"]
     } else {
         vec!["profile_report"]
@@ -165,6 +175,36 @@ fn check_profile_server(f: &Fixture, flags: &[&str], mutate: &str) {
     }
     drop(input);
     assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn deployment_inventory_shares_a_read_only_snapshot_and_preserves_independent_stages() {
+    let f = Fixture::empty();
+    f.ok(&["source", "example", "--out", "sample"]);
+    let layout = "format: rigzen.deployment\nversion: 1\ndevices:\n  h90: {family: h90}\nprograms:\n  room: {source: sample/first.json, slot: 1}\n";
+    fs::write(f.0.join("rig.yaml"), layout).unwrap();
+    let args = ["inventory", "--deployment", "rig.yaml"];
+    let summary = f.json(&args);
+    assert_eq!(summary["deployment"]["simulated_deployment_ready"], true);
+    assert_eq!(summary["device_writes"], 0);
+    assert_eq!(summary["totals"]["managed_sound"]["reopen"]["supported"], 1);
+    let html = [&args[..], &["--html", "private.html"]].concat();
+    f.ok(&html);
+    let page = fs::read_to_string(f.0.join("private.html")).unwrap();
+    assert!(page.contains("Managed sounds") && page.contains("simulated_deployment_ready"));
+    f.fail(
+        &[&args[..], &["--stage", "hardware_passed"]].concat(),
+        "unknown stage",
+    );
+    check_profile_server(&f, &args, "rig.yaml");
+    assert!(
+        f.command(&args)
+            .output()
+            .unwrap()
+            .status
+            .code()
+            .is_some_and(|c| c != 0)
+    );
 }
 
 #[test]

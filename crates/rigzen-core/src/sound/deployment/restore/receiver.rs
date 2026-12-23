@@ -193,7 +193,7 @@ impl Job {
     ) -> Result<()> {
         let mut checked = false;
         for item in &self.members {
-            if relationship.is_some_and(|key| crate::sound::path_key(item.key()) != key) {
+            if relationship.is_some_and(|key| item.key() != key) {
                 continue;
             }
             checked = true;

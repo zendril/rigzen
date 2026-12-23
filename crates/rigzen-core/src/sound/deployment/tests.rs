@@ -108,6 +108,72 @@ fn shared_programs_precede_all_users_and_remaps_change_every_grid() -> Result<()
 }
 
 #[test]
+fn inventory_rebuilds_isolated_members_and_keeps_placement_and_hardware_separate() -> Result<()> {
+    use crate::inventory::{Builder, Query};
+    let inventory = |config: &Value| -> Result<crate::inventory::Inventory> {
+        let mut source = files()?;
+        let mut b = Builder::new(None)?;
+        b.add_deployment(
+            &serde_json::to_vec(config)?,
+            &recovery::Review::default(),
+            |name| source.remove(name).context("missing or repeated member"),
+        )?;
+        b.finish()
+    };
+    let mut config = layout();
+    config["devices"]["qc"]["requirements"] = json!({"other":{"note":"Private note"}});
+    let report = inventory(&config)?;
+    let header = report.summary();
+    assert_eq!(header["deployment"]["simulated_deployment_ready"], true);
+    assert_eq!(header["totals"]["managed_sound"]["reopen"]["supported"], 4);
+    assert_eq!(
+        header["totals"]["managed_sound"]["replacement"]["unverified"],
+        4
+    );
+    assert_eq!(header["totals"]["managed_sound"]["live"]["unverified"], 4);
+    let query = |stage, state| Query {
+        kind: Some("managed_sound"),
+        stage: Some(stage),
+        state: Some(state),
+        ..Default::default()
+    };
+    assert_eq!(report.query(query("deploy", "supported"))?["matches"], 4);
+    let shown = report.query(query("portable", "partial"))?;
+    assert_eq!(shown["matches"], 1);
+    assert_eq!(shown["rows"][0]["control"], "clean");
+    assert!(!serde_json::to_string(&report)?.contains("Private note"));
+    config["protected"] = json!([{"device":"h90","slot":12}]);
+    let blocked = inventory(&config)?;
+    assert_eq!(blocked.query(query("deploy", "blocked"))?["matches"], 4);
+    assert_eq!(
+        blocked.query(query("reconstruct", "supported"))?["matches"],
+        4
+    );
+    assert_eq!(
+        blocked.query(query("replacement", "supported"))?["matches"],
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn unresolved_sources_are_inventoried_without_claiming_a_rebuild() -> Result<()> {
+    let mut b = crate::inventory::Builder::new(None)?;
+    let source = json!({"format":"rigzen.deployment","version":1,"devices":{"qc":{"family":"quad-cortex"}},
+        "presets":{"draft":{"source":"draft.yaml","setlist":"Demo","position":8}}});
+    b.add_deployment(&serde_json::to_vec(&source)?, &Default::default(), |_| {
+        Ok(crate::tone::example()?.into_bytes())
+    })?;
+    let result = b.finish()?;
+    let row = &result.query(Default::default())?["rows"][0];
+    assert_eq!(row["stages"]["portable"], "blocked");
+    assert_eq!(row["stages"]["reconstruct"], "blocked");
+    assert_eq!(row["stages"]["reopen"], "unverified");
+    assert_eq!(row["stages"]["deploy"], "blocked");
+    Ok(())
+}
+
+#[test]
 fn scopes_include_prerequisites_without_unrequested_device_creations() -> Result<()> {
     let empty = Inventory::simulated_empty();
     let config = layout();

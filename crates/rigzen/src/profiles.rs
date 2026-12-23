@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 mod assistant;
 mod deployment;
+pub(crate) use deployment::member as deployment_member;
 mod recovery;
 mod restore;
 mod store;

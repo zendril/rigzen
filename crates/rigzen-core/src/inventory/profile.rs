@@ -59,19 +59,7 @@ pub fn plan(
     );
     let paged = query.is_some();
     let q = query.unwrap_or_default();
-    ensure!(q.stage.is_none_or(|s| STAGES.contains(&s)), "unknown stage");
-    ensure!(
-        q.state
-            .is_none_or(|s| q.stage.is_some() && LEGEND.iter().any(|(name, _)| *name == s)),
-        "choose a stage and valid state"
-    );
-    ensure!(
-        q.search.is_none_or(|v| !v.trim().is_empty()
-            && v.len() <= 128
-            && !v.chars().any(char::is_control)),
-        "use 1 to 128 search bytes"
-    );
-    let term = q.search.map(|s| s.trim().to_lowercase());
+    let filter = q.filter(false)?;
     let mut counts = Counts::default();
     let mut cases = Vec::new();
     let mut matches = 0usize;
@@ -96,18 +84,8 @@ pub fn plan(
         };
         counts.observe(row, profile_only, stale);
         *kinds.entry(row.kind).or_insert(0usize) += 1;
-        if q.kind.is_some_and(|kind| row.kind != kind)
-            || term.as_deref().is_some_and(|t| !row.search.contains(t))
-        {
+        if q.kind.is_some_and(|kind| row.kind != kind) || !filter.matches(row, stages) {
             continue;
-        }
-        if let Some(stage) = q.stage {
-            let state = &serde_json::to_value(stages)?[stage];
-            if q.state
-                .map_or(*state == "not_applicable", |wanted| *state != wanted)
-            {
-                continue;
-            }
         }
         matches += 1;
         if matches <= q.offset || (paged && cases.len() == 40) {
@@ -163,7 +141,7 @@ pub fn plan(
             "persistence":"Review saving and recall separately. Preserve unrelated entries. A local round trip or working read never proves persistence.",
             "refresh":"Replay qualifying journals against the same inputs and compare each case and scope digest."
         },
-        "counts":counts,"kinds":kinds,"stages":STAGES,
+        "counts":counts,"kinds":kinds,"stages":stages::names(false),
         "matches":matches,"offset":q.offset,"next":(end<matches).then_some(end),"cases":cases,
         "queue":queue(&inventory.header["queue"],&page)
     }))

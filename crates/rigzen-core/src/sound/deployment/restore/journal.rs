@@ -49,10 +49,7 @@ impl Header {
             units,
             baseline,
             unreadable,
-            review_sha256: graph.review["review_sha256"]
-                .as_str()
-                .context("missing deployment revision")?
-                .into(),
+            review_sha256: graph.review_sha256.clone(),
             revisions: job
                 .members
                 .iter()
@@ -112,6 +109,14 @@ struct Event {
 }
 
 impl Progress {
+    pub fn at(&self, index: usize) -> Phase {
+        match index.cmp(&self.completed.len()) {
+            std::cmp::Ordering::Less => Phase::Complete,
+            std::cmp::Ordering::Equal => self.phase,
+            std::cmp::Ordering::Greater => Phase::Pending,
+        }
+    }
+
     // A checkpoint must describe an exact prefix of this deployment and
     // contain one observation for each completed creation, in graph order.
     fn validate(&self, graph: &Graph, last: &Event) -> Result<()> {

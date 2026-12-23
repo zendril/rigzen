@@ -53,6 +53,7 @@ pub(super) fn areas(rows: &[Row]) -> Value {
          "next":"Verify emitted program and control changes, channel, scene switches, both readbacks and a partial failure return.","test":"wired_devices"},
         {"id":"recovery","area":"Backup, restoration and recovery","status":"partial","source":"docs/roadmap.md",
          "player":"Recover a complete set on a replacement rig.",
+         "metric":"Managed definitions reopened in isolated simulated storage","count":measure("managed_sound",|s|s.recovery.map_or(NotApplicable,|r|r.reopen)),
          "scope":"Private observations, saved definitions, dependencies and whole-device recovery have different guarantees.",
          "next":"Rehearse missing dependencies, slot conflicts, interruption and resumption offline. Verify full reconstruction separately on a spare target.","test":"spare_rig"},
         {"id":"audio","area":"Audio and measurement","status":"partial","source":"docs/roadmap.md",

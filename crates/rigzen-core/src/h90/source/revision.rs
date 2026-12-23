@@ -1,6 +1,7 @@
 //! Shared three-way decisions for working H90 edits and offline revisions.
 use super::variation::Knob;
 use crate::h90::models::WorkingInput;
+use crate::sound::revision::{Decision, compare};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -23,17 +24,21 @@ impl<'a> Delta<'a> {
         let side = knob.side;
         let field = &knob.model.controls[knob.index];
         let requested = knob.requested as f32;
-        if requested == current {
+        let decision = compare(previous.as_ref(), &current, &requested);
+        if decision == Decision::Matched {
             return;
         }
-        if previous == Some(requested) {
+        if decision == Decision::Preserve {
             self.preserved
                 .push(json!({"side":side,"key":field.key,"working":current,"requested":requested}));
             return;
         }
         let mut change = json!({"side":side,"control":field.name,"unit":field.unit,"from":current,"to":requested});
         let input = knob.model.working_input(side, knob.index);
-        let problem = if current != baseline || previous.unwrap_or(knob.base) != current {
+        let problem = if current != baseline
+            || decision == Decision::Conflict
+            || (previous.is_none() && knob.base != current)
+        {
             change["expected"] = json!(previous.unwrap_or(knob.base));
             Some("manual_conflict")
         } else if let Some(entry) = input {

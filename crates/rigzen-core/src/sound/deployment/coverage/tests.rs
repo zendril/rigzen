@@ -210,7 +210,11 @@ fn partial_reconstruction_cannot_be_reported_as_fully_managed() -> Result<()> {
         |name| source.remove(name).context("missing source"),
     )?;
     let member = members.iter().find(|m| m.key() == "clean").unwrap();
-    let gaps = [json!({"status":"partial","path":"/qc/rows","reason":"Unverified model"})];
+    let gaps = [&crate::sound::Requirement {
+        status: crate::sound::Status::Partial,
+        path: "/qc/rows".into(),
+        reason: "Unverified model".into(),
+    }];
     let result = fields::assess(member, &gaps)?;
     assert_eq!(result["classification"], "unknown");
     assert_eq!(result["requirements"], json!(gaps));

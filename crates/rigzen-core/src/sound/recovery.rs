@@ -35,8 +35,18 @@ struct Needs {
 
 #[derive(Default)]
 struct Plan {
+    incompatible: BTreeSet<&'static str>,
     blockers: BTreeSet<String>,
     changes: Vec<Value>,
+}
+
+/// Decisions are retained separately from their serialized explanation.
+pub(super) struct Assessment {
+    pub report: Value,
+    pub devices: BTreeSet<&'static str>,
+    pub incompatible: BTreeSet<&'static str>,
+    pub blockers: BTreeSet<String>,
+    pub migration: bool,
 }
 
 impl Plan {
@@ -56,7 +66,7 @@ impl Review<'_> {
     pub(super) fn deployment<'a>(
         &self,
         members: impl Iterator<Item = &'a SoundDefinition>,
-    ) -> Result<Value> {
+    ) -> Result<Assessment> {
         let mut needs = Needs::default();
         let mut plan = Plan::default();
         for sound in members {
@@ -81,7 +91,7 @@ impl Review<'_> {
         let mut needs = Needs::default();
         let mut plan = Plan::default();
         needs.add(sound, self.catalog, &mut plan, false)?;
-        self.finish(needs, plan, Value::Null)
+        Ok(self.finish(needs, plan, Value::Null)?.report)
     }
 
     /// Resolve the complete index first, including unreferenced programs.
@@ -117,10 +127,10 @@ impl Review<'_> {
             }
         }
         ensure!(raw.is_empty(), "unaccounted collection member");
-        self.finish(needs, plan, index)
+        Ok(self.finish(needs, plan, index)?.report)
     }
 
-    fn finish(&self, needs: Needs, mut plan: Plan, index: Value) -> Result<Value> {
+    fn finish(&self, needs: Needs, mut plan: Plan, index: Value) -> Result<Assessment> {
         let mut devices = BTreeMap::new();
         if !needs.models.is_empty() {
             devices.insert("qc", migration::qc(self, &needs, &mut plan)?);
@@ -154,6 +164,12 @@ impl Review<'_> {
         });
         report.sort_all_objects();
         report["review_sha256"] = json!(fingerprint("recovery-v1", &report)?);
-        Ok(report)
+        Ok(Assessment {
+            report,
+            devices: devices.keys().copied().collect(),
+            incompatible: plan.incompatible,
+            blockers: plan.blockers,
+            migration: !plan.changes.is_empty(),
+        })
     }
 }
