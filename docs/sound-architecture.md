@@ -357,3 +357,24 @@ keep those results separate from hardware evidence. A firmware
 declaration can introduce a model using an existing domain. Each new
 operation or protocol encoding still needs its own validation and
 evidence. Declaration-only tests cover both device families.
+
+## Phase 10
+
+[Recovery acceptance](install.md#test-a-recovery-checkout) takes the full
+declared layout through the same preflight as inventory. The
+[standalone test](../xtask/src/smoke.rs) copies the executable into a
+second empty directory with just a layout and three synthetic definitions.
+
+The [acceptance runner](../crates/rigzen-core/src/sound/deployment/restore/acceptance.rs)
+reconstructs both simulated receivers, replaces each independently and
+compares the surviving files. Each run replays its journal and repeats
+the plan with fresh history. Completion requires zero repeat saves.
+Interruptions exercise the same QC operation receiver and journal
+boundaries used in offline restoration. A missing result after intent
+stays uncertain. A matching result is reconciled once. Recall and final
+verification can be repeated without another save.
+
+An optional [audio comparison](audio.md) contributes measurements from
+checked files. This cannot lift a recovery blocker or attest to physical
+signal paths, controllers, recall or listening quality. The hardware
+acceptance test needs separate evidence.

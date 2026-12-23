@@ -274,6 +274,94 @@ Deployment and restore reports include this review as
 plan. The separate `coverage_sha256` identifies the coverage report,
 including evidence. Neither digest permits execution.
 
+## Test a recovery checkout
+
+Run the complete offline check from a fresh checkout of your private
+configuration repository. For a first run, use the [example layout](#try-a-layout-offline)
+and its three source files. Keep the layout, all referenced definitions
+and any required manifests under version control. Keep private licensed
+assets available separately at their declared locations. Preserve exact
+line endings for byte-pinned inputs. No collection index, previous
+session, native backup or restore journal is needed.
+
+```sh
+rigzen profiles acceptance rig.yaml
+rigzen profiles acceptance rig.yaml --out ../private-check.json
+rigzen profiles acceptance rig.yaml --mcp
+```
+
+The command checks the whole layout. It accepts the same `--assets`,
+`--catalog`, `--target-catalog`, `--target-library`, `--qc-target`
+and `--h90-target` inputs as the deployment review. Use
+[`inventory --deployment`](inventory.md#check-the-sounds-in-a-deployment)
+for a filtered view. The MCP server offers the fixed report through
+`profile_report`. It cannot select other files or start a restore.
+
+Check `status` when automating this command. Missing files or invalid
+inputs produce an error. A valid layout can return `blocked` and
+`scenarios: null`. Look at `preflight.sounds`, the position reviews in
+`configuration_coverage.members` and `preflight.compatible_profiles`. When `status` is `simulation_passed`, the
+following checks have succeeded in memory for the declared sounds.
+
+| Check | Result to expect for the example |
+| --- | --- |
+| `preflight` | Rebuild and reopen three sounds from their definitions. Check the encoded load message against slot 1 and the manual scene F target against slot 12. |
+| `scenarios.empty_rig` | Save all three sounds, replay the journal, discard it and reapply with zero configuration writes. |
+| `scenarios.replace.qc` | Recreate one preset. Preserve both H90 programs byte for byte. |
+| `scenarios.replace.h90` | Recreate two programs on a newly bound simulated pedal. Preserve the QC and check both relationships. |
+| `scenarios.interruptions` | Reconcile an observed save and hold a missing result on each device. Check partial QC grids, recall and final verification. |
+
+Only device families with managed sounds appear in the replacement and
+publication checks. Each replacement gets a fresh receiver identity and
+a new journal. Each repeat must leave all saved settings unchanged.
+`configuration_coverage` describes the **initial plan**, including manual
+setup and physical blockers. A simulated receiver can represent settings
+that a real installation cannot yet write. Hardware readiness and full
+device recovery stay false.
+
+For each QC preset, the simulator stops after the first cell insertion
+and the first cell parameter value in separate runs. The recorded numbers
+are one-based instruction counts. A null means that operation was absent.
+Only an exact match to the partial grid allows the remaining instructions.
+The publication tests exercise one destination per device family. An
+exact saved result is read back and reconciled. An absent result after
+recording intent must remain `delivery_uncertain` with no retry. A pause
+before recording a successful recall or final preservation check requires
+a new read without another save. For an inspectable on-disk run, use
+[restore](#rehearse-a-restore-and-resume-it).
+
+### Verify the physical and musical result separately
+
+The [hardware acceptance test](roadmap.md#acceptance-test-for-rebuilding-a-complete-rig)
+remains open. Use only separately authorized spare positions or replacement
+devices. Keep independent before and after evidence private.
+
+1. Check device identity, firmware, licenses, assets and manual I/O settings
+   against the layout requirements. Preserve unaffected material and the
+   surviving unit. Repeat with each unit absent and then both absent.
+2. Compare the recalled native settings with the sources. Check routing,
+   assignments, all eight QC scenes, the automatic program change and
+   the manual pairing separately. Compare all unaffected material.
+   Repeat the configuration and require zero additional configuration writes.
+3. Use a [known DI](audio.md#choose-a-di) and equivalent gain and routing
+   for the reference and restored returns. Recheck an existing local
+   [comparison session](audio.md#external-daw-capture-on-any-platform)
+   with `rigzen profiles acceptance rig.yaml --audio-session session-02`.
+   For a silent example, create a synthetic session with
+   `rigzen audio demo --out level-demo` and supply `--audio-session level-demo`.
+4. Review loudness differences, peak changes, warnings and headroom in
+   `musical_checks.measurements`. Headroom is the configured ceiling
+   (currently −3 dBTP) minus the measured true peak in dB. A negative value exceeds the
+   ceiling. An unavailable peak has no headroom value.
+5. Exercise external sends and returns, scene transitions, expression
+   pedals, footswitches and MIDI controllers. Listen to matched passages
+   and record the results privately. File integrity and measured levels
+   cannot establish which device played the take or how it sounded.
+
+The audio option rechecks existing files and remeasures returns without
+opening an audio interface. It never supplies proof of a physical restore,
+a successful recall or a listening check.
+
 ## Rehearse a restore and resume it
 
 Use `rigzen profiles restore` to practice losing one device, both devices

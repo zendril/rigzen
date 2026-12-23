@@ -5,6 +5,8 @@ use journal::{Header, Journal, Phase};
 use plan::{Action, Plan as Graph, Task};
 use receiver::Observation;
 
+mod acceptance;
+pub use acceptance::acceptance;
 mod journal;
 mod memory;
 mod preflight;

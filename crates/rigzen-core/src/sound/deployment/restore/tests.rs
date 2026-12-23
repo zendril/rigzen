@@ -308,3 +308,81 @@ fn protected_or_corrupted_positions_and_missing_pedal_dependencies_block_the_who
     assert_eq!(conflict["simulated_saves_this_run"], 0);
     Ok(())
 }
+
+fn exercise(config: &Value) -> Result<Value> {
+    let mut source = files()?;
+    acceptance(
+        &serde_json::to_vec(config)?,
+        &recovery::Review::default(),
+        None,
+        |name| source.remove(name).context("missing or repeated read"),
+    )
+}
+
+#[test]
+fn acceptance_replaces_each_receiver_and_reconciles_interrupted_work() -> Result<()> {
+    let report = exercise(&layout())?;
+    assert_eq!(report["status"], "simulation_passed");
+    assert_eq!(report["preflight"]["relationships_verified"], true);
+    assert_eq!(report["physical_restore_verified"], false);
+    assert_eq!(report["full_device_restore_complete"], false);
+    assert_eq!(report["device_writes"], 0);
+    assert_eq!(report["listening_verified"], false);
+    assert!(report["musical_checks"]["measurements"].is_null());
+    assert_eq!(report["configuration_coverage"]["selected_sounds"], 4);
+    let cases = &report["scenarios"];
+    assert_eq!(cases["empty_rig"]["simulated_saves"], 4);
+    assert_eq!(cases["empty_rig"]["repeat_configuration_writes"], 0);
+    let stops = &cases["interruptions"];
+    for device in ["qc", "h90"] {
+        let replacement = &cases["replace"][device];
+        assert_eq!(replacement["simulated_saves"], 2);
+        assert_eq!(replacement["preserved_sounds"], 2);
+        assert_eq!(replacement["repeat_configuration_writes"], 0);
+        let save = &stops["publication"][device];
+        assert_eq!(save["absent_after_intent"], "delivery_uncertain");
+        assert_eq!(save["uncertain_retries"], 0);
+        assert_eq!(save["lost_acknowledgement"], "reconciled");
+        assert_eq!(save["simulated_saves"], 4);
+        assert_eq!(save["repeat_configuration_writes"], 0);
+    }
+    for sound in ["clean", "lead"] {
+        let q = &stops["qc_construction"][sound];
+        for key in ["after_block_insertion", "after_parameter_value"] {
+            let at = q[key].as_u64().unwrap();
+            assert!(at > 0 && at < q["total"].as_u64().unwrap());
+        }
+    }
+    for (name, step) in [("recall", "recall"), ("final_verification", "preservation")] {
+        assert_eq!(stops[name]["step"], step);
+        assert_eq!(stops[name]["reverified"], true);
+        assert_eq!(stops[name]["resume_configuration_writes"], 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn acceptance_handles_one_device_and_holds_an_entire_protected_rig() -> Result<()> {
+    let qc_only = json!({"format":"rigzen.deployment","version":1,"devices":{"qc":{"family":"quad-cortex"}},
+        "presets":{"lead":{"source":"sounds/lead.json","setlist":"Main","position":255}}});
+    let check = exercise(&qc_only)?;
+    let single = &check["scenarios"]["replace"];
+    assert_eq!(single["qc"]["preserved_sounds"], 0);
+    assert_eq!(single["qc"]["simulated_saves"], 1);
+    assert!(single.get("h90").is_none());
+    let mut config = layout();
+    config["protected"] = json!([{"device":"h90","slot":12}]);
+    let blocked = exercise(&config)?;
+    assert_eq!(blocked["status"], "blocked");
+    assert_eq!(blocked["simulation_complete"], false);
+    assert_eq!(blocked["preflight"]["placement_ok"], false);
+    assert_eq!(blocked["preflight"]["relationships_verified"], true);
+    assert!(blocked["scenarios"].is_null());
+    assert_eq!(
+        blocked["configuration_coverage"]["members"]["spring"]["position_review"]["state"],
+        "protected"
+    );
+    config["programs"]["spring"]["source"] = json!("absent.json");
+    assert!(exercise(&config).is_err());
+    Ok(())
+}

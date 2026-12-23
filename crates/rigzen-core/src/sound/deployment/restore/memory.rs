@@ -12,7 +12,6 @@ pub(super) struct Memory {
     pub interrupted_cache: bool,
 }
 impl Memory {
-    #[cfg(test)]
     pub fn replace(&mut self, area: Area) {
         self.data.remove(&area);
         *self.generations.entry(area).or_default() += 1;

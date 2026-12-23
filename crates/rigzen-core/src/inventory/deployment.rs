@@ -15,7 +15,7 @@ impl Builder {
         read: impl FnMut(&str) -> Result<Vec<u8>>,
     ) -> Result<()> {
         ensure!(self.deployment.is_none(), "only one inventory layout");
-        let (_, check) = Job::assess(bytes, review, read)?;
+        let check = Job::preflight(bytes, review, read)?;
         let ready = check.ready();
         for sound in &check.sounds {
             let portable = match sound.standalone {

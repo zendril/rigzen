@@ -80,12 +80,47 @@ pub(super) struct Grid {
 impl Grid {
     pub(super) fn execute(steps: Vec<Operation>) -> Result<Vec<u8>> {
         let mut grid = Self::default();
+        grid.receive(0, steps)?;
+        grid.finish()
+    }
+
+    pub(super) fn receive(
+        &mut self,
+        offset: usize,
+        steps: impl IntoIterator<Item = Operation>,
+    ) -> Result<()> {
         for (i, step) in steps.into_iter().enumerate() {
-            grid.apply(step, super::request_id(i))
-                .with_context(|| format!("QC instruction {}", i + 1))?;
+            self.apply(step, super::request_id(offset + i))
+                .with_context(|| format!("QC instruction {}", offset + i + 1))?;
         }
-        ensure!(grid.inspected, "QC working grid was not inspected");
-        Ok(grid.preset.encode_to_vec())
+        Ok(())
+    }
+
+    fn finish(self) -> Result<Vec<u8>> {
+        ensure!(self.inspected, "QC working grid was not inspected");
+        Ok(self.preset.encode_to_vec())
+    }
+
+    // Compare the partial receiver against a fresh replay before attempting
+    // the suffix. A repeated insert or an omitted value must never be hidden.
+    pub(super) fn continue_from(
+        mut self,
+        prefix: &[Operation],
+        remaining: &[Operation],
+    ) -> Result<Vec<u8>> {
+        let mut expected = Self::default();
+        expected.receive(0, prefix.iter().cloned())?;
+        ensure!(
+            !self.inspected
+                && self.started == expected.started
+                && self.active == expected.active
+                && self.pending == expected.pending
+                && self.confirmed == expected.confirmed
+                && self.preset.encode_to_vec() == expected.preset.encode_to_vec(),
+            "interrupted QC grid differs from the planned prefix"
+        );
+        self.receive(prefix.len(), remaining.iter().cloned())?;
+        self.finish()
     }
 
     fn complete(&self) -> Result<()> {
@@ -436,4 +471,29 @@ impl Grid {
         }
         Ok(())
     }
+}
+
+#[test]
+fn changed_partial_grid_cannot_continue_even_when_the_cursor_matches() -> Result<()> {
+    let d = Definition::read(&super::super::tests::grid())?;
+    let steps = instructions(&d)?.inbound;
+    let at = steps
+        .iter()
+        .position(|op| {
+            matches!(
+                op,
+                Operation::Insert {
+                    at: Address::Cell { .. },
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let (prefix, rest) = steps.split_at(at + 1);
+    let mut observed = Grid::default();
+    observed.receive(0, prefix.iter().cloned())?;
+    observed.preset.name.push('X');
+    let err = observed.continue_from(prefix, rest).unwrap_err();
+    assert!(err.to_string().contains("differs from the planned prefix"));
+    Ok(())
 }

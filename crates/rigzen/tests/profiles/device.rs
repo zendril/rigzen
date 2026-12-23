@@ -208,6 +208,53 @@ fn deployment_inventory_shares_a_read_only_snapshot_and_preserves_independent_st
 }
 
 #[test]
+fn acceptance_is_a_fixed_offline_report_with_separate_verified_audio_inputs() {
+    let f = Fixture::empty();
+    fs::write(f.0.join("room.yaml"), rigzen_core::h90::tone::EXAMPLE).unwrap();
+    let layout = "format: rigzen.deployment\nversion: 1\ndevices:\n  h90: {family: h90}\nprograms:\n  room: {source: room.yaml, slot: 12}\n";
+    fs::write(f.0.join("rig.yaml"), layout).unwrap();
+    let args = ["profiles", "acceptance", "rig.yaml"];
+    let r = f.json(&args);
+    assert_eq!(r["format"], "rigzen.recovery-acceptance");
+    assert_eq!(r["scenarios"]["empty_rig"]["simulated_saves"], 1);
+    assert!(r["scenarios"]["replace"].get("qc").is_none());
+    assert_eq!(r["device_access"], false);
+    assert_eq!(r["execution_allowed"], false);
+    assert_eq!(r["audio_verified"], false);
+    f.fail(
+        &[&args[..], &["--sound", "room"]].concat(),
+        "unexpected argument",
+    );
+    f.fail(
+        &[&args[..], &["--out", "rig.yaml"]].concat(),
+        "without overwriting",
+    );
+    f.ok(&[&args[..], &["--out", "acceptance.json"]].concat());
+    assert_eq!(get(&f.0.join("acceptance.json")), r);
+    f.ok(&["audio", "demo", "--out", "levels"]);
+    let with_audio = [&args[..], &["--audio-session", "levels"]].concat();
+    let measured = f.json(&with_audio);
+    assert_eq!(measured["scenarios"], r["scenarios"]);
+    assert_eq!(measured["audio_verified"], false);
+    let music = &measured["musical_checks"];
+    assert_eq!(music["linked_to_restored_device"], false);
+    let result = &music["measurements"];
+    assert_eq!(result["comparison"]["origin"], "synthetic");
+    let headroom = |i: usize| {
+        result["headroom"][i]["headroom_to_ceiling_db"]
+            .as_f64()
+            .unwrap()
+    };
+    assert!((headroom(2) - headroom(0) - 6.02).abs() < 0.01);
+    let pass = f.0.join("levels/pass-02.wav");
+    let mut bytes = fs::read(&pass).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(pass, bytes).unwrap();
+    f.fail(&with_audio, "checksum mismatch");
+    check_profile_server(&f, &args, "rig.yaml");
+}
+
+#[test]
 fn configuration_coverage_is_scoped_read_only_and_identical_in_cli_plan_and_mcp() {
     let f = Fixture::empty();
     let base = f.json(&["profiles", "coverage"]);

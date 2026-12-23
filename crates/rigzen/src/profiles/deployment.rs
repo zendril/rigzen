@@ -22,6 +22,12 @@ pub(super) struct Sources {
     /// Plan one named group and its dependencies.
     #[arg(long)]
     collection: Option<String>,
+    #[command(flatten)]
+    inputs: Prerequisites,
+}
+
+#[derive(Args, Default, PartialEq)]
+struct Prerequisites {
     /// Private content-pinned asset manifest.
     #[arg(long)]
     assets: Option<PathBuf>,
@@ -48,6 +54,32 @@ pub(super) struct Inputs {
     layout: PathBuf,
     #[command(flatten)]
     options: Options,
+}
+
+#[derive(Args)]
+pub(super) struct Acceptance {
+    /// Complete versioned rigzen.deployment YAML or JSON.
+    layout: PathBuf,
+    #[command(flatten)]
+    inputs: Prerequisites,
+    /// Recheck an existing private same-input audio comparison offline.
+    #[arg(long)]
+    audio_session: Option<PathBuf>,
+}
+
+impl Acceptance {
+    pub(super) fn review(self) -> Result<Value> {
+        let audio = self
+            .audio_session
+            .as_deref()
+            .map(crate::audio::load)
+            .transpose()?;
+        self.inputs.load(&self.layout, |bytes, review, layout| {
+            deployment::restore::acceptance(bytes, review, audio.as_ref(), |file| {
+                member(layout, file)
+            })
+        })
+    }
 }
 
 #[derive(Args)]
@@ -176,6 +208,18 @@ impl Sources {
         } else {
             Scope::Rig
         };
+        self.inputs.load(layout, |bytes, review, layout| {
+            build(bytes, scope, review, layout)
+        })
+    }
+}
+
+impl Prerequisites {
+    fn load<T>(
+        self,
+        layout: &Path,
+        build: impl FnOnce(&[u8], &Review<'_>, &Path) -> Result<T>,
+    ) -> Result<T> {
         let bytes = private_files::read(layout)?;
         let layout = layout.canonicalize()?;
         let qc_target = self.qc_target.as_deref().map(target).transpose()?;
@@ -193,6 +237,6 @@ impl Sources {
             target_catalog: target_catalog.as_ref(),
             assets: assets.as_ref(),
         };
-        build(&bytes, scope, &review, &layout)
+        build(&bytes, &review, &layout)
     }
 }

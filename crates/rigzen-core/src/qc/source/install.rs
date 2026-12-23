@@ -481,8 +481,13 @@ fn summary(steps: &[Operation]) -> Result<Value> {
     }))
 }
 
-pub(crate) fn assemble(d: &Definition) -> Result<Product> {
-    let expected = d.encode()?;
+struct Instructions {
+    operations: Vec<u8>,
+    inbound: Vec<Operation>,
+    review: Value,
+}
+
+fn instructions(d: &Definition) -> Result<Instructions> {
     let steps = Compiler::compile(d)?;
     let operations = serde_json::to_vec_pretty(&steps)?;
     crate::check_size(&operations)?;
@@ -498,6 +503,68 @@ pub(crate) fn assemble(d: &Definition) -> Result<Product> {
             == review["native_scalar_request_roundtrips"],
         "inconsistent sparse QC coverage"
     );
+    Ok(Instructions {
+        operations,
+        inbound,
+        review,
+    })
+}
+
+#[derive(Serialize)]
+pub(crate) struct Interruptions {
+    total: usize,
+    after_block_insertion: Option<usize>,
+    after_parameter_value: Option<usize>,
+}
+
+/// Only an in-memory grid can supply the exact intermediate state.
+pub(crate) fn interruptions(d: &Definition) -> Result<Interruptions> {
+    let expected = d.encode()?;
+    let steps = instructions(d)?.inbound;
+    let exercise = |at: Option<usize>| -> Result<Option<usize>> {
+        let Some(index) = at else { return Ok(None) };
+        let (prefix, remaining) = steps.split_at(index + 1);
+        let mut grid = Grid::default();
+        grid.receive(0, prefix.iter().cloned())?;
+        ensure!(
+            grid.continue_from(prefix, remaining)? == expected,
+            "interrupted QC construction changed the result"
+        );
+        Ok(Some(prefix.len()))
+    };
+    use Address::Cell;
+    let insert = steps.iter().position(|op| {
+        matches!(
+            op,
+            Operation::Insert {
+                at: Cell { .. },
+                ..
+            }
+        )
+    });
+    let value = steps.iter().position(|op| {
+        matches!(
+            op,
+            Operation::Value {
+                at: Cell { .. },
+                ..
+            }
+        )
+    });
+    Ok(Interruptions {
+        total: steps.len(),
+        after_block_insertion: exercise(insert)?,
+        after_parameter_value: exercise(value)?,
+    })
+}
+
+pub(crate) fn assemble(d: &Definition) -> Result<Product> {
+    let expected = d.encode()?;
+    let Instructions {
+        operations,
+        inbound,
+        mut review,
+    } = instructions(d)?;
     let bytes = Grid::execute(inbound)?;
     ensure!(
         bytes == expected,

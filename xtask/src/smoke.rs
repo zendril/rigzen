@@ -33,6 +33,106 @@ struct Standalone {
 }
 
 impl Standalone {
+    fn install(binary: &Path) -> Result<Self> {
+        let work = tempfile::Builder::new()
+            .prefix("rigzen standalone ")
+            .tempdir()?;
+        let exe = work
+            .path()
+            .join(binary.file_name().context("missing executable name")?);
+        fs::copy(binary, &exe)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&exe, fs::Permissions::from_mode(0o755))?;
+        }
+        Ok(Self { work, exe })
+    }
+
+    // A second installation gets only the four files a player would check
+    // out. No collection index, exports, journal or authoring session.
+    fn recovery(&self) -> Result<()> {
+        let fresh = Self::install(&self.exe)?;
+        let layout = r#"format: rigzen.deployment
+version: 1
+devices:
+  qc: {family: quad-cortex}
+  h90: {family: h90, channel: 6, first_pc: 0}
+programs:
+  main-room: {source: sample/first.json, slot: 1}
+  alternate: {source: sample/second.json, slot: 12}
+presets:
+  split:
+    source: sample/qc.json
+    setlist: Live
+    position: 8
+    on_load: {h90: main-room}
+    scenes:
+      F: {h90: alternate, selection: manual}
+collections:
+  show: [split]
+protected:
+  - {device: h90, slot: 99}
+  - {device: qc, setlist: Live, position: 0}
+"#;
+        fs::write(fresh.file("rig.yaml"), layout)?;
+        fs::create_dir(fresh.file("sample"))?;
+        let sources = ["sample/qc.json", "sample/first.json", "sample/second.json"];
+        for file in sources {
+            fs::copy(self.file(file), fresh.file(file))?;
+        }
+        let report = fresh.cli(&["profiles", "acceptance", "rig.yaml"])?;
+        let cases = &report["scenarios"];
+        let stops = &cases["interruptions"];
+        let qc = &stops["qc_construction"]["split"];
+        ensure!(
+            report["status"] == "simulation_passed"
+                && report["device_writes"] == 0
+                && report["full_device_restore_complete"] == false
+                && report["musical_checks"]["measurements"].is_null()
+                && report["preflight"]["relationships_verified"] == true
+                && cases["empty_rig"]["simulated_saves"] == 3
+                && cases["empty_rig"]["repeat_configuration_writes"] == 0
+                && qc["after_block_insertion"].is_number()
+                && qc["after_parameter_value"].is_number()
+                && stops["recall"]["reverified"] == true
+                && stops["final_verification"]["reverified"] == true,
+            "standalone recovery failed"
+        );
+        for (device, count) in [("qc", 1), ("h90", 2)] {
+            let replacement = &cases["replace"][device];
+            let save = &stops["publication"][device];
+            ensure!(
+                replacement["simulated_saves"] == count
+                    && replacement["preserved_sounds"] == 3 - count
+                    && replacement["repeat_configuration_writes"] == 0
+                    && save["absent_after_intent"] == "delivery_uncertain"
+                    && save["lost_acknowledgement"] == "reconciled",
+                "replacement or interruption check failed for {device}"
+            );
+        }
+        let inventory = fresh.cli(&["inventory", "--deployment", "rig.yaml"])?;
+        ensure!(
+            inventory["deployment"]["review_sha256"] == report["preflight"]["review_sha256"]
+                && inventory["totals"]["managed_sound"]["reopen"]["supported"] == 3
+                && inventory["totals"]["managed_sound"]["replacement"]["unverified"] == 3,
+            "recovery inventory differs from acceptance"
+        );
+        ensure!(
+            fs::read_dir(fresh.work.path())?.count() == 3
+                && fs::read_dir(fresh.file("sample"))?.count() == sources.len()
+                && fs::read_to_string(fresh.file("rig.yaml"))? == layout,
+            "recovery wrote an unexpected file"
+        );
+        for file in sources {
+            ensure!(
+                fs::read(self.file(file))? == fs::read(fresh.file(file))?,
+                "recovery changed a source"
+            );
+        }
+        Ok(())
+    }
+
     fn file(&self, name: &str) -> PathBuf {
         self.work.path().join(name)
     }
@@ -296,19 +396,7 @@ fn rehearsal(report: &Value) -> Result<()> {
 }
 
 pub fn check(binary: &Path) -> Result<()> {
-    let work = tempfile::Builder::new()
-        .prefix("rigzen standalone ")
-        .tempdir()?;
-    let exe = work
-        .path()
-        .join(binary.file_name().context("missing executable name")?);
-    fs::copy(binary, &exe)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755))?;
-    }
-    let run = Standalone { work, exe };
+    let run = Standalone::install(binary)?;
     ensure!(
         std::str::from_utf8(&run.run(&["--version"], &[])?)?.trim()
             == concat!("rigzen ", env!("CARGO_PKG_VERSION")),
@@ -328,6 +416,7 @@ pub fn check(binary: &Path) -> Result<()> {
             && example["files"].as_object().is_some_and(|a| a.len() == 4),
         "example source readback failed"
     );
+    run.recovery()?;
     run.run(
         &["source", "yaml", "--example", "--out", "standalone.yaml"],
         &[],
@@ -373,6 +462,6 @@ pub fn check(binary: &Path) -> Result<()> {
     let preview = run.authoring(&compiled)?;
     run.mcp(&selected, &example["files"], &preview)?;
     ensure!(example == verify()?, "example changed after inspection");
-    println!("Verified standalone CLI, example, authoring, rehearsal and read-only MCP");
+    println!("Verified standalone CLI, example, authoring, rehearsal, recovery and read-only MCP");
     Ok(())
 }

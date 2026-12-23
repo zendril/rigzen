@@ -11,6 +11,14 @@ pub(super) enum Issue {
     RecoveryRequired,
     VerificationFailed,
 }
+// Only the in-memory acceptance run can inject an interruption after
+// a read-only check and before its completion reaches the journal.
+pub(super) enum Pause<'a> {
+    Save(Stop<'a>),
+    Recall,
+    Verification,
+}
+
 pub(super) type Issues = BTreeMap<String, Issue>;
 
 #[derive(Serialize)]
@@ -127,14 +135,15 @@ impl Job {
         mode: Mode,
         stop: Option<Stop<'_>>,
     ) -> Result<Value> {
-        self.evaluate(store, mode, stop)?.report(self)
+        self.evaluate(store, mode, stop.map(Pause::Save))?
+            .report(self)
     }
 
     pub(super) fn evaluate(
         &self,
         store: &mut impl Storage,
         mode: Mode,
-        stop: Option<Stop<'_>>,
+        stop: Option<Pause<'_>>,
     ) -> Result<Outcome> {
         let write = matches!(mode, Mode::Start | Mode::Resume);
         let units = self.bindings(store)?;
@@ -148,7 +157,7 @@ impl Job {
         let graph = self.graph(&baseline, &unreadable)?;
         let original = Header::new(self, units, baseline, unreadable, &graph)?;
         let mut log = Journal::open(store, mode, original, &graph)?;
-        if let Some(stop) = &stop {
+        if let Some(Pause::Save(stop)) = &stop {
             ensure!(
                 write
                     && graph
@@ -277,7 +286,7 @@ struct Runner<'a, S> {
     graph: &'a Graph,
     store: &'a mut S,
     log: &'a mut Journal,
-    stop: Option<Stop<'a>>,
+    stop: Option<Pause<'a>>,
     published: usize,
 }
 
@@ -287,9 +296,7 @@ impl<S: Storage> Runner<'_, S> {
             .record(self.store, self.graph, phase, intent, reconciled)
     }
     fn pause(&self, id: &str, after: Boundary) -> bool {
-        self.stop
-            .as_ref()
-            .is_some_and(|s| plan::step(s.key) == id && s.after == after)
+        matches!(&self.stop, Some(Pause::Save(s)) if plan::step(s.key) == id && s.after == after)
     }
     fn guard(&self) -> Result<()> {
         let units = &self.log.original.units;
@@ -389,6 +396,13 @@ impl<S: Storage> Runner<'_, S> {
                     )?,
                     Task::Preservation => self.guard()?,
                     Task::Check | Task::Placement => {}
+                }
+                if matches!(
+                    (&self.stop, &s.task),
+                    (Some(Pause::Recall), Task::Recall)
+                        | (Some(Pause::Verification), Task::Preservation)
+                ) {
+                    return Ok(());
                 }
             }
             self.record(Complete, None, false)?;

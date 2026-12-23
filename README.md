@@ -161,6 +161,8 @@ Use `rigzen inventory --deployment rig.yaml` to [check which sounds rebuild](doc
 
 Check [configuration coverage](docs/install.md#check-configuration-coverage) with `rigzen profiles coverage rig.yaml`. See which settings Rigzen can reconstruct, which depend on archived evidence and which need manual setup. Keep expected device-wide settings alongside the sound references in your private layout.
 
+Run `rigzen profiles acceptance rig.yaml` to [test a recovery checkout](docs/install.md#test-a-recovery-checkout). It simulates replacing either unit and the whole rig, checks interruptions and requires zero writes on repeat. An optional `--audio-session` adds measurements from existing recordings.
+
 Use [the restore rehearsal](docs/install.md#rehearse-a-restore-and-resume-it) to rebuild either simulated device or both from the layout. Interrupt a save, reopen the private journal and verify that a resume preserves matching sounds. Physical recovery still requires separate device evidence.
 
 Use a [firmware review and installation rehearsal](docs/install.md) to check the complete collection from its index and declared source files alone.

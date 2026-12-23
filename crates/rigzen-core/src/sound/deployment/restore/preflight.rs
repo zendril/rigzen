@@ -86,11 +86,20 @@ impl Member {
 }
 
 impl Job {
-    pub(crate) fn assess(
+    pub(crate) fn preflight(
         bytes: &[u8],
         review: &recovery::Review<'_>,
         read: impl FnMut(&str) -> Result<Vec<u8>>,
-    ) -> Result<(Self, Preflight)> {
+    ) -> Result<Preflight> {
+        let (_, check, _) = Self::assess(bytes, review, read)?;
+        Ok(check)
+    }
+
+    pub(super) fn assess(
+        bytes: &[u8],
+        review: &recovery::Review<'_>,
+        read: impl FnMut(&str) -> Result<Vec<u8>>,
+    ) -> Result<(Self, Preflight, Graph)> {
         let job = Self::load(bytes, Scope::Rig, review, read)?;
         let plan = plan::build(
             &job.layout,
@@ -117,9 +126,9 @@ impl Job {
             placement_ok: plan.placement_ok,
             compatible_profiles: job.dependencies.incompatible.is_empty(),
             relationships_verified,
-            review_sha256: plan.review_sha256,
-            physical_blockers: plan.blockers,
+            review_sha256: plan.review_sha256.clone(),
+            physical_blockers: plan.blockers.clone(),
         };
-        Ok((job, check))
+        Ok((job, check, plan))
     }
 }
