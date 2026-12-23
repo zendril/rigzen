@@ -70,6 +70,41 @@ pub enum Action {
         #[arg(long)]
         yaml: bool,
     },
+    /// Resolve a complete H90 program offline or review a recorded live tone.
+    H90Resolve {
+        file: PathBuf,
+        /// Checked library for a pinned draft or a recorded selection.
+        #[arg(long)]
+        h90_library: Option<PathBuf>,
+        /// Private target archive for the pinned draft library.
+        #[arg(long, requires = "h90_library", conflicts_with = "selection")]
+        capture: Option<PathBuf>,
+        /// Original selection journal for a rigzen.h90.live-tone.
+        #[arg(long, requires = "h90_library", conflicts_with = "swap")]
+        selection: Option<PathBuf>,
+        /// Ordered revision and refresh journals for the selection.
+        #[arg(long, requires = "selection")]
+        history: Vec<PathBuf>,
+        /// Review ID from before the final unchanged refresh.
+        #[arg(long, requires = "history")]
+        accept: Option<String>,
+        /// Swap two registered effects only if every assignment can follow.
+        #[arg(long)]
+        swap: bool,
+        /// Edit a resolved file with a JSON list of registered knobs or routing.
+        #[arg(long,conflicts_with_all=["selection","swap","h90_library"])]
+        changes: Option<String>,
+        /// Write accepted YAML to a new private file outside any journals.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Simulate H90 replacement, saved readback, recall and unchanged reapplication.
+    H90Rehearse {
+        file: PathBuf,
+        /// A synthetic label, never a device identifier.
+        #[arg(long, default_value = "replacement")]
+        receiver: String,
+    },
     /// Check or revise a rigzen.h90.draft arrangement without device access.
     H90Draft {
         file: PathBuf,
@@ -644,6 +679,67 @@ impl Action {
                     return Ok(());
                 }
                 report
+            }
+            Self::H90Resolve {
+                file,
+                h90_library,
+                capture,
+                selection,
+                history,
+                accept,
+                swap,
+                changes,
+                out,
+            } => {
+                let bytes = read(&file)?;
+                let mut report = if let Some(dir) = &selection {
+                    let tone = rigzen_core::h90::install::LiveTone::parse(&bytes)?;
+                    let library = h90_library
+                        .as_deref()
+                        .context("missing selection library")?;
+                    let (session, lib) = crate::h90_live::open(&bytes, library, dir, &history)?;
+                    session.resolve_program(&lib, &tone, accept.as_deref())?
+                } else {
+                    let observation = h90::target_observation(capture.as_deref())?;
+                    let lib = h90::library(h90_library.as_deref(), observation.as_ref())?;
+                    let edits = changes
+                        .map(|s| Change::parse_list(s.as_bytes()))
+                        .transpose()?;
+                    h90::format::resolve_revision(&bytes, lib.as_ref(), swap, edits.as_deref())?
+                };
+                if let Some(path) = out {
+                    let parent = path
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or(Path::new("."))
+                        .canonicalize()?;
+                    for dir in selection
+                        .iter()
+                        .chain(&history)
+                        .chain(&capture)
+                        .chain(&h90_library)
+                    {
+                        // A playlist library is supplied as its manifest.
+                        // Keep the entire checked archive immutable.
+                        let mut root = dir.canonicalize()?;
+                        if root.is_file() {
+                            root.pop();
+                        }
+                        ensure!(
+                            !parent.starts_with(root),
+                            "write the program outside H90 archives and journals"
+                        );
+                    }
+                    let yaml = report
+                        .as_object_mut()
+                        .and_then(|o| o.remove("yaml"))
+                        .context("review and accept the live tone before writing a program")?;
+                    write_new(&path, yaml.as_str().context("missing H90 YAML")?.as_bytes())?;
+                }
+                report
+            }
+            Self::H90Rehearse { file, receiver } => {
+                rigzen_core::sound::rehearse_h90(&read(&file)?, &receiver)?
             }
             Self::H90Draft {
                 file,

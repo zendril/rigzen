@@ -145,6 +145,11 @@ impl LiveSession {
         });
         let id = digest(&serde_json::to_vec(&report)?);
         report["result_id"] = json!(id);
+        self.rechecked_revision = (changes.is_empty()
+            && self.current.working_data == after.working_data
+            && self.current.list_body == after.list_body
+            && report["before_sha256"] == report["after_sha256"])
+            .then(|| self.chain.clone());
         self.chain = id;
         self.manual = manual;
         self.current = after;

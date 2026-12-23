@@ -288,6 +288,24 @@ fn editable(name: &str, side: char, effect: &Effect) -> Option<BTreeMap<&'static
     Some(result)
 }
 
+/// Move only assignments whose control, mirrors and source are known on
+/// both sides. Recompute the side-specific input, keeping order and ranges.
+pub(super) fn rebind(name: &str, from: char, to: char, effect: &mut Effect) -> Result<()> {
+    let model = BOOK
+        .named(name)
+        .context("H90 side transfer requires a registered algorithm")?;
+    let items = editable(name, from, effect).context("unidentified H90 mapping")?;
+    ensure!(
+        items.len() == effect.assignments.len(),
+        "cannot rebind all H90 controllers"
+    );
+    for item in items.values() {
+        let mapping = item.old.resolve(model, to, item.target.key)?;
+        effect.assignments[item.index] = Record::from_mapping(&mapping)?;
+    }
+    Ok(())
+}
+
 /// An opposite-side copy of a registered model must account for every
 /// controller and all embedded endpoints using the original side's rules.
 pub(super) fn detach_registered(name: &str, side: char, effect: &mut Effect) -> Result<()> {

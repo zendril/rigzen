@@ -31,6 +31,25 @@ pub(super) fn read(bytes: &[u8], inputs: Inputs<'_>) -> Result<Parts> {
                 return Ok(parts);
             }
             Some("rigzen.h90.draft") => return draft(bytes, &raw, inputs),
+            Some("rigzen.h90.program") => {
+                let program = h90::tone::PortableProgram::parse(&raw)?;
+                let built = program.build()?;
+                let mut reconstruction = Reconstruction::empty();
+                reconstruction.deployment_blockers =
+                    serde_json::from_value(built.report["blockers"].clone())?;
+                reconstruction
+                    .native_sha256
+                    .insert("h90".into(), digest(&built.files["h90-offline.pgm90"]));
+                return Ok(Parts {
+                    name: Some(program.name.clone()),
+                    target: Target::H90,
+                    dependencies: program.dependencies(),
+                    inherited: BTreeMap::new(),
+                    configuration: Configuration::H90Program(Box::new(program)),
+                    destination: None,
+                    reconstruction,
+                });
+            }
             Some("rigzen.h90.live-tone") => return live(bytes, raw, inputs),
             _ => {}
         }

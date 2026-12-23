@@ -38,6 +38,7 @@ impl NativeLibrary {
         }
         let mut pairs = 0usize;
         let mut detached = 0usize;
+        let mut portable = 0usize;
         let edits =
             Adjustment::parse_list(br#"[{"at":"layout","control":"routing","value":"parallel"}]"#)?;
         let scope = self
@@ -94,6 +95,14 @@ impl NativeLibrary {
                 }
                 series.simulate_reassignment(scope)?;
                 parallel.simulate_reassignment(scope)?;
+                // A checked library arrangement may still rely on its original
+                // example. Report that distinction without changing eligibility.
+                let independent = series.portable().is_ok();
+                ensure!(
+                    independent == parallel.portable().is_ok(),
+                    "H90 independent construction changed with routing"
+                );
+                portable += usize::from(independent);
                 detached += usize::from(without);
                 pairs += 1;
             }
@@ -101,6 +110,7 @@ impl NativeLibrary {
         Ok(
             json!({"position_a":a.len(),"position_b":b.len(),"ordered_pairs":pairs,
             "pairs_retaining_controllers":pairs-detached,"pairs_requiring_unmapped_copy":detached,
+            "independently_rebuildable_pairs":portable,"example_dependent_pairs":pairs-portable,
             "series_roundtrips":pairs,"parallel_roundtrips":pairs,"unchanged_repeats":pairs,
             "simulated_identity_reassignments":2*pairs,
             "device_writes":0,"hardware_verified":false,"saved":false}),

@@ -51,6 +51,8 @@ pub struct LiveSession {
     tested_standalone: BTreeSet<[u32; 3]>,
     read_only: Vec<Value>,
     manual: refresh::Manual,
+    // A matching full refresh can confirm only the preceding review.
+    rechecked_revision: Option<String>,
     // Inventory evidence only. Never consulted when authorizing a change.
     exercised: reversals::Reversals,
     chain: String,
@@ -221,6 +223,7 @@ impl NativeDraft {
             tested_standalone: BTreeSet::new(),
             read_only,
             manual: refresh::Manual::default(),
+            rechecked_revision: None,
             exercised: reversals::Reversals::default(),
             chain: id,
         })
@@ -1027,6 +1030,7 @@ impl LiveRevision {
         result["verification"] = proof;
         result["result_id"] = digest(&serde_json::to_vec(&result)?).into();
         session.chain = result["result_id"].as_str().unwrap().to_owned();
+        session.rechecked_revision = None;
         session.restore_only = interrupted;
         session.current = after;
         Ok(result)

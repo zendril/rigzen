@@ -47,6 +47,12 @@ struct Layout {
 static LAYOUTS: LazyLock<BTreeMap<String, Layout>> =
     LazyLock::new(|| crate::h90::profile::active("native_legacy"));
 
+pub(super) fn complete(name: &str) -> bool {
+    LAYOUTS
+        .get(name)
+        .is_some_and(|layout| layout.test_only.is_empty())
+}
+
 pub(super) fn validate_profile(
     input: Sections<'_>,
     catalog: &Catalog,

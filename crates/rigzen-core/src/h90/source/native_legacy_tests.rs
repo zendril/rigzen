@@ -85,6 +85,39 @@ fn example(name: &str, profile: &'static Layout) -> Result<Effect> {
 }
 
 #[test]
+fn portable_legacy_profiles_rebuild_every_controller_and_link_without_a_library() -> Result<()> {
+    use crate::h90::source::tone::native::tests::samples;
+    let (library, _) = samples()?;
+    let mut draft = library.compile(
+        br#"{"format":"rigzen.h90.draft","version":1,
+        "name":"Synthetic","a":{"algorithm":"Room","reference":3}}"#,
+        None,
+    )?;
+    let original = draft.program.clone();
+    let names = draft.names.clone();
+    drop(library);
+    for (name, layout) in LAYOUTS.iter() {
+        draft.program = original.clone();
+        draft.names.clone_from(&names);
+        let i = usize::from(layout.side == 'B');
+        draft.program.effects[i] = example(name, layout)?;
+        draft.names[i] = name.clone();
+        if !layout.test_only.is_empty() || BOOK.named(name).is_some() {
+            assert!(draft.portable().is_err(), "{name}");
+            continue;
+        }
+        let resolved = draft
+            .resolved_program()
+            .with_context(|| format!("resolving {name}"))?;
+        let yaml = resolved["yaml"].as_str().unwrap();
+        let sound = crate::sound::SoundDefinition::parse("synthetic", yaml.as_bytes())?;
+        let bytes = sound.rebuild()?.files.remove("h90-offline.pgm90").unwrap();
+        assert!(NativeProgram::decode(&bytes)? == draft.program, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
 fn position_fields_require_the_whole_controller_layout_and_no_saved_mirrors() -> Result<()> {
     let name = "MicroPitch";
     let original = example(name, &LAYOUTS[name])?;

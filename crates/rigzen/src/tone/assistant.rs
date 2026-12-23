@@ -47,6 +47,25 @@ struct Algorithm {
 }
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct PedalResolution {
+    /// Inline program or draft. Library references must already be pinned.
+    definition: String,
+    /// Swap both effects only when every controller can follow.
+    #[serde(default)]
+    swap: bool,
+    /// Optional revisions of a resolved program. Use registered knobs or routing.
+    changes: Option<Vec<PedalChange>>,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PedalReplacement {
+    /// Inline rigzen.h90.program from h90_resolve.
+    definition: String,
+    /// Synthetic receiver label. Never a physical identifier.
+    receiver: Option<String>,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PedalAdoption {
     /// Saved program position, 1 through 99. Working edits are excluded.
     slot: u8,
@@ -375,6 +394,48 @@ impl Server {
                 .context("preload a playlist archive")
                 .and_then(|library| library.adopt(doc.slot, &doc.name)),
         ))
+    }
+
+    #[tool(
+        description = "Resolve a complete H90 program or draft to private, independent YAML. Use pinned examples for library effects. Optional swap preserves supported controllers or fails. Offline only.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    fn h90_resolve(&self, Parameters(input): Parameters<PedalResolution>) -> Response {
+        let edits = input
+            .changes
+            .map(|v| {
+                v.into_iter()
+                    .map(PedalChange::into_change)
+                    .collect::<Result<Vec<_>>>()
+            })
+            .transpose();
+        Ok(reply(edits.and_then(|edits| {
+            h90::format::resolve_revision(
+                input.definition.as_bytes(),
+                self.h90_library.as_ref(),
+                input.swap,
+                edits.as_deref(),
+            )
+        })))
+    }
+
+    #[tool(
+        description = "Simulate rebuilding an accepted H90 program on a replacement without a library or session. Check saved data, recall and zero-write repeat. No hardware or audio evidence.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    fn h90_rehearse(&self, Parameters(input): Parameters<PedalReplacement>) -> Response {
+        Ok(reply(rigzen_core::sound::rehearse_h90(
+            input.definition.as_bytes(),
+            input.receiver.as_deref().unwrap_or("replacement"),
+        )))
     }
 
     #[tool(
@@ -845,6 +906,8 @@ enum Access {
 
 fn routes(access: Access) -> ToolRouter<Server> {
     let mut router = Server::tool_router();
+    router.remove_route("h90_resolve");
+    router.remove_route("h90_rehearse");
     router.remove_route("h90_adopt");
     for key in [
         "h90_preview",
@@ -951,6 +1014,8 @@ fn h90_routes(pedal: &Pedal, library: Option<&h90::format::NativeLibrary>) -> To
     }
     if matches!(pedal, Pedal::Attached(_) | Pedal::Rehearsal(_)) {
         router.remove_route("h90_draft");
+        router.remove_route("h90_resolve");
+        router.remove_route("h90_rehearse");
     }
     if matches!(pedal, Pedal::Rehearsal(_)) {
         for (name, description) in [
@@ -1154,7 +1219,8 @@ async fn serve_qc(
 #[test]
 fn h90_scope_excludes_any_save_selection_or_other_device() {
     let catalog = h90_routes(&Pedal::Catalog, None);
-    assert_eq!(catalog.list_all().len(), 4);
+    assert_eq!(catalog.list_all().len(), 6);
+    assert!(catalog.has_route("h90_resolve") && catalog.has_route("h90_rehearse"));
     assert!(!catalog.has_route("h90_adopt"));
     assert!(catalog.has_route("h90_draft"));
     assert!(catalog.has_route("h90_adjust"));

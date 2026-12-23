@@ -866,6 +866,13 @@ b: {algorithm: Spring, reference: 2}
         let yaml = report["yaml"].as_str().unwrap().as_bytes();
         expected.name = "Tempo variation".to_owned();
         assert!(native.compile(yaml, None)?.program == expected);
+        let resolved = crate::h90::tone::resolve_program(yaml, Some(&native), false)?;
+        let portable = resolved["yaml"].as_str().unwrap();
+        assert!(!portable.contains("inherit_saved") && !portable.contains("reference"));
+        let built =
+            crate::sound::SoundDefinition::parse("tempo", portable.as_bytes())?.rebuild()?;
+        let recovered = builder::NativeProgram::decode(&built.files["h90-offline.pgm90"])?;
+        assert!(recovered == expected);
         let revision = |at: &str, control: &str, value| {
             native.compile(
                 yaml,

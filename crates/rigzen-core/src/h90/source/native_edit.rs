@@ -19,6 +19,14 @@ mod legacy;
 pub(super) fn known_controller(record: &Record) -> bool {
     legacy::source(record).is_some()
 }
+
+pub(super) fn local_controller(record: &Record) -> Option<u8> {
+    legacy::controller_header(record)
+}
+
+pub(super) fn portable_layout(name: &str, side: char, effect: &Effect, fields: &Payload) -> bool {
+    legacy::complete(name) && verified_layout(name, side, effect, fields)
+}
 #[path = "native_measured.rs"]
 mod measured;
 #[path = "native_reviewed.rs"]
@@ -906,6 +914,29 @@ pub(super) fn independent_decimals(
             })
             .collect(),
     )
+}
+
+/// A detached file has no current directory or selection. Limit revisions
+/// to registered JSON controls with independently checked entry rules.
+pub(super) fn revise_portable(
+    effect: &mut Effect,
+    name: &str,
+    side: char,
+    control: &str,
+    value: &Value,
+) -> Result<()> {
+    let model = BOOK
+        .named(name)
+        .context("editing this algorithm requires the pinned H90 library")?;
+    let raw = effect.payload.as_deref().context("missing H90 controls")?;
+    let field = model.control_by_name(control)?;
+    let permitted =
+        payload_controls(name, side, effect, raw).context("unverified H90 control profile")?;
+    let item = permitted
+        .get(field.name)
+        .context("assigned or protected H90 control")?;
+    let next = item.value(&serde_json::from_value(value.clone())?)?;
+    item.apply(effect, next)
 }
 
 fn inspect(name: &str, side: char, effect: &Effect, profile: &DeviceProfile) -> Controls {

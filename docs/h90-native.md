@@ -42,6 +42,19 @@ An offline check with a verified 99-program archive adopted all 98 populated pro
 
 An inherited `tempo_bpm` retains a saved value between the ordinary BPM steps. To change the tempo, supply a valid numeric BPM. A `thru_b` marker can preserve a nondefault Kill Dry setting on Thru when B is omitted. Keep inherited markers and source references intact. Rigzen verifies them against the original archive. For a separate [creation review](#save-a-reviewed-draft), provide the original `TARGET/manifest.json` as the library and a fresh verified playlist for the destination.
 
+## Resolve a pinned program
+
+For the variation above, use the checked archive once to resolve both pinned effects, including any inherited tempo or Thru properties.
+
+```sh
+rigzen tone h90-resolve study.yaml --capture TARGET --h90-library TARGET/manifest.json --out accepted.yaml
+rigzen tone h90-rehearse accepted.yaml --receiver replacement
+```
+
+For a library draft, use the complete pinned YAML returned by `h90-draft` with the same `--capture` and `--h90-library` inputs. An offline H90 assistant can use `h90_resolve` with its preloaded library. An ordinal alone cannot identify the accepted sound. A protected selector or measured position requires the checked working history.
+
+Resolution preserves the stored values and controller records. A private library can contain layouts that Rigzen can copy but cannot reconstruct independently. Missing saved object bindings, unknown assignment sources or unverified algorithm variants block export. Keep the draft and its library in that case. See [independent H90 programs](h90.md#keep-an-independent-h90-program) for supported revisions and simulation limits.
+
 ## Make a pair
 
 Choose effects available on the requested sides. For example, when the library includes WeedWacker on A and MicroPitch on B, put this in `pair.yaml`.
@@ -143,6 +156,8 @@ rigzen tone mcp --h90 --capture TARGET --h90-library LIBRARY
 Use `h90_models` for choices and `h90_draft` with `native: true`, the inline definition and optional changes. Only the operator supplies paths at startup. Both interfaces check the full revision before returning an updated definition. The ordinary standalone program checker and pair trial reject library references. A native draft cannot request `reviewed: true`.
 
 ## Check coverage
+
+The pair matrix reports `independently_rebuildable_pairs` and `example_dependent_pairs` separately. The counts describe the particular source examples selected for the run. Earlier library regression totals alone cannot establish independent reconstruction.
 
 ```sh
 rigzen tone h90-regression --capture TARGET --h90-library LIBRARY --expect-algorithms 75
@@ -301,6 +316,25 @@ rigzen h90-live sound.yaml --library LIBRARY --selection SELECT --audition
 ```
 
 Include the current history if you are already editing. A complete definition returns omitted session edits to their original values, preserving protected manual adjustments. For incremental changes, use a revision instead. Keeping a tone file or changing the working sound leaves the pedal's saved program untouched.
+
+### Accept working settings offline
+
+Use the complete `rigzen.h90.live-tone` from the current history as `sound.yaml`. Include all edits and refreshes in order. The first command previews the proposed independent program, the net changes, protected hand edits and a `review_id`.
+
+```sh
+rigzen tone h90-resolve sound.yaml --h90-library LIBRARY --selection SELECT --history EDIT --history OBSERVED
+```
+
+Review every change. A separately authorized [refresh](#keep-changes-made-by-hand) must then confirm the same working data and saved playlist without writing anything. Append its journal, shown as `RECHECK`, and supply the prior review ID.
+
+```sh
+rigzen tone h90-resolve sound.yaml --h90-library LIBRARY --selection SELECT --history EDIT --history OBSERVED --history RECHECK --accept REVIEW_ID --out accepted.yaml
+rigzen tone h90-rehearse accepted.yaml --receiver replacement
+```
+
+The live assistant offers the same review through `h90_resolve` with `tone_yaml`. After the separate refresh, repeat with `accept` set to the review ID. Resolution itself only reads the recorded state. It cancels any pending assistant edit. A mismatched tone, stale review, unexplained control change, working-only measurement or unsupported save precision blocks acceptance.
+
+Version the accepted file privately. Accepting a hand adjustment into this file leaves its protection on the working pedal intact. A physical save still has all its original checks and requires separate approval.
 
 ### Work with an assistant
 

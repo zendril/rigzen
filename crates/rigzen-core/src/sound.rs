@@ -11,7 +11,7 @@ mod adapters;
 mod reconstruction;
 mod replacement;
 pub use reconstruction::{Reconstruction, Requirement, Status};
-pub use replacement::rehearse_qc;
+pub use replacement::{rehearse_h90, rehearse_qc};
 #[cfg(test)]
 mod tests;
 
@@ -83,6 +83,7 @@ pub(crate) struct ResolvedSource {
 #[serde(tag = "kind", content = "settings", rename_all = "snake_case")]
 enum Configuration {
     Resolved(Box<Resolved>),
+    H90Program(Box<h90::tone::PortableProgram>),
     QcOverrides(Box<tone::Document>),
     H90Overrides {
         program: Box<h90::tone::Tone>,
@@ -156,10 +157,13 @@ impl SoundDefinition {
             self.reconstruction.status == Status::Portable,
             "resolve the sound's reconstruction requirements first"
         );
-        let Configuration::Resolved(config) = &self.configuration else {
-            anyhow::bail!("missing resolved device configuration")
+        let built = match &self.configuration {
+            Configuration::Resolved(config) => {
+                source::Source::from_sound(config, self.destination())?.build()?
+            }
+            Configuration::H90Program(program) => program.build()?,
+            _ => anyhow::bail!("missing resolved device configuration"),
         };
-        let built = source::Source::from_sound(config, self.destination())?.build()?;
         ensure!(
             built.files.len() == self.reconstruction.native_sha256.len(),
             "the rebuilt role count changed"

@@ -164,6 +164,11 @@ fn only_a_separate_reversed_trial_grants_one_more_exact_working_value() -> Resul
     let parsed = LiveTone::parse(tone["yaml"].as_str().unwrap().as_bytes())?;
     assert!(session.plan(&session.tone_request(&parsed)?)?.is_empty());
     assert!(session.check_new_save().is_err());
+    assert!(
+        session
+            .resolve_program(&rig.library, &parsed, None)
+            .is_err()
+    );
     for staged in [None, Some(Vec::new())] {
         let error = session
             .prepare_save(&parsed, &rig.library, "New", 43, staged)

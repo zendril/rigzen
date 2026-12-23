@@ -24,6 +24,10 @@ pub(super) fn validate_profile(
 
 #[path = "pair_matrix.rs"]
 mod pair_matrix;
+#[path = "portable.rs"]
+mod portable;
+pub(crate) use portable::PortableProgram;
+pub use portable::{resolve_program, resolve_revision};
 
 #[path = "side_transfer.rs"]
 mod side_transfer;

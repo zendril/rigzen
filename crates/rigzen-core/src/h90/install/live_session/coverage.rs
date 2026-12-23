@@ -7,7 +7,7 @@ use crate::h90::tone::NativeLibrary;
 mod assignments;
 
 impl LiveSession {
-    fn writer(&self, library: &Library) -> Result<NativeLibrary> {
+    pub(super) fn writer(&self, library: &Library) -> Result<NativeLibrary> {
         let writer = NativeLibrary::new(library)?;
         // Reopen exactly the pinned, independently recalled source. Never
         // substitute a different example to make a proposed field editable.

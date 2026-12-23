@@ -133,6 +133,96 @@ fn request(n: f64) -> LiveRequest {
     }
 }
 
+#[test]
+fn portable_acceptance_requires_a_matching_review_and_unchanged_refresh() -> Result<()> {
+    let rig = Rig::new()?;
+    let mut session = rig.session()?;
+    let tone = |s: &LiveSession| -> Result<LiveTone> {
+        LiveTone::parse(s.tone()?["yaml"].as_str().unwrap().as_bytes())
+    };
+    let clean = tone(&session)?;
+    let hand = rig.marked(&[(MIX, 21.)])?;
+    session.refresh(rig.read(&hand)?)?;
+    let current = tone(&session)?;
+    assert!(session.resolve_program(&rig.library, &clean, None).is_err());
+    let review = session.resolve_program(&rig.library, &current, None)?;
+    let accept = review["review_id"].as_str();
+    assert!(accept.is_some() && review.get("yaml").is_none());
+    assert_eq!(review["manual_controls"][0]["control"], "Mix");
+    assert!(
+        session
+            .resolve_program(&rig.library, &current, accept)
+            .is_err()
+    );
+    session.refresh(rig.read(&hand)?)?;
+    assert!(
+        session
+            .resolve_program(&rig.library, &current, Some("other"))
+            .is_err()
+    );
+    let accepted = session.resolve_program(&rig.library, &current, accept)?;
+    assert_eq!(accepted["matching_revision_writes"], 0);
+    assert_eq!(accepted["definition"]["a"]["controls"]["mmix"], 21.);
+    assert_eq!(
+        accepted["accepted_manual_controls"],
+        review["manual_controls"]
+    );
+    assert!(
+        session
+            .prepare_save(&current, &rig.library, "No save", 43, None)
+            .is_err()
+    );
+    assert!(session.plan(&request(25.)).is_err());
+    let yaml = accepted["yaml"].as_str().unwrap();
+    assert!(!yaml.contains("reference") && !yaml.contains("selection_id"));
+    assert_eq!(
+        crate::sound::rehearse_h90(yaml.as_bytes(), "replacement")?["repeat"]["creates"],
+        0
+    );
+    session.refresh(rig.read(&rig.marked(&[(MIX, 22.)])?)?)?;
+    assert!(
+        session
+            .resolve_program(&rig.library, &current, accept)
+            .is_err()
+    );
+    assert!(
+        session
+            .resolve_program(&rig.library, &tone(&session)?, accept)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn portable_review_combines_a_working_revision_with_an_unrelated_hand_edit() -> Result<()> {
+    let rig = Rig::new()?;
+    let mut session = rig.session()?;
+    let mut edit = session.plan(&request(23.))?;
+    let first = rig.marked(&[(MIX, 23.)])?;
+    edit.observe(&rig.events(MIX, 23), &first, None)?;
+    edit.finish(&mut session, rig.read(&first)?)?;
+    let after = rig.marked(&[(MIX, 23.), (SIZE, 32.)])?;
+    session.refresh(rig.read(&after)?)?;
+    let tone = LiveTone::parse(session.tone()?["yaml"].as_str().unwrap().as_bytes())?;
+    let review = session.resolve_program(&rig.library, &tone, None)?;
+    assert_eq!(review["manual_controls"].as_array().unwrap().len(), 1);
+    assert_eq!(review["manual_controls"][0]["control"], "Size");
+    assert_eq!(review["changes"].as_array().unwrap().len(), 2);
+    let accept = review["review_id"].as_str();
+    session.refresh(rig.read(&after)?)?;
+    let result = session.resolve_program(&rig.library, &tone, accept)?;
+    assert_eq!(result["definition"]["a"]["controls"]["mmix"], 23.);
+    assert_eq!(result["definition"]["a"]["controls"]["size"], 32.);
+    assert_eq!(result["assignments"], json!([2, 0]));
+    session.refresh(rig.read(&after)?)?;
+    assert!(
+        session
+            .resolve_program(&rig.library, &tone, accept)
+            .is_err()
+    );
+    Ok(())
+}
+
 fn exercise() -> LiveRequest {
     LiveRequest::Exercise {
         changes: vec![change("Mix", 21.)],

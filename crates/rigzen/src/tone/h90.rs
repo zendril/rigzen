@@ -65,7 +65,7 @@ pub(super) fn models(
     Ok(report)
 }
 
-fn target_observation(path: Option<&Path>) -> Result<Option<WorkingObservation>> {
+pub(super) fn target_observation(path: Option<&Path>) -> Result<Option<WorkingObservation>> {
     path.map(|p| archive::checked(p)?.working_observation())
         .transpose()
 }

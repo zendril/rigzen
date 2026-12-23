@@ -42,6 +42,8 @@ For a wider choice of amps, cabs and effects, start `rigzen tone mcp --catalog p
 
 For the H90, use `rigzen tone models --h90` to discover controls and `rigzen tone check program.yaml` to compile a [standalone H90 definition](docs/h90.md#author-a-new-h90-program). The standalone layouts cover Room with Thru, Spring with Thru and Rotary with Spring. [Incremental editing](docs/h90.md#refine-the-selected-h90-program) covers selected knobs on both sides. Rigzen checks the whole revision and verifies each change before sending the next. Verified working edits on the pedal cover Room A Mix at 14% and 15% and a separate [Hall A Mod Level trial](docs/h90-native.md#try-a-reversible-hall-edit) at 25 and 50. You can [rehearse H90 revisions offline](docs/h90.md#try-revisions-without-a-pedal) using `--simulate`. Creating a program or [keeping an accepted working edit](docs/h90.md#keep-an-accepted-working-change) requires separate, explicit approval.
 
+To version a supported H90 sound, [resolve the complete program](docs/h90.md#keep-an-independent-h90-program) with `rigzen tone h90-resolve`. Use `rigzen tone h90-rehearse` to rebuild it offline on a simulated replacement without the original library or session. Physical installation and listening still require separate verification.
+
 ## Existing presets and paired rigs
 
 Start a private variation from a [selected QC preset](docs/qc-adoption.md) or an [archived H90 program](docs/h90-native.md#make-a-variation-from-a-saved-h90-program). Both workflows protect the original and keep the decision to save separate.

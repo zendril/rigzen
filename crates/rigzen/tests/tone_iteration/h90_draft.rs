@@ -70,6 +70,100 @@ fn drafts_do_not_bypass_standalone_program_validation() {
     assert_eq!(draft["native_roundtrip_verified"], true);
     assert_eq!(draft["eligible_for_review"], false);
     assert_eq!(draft["device_access"], false);
+    // The offline replacement path accepts this pair independently, yet it
+    // cannot authorize the live installer or accept a sparse working patch.
+    let source = draft["yaml"].as_str().unwrap();
+    fs::write(work.join("complete.yaml"), source).unwrap();
+    let accepted = call("h90_resolve", json!({"definition":source}));
+    assert_eq!(accepted, cli(&work, &["h90-resolve", "complete.yaml"]));
+    assert_eq!(accepted["assignments"], json!([1, 1]));
+    let output = cli(
+        &work,
+        &["h90-resolve", "complete.yaml", "--out", "accepted.yaml"],
+    );
+    assert!(output.get("yaml").is_none());
+    let yaml = fs::read_to_string(work.join("accepted.yaml")).unwrap();
+    assert_eq!(accepted["yaml"], yaml);
+    fs::remove_file(work.join("complete.yaml")).unwrap();
+    let simulation = cli(
+        &work,
+        &["h90-rehearse", "accepted.yaml", "--receiver", "second"],
+    );
+    assert_eq!(
+        simulation,
+        call(
+            "h90_rehearse",
+            json!({"definition":yaml,"receiver":"second"})
+        )
+    );
+    assert_eq!(simulation["repeat"]["configuration_operations"], 0);
+    assert_eq!(simulation["saved_on_device"], false);
+    for (name, definition) in [
+        ("h90_rehearse", source),
+        ("h90_check", &yaml),
+        ("h90_resolve", rigzen_core::h90::tone::WORKING),
+    ] {
+        assert!(
+            call(name, json!({"definition":definition}))
+                .get("error")
+                .is_some()
+        );
+    }
+    assert!(
+        !app()
+            .current_dir(&work)
+            .args(["h90-resolve", "pair.yaml", "--out", "accepted.yaml"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(
+        fs::read_to_string(work.join("accepted.yaml")).unwrap(),
+        yaml
+    );
+    let edits = json!([{"at":"A","control":"Size","value":42},
+        {"at":"layout","control":"routing","value":"series"}]);
+    let revised = call("h90_resolve", json!({"definition":yaml,"changes":edits}));
+    assert_eq!(
+        revised,
+        cli(
+            &work,
+            &[
+                "h90-resolve",
+                "accepted.yaml",
+                "--changes",
+                &edits.to_string()
+            ]
+        )
+    );
+    assert_eq!(revised["changed"], true);
+    assert_eq!(revised["definition"]["a"]["controls"]["size"], 42.);
+    assert_eq!(revised["routing"], "series");
+    for side in ["a", "b"] {
+        assert_eq!(
+            revised["definition"][side]["assignments"],
+            accepted["definition"][side]["assignments"]
+        );
+    }
+    assert_eq!(
+        call(
+            "h90_resolve",
+            json!({"definition":revised["yaml"],"changes":edits})
+        )["changed"],
+        false
+    );
+    for control in ["Mix", "Unknown"] {
+        assert!(
+            call(
+                "h90_resolve",
+                json!({"definition":yaml,"changes":[{"side":"A","control":control,"value":24}]})
+            )
+            .get("error")
+            .is_some()
+        );
+    }
+    fs::remove_file(work.join("accepted.yaml")).unwrap();
     assert!(
         call(
             "h90_draft",

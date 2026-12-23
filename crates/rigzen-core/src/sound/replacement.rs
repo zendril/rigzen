@@ -39,6 +39,29 @@ impl Receiver {
     }
 }
 
+/// Rebuild from an accepted H90 program with no historical examples.
+pub fn rehearse_h90(source: &[u8], receiver: &str) -> Result<Value> {
+    ensure!(
+        !receiver.trim().is_empty()
+            && receiver.len() <= 128
+            && !receiver.chars().any(char::is_control),
+        "use a short synthetic receiver label"
+    );
+    let sound = SoundDefinition::parse("rehearsal", source)?;
+    let Configuration::H90Program(program) = &sound.configuration else {
+        anyhow::bail!("resolve a complete H90 program first");
+    };
+    let binding = fingerprint(
+        "h90-replacement-simulation",
+        &(receiver, crate::firmware::H90, &sound.revision),
+    )?;
+    let mut report = program.rehearse(receiver, &binding)?;
+    report["binding_id"] = binding.into();
+    report["revision"] = json!(sound.revision);
+    report["h90_sha256"] = json!(sound.reconstruction.native_sha256["h90"]);
+    Ok(report)
+}
+
 /// Rebuild the accepted QC sound with no session, inventory, authorization
 /// or source device identity. An optional placement is a comparison input,
 /// never an ingredient of the sound or evidence about a physical device.

@@ -35,7 +35,8 @@ pub(in crate::h90) fn validate_profile(
 }
 
 pub use draft::draft;
-pub use native::{NativeDraft, NativeLibrary};
+pub(crate) use native::PortableProgram;
+pub use native::{NativeDraft, NativeLibrary, resolve_program, resolve_revision};
 pub use regression::regression;
 pub use rehearsal::Rehearsal;
 pub(in crate::h90) use revision::Delta;
@@ -276,7 +277,7 @@ impl Bank {
         side: char,
         mode: Mode,
         draft: bool,
-        mut changes: Option<&mut Vec<Value>>,
+        changes: Option<&mut Vec<Value>>,
     ) -> Result<&'static Model> {
         ensure!(
             draft || self.reference.is_none(),
@@ -285,6 +286,19 @@ impl Bank {
         let model = BOOK
             .named(&self.algorithm)
             .with_context(|| format!("unknown H90 algorithm on {side}"))?;
+        self.normalize_controls(model, side, mode, draft, changes)?;
+        self.normalize_assignments(model, side, mode, draft)?;
+        Ok(model)
+    }
+
+    fn normalize_controls(
+        &mut self,
+        model: &'static Model,
+        side: char,
+        mode: Mode,
+        draft: bool,
+        mut changes: Option<&mut Vec<Value>>,
+    ) -> Result<()> {
         let specified = model.resolve(&self.controls)?;
         let mut controls = BTreeMap::new();
         for (index, f) in model.controls.iter().enumerate() {
@@ -320,6 +334,16 @@ impl Bank {
             controls.insert(f.name.to_owned(), input);
         }
         self.controls = controls;
+        Ok(())
+    }
+
+    fn normalize_assignments(
+        &mut self,
+        model: &Model,
+        side: char,
+        mode: Mode,
+        draft: bool,
+    ) -> Result<()> {
         match mode {
             Mode::Working => ensure!(
                 self.assignments.is_none() && self.settings.is_empty(),
@@ -360,7 +384,7 @@ impl Bank {
                 self.assignments = Some(named);
             }
         }
-        Ok(model)
+        Ok(())
     }
 
     fn side(&self, letter: char, name: &str) -> Result<Side> {
@@ -984,6 +1008,10 @@ pub fn discover(algorithm: Option<&str>) -> Value {
         .collect::<Vec<_>>();
     json!({"format":"rigzen.h90.models","version":1,"firmware":crate::firmware::H90,
         "algorithms":models,"layouts":combinations,"program_profile":profile(),
+        "portable_program":{"format":"rigzen.h90.program","cli":"tone h90-resolve","tool":"h90_resolve",
+            "rehearse":"h90_rehearse","independent_algorithms":BOOK.algorithms.iter().map(|m|m.name).collect::<Vec<_>>(),
+            "routing":["series","parallel"],"sides":["A","B"],"omit_b_for_thru":true,
+            "assignment_optional_in_draft":true,"device_write_allowed":false},
         "draft":draft::discovery(algorithm),
         "program_settings":{"at":"program","fields":settings_catalog(true)},
         "effect_settings":{"at":["a.settings","b.settings"],"fields":settings_catalog(false)},

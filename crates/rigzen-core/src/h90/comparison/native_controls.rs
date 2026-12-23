@@ -61,6 +61,39 @@ pub(in crate::h90) enum Kind {
 
 static PROFILES: LazyLock<Profiles> = LazyLock::new(|| profile::active("native_profiles"));
 
+/// Only independently identified, complete saved layouts can be detached
+/// from a directory. Missing fields remain dependent on the original example.
+pub(in crate::h90) fn portable_objects(name: &str, effect: &Effect) -> Result<()> {
+    let layout = PROFILES
+        .effects
+        .get(name)
+        .context("unknown H90 object algorithm")?;
+    ensure!(
+        layout.matches(effect, None, name) && effect.objects.len() == layout.controls.len(),
+        "incomplete H90 object layout for {name}"
+    );
+    for knob in &layout.controls {
+        let key = knob
+            .saved
+            .as_deref()
+            .context("missing saved H90 field binding")?;
+        let object = effect
+            .objects
+            .iter()
+            .find(|o| o.name == key)
+            .with_context(|| format!("missing saved H90 object {key}"))?;
+        let kind = if knob.kind == Kind::Float { 1 } else { 3 };
+        ensure!(
+            object
+                .properties
+                .iter()
+                .any(|&(id, ty, _)| id == 0 && ty == kind),
+            "wrong saved type for {name} {key}"
+        );
+    }
+    Ok(())
+}
+
 impl Profiles {
     pub(in crate::h90) fn validate(&self, book: &Book) -> Result<()> {
         ensure!(

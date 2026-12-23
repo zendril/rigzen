@@ -155,3 +155,31 @@ checks two simulated identities and refusal to overwrite other content.
 These tests establish offline reconstruction only. A replacement QC
 still needs its own observations, permissions, asset checks, independent
 save and recall evidence and a listening test.
+
+## Phase 3
+
+The [independent H90 program](h90.md#keep-an-independent-h90-program) is
+a private, complete input to `SoundDefinition`. A player can create it from
+an independent program, a draft with registered algorithms, a checked
+library draft or a [reviewed live tone](h90-native.md#accept-working-settings-offline).
+The live path reuses the save projection and precision checks. A zero-edit
+plan alone cannot accept a hand adjustment. A later full refresh must
+match the revision, working state and saved inventory bound to the review.
+This path leaves the working session and its protections in place.
+
+The [resolver](../crates/rigzen-core/src/h90/source/portable.rs)
+reconstructs both effects and compares the entire program, allowing
+canonical JSON spelling. The [effect codec](../crates/rigzen-core/src/h90/source/portable_effect.rs)
+preserves typed scalars, linked positions and subdivisions, ordered
+assignments and their ranges. The common target tables are regenerated
+and checked. Unsupported layouts require the original example. The
+settings digest detects accidental edits and grants no device permission.
+
+The [synthetic receiver](../crates/rigzen-core/src/h90/source/replacement.rs)
+assigns directory references by effect name and allocates new program
+and side identities. It checks the saved data, decodes the slot again
+for recall and refuses to replace different content on repeat. This
+tests file reconstruction. The physical working reply, firmware rounding,
+controller response and sound still require separate device evidence.
+The larger private library pairing totals describe the earlier draft
+workflow. Independent coverage depends on the specific selected layouts.

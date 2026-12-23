@@ -19,6 +19,104 @@ pub(super) fn samples() -> Result<(NativeLibrary, Ids)> {
 }
 
 #[test]
+fn portable_pair_discards_pins_and_survives_replacement() -> Result<()> {
+    use crate::sound::{SoundDefinition, Status, rehearse_h90};
+    let (lib, ids) = samples()?;
+    assert!(resolve_program(PAIR, Some(&lib), false).is_err());
+    let draft = lib.compile(PAIR, None)?;
+    let pinned = draft.report()["yaml"].as_str().unwrap().as_bytes();
+    assert!(resolve_program(pinned, None, false).is_err());
+    let resolved = resolve_program(pinned, Some(&lib), false)?;
+    let expected = draft.program.clone();
+    drop(draft);
+    drop(lib);
+    let yaml = resolved["yaml"].as_str().unwrap();
+    assert!(
+        !yaml.contains("reference") && !yaml.contains(&ids.scope) && !yaml.contains(&ids.program)
+    );
+    assert_eq!(resolved["assignments"], json!([2, 2]));
+    let sound = SoundDefinition::parse("song", yaml.as_bytes())?;
+    assert_eq!(sound.reconstruction().status, Status::Portable);
+    let doc = serde_json::to_vec(&resolved["definition"])?;
+    assert_eq!(
+        sound.revision(),
+        SoundDefinition::parse("song", &doc)?.revision()
+    );
+    assert!(NativeProgram::decode(&sound.rebuild()?.files["h90-offline.pgm90"])? == expected);
+    let first = rehearse_h90(yaml.as_bytes(), "replacement one")?;
+    let second = rehearse_h90(&doc, "replacement two")?;
+    assert_ne!(first["binding_id"], second["binding_id"]);
+    assert_eq!(first["revision"], second["revision"]);
+    assert_eq!(first["first"]["routing"], "parallel");
+    assert_eq!(first["first"]["saved_settings_match"], true);
+    assert_eq!(first["first"]["recall_matches"], true);
+    assert_eq!(first["repeat"]["configuration_operations"], 0);
+    assert_eq!(first["device_access"], false);
+    assert_eq!(first["recall_verified"], false);
+    assert!(resolve_program(&doc, None, true).is_err());
+    for path in [
+        "/a/controls/mmix",
+        "/a/assignments/0/range/1",
+        "/b/code",
+        "/firmware",
+        "/routing",
+    ] {
+        let mut bad = resolved["definition"].clone();
+        *bad.pointer_mut(path).unwrap() = json!(0);
+        assert!(rehearse_h90(&serde_json::to_vec(&bad)?, "other").is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn portable_construction_covers_registered_pairs_without_a_library() -> Result<()> {
+    for left in &BOOK.algorithms {
+        for right in &BOOK.algorithms {
+            for routing in ["series", "parallel"] {
+                let bank = |m: &Model| {
+                    let mut bank = json!({"algorithm":m.name});
+                    if m.name == "Rotary" {
+                        bank["controls"] = json!({"Mod Rate":0.25,"Mod Source":1});
+                    }
+                    bank
+                };
+                let input = json!({"format":"rigzen.h90.draft","version":1,"name":"Free pair",
+                    "a":bank(left),"b":bank(right),"routing":routing});
+                let source = resolve_program(&serde_json::to_vec(&input)?, None, false)?;
+                assert_eq!(source["algorithms"], json!([left.name, right.name]));
+                assert_eq!(source["assignments"], json!([0, 0]));
+                assert_eq!(source["routing"], routing);
+                assert!(Tone::parse(source["yaml"].as_str().unwrap().as_bytes()).is_err());
+            }
+        }
+    }
+    let input = br#"{"format":"rigzen.h90.draft","version":1,"name":"Swap",
+        "a":{"algorithm":"Spring","assignments":{"Tremolo Speed":{"expression":[1,0]}}},
+        "b":{"algorithm":"Room","controls":{"Mix":12}}}"#;
+    let original = resolve_program(input, None, false)?;
+    let swapped = resolve_program(input, None, true)?;
+    let side = &swapped["definition"]["b"];
+    assert_eq!(side["assignments"][0]["input"]["local"], 1);
+    assert_eq!(side["assignments"][0]["range"], json!([1., 0.]));
+    assert_eq!(side["controls"], original["definition"]["a"]["controls"]);
+    assert_eq!(
+        resolve_program(swapped["yaml"].as_str().unwrap().as_bytes(), None, true)?,
+        original
+    );
+    for bad in [
+        r#"{"algorithm":"Spring","controls":{"Mix":220}}"#,
+        r#"{"algorithm":"Rotary"}"#,
+        r#"{"algorithm":"Unknown"}"#,
+        r#"{"algorithm":"Room","assignments":{"Diffusion":{"remove":true}}}"#,
+    ] {
+        let mut doc: Value = serde_json::from_slice(input)?;
+        doc["a"] = serde_json::from_str(bad)?;
+        assert!(resolve_program(&serde_json::to_vec(&doc)?, None, false).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn legacy_payloads_stay_on_the_observed_side_even_without_separate_mappings() -> Result<()> {
     let (mut lib, _) = samples()?;
     let example = &mut lib.examples.get_mut("Room").unwrap()[0];
@@ -173,6 +271,12 @@ fn private_effects_pin_the_source_and_preserve_every_other_setting() -> Result<(
         pairs["position_a"].as_u64().unwrap() * pairs["position_b"].as_u64().unwrap()
     );
     assert!(pairs["ordered_pairs"].as_u64().unwrap() > 1);
+    assert!(pairs["independently_rebuildable_pairs"].as_u64().unwrap() > 0);
+    assert_eq!(
+        pairs["ordered_pairs"].as_u64().unwrap(),
+        pairs["independently_rebuildable_pairs"].as_u64().unwrap()
+            + pairs["example_dependent_pairs"].as_u64().unwrap()
+    );
     assert!(lib.pair_matrix(Some(4)).is_err());
     Ok(())
 }

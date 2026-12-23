@@ -50,6 +50,19 @@ impl LiveSession {
             self.manual.is_empty(),
             "restore protected H90 controls by hand and refresh before saving"
         );
+        let mut source = self.accepted_source(tone, staged.is_none())?;
+        source["name"] = name.into();
+        LibraryCreation::prepare_bound(
+            &self.current.inventory,
+            library,
+            &serde_json::to_vec(&source)?,
+            slot,
+            staged,
+            Some(self),
+        )
+    }
+
+    fn accepted_source(&self, tone: &LiveTone, new_save: bool) -> Result<Value> {
         ensure!(
             !self.restore_only
                 && self.chain != self.selection
@@ -76,18 +89,75 @@ impl LiveSession {
                 "missing accepted H90 setting"
             );
         }
-        if staged.is_none() {
+        if new_save {
             self.check_new_save()?;
         }
-        let mut source = self.draft_source(&changes)?;
-        source["name"] = name.into();
-        LibraryCreation::prepare_bound(
-            &self.current.inventory,
-            library,
-            &serde_json::to_vec(&source)?,
-            slot,
-            staged,
-            Some(self),
+        self.draft_source(&changes)
+    }
+
+    /// Review the complete working sound, including protected hand edits.
+    /// Acceptance needs an unchanged, independently journaled refresh after
+    /// this review. It never releases protections or authorizes persistence.
+    pub fn resolve_program(
+        &self,
+        library: &Library,
+        tone: &LiveTone,
+        accept: Option<&str>,
+    ) -> Result<Value> {
+        let writer = self.writer(library)?;
+        let changes = self.changed_settings()?;
+        let (draft, summary) = if changes.is_empty() {
+            ensure!(
+                !self.restore_only
+                    && tone.settings().is_empty()
+                    && tone.program_bytes()? == serde_json::to_vec(&self.source)?,
+                "the H90 live tone does not match this clean selection"
+            );
+            wire_live::same(&self.baseline, &self.current.working_data)?;
+            (writer.compile(&tone.program_bytes()?, None)?, json!([]))
+        } else {
+            let source = self.accepted_source(tone, true)?;
+            let draft = writer.compile(&serde_json::to_vec(&source)?, None)?;
+            let evidence = self.save_evidence(&self.current.inventory, &draft)?;
+            (draft, evidence["changes"].clone())
+        };
+        let mut resolved = draft.resolved_program()?;
+        let revision = if accept.is_some() {
+            self.rechecked_revision
+                .as_ref()
+                .context("obtain an unchanged H90 refresh after reviewing the program")?
+        } else {
+            &self.chain
+        };
+        let manual = self.manual.controls(&self.targets);
+        let review_id = digest(&serde_json::to_vec(&(
+            "h90-program-review-v1",
+            &self.selection,
+            revision,
+            &self.current.working_body,
+            self.current.inventory.fingerprint()?,
+            &summary,
+            &manual,
+            &resolved["definition"],
+        ))?);
+        if let Some(id) = accept {
+            ensure!(id == review_id, "stale H90 program review");
+            resolved["review_id"] = json!(review_id);
+            resolved["accepted_manual_controls"] = json!(manual);
+            resolved["matching_revision_writes"] = json!(0);
+            resolved["unchanged_refresh"] = json!(true);
+            return Ok(resolved);
+        }
+        let mut proposed = resolved["definition"].take();
+        proposed
+            .as_object_mut()
+            .context("missing H90 program")?
+            .remove("settings_sha256");
+        Ok(
+            json!({"format":"rigzen.h90.program-review","version":1,"review_id":review_id,
+            "proposed":proposed,"manual_controls":manual,"changes":summary,
+            "requires_unchanged_refresh":true,"matching_revision_writes":0,"device_writes":0,
+            "device_access":false,"device_write_allowed":false,"saved":false,"hardware_verified":false}),
         )
     }
 

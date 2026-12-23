@@ -23,6 +23,15 @@ struct Empty {}
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct Resolution {
+    /// Complete inline live tone exported by h90_controls.
+    tone_yaml: String,
+    /// After reviewing and obtaining an unchanged refresh, the prior review_id.
+    accept: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Change {
     /// Effect side A or B from h90_controls.
     side: char,
@@ -355,6 +364,29 @@ impl Server {
     }
 
     #[tool(
+        description = "Review a full H90 live tone including manual changes. After a separately authorized unchanged refresh, supply the prior review_id as accept for independent YAML. No hardware access or save. Cancels pending edits.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    fn h90_resolve(&self, Parameters(input): Parameters<Resolution>) -> Response {
+        Ok(self.call(|s| {
+            if let Some(log) = &mut s.journal {
+                log.pending = None;
+                ensure!(
+                    !log.stopped,
+                    "H90 session stopped. Inspect the journal before continuing"
+                );
+            }
+            let tone = LiveTone::parse(input.tone_yaml.as_bytes())?;
+            s.session
+                .resolve_program(&s.library, &tone, input.accept.as_deref())
+        }))
+    }
+
+    #[tool(
         description = "Preview 1 to 64 changes, a complete tone_yaml, restore, exercise_knobs, exercise_positions, or save_trial for the checked working proposal immediately after recall. Set exercise with changes for a reversible test, including exact exercise_only probes. For exercise_positions use exact position_trial entries from h90_controls, or one additional_position_trial alone. An additional_measured_point is working-only. Use measured raw values or the exact display_choices from h90_controls for subsequent edits. Complete tones revert omitted edits and protect manual changes. Check save_projection before auditioning. Saving requires separate review. This replaces the previous preview. No device access.",
         annotations(
             read_only_hint = false,
@@ -556,7 +588,8 @@ mod tests {
             assert!(router.has_route("h90_save_preview"));
             assert!(router.has_route("h90_assignment_draft"));
             assert!(!router.has_route("h90_save"));
-            assert_eq!(router.list_all().len(), 4 + 2 * usize::from(attached));
+            assert!(router.has_route("h90_resolve"));
+            assert_eq!(router.list_all().len(), 5 + 2 * usize::from(attached));
         }
         let changes = json!([{"side":"A","control":"Gain","value":-1},{"side":"B","control":"Mix","value":35}]);
         let parse = |data| serde_json::from_value::<Preview>(data);

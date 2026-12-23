@@ -194,6 +194,9 @@ For the first clean amp and plate request, search the models declared by the tar
 
 ### P1 Keep the accepted sound
 
+- [x] [Resolve and rehearse an H90 program offline](h90.md#keep-an-independent-h90-program). Build all nine ordered pairs of Room, Spring and Rotary with both routes in synthetic tests. Preserve supported mappings, exact tempo and linked timing fields. Drop the example library, bind new simulated identities, compare saved and recalled settings and repeat without configuration changes.
+- [x] [Review supported hand edits](h90-native.md#accept-working-settings-offline) against the pinned program and full working history. Require an unchanged refresh after review for export. Keep live protections and save approval separate.
+- [ ] With separate hardware approval, validate independent H90 deployment on a replacement. Check the actual saved readback, working recall, controller response and sound. Track layouts that still require examples.
 - [x] [Resolve and rehearse a QC sound offline](source.md#keep-an-accepted-qc-sound). Accept the verified values, remove the synthetic editing history, rebuild on a fresh simulated QC and confirm an exact recall and zero configuration changes on repeat. Identify session and asset dependencies that prevent independent export.
 - [ ] With separate hardware approval, verify replacement on a different QC using fresh bindings, save and recall checks and a listening comparison.
 - [x] Exercise a separate QC-only save review, fresh preflight, single creation, switch away and verified recall against synthetic device observations. Refuse a changed grid, pending manual differences or an alternate with MIDI.
