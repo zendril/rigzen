@@ -14,6 +14,47 @@ pub struct Initialization<'a> {
 
 pub struct InitPermit<'a>(Initialization<'a>);
 
+impl Playlist {
+    // The H90 assigns real IDs to both empty sides on import. Only a complete
+    // target inventory can establish the Thru binding and their uniqueness.
+    pub(super) fn recognize_imported_inits(&mut self) -> Result<()> {
+        let profile = self.device_profile()?;
+        let Some(thru) = profile.effect_reference(crate::h90::models::BOOK.thru.name) else {
+            return Ok(());
+        };
+        let mut recognized = Vec::new();
+        for (&slot, entry) in &self.entries {
+            if entry.blank
+                || entry.catalog_only
+                || entry.name != "INIT Program"
+                || entry.codes != [0, 0]
+                || !entry.ids.references.iter().all(|r| r == thru)
+                || !profile.owns_scope(&entry.ids.scope)
+                || builder::empty(&entry.ids)?.as_slice() != entry.raw.as_ref()
+            {
+                continue;
+            }
+            let mut reserved = BTreeSet::from([self.list.clone(), EMPTY.to_owned()]);
+            profile.reserve(&mut reserved);
+            for (&other, row) in &self.entries {
+                if other != slot {
+                    row.ids.reserve(&mut reserved);
+                }
+            }
+            if entry.ids.ensure_fresh(&reserved).is_ok() {
+                recognized.push(slot);
+            }
+        }
+        for slot in recognized {
+            self.entries
+                .get_mut(&slot)
+                .context("missing INIT slot")?
+                .blank = true;
+        }
+        Ok(())
+    }
+}
+
 impl<'a> Initialization<'a> {
     /// Construct an empty program from the current target's independent
     /// effect directory. A staged file may supply only the fresh program ID.
@@ -158,8 +199,15 @@ impl<'a> Initialization<'a> {
         state.require_known_start()?;
         let saved = &state.entries[&self.slot];
         let init = state.init_digest(self.slot)?;
-        // Firmware can assign a new program ID. It cannot change any other
-        // bytes or alias an occupied program or another role.
+        // An imported INIT may acquire three new identities. A side must
+        // never reuse the staged program ID or any pre-import identity.
+        if saved.ids.sides != [EMPTY, EMPTY] {
+            saved.ids.ensure_fresh(&self.target.reserved())?;
+            ensure!(
+                !saved.ids.sides.contains(&self.candidate.ids.program),
+                "INIT side reused the staged program identity"
+            );
+        }
         ensure!(
             saved.ids.scope == self.candidate.ids.scope
                 && saved.ids.references == self.candidate.ids.references
@@ -210,6 +258,8 @@ impl<'a> Initialization<'a> {
             let mut state = self.target.clone();
             let mut ids = received.ids;
             ids.program = synthetic(&format!("simulated INIT/{}", self.id));
+            ids.sides =
+                ["a", "b"].map(|side| synthetic(&format!("simulated INIT/{side}/{}", self.id)));
             let saved =
                 Entry::decode_target(builder::empty(&ids)?.into(), state.device_profile()?)?;
             let response = packet::simulated_response(
@@ -219,6 +269,7 @@ impl<'a> Initialization<'a> {
                 &saved,
             )?;
             state.entries.insert(self.slot, saved);
+            state.recognize_imported_inits()?;
             state.manifest = Some(digest(b"simulated H90 INIT"));
             self.check_after(&state, Some(&response))?;
             ensure!(

@@ -10,6 +10,58 @@ fn occupied() -> Result<Playlist> {
 }
 
 #[test]
+fn imported_init_requires_canonical_bytes_and_three_unique_device_ids() -> Result<()> {
+    let target = occupied()?;
+    let plan = Initialization::prepare(&target, 94, None)?;
+    let mut ids = plan.candidate.ids.clone();
+    ids.program = synthetic("imported program");
+    ids.sides = [synthetic("imported A"), synthetic("imported B")];
+    let observed = |ids: &Ids, alter_label: bool| -> Result<Playlist> {
+        let mut state = target.clone();
+        let mut raw = builder::empty(ids)?;
+        if alter_label {
+            let at = raw.windows(7).position(|v| v == b"Default").unwrap();
+            raw[at] = b'X';
+        }
+        let entry = Entry::decode_target(raw.into(), target.device_profile()?)?;
+        assert!(
+            !entry.blank,
+            "an isolated saved file cannot establish a blank"
+        );
+        state.entries.insert(94, entry);
+        state.recognize_imported_inits()?;
+        Ok(state)
+    };
+    let after = observed(&ids, false)?;
+    let saved = &after.entries[&94];
+    let reply = packet::simulated_response(&target.list, 94, &target.entries[&94], saved)?;
+    plan.check_after(&after, Some(&reply))?;
+    assert!(Initialization::prepare(&after, 94, None)?.frame.is_none());
+    assert!(observed(&ids, true)?.init_digest(94).is_err());
+    for replacement in [
+        EMPTY.to_owned(),
+        ids.program.clone(),
+        ids.sides[0].clone(),
+        ids.references[0].clone(),
+        target.entries[&99].ids.program.clone(),
+    ] {
+        let mut bad = ids.clone();
+        bad.sides[1] = replacement;
+        assert!(observed(&bad, false)?.init_digest(94).is_err());
+    }
+    for replacement in [
+        plan.candidate.ids.program.clone(),
+        target.entries[&94].ids.program.clone(),
+        target.entries[&94].ids.sides[0].clone(),
+    ] {
+        let mut reused = ids.clone();
+        reused.sides[1] = replacement;
+        assert!(plan.check_after(&observed(&reused, false)?, None).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn round_trip_and_idempotence_preserve_the_other_98_entries() -> Result<()> {
     for slot in [1, 94, 99] {
         let mut target = occupied()?;

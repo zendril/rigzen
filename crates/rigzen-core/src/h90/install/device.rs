@@ -328,6 +328,7 @@ impl Playlist {
         }
         self.catalog.merge_references(&profile.references)?;
         self.profile = Some(profile);
+        self.recognize_imported_inits()?;
         Ok(self)
     }
 }

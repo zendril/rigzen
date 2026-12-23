@@ -157,7 +157,7 @@ For the first clean amp and plate request, search the models declared by the tar
 - [x] [Rehearse all 5,625 ordered H90 pairs](h90-native.md#check-coverage) in series and parallel. The tested library provided 63 algorithms on both sides directly. Another 12 required explicit controller removal on one side. Check native encoding and unchanged revisions separately from selection and recall.
 - [x] [Make a variation from a saved H90 program](h90-native.md#make-a-variation-from-a-saved-h90-program). Verify exact reconstruction, revised routing, unchanged assignments, zero-change repeats and simulated creation for all 98 populated programs in a private playlist. Reject INIT. Recheck adoption, routing, assignment preservation and repeat requests on a later full playlist of 99 populated programs.
 - [x] [Rehearse direct H90 slot initialization](h90.md#initialize-an-inactive-h90-slot) without a device. Rebuild an observed INIT with its original identities, simulate replacing one inactive program and verify zero writes on repeat.
-- [ ] Verify direct initialization over an occupied, backed-up position on hardware. Confirm the saved INIT, the unchanged working sound and all other 98 programs before reusing the slot.
+- [x] Verify direct initialization of two backed-up, occupied H90 positions on Windows. For each import, match the notification and independent INIT readback, verify the working sound and the other 98 programs remained unchanged, and check that repeat review requires zero writes.
 - [x] [Save and recall 38 library programs](h90-native.md#repeatable-hardware-checks) covering all 75 algorithms plus Thru. Verify both routes, 38 returns to the original selection and preservation of all unrelated saved programs. The comparison matched 891 of 911 knob readings and all 311 controller records.
 - [x] [Change Hall A Mod Level](h90-native.md#try-a-reversible-hall-edit) from 25 to 50 on a recalled library program. Verify zero writes on repeat, the exact reversal, unchanged assignments and all 99 saved programs. Return to the starting program with identical working data.
 - [x] [Refine all 75 algorithms after recall](h90-native.md#working-control-results). Verify at least one effect-specific knob on every algorithm with knobs, plus gain and bypass on Mute. Exercise both sides, unchanged repeats, full reversals and returns. Compare all 99 saved programs during each trial.
@@ -236,7 +236,7 @@ This table describes the development branch. The public prerelease above has a s
 | QC construction, save and reload | Windows verified for the tested rig | Both amp paths, eight scenes, levels, switches, bypass, one preset-load PC, a named save and actual H90 selection after returning. |
 | [One reviewed QC installation](qc-usb.md#install-and-verify-a-paired-qc-preset) | Windows verified for the tested rig | One run selected a vacant position, built and saved the preset, switched away and verified the returning grid and automatic H90 recall. |
 | [Two-program H90 installation](install.md#review-two-h90-programs-together) | Windows verified for the tested pair | One ordered run checked the first save before the second. Fresh observations verified both active programs. |
-| [One combined installation](install.md#review-one-complete-installation) | Interrupted on hardware | Both saves passed. The first direct recall failed the quiet check. Handling of the observed [selection notifications](h90.md#check-selection-notifications) has passed offline checks. One continuous run remains open. |
+| [One combined installation](install.md#review-one-complete-installation) | Windows verified for the tested rig | One uninterrupted run verified both H90 saves and direct recalls, [selection notifications](h90.md#check-selection-notifications), the QC build and save, and both devices after switching away and back. |
 | [Full trial audit](install.md#audit-a-complete-rig) | Windows observations and offline replay verified | Separate vacant destinations, fresh recall of both roles and a manual scene pairing. Only the intended QC record and two H90 programs changed. |
 | [Complete clean-target acceptance](#acceptance-test-for-rebuilding-a-complete-rig) | Open | The separate-slot demonstration kept earlier sounds in place. A demonstration with the sounds absent remains open. |
 | Recovery and audio | Partial | Verified backups of observations, local revisions and supported undo. No general device restore, automatic rollback or listening verdict. |
@@ -299,9 +299,8 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 
 ### Deferred installation and distribution milestones
 
-1. Verify the direct H90 selection windows and the entire `rig-install` sequence in one uninterrupted Windows run on new approved destinations. Preserve the previous trials.
-2. Complete the clean-target acceptance test, documenting any missing licenses, external assets, independent QC saved evidence and recovery limits.
-3. Expand supported device profiles and native editing only with verified settings and preservation checks. Validate macOS hardware and prepare the next distributable release.
+1. Complete the clean-target acceptance test, documenting any missing licenses, external assets, independent QC saved evidence and recovery limits.
+2. Expand supported device profiles and native editing only with verified settings and preservation checks. Validate macOS hardware and prepare the next distributable release.
 
 ## Private profiles and verified captures (0.2 development)
 
@@ -433,7 +432,7 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 - [x] Validate the combined read-only survey and its host time records on Windows. Confirm continuity of the original preset and H90 working state.
 - [x] Prepare one joint review, reject known prior sounds by default, recheck the QC before either import and bind the installed roles to the exact QC sequence. Test both H90 recalls, early stops and replay using synthetic transports.
 - [x] [Inspect an interrupted direct recall](install.md#inspect-an-interrupted-direct-h90-recall) with a separate recorded survey. Recheck both imports, the exact intent and any preceding role. Distinguish a later matching program from an unverified delivery. Test both interruption points offline.
-- [ ] Verify both guarded USB Program Changes in one uninterrupted Windows `rig-install` session. Confirm no other device or unknown mapping is affected.
+- [x] Verify both guarded USB Program Changes in one uninterrupted Windows `rig-install` session on an isolated, confirmed MIDI path. Match each notification pair with an independent working read and verify all 99 saved programs after each recall.
 - [x] Verify one continuous paired H90 creation on approved INIT destinations and collect fresh active readback after both saves. Only the two reviewed positions changed.
 - [x] Verify both new H90 programs after independent MIDI recalls on Windows. Supported active controls, properties, routing and mappings matched. All 99 saved files and playlist entries matched the final archive after both imports.
 - [x] Build and verify supported controls, scene assignments, labels, colors, bypass and a full scene cycle on the unsaved Windows QC grid. End in A and compare every working observation against the reviewed steps. Report missing on-load MIDI separately from the pending name.
@@ -452,6 +451,8 @@ A new sound that uses known capabilities should need only a definition. Reuse th
 ## Acceptance test for rebuilding a complete rig
 
 A Windows trial rebuilt all three sounds from a source-only checkout in different, previously unused positions. Both pairings matched after save and recall. Each new H90 program had independent program and side identities. All 255 other QC directory records and 97 other H90 programs were preserved. This covers the separate-slot case. The earlier sounds were still present. The interrupted direct recall required independent observations and a separate selection for the second program before starting the QC installation.
+
+A subsequent [combined installation](install.md#review-one-complete-installation) on the same devices passed both direct recalls and the full QC save and return in one run. Two fresh QC reads bracketing an H90 playlist read matched the source settings. The initial search covered one working grid and one saved playlist. Device-wide absence and manual pairing for this run remain unverified.
 
 - [ ] From a clean checkout of a versioned collection and a compatible Rigzen installation, rebuild one dual-amp, eight-scene QC preset and two saved H90 programs. Keep this item open until the complete hardware demonstration below passes.
 

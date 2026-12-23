@@ -1,6 +1,6 @@
 //! Strict bindings for an entire saved playlist. An INIT-looking title is
-//! never sufficient. Require the empty table shapes, null side identities,
-//! a shared empty-effect reference and a separate user-pinned native digest.
+//! never sufficient. Factory blanks have null side identities. Imported
+//! blanks require full target validation and an exact canonical rebuild.
 use super::{Buffer, Catalog, Definition, EMPTY, Ids, canonical_id, synthetic};
 use crate::{
     capture, digest,
