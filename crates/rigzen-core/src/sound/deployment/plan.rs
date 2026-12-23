@@ -57,6 +57,13 @@ fn resolution(state: Finding) -> &'static str {
     }
 }
 
+#[derive(Serialize)]
+pub(super) struct Position {
+    pub observed: Finding,
+    pub state: Finding,
+    pub action: Action,
+}
+
 pub(super) fn build(
     layout: &Layout,
     items: &[Member],
@@ -64,7 +71,8 @@ pub(super) fn build(
     inventory: &Inventory<'_>,
     dependencies: Value,
     layout_sha256: String,
-) -> Result<Value> {
+) -> Result<(Value, Vec<Position>)> {
+    let mut positions = Vec::with_capacity(items.len());
     let mut graph = Graph::default();
     let mut blockers: BTreeSet<String> = serde_json::from_value(dependencies["blockers"].clone())?;
     let mut conflicts = BTreeSet::new();
@@ -133,6 +141,11 @@ pub(super) fn build(
                 Action::Blocked
             }
         };
+        positions.push(Position {
+            observed,
+            state,
+            action,
+        });
         let mut after = vec![format!("dependencies/{target}")];
         after.extend(item.references.iter().map(|p| step(p)));
         let id = step(key);
@@ -204,5 +217,5 @@ pub(super) fn build(
     });
     result.sort_all_objects();
     result["review_sha256"] = fingerprint("deployment-review-v1", &result)?.into();
-    Ok(result)
+    Ok((result, positions))
 }

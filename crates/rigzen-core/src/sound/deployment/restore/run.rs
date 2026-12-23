@@ -131,6 +131,7 @@ impl Job {
         let cursor = progress.completed.len();
         let mut remaining = Vec::new();
         let mut actions = Vec::new();
+        let mut outcomes = BTreeMap::new();
         for (index, step) in graph.steps.iter().enumerate() {
             let state = if index < cursor {
                 Phase::Complete
@@ -165,6 +166,21 @@ impl Job {
                 remaining.push(json!({"id":step.id,"action":next,"depends_on":step.depends_on}));
             }
             let member = graph.member(self, &step.id);
+            if let Some(m) = member {
+                use coverage::Evidence;
+                let status = if uncertain {
+                    Evidence::Uncertain
+                } else if problem.is_some() {
+                    Evidence::Held
+                } else if state == Phase::Complete {
+                    Evidence::SimulatedComplete
+                } else if matches!(state, Phase::ReadbackVerified | Phase::PersistenceVerified) {
+                    Evidence::SimulatedReadback
+                } else {
+                    Evidence::Pending
+                };
+                outcomes.insert(m.key().to_owned(), status);
+            }
             let disposition = if let Some(issue) = problem {
                 json!(issue)
             } else if uncertain {
@@ -180,6 +196,10 @@ impl Job {
             );
         }
         let complete = issues.is_empty() && cursor == graph.steps.len();
+        let observations = fingerprint("simulated-receiver-view", &fresh.slots)?;
+        let configuration =
+            coverage::Report::new(&self.layout, &self.members, &self.scope, &graph.review)?
+                .rehearsal(outcomes, &issues, complete, log.head(), &observations)?;
         Ok(json!({
             "format":"rigzen.restore-rehearsal","version":1,"scope":self.scope,
             "mode":"simulation","simulation_complete":complete,"steps":actions,
@@ -189,7 +209,7 @@ impl Job {
             "reconciled":progress.reconciled,"journal_head":log.head(),
             "review_sha256":graph.review["review_sha256"],"full_replay":mode==Mode::Audit,
             "receiver_bindings":log.original.units,
-            "observations_sha256":fingerprint("simulated-receiver-view",&fresh.slots)?,
+            "observations_sha256":observations,"configuration_coverage":configuration,
             "recall_strategy":"reopen_independent_simulated_storage_by_position",
             "additional_persistent_writes":0,
             "physical_blockers":graph.review["blockers"],

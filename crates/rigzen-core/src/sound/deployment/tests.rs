@@ -164,6 +164,10 @@ fn matching_replay_skips_all_and_unrelated_records_are_untouched() -> Result<()>
     }
     let next = run(&config, Scope::Rig, &simulated(json!(records), json!({}))?)?;
     assert_eq!(next["summary"]["matching"], 4);
+    assert_eq!(
+        next["configuration_coverage"]["sound_outcomes"]["projected_match"],
+        4
+    );
     assert_eq!(next["summary"]["proposed_creates"], 0);
     assert!(
         !next["blockers"]
@@ -314,6 +318,14 @@ fn a_plan_keeps_unresolved_drafts_and_firmware_changes_blocked() -> Result<()> {
         |_| Ok(crate::tone::example()?.into_bytes()),
     )?;
     assert_eq!(action(&report, "clean")["detail"]["state"], "unresolved");
+    let qc = &report["configuration_coverage"]["devices"]["qc"]["prerequisites"];
+    assert_eq!(qc["same_profile"], false);
+    assert_eq!(qc["target_firmware"], "4.2.0");
+    assert_eq!(qc["installed_firmware_verified"], false);
+    assert_eq!(
+        report["configuration_coverage"]["members"]["clean"]["definition"]["resolved"],
+        false
+    );
     assert_eq!(report["summary"]["proposed_creates"], 0);
     assert!(report["placement_projection"].is_null());
     assert!(

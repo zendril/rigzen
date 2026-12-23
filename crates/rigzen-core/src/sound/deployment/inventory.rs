@@ -215,6 +215,10 @@ impl<'a> Inventory<'a> {
         })
     }
 
+    pub(super) fn simulated(&self) -> bool {
+        self.simulation.is_some()
+    }
+
     pub(super) fn describe(&self) -> Value {
         let mode = match &self.simulation {
             Some(s) if s.empty => "simulate_empty",

@@ -12,6 +12,8 @@ use std::{
 #[derive(Args)]
 #[command(group(clap::ArgGroup::new("operation").args(["start","resume","audit"])))]
 pub(super) struct Inputs {
+    /// Versioned rigzen.deployment YAML or JSON.
+    layout: PathBuf,
     #[command(flatten)]
     sources: deployment::Sources,
     /// Dedicated private restore journal. With no operation flag, inspect only.
@@ -61,11 +63,13 @@ impl Inputs {
         } else {
             None
         };
-        let job = self.sources.load(|bytes, scope, review, layout| {
-            Job::prepare(bytes, scope, review, |file| {
-                deployment::member(layout, file)
-            })
-        })?;
+        let job = self
+            .sources
+            .load(&self.layout, |bytes, scope, review, layout| {
+                Job::prepare(bytes, scope, review, |file| {
+                    deployment::member(layout, file)
+                })
+            })?;
         let mut roots = BTreeMap::from([(Area::Journal, self.journal)]);
         if let Some(q) = self.qc_sim {
             roots.insert(Area::Qc, q);

@@ -13,7 +13,7 @@ pub(super) struct Part {
     pub algorithm: String,
     label: String,
     code: u32,
-    properties: Properties,
+    pub(super) properties: Properties,
     controls: Settings,
     objects: Vec<NamedObject>,
     assignments: Vec<Controller>,

@@ -5,9 +5,6 @@ use super::*;
 use crate::h90;
 
 impl Member {
-    pub(super) fn key(&self) -> &str {
-        &self.sound.logical_id.0
-    }
     pub(super) fn area(&self) -> Area {
         match self.place {
             Place::Qc { .. } => Area::Qc,

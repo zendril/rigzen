@@ -24,10 +24,14 @@ struct Devices {
     qc: Option<Quad>,
     h90: Option<Pedal>,
 }
+pub(super) type Requirements = BTreeMap<String, BTreeMap<String, String>>;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Quad {
     family: String,
+    #[serde(default)]
+    requirements: Requirements,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -37,6 +41,8 @@ struct Pedal {
     channel: u8,
     #[serde(default)]
     first_pc: u8,
+    #[serde(default)]
+    requirements: Requirements,
 }
 fn first_channel() -> u8 {
     1
@@ -115,6 +121,17 @@ impl Place {
 }
 
 impl Layout {
+    pub(super) fn requirements(&self, device: Device) -> Option<&Requirements> {
+        match device {
+            Device::Qc => self.devices.qc.as_ref().map(|q| &q.requirements),
+            Device::H90 => self.devices.h90.as_ref().map(|h| &h.requirements),
+        }
+    }
+
+    pub(super) fn pedal_mapping(&self) -> Option<(u8, u8)> {
+        self.devices.h90.as_ref().map(|h| (h.channel, h.first_pc))
+    }
+
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let layout: Self = source::change_document(bytes)?;
         ensure!(
@@ -137,6 +154,11 @@ impl Layout {
             );
         } else {
             ensure!(layout.programs.is_empty(), "declare the H90 device");
+        }
+        for device in [Device::Qc, Device::H90] {
+            if let Some(settings) = layout.requirements(device) {
+                coverage::validate(device, settings)?;
+            }
         }
         let mut sources = BTreeSet::new();
         let mut locations = BTreeSet::new();

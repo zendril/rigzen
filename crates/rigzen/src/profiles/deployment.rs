@@ -7,11 +7,9 @@ use rigzen_core::sound::{
 };
 use std::fs;
 
-#[derive(Args)]
+#[derive(Args, Default, PartialEq)]
 #[command(group(clap::ArgGroup::new("selection").args(["sound","device","setlist","collection"])))]
 pub(super) struct Sources {
-    /// Versioned rigzen.deployment YAML or JSON.
-    layout: PathBuf,
     /// Plan one logical sound and its prerequisites.
     #[arg(long)]
     sound: Option<String>,
@@ -46,6 +44,22 @@ pub(super) struct Sources {
 
 #[derive(Args)]
 pub(super) struct Inputs {
+    /// Versioned rigzen.deployment YAML or JSON.
+    layout: PathBuf,
+    #[command(flatten)]
+    options: Options,
+}
+
+#[derive(Args)]
+pub(super) struct Coverage {
+    /// Optional deployment layout. Omit for the capability reference.
+    layout: Option<PathBuf>,
+    #[command(flatten)]
+    options: Options,
+}
+
+#[derive(Args, Default, PartialEq)]
+struct Options {
     #[command(flatten)]
     sources: Sources,
     /// Checked QC target archive. Repeat once per setlist.
@@ -67,6 +81,35 @@ pub(super) struct Inputs {
 
 impl Inputs {
     pub(super) fn review(self) -> Result<Value> {
+        self.options.plan(&self.layout)
+    }
+}
+
+impl Coverage {
+    pub(super) fn review(mut self) -> Result<Value> {
+        if let Some(layout) = self.layout {
+            let mut plan = self.options.plan(&layout)?;
+            return Ok(plan["configuration_coverage"].take());
+        }
+        let device = self.options.sources.device.take().map(device);
+        ensure!(
+            self.options == Options::default(),
+            "supply a deployment layout for selection or evidence options"
+        );
+        Ok(deployment::capabilities(device))
+    }
+}
+
+fn device(name: String) -> Device {
+    if name == "qc" {
+        Device::Qc
+    } else {
+        Device::H90
+    }
+}
+
+impl Options {
+    fn plan(self, layout: &Path) -> Result<Value> {
         let qc = self
             .qc_capture
             .iter()
@@ -82,7 +125,7 @@ impl Inputs {
         } else {
             Inventory::archives(&qc, h90.as_ref(), baseline.as_ref())?
         };
-        self.sources.load(|bytes, scope, review, layout| {
+        self.sources.load(layout, |bytes, scope, review, layout| {
             deployment::plan(bytes, scope, &inventory, review, |file| {
                 member(layout, file)
             })
@@ -119,6 +162,7 @@ pub(super) fn member(layout: &Path, relative: &str) -> Result<Vec<u8>> {
 impl Sources {
     pub(super) fn load<T>(
         self,
+        layout: &Path,
         build: impl FnOnce(&[u8], Scope, &Review<'_>, &Path) -> Result<T>,
     ) -> Result<T> {
         let scope = if let Some(key) = self.sound {
@@ -127,17 +171,13 @@ impl Sources {
             Scope::Collection(name)
         } else if let Some(name) = self.setlist {
             Scope::Setlist(name)
-        } else if let Some(device) = self.device {
-            Scope::Device(if device == "qc" {
-                Device::Qc
-            } else {
-                Device::H90
-            })
+        } else if let Some(name) = self.device {
+            Scope::Device(device(name))
         } else {
             Scope::Rig
         };
-        let bytes = private_files::read(&self.layout)?;
-        let layout = self.layout.canonicalize()?;
+        let bytes = private_files::read(layout)?;
+        let layout = layout.canonicalize()?;
         let qc_target = self.qc_target.as_deref().map(target).transpose()?;
         let h90_target = self.h90_target.as_deref().map(target).transpose()?;
         let catalog = tone::snapshot(self.catalog.as_deref(), None)?;

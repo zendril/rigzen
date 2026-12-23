@@ -168,6 +168,63 @@ fn check_profile_server(f: &Fixture, flags: &[&str], mutate: &str) {
 }
 
 #[test]
+fn configuration_coverage_is_scoped_read_only_and_identical_in_cli_plan_and_mcp() {
+    let f = Fixture::empty();
+    let base = f.json(&["profiles", "coverage"]);
+    assert_eq!(base["format"], "rigzen.configuration-capabilities");
+    assert_eq!(base["classifications"].as_object().unwrap().len(), 5);
+    assert_eq!(
+        base["devices"]["qc"]["global_io"]["classification"],
+        "requires_manual_provisioning"
+    );
+    let pedal = f.json(&["profiles", "coverage", "--device", "h90"]);
+    assert!(pedal["devices"].get("qc").is_none());
+    f.fail(
+        &["profiles", "coverage", "--simulate-empty"],
+        "supply a deployment layout",
+    );
+    fs::write(f.0.join("room.yaml"), rigzen_core::h90::tone::EXAMPLE).unwrap();
+    let layout = "format: rigzen.deployment\nversion: 1\ndevices:\n  h90:\n    family: h90\n    channel: 6\n    requirements:\n      global_midi: {input: DIN}\nprograms:\n  room: {source: room.yaml, slot: 12}\n";
+    fs::write(f.0.join("layout.yaml"), layout).unwrap();
+    let args = [
+        "profiles",
+        "coverage",
+        "layout.yaml",
+        "--device",
+        "h90",
+        "--simulate-empty",
+    ];
+    let actual = f.json(&args);
+    let plan = f.json(&[
+        "profiles",
+        "deployment",
+        "layout.yaml",
+        "--device",
+        "h90",
+        "--simulate-empty",
+    ]);
+    assert_eq!(actual, plan["configuration_coverage"]);
+    assert_eq!(
+        actual["devices"]["h90"]["requirements"][0]["expected"],
+        "DIN"
+    );
+    assert_eq!(
+        actual["devices"]["h90"]["requirements"][0]["verified"],
+        false
+    );
+    assert_eq!(actual["full_device_restore_complete"], false);
+    assert_eq!(actual["device_writes"], 0);
+    f.ok(&[&args[..], &["--out", "result.json"]].concat());
+    assert_eq!(get(&f.0.join("result.json")), actual);
+    f.fail(
+        &[&args[..], &["--out", "layout.yaml"]].concat(),
+        "without overwriting",
+    );
+    assert_eq!(fs::read_to_string(f.0.join("layout.yaml")).unwrap(), layout);
+    check_profile_server(&f, &args, "layout.yaml");
+}
+
+#[test]
 fn restore_reopens_simulated_saves_across_processes_and_shares_read_only_mcp() {
     let f = Fixture::empty();
     f.ok(&["source", "example", "--out", "sample"]);
@@ -214,6 +271,14 @@ fn restore_reopens_simulated_saves_across_processes_and_shares_read_only_mcp() {
     let result = f.json(&[args, &["--resume"]].concat());
     assert_eq!(result["simulated_saves_this_run"], 1);
     assert_eq!(result["reconciled"], json!(["sound/room"]));
+    assert_eq!(
+        result["configuration_coverage"]["sound_outcomes"]["simulated_complete"],
+        3
+    );
+    assert_eq!(
+        result["configuration_coverage"]["full_device_restore_complete"],
+        false
+    );
     assert_eq!(result["simulation_complete"], true);
     assert_eq!(result["saved_on_device"], false);
     assert_eq!(fs::read(&pedal).unwrap(), saved);

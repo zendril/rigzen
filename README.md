@@ -157,6 +157,8 @@ Run `rigzen profiles recovery collection.json --collection` to [review the whole
 
 To [plan a managed rig](docs/install.md#plan-a-managed-rig), version the desired QC setlists, H90 slots and shared MIDI relationships in `rig.yaml`. Run `rigzen profiles deployment rig.yaml --simulate-empty` for a placement rehearsal or supply private target archives to compare existing positions. Planning stays offline and grants no permission to replace a sound.
 
+Check [configuration coverage](docs/install.md#check-configuration-coverage) with `rigzen profiles coverage rig.yaml`. See which settings Rigzen can reconstruct, which depend on archived evidence and which need manual setup. Keep expected device-wide settings alongside the sound references in your private layout.
+
 Use [the restore rehearsal](docs/install.md#rehearse-a-restore-and-resume-it) to rebuild either simulated device or both from the layout. Interrupt a save, reopen the private journal and verify that a resume preserves matching sounds. Physical recovery still requires separate device evidence.
 
 Use a [firmware review and installation rehearsal](docs/install.md) to check the complete collection from its index and declared source files alone.

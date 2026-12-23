@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod configuration;
 use configuration::Layout;
+mod coverage;
+pub use coverage::capabilities;
 mod inventory;
 pub(crate) use inventory::Finding;
 pub use inventory::Inventory;
@@ -17,7 +19,7 @@ pub mod restore;
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize, PartialOrd, Ord, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Device {
     Qc,
@@ -53,6 +55,10 @@ struct Member {
 }
 
 impl Member {
+    fn key(&self) -> &str {
+        &self.sound.logical_id.0
+    }
+
     fn resolve(
         layout: &Layout,
         scope: &Scope,
@@ -141,14 +147,19 @@ pub fn plan(
     read: impl FnMut(&str) -> Result<Vec<u8>>,
 ) -> Result<Value> {
     let (layout, members, dependencies) = resolve(bytes, &scope, review, read)?;
-    plan::build(
+    let (mut result, positions) = plan::build(
         &layout,
         &members,
-        scope,
+        scope.clone(),
         inventory,
         dependencies,
         digest(bytes),
-    )
+    )?;
+    // Coverage is an independent report. Keep the v1 review fingerprint
+    // stable so adding a reporting capability cannot invalidate journals.
+    result["configuration_coverage"] =
+        coverage::Report::new(&layout, &members, &scope, &result)?.plan(inventory, &positions)?;
+    Ok(result)
 }
 
 fn resolve(

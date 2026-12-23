@@ -167,7 +167,7 @@ impl Job {
         let inventory = Inventory::simulation(&serde_json::to_vec(&json!({
             "format":"rigzen.deployment-simulation","version":1,"records":rows
         }))?)?;
-        let review = plan::build(
+        let (review, _) = plan::build(
             &self.layout,
             &self.members,
             self.scope.clone(),

@@ -28,6 +28,10 @@ pub(crate) struct PortableProgram {
 }
 
 impl PortableProgram {
+    pub(crate) fn kill_dry_sources(&self) -> BTreeMap<&'static str, Option<bool>> {
+        crate::h90::source::kill_dry_sources(&self.program, &self.a.properties, &self.b.properties)
+    }
+
     /// Compare the entire independent program with a saved playlist entry
     /// whose references were resolved by the target effect directory.
     pub(in crate::h90) fn matches_saved(&self, bytes: &[u8], names: [&str; 2]) -> Result<bool> {

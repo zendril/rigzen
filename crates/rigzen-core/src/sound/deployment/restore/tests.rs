@@ -89,6 +89,14 @@ fn clean_receivers_replacements_and_partial_loss_need_only_the_missing_creations
     let mut storage = Memory::default();
     let first = storage.start(&job)?;
     assert_eq!(first["simulation_complete"], true);
+    let coverage = &first["configuration_coverage"];
+    assert_eq!(coverage["simulation_complete"], true);
+    assert_eq!(coverage["full_device_restore_complete"], false);
+    assert_eq!(coverage["sound_outcomes"]["simulated_complete"], 4);
+    assert_eq!(
+        coverage["members"]["room"]["physical_restore_verified"],
+        false
+    );
     assert_eq!(first["simulated_saves_this_run"], 4);
     assert_eq!(first["additional_persistent_writes"], 0);
     assert_eq!(first["device_writes"], 0);
@@ -98,6 +106,7 @@ fn clean_receivers_replacements_and_partial_loss_need_only_the_missing_creations
     let before = storage.data.clone();
     for mode in [Mode::Inspect, Mode::Audit, Mode::Resume] {
         let report = job.run(&mut storage, mode, None)?;
+        assert_eq!(&report["configuration_coverage"], coverage);
         assert_eq!(report["simulation_complete"], true);
         assert_eq!(report["simulated_saves_this_run"], 0);
         assert_eq!(report["remaining"], json!([]));
@@ -142,11 +151,24 @@ fn every_save_boundary_reconciles_or_stops_without_a_second_publication() -> Res
             let result = job.run(&mut storage, Mode::Resume, None)?;
             if phase == Intent {
                 assert_eq!(sound(&result, key)["state"], "delivery_uncertain");
+                assert_eq!(
+                    result["configuration_coverage"]["members"][key]["evidence"],
+                    "uncertain"
+                );
+                assert_eq!(result["configuration_coverage"]["issues"], result["issues"]);
                 assert_eq!(result["recovery_required"], true);
                 assert_eq!(result["remaining"], json!([]));
                 assert_eq!(storage.writes, earlier);
             } else {
                 if phase == AfterSave {
+                    assert_eq!(
+                        paused["configuration_coverage"]["members"][key]["evidence"],
+                        "uncertain"
+                    );
+                    assert_eq!(
+                        result["configuration_coverage"]["members"][key]["evidence"],
+                        "simulated_complete"
+                    );
                     assert_eq!(sound(&paused, key)["next"], "reconcile_and_verify");
                     assert_eq!(sound(&result, key)["reconciled"], true);
                 }
@@ -330,6 +352,10 @@ fn protected_or_corrupted_positions_and_missing_pedal_dependencies_block_the_who
     s.replace(Area::Qc);
     let conflict = s.start(&job()?)?;
     assert_eq!(conflict["issues"]["sound/spring"], "conflict");
+    assert_eq!(
+        conflict["configuration_coverage"]["members"]["spring"]["evidence"],
+        "held"
+    );
     assert_eq!(conflict["simulated_saves_this_run"], 0);
     Ok(())
 }

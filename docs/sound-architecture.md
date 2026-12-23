@@ -299,3 +299,31 @@ The [interruption tests](../crates/rigzen-core/src/sound/deployment/restore/test
 cover both sides of publication, verification failures and repeat runs.
 See [the operator walkthrough](install.md#rehearse-a-restore-and-resume-it).
 The live installers retain their original approval and recall requirements.
+
+## Phase 8
+
+The [configuration review](../crates/rigzen-core/src/sound/deployment/coverage.rs)
+is a read-only projection of the selected layout, recovery manifest and
+placement decisions. The [matrix](../crates/rigzen-core/src/sound/deployment/coverage/catalog.rs)
+provides the same five classifications to the CLI and the fixed MCP
+report. Only definitions and intended positions can be fully managed.
+A manual requirement in the layout is an expectation. It never satisfies
+a prerequisite or a verification check.
+
+The [field classifier](../crates/rigzen-core/src/sound/deployment/coverage/fields.rs)
+counts the projected settings after MIDI resolution. It handles both
+H90 representations, separates shared QC values from scenes and reports
+unrecognized groups as unknown. [Prerequisites](../crates/rigzen-core/src/sound/deployment/coverage/facts.rs)
+come from the existing firmware, catalog and asset review. A named loader,
+a pinned file, installed content and a listening check represent distinct
+evidence.
+
+Plans report the original inventory findings. Rehearsals derive outcomes
+from the journal and fresh simulated receiver observations. Uncertain
+delivery and blocked positions remain visible. The deployment digest is
+computed before adding coverage so existing journals retain their binding.
+A separate coverage digest includes the evidence and any rehearsal issues.
+Changing the underlying layout still changes the review.
+
+See the [coverage guide](install.md#check-configuration-coverage) and
+[synthetic tests](../crates/rigzen-core/src/sound/deployment/coverage/tests.rs).

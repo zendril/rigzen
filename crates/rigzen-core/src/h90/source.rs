@@ -148,6 +148,35 @@ impl Mapping {
     }
 }
 
+// A stored "global" selector survives a round trip. The device-wide
+// value behind that selector is outside the saved program.
+pub(super) fn kill_dry_sources(
+    program: &Properties,
+    a: &Properties,
+    b: &Properties,
+) -> BTreeMap<&'static str, Option<bool>> {
+    let field = super::models::BOOK
+        .settings
+        .iter()
+        .find(|s| s.key == "kill_dry");
+    let global = field.and_then(|s| s.encode(&json!("global")).ok());
+    let inherited = |p: &Properties, is_program| {
+        let property = p.get(&field?.index(is_program)?)?;
+        Some(property.scalar == global?)
+    };
+    BTreeMap::from([
+        ("program", inherited(program, true)),
+        ("a", inherited(a, false)),
+        ("b", inherited(b, false)),
+    ])
+}
+
+impl Definition {
+    pub(crate) fn kill_dry_sources(&self) -> BTreeMap<&'static str, Option<bool>> {
+        kill_dry_sources(&self.program, &self.a.properties, &self.b.properties)
+    }
+}
+
 fn text(v: &Value) -> Result<String> {
     Ok(v.as_str()
         .filter(|v| !v.is_empty() && v.len() <= 128 && !v.chars().any(char::is_control))

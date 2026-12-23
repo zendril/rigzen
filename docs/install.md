@@ -179,6 +179,101 @@ identities, for example `{alternate: demo-12}`. Repeated identities are
 ambiguous. Unlisted destinations remain unknown. Simulated inputs cannot
 be mixed with target archives.
 
+## Check configuration coverage
+
+Before relying on a private library for recovery, check what a replacement
+unit would still need. Run these commands from the [example layout](#try-a-layout-offline)
+directory. All checks run offline.
+
+```sh
+rigzen profiles coverage
+rigzen profiles coverage --device h90
+rigzen profiles coverage rig.yaml
+rigzen profiles coverage rig.yaml --simulate-empty --sound split
+rigzen profiles coverage rig.yaml --device qc --out qc-coverage.json
+```
+
+Without a layout, the version 1 `rigzen.configuration-capabilities` report
+lists each area, the boundary of the claim and the next check. Only
+`--device` can narrow the reference matrix. With a layout, the version 1
+`rigzen.configuration-coverage` report uses the same scope, archives,
+catalogs, profiles and simulation options as [deployment planning](#plan-a-managed-rig).
+Omit the inventories to leave positions unknown. A QC-only review includes
+referenced H90 programs as `verify_only`. Pass `--mcp` to expose the fixed
+report through `profile_report`, or `--out` to create a new private file.
+
+| Classification | Quad Cortex | H90 |
+| --- | --- | --- |
+| `fully_managed` in an offline definition or layout | Preset settings, routing, scenes, stomps, expression, supported load PC, manual links and positions in named setlists | Program settings, routing, both effects, local and MIDI assignments, playlist slots |
+| `inspectable_only` in supplied archives | Directory occupancy and protection, model and asset catalogs | Saved playlist entries, aliases, program contents and effect references |
+| `requires_manual_provisioning` | Global I/O, output EQ, MIDI, clock, IRs and captures | Global I/O, MIDI, clock, system defaults and global Kill Dry |
+| `unsupported` | Creating setlists, transferring library content, replacing occupied positions | Creating playlists and replacing occupied positions |
+| `unknown` | Saved preset contents behind a directory entry, unrecognized settings | Unrecognized settings |
+
+For **both devices**, independently verify installed firmware, licenses,
+connections, physical controllers and the sound you hear. These checks
+remain manual. A stored expression assignment cannot establish calibration.
+A verified asset file in a backup cannot establish what is installed.
+
+### Keep a private checklist
+
+Optionally replace the example layout's `devices` section with the following.
+Keep the other sections, including `programs` and `presets`. The values
+illustrate the format. Use your own expected settings in private Git.
+
+```yaml
+devices:
+  qc:
+    family: quad-cortex
+    requirements:
+      global_io: {input_1: "Instrument"}
+      controllers: {expression_1: "Check calibration and both endpoints"}
+  h90:
+    family: h90
+    channel: 6
+    first_pc: 0
+    requirements:
+      global_midi: {input: "DIN"}
+      kill_dry: {expected: "Off"}
+```
+
+Use area names from the device matrix marked `requires_manual_provisioning`
+or use `other` for an unknown setting. Each area takes unique labels and
+single-line text values. Quote numbers and switches. Use up to 256 settings
+per device, 96 bytes per label and 512 bytes per value. The entire layout
+must fit within 128 KiB. Keep credentials out. The report echoes these
+notes as unverified operator input. They
+cannot grant permission, override a finding or change a sound. A layout
+edit changes the review digest. Use a new rehearsal journal after edits.
+
+### Read the results
+
+1. Check `scope`, `selected_sounds` and `full_layout_selected`. These refer
+   to the declared layout. The layout cannot account for undeclared sounds.
+2. Check each `members` entry. `definition.groups` counts non-null values
+   by path in the projected definition. `*` covers repeated array elements.
+   Review unresolved requirements, destinations and relationships. For
+   example, the load message for `split` selects slot 1 while scene F
+   requires a manual change. Inspect `asset_loaders` for missing QC names
+   and `inherits_global_kill_dry` for H90 program and effect selectors.
+   A true selector means the program depends on a system value. A null
+   selector means inheritance could not be established.
+3. Review `outside_automatic_restore`, each device's `areas` and
+   `prerequisites`, and `physical_blockers`. The matrix covers possible
+   gaps even if this selection uses no external assets. Check the selected
+   dependencies and private requirements to identify applicable work.
+4. Compare `sound_outcomes` with the evidence you supplied. A plan can
+   show `archive_match`, `projected_match` or `unverified`. A rehearsal
+   distinguishes incomplete work, uncertain delivery, blocked sounds,
+   simulated readback and simulated completion. Check `issues` before
+   resuming. Even with `simulation_complete: true`, the report keeps
+   **`full_device_restore_complete: false`**.
+
+Deployment and restore reports include this review as
+`configuration_coverage`. The `review_sha256` identifies the underlying
+plan. The separate `coverage_sha256` identifies the coverage report,
+including evidence. Neither digest permits execution.
+
 ## Rehearse a restore and resume it
 
 Use `rigzen profiles restore` to practice losing one device, both devices

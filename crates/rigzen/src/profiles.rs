@@ -290,6 +290,8 @@ enum Action {
     },
     /// Check the dependencies of a sound or collection and propose offline migrations.
     Recovery(Box<recovery::Inputs>),
+    /// Show configuration capabilities or review a layout and its manual requirements.
+    Coverage(Box<deployment::Coverage>),
     /// Compare a versioned rig layout with archived targets or a simulation offline.
     Deployment(Box<deployment::Inputs>),
     /// Rehearse recovery using private simulated receivers and a durable journal.
@@ -320,6 +322,7 @@ impl Inputs {
     pub(crate) fn run(self) -> Result<()> {
         let report = match self.action {
             Action::Recovery(inputs) => inputs.review()?,
+            Action::Coverage(inputs) => inputs.review()?,
             Action::Deployment(inputs) => inputs.review()?,
             Action::Restore(inputs) => inputs.run()?,
             Action::Diff { from, to, captures } => {
