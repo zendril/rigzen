@@ -2,9 +2,9 @@
 //! never permission to execute it. A single conflict holds the entire plan.
 use super::*;
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum Action {
+pub(super) enum Action {
     Verify,
     Create,
     Skip,
@@ -30,7 +30,7 @@ impl Graph {
     }
 }
 
-fn step(key: &str) -> String {
+pub(super) fn step(key: &str) -> String {
     format!("sound/{}", super::super::path_key(key))
 }
 

@@ -61,8 +61,43 @@ impl Receiver {
     }
 }
 
+impl crate::h90::source::Definition {
+    // The standalone playlist rehearsal uses a single synthetic unit.
+    // Rebind its independently decoded result to this receiver and slot.
+    pub(crate) fn simulated_slot(&self, receiver: &str, binding: &str) -> Result<Vec<u8>> {
+        let scope = builder::offline_ids(receiver).scope;
+        let reference = |side: &crate::h90::source::Side| -> Result<String> {
+            let name = match &side.algorithm {
+                Some(a) => {
+                    BOOK.code(a.code)
+                        .context("unknown simulated algorithm")?
+                        .name
+                }
+                None => BOOK.thru.name,
+            };
+            Ok(builder::offline_ids(&format!("{scope}/effect/{name}")).program)
+        };
+        builder::build_with(
+            self,
+            &Ids {
+                references: [reference(&self.a)?, reference(&self.b)?],
+                scope,
+                ..builder::offline_ids(&format!("{binding}/saved"))
+            },
+        )
+    }
+
+    pub(crate) fn simulated_position(bytes: &[u8], receiver: &str, binding: &str) -> Result<bool> {
+        let (ids, _) = Ids::read(bytes)?;
+        let target = builder::offline_ids(&format!("{binding}/saved"));
+        Ok(ids.scope == builder::offline_ids(receiver).scope
+            && ids.program == target.program
+            && ids.sides == target.sides)
+    }
+}
+
 impl PortableProgram {
-    pub(crate) fn rehearse(&self, receiver: &str, binding: &str) -> Result<Value> {
+    fn simulated_ids(&self, receiver: &str, binding: &str) -> (Ids, Ids) {
         let scope = builder::offline_ids(receiver).scope;
         let references = self
             .names()
@@ -72,8 +107,31 @@ impl PortableProgram {
             references: references.clone(),
             ..builder::offline_ids(&format!("{binding}/{purpose}"))
         };
-        let stage = bound("stage");
-        let saved = bound("saved");
+        (bound("stage"), bound("saved"))
+    }
+
+    pub(crate) fn simulate_save(&self, receiver: &str, binding: &str) -> Result<Vec<u8>> {
+        let (stage, saved) = self.simulated_ids(receiver, binding);
+        let mut target = Receiver::default();
+        target.apply(self, &stage, &saved)?;
+        target.slot.context("missing simulated save")
+    }
+
+    pub(crate) fn verify_simulated_save(
+        &self,
+        receiver: &str,
+        binding: &str,
+        bytes: &[u8],
+    ) -> Result<()> {
+        let (_, saved) = self.simulated_ids(receiver, binding);
+        Receiver {
+            slot: Some(bytes.to_vec()),
+        }
+        .recall(self, &saved)
+    }
+
+    pub(crate) fn rehearse(&self, receiver: &str, binding: &str) -> Result<Value> {
+        let (stage, saved) = self.simulated_ids(receiver, binding);
         let mut target = Receiver::default();
         let first = target.apply(self, &stage, &saved)?;
         let repeat = target.apply(self, &stage, &saved)?;

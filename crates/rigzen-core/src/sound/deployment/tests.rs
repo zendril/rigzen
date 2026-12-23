@@ -1,7 +1,7 @@
 use super::*;
 use crate::{h90, source::Source};
 
-fn layout() -> Value {
+pub(super) fn layout() -> Value {
     json!({"format":"rigzen.deployment","version":1,
         "devices":{"qc":{"family":"quad-cortex"},"h90":{"family":"h90","channel":6,"first_pc":0}},
         "programs":{"room":{"source":"first.json","slot":1},"spring":{"source":"second.json","slot":12}},
@@ -14,7 +14,7 @@ fn layout() -> Value {
     })
 }
 
-fn files() -> Result<BTreeMap<String, Vec<u8>>> {
+pub(super) fn files() -> Result<BTreeMap<String, Vec<u8>>> {
     let mut files = crate::source::example()?.files;
     let mut q = qc::source::example_preset()?;
     q.name = "Lead".into();

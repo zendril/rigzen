@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 mod assistant;
 mod deployment;
 mod recovery;
+mod restore;
 mod store;
 
 #[derive(Args)]
@@ -291,6 +292,8 @@ enum Action {
     Recovery(Box<recovery::Inputs>),
     /// Compare a versioned rig layout with archived targets or a simulation offline.
     Deployment(Box<deployment::Inputs>),
+    /// Rehearse recovery using private simulated receivers and a durable journal.
+    Restore(Box<restore::Inputs>),
     /// Revalidate a tone across two pinned profiles. Defaults to preview only.
     Migrate {
         #[arg(long)]
@@ -318,6 +321,7 @@ impl Inputs {
         let report = match self.action {
             Action::Recovery(inputs) => inputs.review()?,
             Action::Deployment(inputs) => inputs.review()?,
+            Action::Restore(inputs) => inputs.run()?,
             Action::Diff { from, to, captures } => {
                 let (from, to) = (load(&from)?, target(&to)?);
                 captures.attach(data::compare::diff(&from, &to)?, &from, &to)?

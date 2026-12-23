@@ -179,6 +179,99 @@ identities, for example `{alternate: demo-12}`. Repeated identities are
 ambiguous. Unlisted destinations remain unknown. Simulated inputs cannot
 be mixed with target archives.
 
+## Rehearse a restore and resume it
+
+Use `rigzen profiles restore` to practice losing one device, both devices
+or individual sounds. It works entirely with **local simulated receivers**.
+A receiver directory represents a persistent unit. It can be empty on
+the first run. There is no USB, MIDI or audio access.
+
+Keep the layout and its complete definitions in private version control.
+Keep the receiver directories, journal and reports outside Git. They can
+contain private program data. Use separate local directories on a volume
+that supports file locking and hard links. Never point these options at
+an export, an archive or a real device.
+
+### Interrupt a save
+
+In a private scratch folder, generate `sample` and write the
+[example layout](#try-a-layout-offline) to `rig.yaml`. Start with new
+directories. Each line below is a separate invocation.
+
+```sh
+rigzen profiles restore rig.yaml --journal run-a --qc-sim quad-a --h90-sim pedal-a --start --at main-room --stop-after after-save
+rigzen profiles restore rig.yaml --journal run-a --qc-sim quad-a --h90-sim pedal-a
+rigzen profiles restore rig.yaml --journal run-a --qc-sim quad-a --h90-sim pedal-a --resume
+rigzen profiles restore rig.yaml --journal run-a --qc-sim quad-a --h90-sim pedal-a --audit
+```
+
+The first command saves both simulated H90 programs. It stops before
+recording the acknowledgement for `main-room`. The second command only
+inspects. Look for `delivery_uncertain`, `reconcile_and_verify` and the
+pending QC creation in `remaining`. The third command checks the saved
+program against the exact intent, reopens it, then creates just `split`.
+The audit replays every journal event and checks the receivers again.
+A further `--resume` on an unchanged, complete run saves nothing.
+
+Review `simulation_complete`, `issues`, `remaining`, `reconciled` and
+`simulated_saves_this_run`. A successful command can return a blocked
+review. Check `physical_blockers` separately. This example has unsupported
+physical creation settings and missing catalog evidence. Completing the
+rehearsal cannot establish licensing, installed assets, hardware readiness,
+physical persistence or listening results.
+
+### Replace just one unit
+
+Reuse the surviving receiver with a new journal. After the complete
+example above, these two independent drills create one QC preset and two
+H90 programs respectively.
+
+```sh
+rigzen profiles restore rig.yaml --journal run-b --qc-sim quad-b --h90-sim pedal-a --start
+rigzen profiles restore rig.yaml --journal run-c --qc-sim quad-a --h90-sim pedal-c --start
+```
+
+For partial loss, a new run compares every selected slot with its full
+definition and proposes creation only where vacant. A conflict anywhere
+holds the entire selection. Use the [deployment scope flags](#define-the-managed-scope)
+to narrow it. Supply exactly the receivers required by that scope.
+A standalone QC definition needs only `--qc-sim`. A QC-only scope with H90
+links also needs `--h90-sim` and requires those programs to match already.
+
+### Inspect an interruption
+
+Keep the same layout, definitions, selection, profile and receiver
+directories on every resume. Each receiver and journal has its own
+identity. Omit the operation flag for inspection or add `--audit` for a
+full replay. Add `--mcp` to either read-only command for a fixed
+`profile_report` snapshot. Restart the server for fresh observations.
+Only the CLI can start or advance the simulation.
+
+| Last durable evidence | Observation now | Result |
+| --- | --- | --- |
+| No save intent | Still vacant | An explicit resume may create the sound |
+| Intent only | Exact saved contents and fingerprint | Reconcile and check persistence without resending |
+| Intent only | Missing, ambiguous or changed | Stop and inspect the original evidence |
+| Save acknowledged | Exact match | Continue verification without another save |
+| Complete | Exact match | Skip |
+| Complete | Missing or changed | Report conflict and preserve the receiver |
+| Any step | Unconfirmed working edit or collateral change | Hold all remaining work |
+
+For failure tests, pair `--at KEY` with `--stop-after preflight`, `intent`,
+`after-save`, `delivery`, `readback`, `persistence` or `complete`.
+Stopping at `intent` deliberately leaves an ambiguous record with no
+saved contents. A resume must refuse to resend. The simulator also treats
+a file named `working-edit` in a receiver as an unconfirmed edit.
+
+The simulated recall discards working state and opens saved files by
+position. It checks the native settings, preset-load message, manual
+scene links and unrelated slot fingerprints. No extra persistent sound
+is needed. On physical devices the [combined installation](#review-one-complete-installation)
+still requires a verified switch away and return. The suitability of
+factory or vacant positions for that check remains unverified. The
+[clean-target hardware test](roadmap.md#acceptance-test-for-rebuilding-a-complete-rig)
+is still open.
+
 ## Start with the collection alone
 
 Run these commands in a clean checkout of your private collection. Use a new directory for each output. Substitute your own filenames and keys for the examples throughout this guide.

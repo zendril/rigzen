@@ -13,6 +13,7 @@ mod inventory;
 pub(crate) use inventory::Finding;
 pub use inventory::Inventory;
 mod plan;
+pub mod restore;
 #[cfg(test)]
 mod tests;
 
@@ -23,7 +24,7 @@ pub enum Device {
     H90,
 }
 
-#[derive(Serialize, Default)]
+#[derive(Serialize, Default, Clone)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
     #[default]
@@ -137,10 +138,27 @@ pub fn plan(
     scope: Scope,
     inventory: &Inventory<'_>,
     review: &recovery::Review<'_>,
-    mut read: impl FnMut(&str) -> Result<Vec<u8>>,
+    read: impl FnMut(&str) -> Result<Vec<u8>>,
 ) -> Result<Value> {
+    let (layout, members, dependencies) = resolve(bytes, &scope, review, read)?;
+    plan::build(
+        &layout,
+        &members,
+        scope,
+        inventory,
+        dependencies,
+        digest(bytes),
+    )
+}
+
+fn resolve(
+    bytes: &[u8],
+    scope: &Scope,
+    review: &recovery::Review<'_>,
+    mut read: impl FnMut(&str) -> Result<Vec<u8>>,
+) -> Result<(Layout, Vec<Member>, Value)> {
     let layout = Layout::parse(bytes)?;
-    let selected = layout.select(&scope)?;
+    let selected = layout.select(scope)?;
     let mut members = Vec::new();
     let mut total = bytes.len();
     for key in layout
@@ -166,15 +184,8 @@ pub fn plan(
         };
         let sound = SoundDefinition::parse_with(key, &data, inputs)
             .with_context(|| format!("validating deployment source for {key}"))?;
-        members.push(Member::resolve(&layout, &scope, sound, place)?);
+        members.push(Member::resolve(&layout, scope, sound, place)?);
     }
     let dependencies = review.deployment(members.iter().map(|m| &m.sound))?;
-    plan::build(
-        &layout,
-        &members,
-        scope,
-        inventory,
-        dependencies,
-        digest(bytes),
-    )
+    Ok((layout, members, dependencies))
 }

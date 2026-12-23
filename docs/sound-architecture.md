@@ -267,3 +267,35 @@ requires no more creations and preserves other records. This phase
 issues no execution token or device receipt. Fresh preflight, physical
 creation, interruption recovery and recall remain separate work.
 See the [offline guide](install.md#plan-a-managed-rig).
+
+## Phase 7
+
+The [recovery rehearsal](../crates/rigzen-core/src/sound/deployment/restore.rs)
+shares the layout resolver, selected definitions, recovery checks and
+ordered graph with Phase 6. Each [simulated receiver](../crates/rigzen-core/src/sound/deployment/restore/receiver.rs)
+has an independent identity. Reopening its stored native data establishes
+the simulated contents at a position. An empty receiver requires no
+alternate sound or extra save. Hardware preconditions remain visible.
+
+The [state machine](../crates/rigzen-core/src/sound/deployment/restore/run.rs)
+checks the whole selection before publishing. A [private journal](../crates/rigzen-core/src/sound/deployment/restore/journal.rs)
+binds the accepted revisions, initial inventory, profiles, graph and
+receiver identities. Save intent includes the exact expected fingerprint.
+Only the invocation that records the intent can attempt a single exclusive
+publication. After interruption the only path forward from that intent
+requires independent matching observations. Changed or absent results
+hold the remaining work.
+
+The [local adapter](../crates/rigzen/src/profiles/restore.rs) uses
+process locks, synced staging files and exclusive publication. It can
+replace only the checkpoint cache. A checkpoint records the completed
+prefix, current phase, observation fingerprints, remaining actions and
+journal head. Normal reads check its binding, state and last event, then
+replay any later events. Full audit reconstructs the state from the first
+event and compares the checkpoint. Digests detect accidental changes.
+Journal files and receiver data must remain under the operator's control.
+
+The [interruption tests](../crates/rigzen-core/src/sound/deployment/restore/tests.rs)
+cover both sides of publication, verification failures and repeat runs.
+See [the operator walkthrough](install.md#rehearse-a-restore-and-resume-it).
+The live installers retain their original approval and recall requirements.

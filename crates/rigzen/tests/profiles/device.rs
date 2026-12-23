@@ -168,6 +168,107 @@ fn check_profile_server(f: &Fixture, flags: &[&str], mutate: &str) {
 }
 
 #[test]
+fn restore_reopens_simulated_saves_across_processes_and_shares_read_only_mcp() {
+    let f = Fixture::empty();
+    f.ok(&["source", "example", "--out", "sample"]);
+    let layout = json!({
+        "format":"rigzen.deployment","version":1,
+        "devices":{"qc":{"family":"quad-cortex"},"h90":{"family":"h90","channel":6}},
+        "programs":{"room":{"source":"sample/first.json","slot":1},"manual":{"source":"sample/second.json","slot":12}},
+        "presets":{"clean":{"source":"sample/qc.json","setlist":"Live","position":8,
+            "on_load":{"h90":"room"},"scenes":{"F":{"h90":"manual","selection":"manual"}}}}
+    });
+    save(&f.0.join("rig.json"), layout);
+    let args = &[
+        "profiles",
+        "restore",
+        "rig.json",
+        "--journal",
+        "run",
+        "--qc-sim",
+        "qc",
+        "--h90-sim",
+        "h90",
+    ][..];
+    f.fail(
+        &[args, &["--start", "--mcp"]].concat(),
+        "cannot be used with",
+    );
+    f.fail(
+        &[args, &["--resume", "--mcp"]].concat(),
+        "cannot be used with",
+    );
+    assert!(!f.0.join("run").exists());
+    let pause = f.json(
+        &[
+            args,
+            &["--start", "--at", "room", "--stop-after", "after-save"],
+        ]
+        .concat(),
+    );
+    assert_eq!(pause["simulated_saves_this_run"], 2);
+    assert_eq!(pause["simulation_complete"], false);
+    let pedal = f.0.join("h90/01.h90");
+    let saved = fs::read(&pedal).unwrap();
+    assert_eq!(f.json(args)["simulated_saves_this_run"], 0);
+    let result = f.json(&[args, &["--resume"]].concat());
+    assert_eq!(result["simulated_saves_this_run"], 1);
+    assert_eq!(result["reconciled"], json!(["sound/room"]));
+    assert_eq!(result["simulation_complete"], true);
+    assert_eq!(result["saved_on_device"], false);
+    assert_eq!(fs::read(&pedal).unwrap(), saved);
+    f.fail(&[args, &["--start"]].concat(), "new journal");
+    let audit = [args, &["--audit"]].concat();
+    assert_eq!(f.json(&audit)["full_replay"], true);
+    let mut replacement = args.to_vec();
+    replacement[4] = "second-run";
+    replacement[6] = "second-qc";
+    replacement.push("--start");
+    assert_eq!(f.json(&replacement)["simulated_saves_this_run"], 1);
+    f.ok(&["source", "example", "--verify", "sample"]);
+    check_profile_server(&f, &audit, "rig.json");
+}
+
+#[test]
+fn restore_excludes_other_writers_and_never_repairs_a_missing_or_modified_save() {
+    let f = Fixture::empty();
+    fs::write(f.0.join("room.yaml"), rigzen_core::h90::tone::EXAMPLE).unwrap();
+    save(
+        &f.0.join("rig.json"),
+        json!({"format":"rigzen.deployment","version":1,
+        "devices":{"h90":{"family":"h90"}},"programs":{"room":{"source":"room.yaml","slot":12}}}),
+    );
+    let args = &[
+        "profiles",
+        "restore",
+        "rig.json",
+        "--journal",
+        "run",
+        "--h90-sim",
+        "pedal",
+    ][..];
+    let resume = [args, &["--resume"]].concat();
+    let result = f.json(&[args, &["--start"]].concat());
+    assert_eq!(result["simulation_complete"], true);
+    let lock = fs::File::open(f.0.join("pedal/simulation.lock")).unwrap();
+    lock.try_lock().unwrap();
+    f.fail(&resume, "busy");
+    drop(lock);
+    let slot = f.0.join("pedal/12.h90");
+    fs::write(&slot, b"corrupt").unwrap();
+    let changed = f.json(&resume);
+    assert_eq!(changed["issues"]["sound/room"], "conflict");
+    assert_eq!(fs::read(&slot).unwrap(), b"corrupt");
+    fs::remove_file(&slot).unwrap();
+    assert_eq!(f.json(&resume)["recovery_required"], true);
+    assert!(!slot.exists());
+    let checkpoint = f.0.join("run/checkpoint.json");
+    fs::write(&checkpoint, b"{}").unwrap();
+    f.fail(&resume, "invalid recovery record");
+    assert!(!slot.exists());
+}
+
+#[test]
 fn deployment_reviews_a_fixed_private_layout_over_cli_and_mcp() {
     let f = Fixture::empty();
     fs::create_dir(f.0.join("sounds")).unwrap();
