@@ -2,7 +2,7 @@
 #[cfg(windows)]
 mod create;
 #[cfg(windows)]
-pub(crate) use create::{guarded_h90_role, h90_create, h90_library_create, h90_role};
+pub(crate) use create::{guarded_h90_role, h90_create, h90_init, h90_library_create, h90_role};
 mod midi;
 #[cfg(windows)]
 pub(crate) use midi::monitor_during;

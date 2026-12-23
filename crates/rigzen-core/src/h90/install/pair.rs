@@ -117,12 +117,9 @@ impl Pair {
         let staged = BTreeMap::from([(slot, self.stage.programs[&slot].clone())]);
         let policy = Policy {
             allowed: [slot].into(),
-            init_sha256: Some(
-                self.plan.report()["init_sha256"]
-                    .as_str()
-                    .context("missing INIT pin")?
-                    .into(),
-            ),
+            // The joint plan verified both pins. Use the original reviewed
+            // file for each child, even after the first import changed the list.
+            init_sha256: Some(self.plan.before.init_digest(slot)?),
         };
         let definition = BTreeMap::from([(slot, self.plan.create[&slot].clone())]);
         let next = baseline.plan(&self.sources[&slot], &definition, &policy)?;

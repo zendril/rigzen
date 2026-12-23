@@ -19,7 +19,7 @@ impl Installer {
             "survey a complete QC collection"
         );
         let qc = before.survey_positions(check)?;
-        let h90 = playlist.survey_slots(&self.programs)?;
+        let (h90, has_unclaimed_pair) = playlist.survey_slots(&self.programs)?;
         let coverage = self.readiness(Some(check), Some(playlist), None)?;
         let detour = match install::WorkingPlan::survey_detour(check, playlist) {
             Ok(sample) => json!({"status":"checked","mapping":sample,
@@ -39,7 +39,7 @@ impl Installer {
         if h90["source_references_available"] != true {
             blockers.push("missing_source_effect_references");
         }
-        if h90["has_same_template_pair"] != true {
+        if !has_unclaimed_pair {
             blockers.push("no_unclaimed_h90_pair");
         }
         if detour["status"] != "checked" {

@@ -20,7 +20,7 @@ pub(crate) struct Install {
     /// Both one-based slots declared in the source, comma-separated or repeated.
     #[arg(long,required=true,value_delimiter=',',value_parser=clap::value_parser!(u8).range(1..=99))]
     allow_slot: Vec<u8>,
-    /// Reviewed SHA-256 of the shared INIT program.
+    /// Reviewed INIT SHA-256, or two slot=SHA entries in ascending order separated by a comma.
     #[arg(long)]
     init_sha256: String,
     /// Joint h90-plan staging folder for the selected paired preset.

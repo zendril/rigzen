@@ -197,7 +197,7 @@ pub enum Command {
         /// Comma-separated permitted simulated H90 slots. Must cover both roles if present.
         #[arg(long, value_delimiter = ',')]
         allow_slot: Vec<u8>,
-        /// SHA-256 of the permitted INIT program.
+        /// INIT SHA-256 shared by both slots, or two slot=SHA entries in ascending order separated by a comma.
         #[arg(long)]
         init_sha256: Option<String>,
         /// Provide this plan's ID to run the simulation on both inventories.
@@ -270,7 +270,7 @@ pub struct H90Review {
     /// Explicit permitted new slots for offline staging. Other slots stay protected.
     #[arg(long, value_delimiter = ',')]
     allow_slot: Vec<u8>,
-    /// Full native SHA-256 of the reviewed empty program.
+    /// Reviewed INIT SHA-256, or two slot=SHA entries in ascending order separated by a comma.
     #[arg(long)]
     init_sha256: Option<String>,
     /// Create independently bound programs in a new private folder.

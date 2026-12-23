@@ -52,6 +52,44 @@ pub(super) fn encode(list: &str, slot: u8, native: &[u8]) -> Result<Vec<u8>> {
 }
 
 pub(super) fn decode(frame: &[u8], expected_list: &str, expected_slot: u8) -> Result<Vec<u8>> {
+    extract(frame, expected_list, expected_slot, Wrapper::Shared)
+}
+
+enum Wrapper {
+    Shared,
+    Init,
+}
+
+pub(super) fn encode_init(list: &str, slot: u8, native: &[u8]) -> Result<Vec<u8>> {
+    let entry = super::Entry::decode(native.into())?;
+    ensure!(
+        entry.blank && super::builder::empty(&entry.ids)? == native,
+        "expected a canonical H90 INIT"
+    );
+    ensure!(
+        (1..=99).contains(&slot) && wire::canonical_id(list),
+        "invalid H90 destination"
+    );
+    let mut out = ZlibEncoder::new(Vec::new(), Compression::default());
+    out.write_all(&super::builder::init_import(list, slot, native)?)?;
+    let frame = wire::frame_body(3, IMPORT, out.finish()?);
+    ensure!(
+        decode_init(&frame, list, slot)? == native,
+        "H90 INIT import failed round trip"
+    );
+    Ok(frame)
+}
+
+pub(super) fn decode_init(frame: &[u8], list: &str, slot: u8) -> Result<Vec<u8>> {
+    extract(frame, list, slot, Wrapper::Init)
+}
+
+fn extract(
+    frame: &[u8],
+    expected_list: &str,
+    expected_slot: u8,
+    wrapper: Wrapper,
+) -> Result<Vec<u8>> {
     let mut budget = 2 * 1024 * 1024;
     let (kind, bytes) = wire::decode(frame, &mut budget)?;
     ensure!(
@@ -60,13 +98,18 @@ pub(super) fn decode(frame: &[u8], expected_list: &str, expected_slot: u8) -> Re
     );
     let b = Buffer(&bytes);
     let root = b.follow(0)?;
+    let (extent, position) = match wrapper {
+        Wrapper::Shared => (12, WRAPPER),
+        // Two alignment bytes and the wrapper's own ten-byte vtable.
+        Wrapper::Init => (14, WRAPPER + 12),
+    };
     ensure!(
-        root == 12 && b.has_shape(root, &[8, 12, 7, 8])? && b.byte(root, 0)? == IMPORT,
+        root == 12 && b.has_shape(root, &[8, extent, 7, 8])? && b.byte(root, 0)? == IMPORT,
         "invalid H90 request header"
     );
     let table = b.required(root, 1)?;
     ensure!(
-        table == WRAPPER && b.has_shape(table, &LAYOUT)?,
+        table == position && b.has_shape(table, &LAYOUT)?,
         "invalid H90 import wrapper"
     );
     ensure!(
@@ -80,14 +123,27 @@ pub(super) fn decode(frame: &[u8], expected_list: &str, expected_slot: u8) -> Re
         .context("missing embedded H90 program")?;
     let end = b.required(table, 0)?;
     ensure!(
-        start == NATIVE_START && end > start && end + 44 == bytes.len() && bytes.ends_with(&[0; 4]),
+        start == position + 12
+            && end > start
+            && end + 44 == bytes.len()
+            && bytes.ends_with(&[0; 4]),
         "invalid H90 import bounds"
     );
     let native = &bytes[start..end];
     let shared = table as i64 - i64::from(i32::from_le_bytes(b.read(table)?));
+    let header = match wrapper {
+        Wrapper::Shared => start + general_header(native)?,
+        Wrapper::Init => {
+            ensure!(
+                bytes.get(WRAPPER..WRAPPER + 2) == Some(&[0, 0][..]),
+                "invalid INIT alignment"
+            );
+            position - LAYOUT.len() * 2
+        }
+    };
     ensure!(
-        usize::try_from(shared)? == start + general_header(native)?,
-        "unexpected shared header"
+        usize::try_from(shared)? == header,
+        "unexpected H90 import header"
     );
     Ok(native.to_vec())
 }

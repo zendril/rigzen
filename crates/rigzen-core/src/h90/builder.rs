@@ -431,8 +431,8 @@ fn build_layout(d: &Definition, ids: &Ids, layout: Option<&[audit::Layout; 2]>) 
     finish(writer, meta, general, a, b)
 }
 
-// A synthetic, effect-free entry for the isolated playlist simulator.
-// No native example, hardware ID or saved settings are embedded here.
+// Canonical INIT shape. The caller binds the target's Thru reference,
+// program and owner. Neither side may carry a saved effect identity.
 pub(super) fn empty(ids: &Ids) -> Result<Vec<u8>> {
     let mut writer = Writer::default();
     let blank = Side {
@@ -453,6 +453,30 @@ pub(super) fn empty(ids: &Ids) -> Result<Vec<u8>> {
     let a = writer.table(&[], vec![], &[]);
     let b = writer.table(&[], vec![], &[]);
     finish(writer, meta, general, a, b)
+}
+
+/// The regular import can share its wrapper vtable with the program's
+/// general settings. INIT has no such settings. Use the same backwards
+/// table writer to emit a separate vtable without altering the program.
+pub(super) fn init_import(list: &str, slot: u8, native: &[u8]) -> Result<Vec<u8>> {
+    let mut w = Writer::default();
+    let list = w.text(list);
+    let root = super::Buffer(native).follow(0)?;
+    ensure!(
+        root >= 4 && root < native.len() && native.len().is_multiple_of(4),
+        "invalid INIT root"
+    );
+    let program = w.push(&native[4..]) + 4 - root;
+    let mut body = vec![0; 12];
+    body[4..8].copy_from_slice(
+        &u32::from(slot.checked_sub(1).context("invalid H90 position")?).to_le_bytes(),
+    );
+    let payload = w.table(&[4, 8, 12], body, &[(4, list), (12, program)]);
+    let envelope = w.table(&[7, 8], vec![0, 0, 0, 0x41, 0, 0, 0, 0], &[(8, payload)]);
+    let offset = w.reversed.len() + 4 - envelope;
+    w.push(&(offset as u32).to_le_bytes());
+    w.reversed.reverse();
+    Ok(w.reversed)
 }
 
 /// Build only the slot-change notification used by the simulated receiver.

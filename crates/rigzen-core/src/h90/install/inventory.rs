@@ -515,8 +515,11 @@ impl Playlist {
     }
 
     /// Exclude all collection references, even unused declarations. Preserve
-    /// separate INIT groups because one reviewed digest must cover both roles.
-    pub(crate) fn survey_slots(&self, programs: &BTreeMap<u8, Definition>) -> Result<Value> {
+    /// separate INIT groups so the operator can review each file independently.
+    pub(crate) fn survey_slots(
+        &self,
+        programs: &BTreeMap<u8, Definition>,
+    ) -> Result<(Value, bool)> {
         let reserved: BTreeSet<_> = programs.keys().copied().collect();
         ensure!(
             self.profile.is_some() && self.manifest.is_some(),
@@ -556,14 +559,16 @@ impl Playlist {
                 by_digest.entry(digest(&entry.raw)).or_default().push(slot);
             }
         }
-        Ok(
+        let available = by_digest.values().map(Vec::len).sum::<usize>() >= 2;
+        Ok((
             json!({"inventory":self.inventory()?,"known_unique_working_selection":known,
             "source_effect_references":required,"source_references_available":references,
             "room_references_available":room,"non_init_positions":other,"declared_positions":reserved,
             "reserved_init_positions":claimed,"excluded_init_positions":unresolved,
             "has_same_template_pair":by_digest.values().any(|group|group.len()>=2),
             "unclaimed_init_by_sha256":by_digest,"external_references_checked":false}),
-        )
+            available,
+        ))
     }
 
     /// The INIT digest is deliberately private evidence for later review.

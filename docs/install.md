@@ -670,7 +670,7 @@ rigzen rig-survey collection.json --before first --check second --playlist pedal
 
 - Review `qc.blank_records` separately from `qc.protected` and `qc.unresolved_unmarked`. A blank directory record still needs a live grid check before construction.
 - `h90.source_effect_references` lists required effects in A and B order for each declared program, including unused members. `empty` denotes Thru. Check `missing` and `available` on each row. The legacy `room_references_available` flag is informational. A survey uses the source requirements for its decision. Target validation still checks the complete effect catalog for the supported firmware.
-- `h90.unclaimed_init_by_sha256` groups inactive INIT positions by exact template. The survey excludes all program numbers declared in the collection, even unused ones. `declared_positions` and `reserved_init_positions` show the declarations and their intersection with INIT. Two new roles need a common digest. Keep the digest private.
+- `h90.unclaimed_init_by_sha256` groups inactive INIT positions by exact template. The survey excludes all program numbers declared in the collection, even unused ones. `declared_positions` and `reserved_init_positions` show the declarations and their intersection with INIT. Two new roles need two unclaimed positions. Keep their digests private.
 - `target_blockers` covers the initial targets and the tested combined MIDI mapping. Check `detour` for the program the original QC preset would select, and `coverage` for individual source limits, external dependencies and possible existing sounds. A matching active H90 selection cannot establish why it was selected.
 - No destination is reserved or chosen. Controllers, other libraries, unseen presets and other setlists may still use those positions. These archives describe previous observations.
 
@@ -723,7 +723,9 @@ The source must specify one bank-free preset-load Program Change at index zero, 
 
 ### Prepare and reopen the session offline
 
-Use the [detached trial](#prepare-a-detached-trial) and [target archives](#target-reads) from above. The QC destination and original position use zero-based indexes. H90 programs use the displayed numbers. In this example the original QC preset at 11 must select a distinct, verifiable H90 program. Both H90 destinations must match the exact reviewed INIT template.
+Use the [detached trial](#prepare-a-detached-trial) and [target archives](#target-reads) from above. The QC destination and original position use zero-based indexes. H90 programs use the displayed numbers. In this example the original QC preset at 11 must select a distinct, verifiable H90 program. Each H90 destination must match its reviewed INIT file.
+
+For two identical INIT files, pass the shared digest as `--init-sha256 INIT_SHA`. [Direct initialization](h90.md#initialize-an-inactive-h90-slot) can produce two different files. In that case use `--init-sha256 "73=SHA_73,74=SHA_74"` with both full file digests from the verified playlist. Use ascending slot numbers without spaces. Use this same argument for paired rehearsal, preparation, staging and verification. Import order still follows the preset roles.
 
 ```sh
 rigzen rig-prepare trial/collection.json --preset trial --before first --check second --position 47 --via 11 --playlist pedal --allow-slot 73 --allow-slot 74 --init-sha256 INIT_SHA --out session
@@ -816,7 +818,7 @@ For a supported source and a verified unnamed starting grid, [`qc-build`](qc-usb
 
 ## Review two H90 programs together
 
-Select one preset with an on-load and a manual role. Each role must use a [reviewed creation layout](h90.md#reviewed-effect-layouts). Both are checked before the first import. Each destination must be a permitted, inactive INIT entry. Use the approved digest and actual slots from the reviewed inventory. These examples only stage and review files.
+Select one preset with an on-load and a manual role. Each role must use a [reviewed creation layout](h90.md#reviewed-effect-layouts). Both are checked before the first import. Each destination must be a permitted, inactive INIT entry. Use the [reviewed digest or slot-specific digests](#prepare-and-reopen-the-session-offline) and actual slots from the reviewed inventory. These examples only stage and review files.
 
 ```sh
 rigzen source install h90-plan trial/collection.json --preset trial --playlist pedal --allow-slot 73,74 --init-sha256 INIT_SHA

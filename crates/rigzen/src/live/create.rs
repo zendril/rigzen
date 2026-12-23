@@ -135,6 +135,35 @@ pub(crate) fn guarded_h90_role(
     finish(run, checked)
 }
 
+fn import_journal<'a>(run: &'a Path, attempt: &'a Path) -> Result<Journal<'a>> {
+    Ok(Journal {
+        midi: MidiSession::open()?,
+        run,
+        attempt,
+        prior: None,
+        notifications: None,
+        scene_guard: None,
+    })
+}
+
+pub(crate) fn h90_init(
+    permit: rigzen_core::h90::install::InitPermit<'_>,
+    run: &Path,
+    attempt: &Path,
+) -> Result<Value> {
+    prepare(
+        run,
+        "init.json",
+        &serde_json::to_vec_pretty(permit.record())?,
+    )?;
+    persist(&run.join("candidate.pgm90"), permit.candidate())?;
+    let mut session = import_journal(run, attempt)?;
+    let result=permit.deliver(&mut session)
+        .context("H90 initialization incomplete. Preserve the private backup and inspect the run without retrying")?;
+    finish(run, result)
+        .context("verified H90 INIT but receipt failed. Use --verify without retrying")
+}
+
 pub(crate) fn h90_library_create(
     permit: rigzen_core::h90::install::LibraryPermit<'_>,
     run: &Path,
@@ -146,14 +175,7 @@ pub(crate) fn h90_library_create(
         &serde_json::to_vec_pretty(permit.record())?,
     )?;
     persist(&run.join("candidate.pgm90"), permit.candidate())?;
-    let mut session = Journal {
-        midi: MidiSession::open()?,
-        run,
-        attempt,
-        prior: None,
-        notifications: None,
-        scene_guard: None,
-    };
+    let mut session = import_journal(run, attempt)?;
     let result = permit
         .deliver(&mut session)
         .context("H90 library creation incomplete. Inspect the journal without retrying")?;
@@ -168,14 +190,7 @@ pub(crate) fn h90_create(permit: Permit, run: &Path, attempt: &Path) -> Result<V
         &serde_json::to_vec_pretty(permit.record())?,
     )
     .context("H90 setup failed before opening MIDI")?;
-    let mut session = Journal {
-        midi: MidiSession::open()?,
-        run,
-        attempt,
-        prior: None,
-        notifications: None,
-        scene_guard: None,
-    };
+    let mut session = import_journal(run, attempt)?;
     let result=permit.deliver(&mut session).context(
         "H90 creation incomplete. Do not retry. If the journal has an intent, use --check-run with a separate target observation"
     )?;

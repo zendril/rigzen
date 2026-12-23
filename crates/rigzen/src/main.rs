@@ -3,6 +3,7 @@ mod audio;
 mod h90_create;
 mod h90_edit;
 mod h90_factory;
+mod h90_init;
 mod h90_library_audit;
 mod h90_library_create;
 mod h90_library_edit;
@@ -254,6 +255,8 @@ enum Command {
     Devices,
     /// Offline H90 creation preview. Requires --execute and explicit approval to open MIDI.
     H90Create(Box<h90_create::Create>),
+    /// Preview initialization of one inactive H90 slot. Replacement requires explicit approval.
+    H90Init(Box<h90_init::Init>),
     /// Review both H90 creations in role order. File-only unless explicitly executed.
     H90Install(Box<h90_pair::Install>),
     /// Preview or verify the recall of one exact saved H90 source. Windows execution is explicit.
@@ -1008,6 +1011,7 @@ fn dispatch(command: Command, profiles: profiles::Selection) -> Result<()> {
             )?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
+        Command::H90Init(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::H90Create(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
         Command::Devices => println!("{}", serde_json::to_string_pretty(&live::devices()?)?),
         Command::Monitor {

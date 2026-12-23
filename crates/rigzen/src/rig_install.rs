@@ -41,7 +41,7 @@ pub(crate) struct Prepare {
     /// Repeat exactly twice, for the two H90 role destinations.
     #[arg(long,required=true,value_parser=clap::value_parser!(u8).range(1..=99))]
     allow_slot: Vec<u8>,
-    /// Private SHA-256 of the reviewed INIT template.
+    /// Reviewed INIT SHA-256, or two slot=SHA entries in ascending order separated by a comma.
     #[arg(long)]
     init_sha256: String,
     /// Permit a trial when similar or unresolved sounds exist elsewhere. Never permits overwrite.

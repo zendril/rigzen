@@ -279,6 +279,79 @@ fn standalone_selection_needs_an_exact_stored_source_and_a_fresh_checked_state()
 }
 
 #[test]
+fn independent_init_files_require_both_position_specific_digests() -> Result<()> {
+    let mut before = guarded_target()?;
+    let programs = prepared(false)?.plan.create;
+    // Two prior direct initializations can return distinct program identities.
+    for slot in ORDER {
+        let mut ids = before.entries[&slot].ids.clone();
+        ids.program = install::synthetic(&format!("saved-{slot}"));
+        let saved =
+            install::Entry::decode_target(builder::empty(&ids)?.into(), before.device_profile()?)?;
+        before.entries.insert(slot, saved);
+    }
+    let left = before.init_digest(2)?;
+    let right = before.init_digest(16)?;
+    assert_ne!(left, right);
+    let mut declarations = (1..=98)
+        .filter(|n| !ORDER.contains(n))
+        .map(|n| (n, programs[&2].clone()))
+        .collect::<BTreeMap<_, _>>();
+    let (report, eligible) = before.survey_slots(&declarations)?;
+    assert!(eligible);
+    assert_eq!(report["has_same_template_pair"], false);
+    declarations.insert(2, programs[&2].clone());
+    assert!(!before.survey_slots(&declarations)?.1);
+
+    let plan_for = |pin: String| {
+        before.plan(
+            "pair",
+            &programs,
+            &Policy {
+                allowed: ORDER.into(),
+                init_sha256: Some(pin),
+            },
+        )
+    };
+    for pin in [
+        left.clone(),
+        right.clone(),
+        format!("2={right},16={left}"),
+        format!("2={left},16={left}"),
+        format!("2={left},2={right}"),
+        format!("16={right},2={left}"),
+        format!("2={left},16={right},23={left}"),
+    ] {
+        let blocked = plan_for(pin)?;
+        assert_eq!(blocked.report()["can_stage"], false);
+        assert!(
+            blocked
+                .stage(&before, blocked.report()["plan_id"].as_str().unwrap())
+                .is_err()
+        );
+    }
+    let pins = format!("2={left},16={right}");
+    let plan = plan_for(pins.clone())?;
+    let stage = plan.stage(&before, plan.report()["plan_id"].as_str().unwrap())?;
+    let pair = plan.pair(
+        ORDER,
+        BTreeMap::from([(16, "load".into()), (2, "manual".into())]),
+        PairInput::Joint(stage),
+    )?;
+    assert_eq!(pair.review()["init_sha256"], pins);
+    let mut drifted = before.clone();
+    drifted.entries.insert(2, before.entries[&1].clone());
+    assert!(pair.single(&drifted, 2).is_err());
+    let mut dev = Memory::start(&pair);
+    let id = pair.review()["pair_id"].as_str().unwrap().to_owned();
+    let done = pair.deliver(&id, true, |slot, p| dev.child(slot, p))?;
+    assert_eq!(dev.submitted, ORDER);
+    let receipt = done.with_recalls(&dev.active(16)?, &dev.active(2)?)?;
+    assert_eq!(receipt.report()["saved"]["other_slots_unchanged"], 97);
+    Ok(())
+}
+
+#[test]
 fn saved_pair_can_be_compiled_without_the_existing_program_catalog() -> Result<()> {
     let pair = prepared(false)?;
     let mut baseline = pair.plan.before.clone();

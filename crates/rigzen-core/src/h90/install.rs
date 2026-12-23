@@ -22,6 +22,8 @@ mod device;
 pub(crate) use device::tests::{guarded_target, scene_targets};
 pub use device::{DeviceProfile, TargetRead, read_target};
 mod independent;
+mod initialize;
+pub use initialize::{InitPermit, Initialization};
 mod installed;
 mod inventory;
 use inventory::Entry;
@@ -129,6 +131,7 @@ pub struct Policy {
     /// Explicit destinations for offline candidate creation. All others
     /// remain protected. An occupied slot can only be an exact no-op.
     pub allowed: BTreeSet<u8>,
+    /// One shared file digest or two exact `slot=digest` entries in numeric order.
     pub init_sha256: Option<String>,
 }
 
@@ -181,6 +184,26 @@ fn reidentify_meta(raw: &[u8], m: usize, replacements: [&str; 3]) -> Result<Vec<
 }
 
 impl Playlist {
+    // An import of a new INIT can give it an independent program ID. Compare
+    // both complete files against the exact two allowed positions. No parsing
+    // or inference from a missing pin, a reordered pair or another playlist.
+    fn pins_init(&self, slot: u8, policy: &Policy) -> bool {
+        let Some(pin) = policy.init_sha256.as_deref() else {
+            return false;
+        };
+        if self.init_digest(slot).is_ok_and(|sha| sha == pin) {
+            return true;
+        }
+        let mut slots = policy.allowed.iter();
+        let (Some(&a), Some(&b), None) = (slots.next(), slots.next(), slots.next()) else {
+            return false;
+        };
+        let (Ok(left), Ok(right)) = (self.init_digest(a), self.init_digest(b)) else {
+            return false;
+        };
+        pin == format!("{a}={left},{b}={right}")
+    }
+
     fn problem(&self, slot: u8, d: &Definition, policy: &Policy) -> Result<Option<&'static str>> {
         let current = self
             .entries
@@ -203,7 +226,7 @@ impl Playlist {
         if !policy.allowed.contains(&slot) {
             return Ok(Some("destination_not_allowed"));
         }
-        if policy.init_sha256.as_deref() != Some(&digest(&current.raw)) {
+        if !self.pins_init(slot, policy) {
             return Ok(Some("init_digest_not_pinned"));
         }
         if self
