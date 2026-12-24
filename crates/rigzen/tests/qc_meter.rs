@@ -5,6 +5,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::PathBuf,
     process::{Command, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -26,12 +27,17 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new() -> Self {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("rigzen-meter-{}-{stamp}", std::process::id()));
+        Self::at(SystemTime::now())
+    }
+
+    fn at(now: SystemTime) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let stamp = now.duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "rigzen-meter-{}-{stamp}-{sequence}",
+            std::process::id()
+        ));
         fs::create_dir(&path).unwrap();
         Self(path)
     }
@@ -49,6 +55,18 @@ impl Drop for Folder {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).unwrap();
     }
+}
+
+#[test]
+fn meter_folders_are_independent_on_the_same_clock_tick() {
+    let now = SystemTime::now();
+    let first = Folder::at(now);
+    let second = Folder::at(now);
+    assert_ne!(first.0, second.0);
+    first.write("take.json", &take("First", -9.0));
+    assert!(!second.0.join("take.json").exists());
+    drop(second);
+    assert!(first.0.join("take.json").is_file());
 }
 
 #[test]
