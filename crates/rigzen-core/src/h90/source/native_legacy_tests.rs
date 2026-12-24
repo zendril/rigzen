@@ -9,7 +9,7 @@ fn example(name: &str, profile: &'static Layout) -> Result<Effect> {
     let mut source = effect(profile.code)?;
     source.properties.get_mut(&4).unwrap().scalar =
         PropertyValue::Integer(u32::from(profile.tempo_mode));
-    let mut payload = json!({"algorithm_name":name,"product_id":layout["product"],
+    let mut payload = json!({"algorithm_name":name,"preset_name":"Synthetic","product_id":layout["product"],
         "version":layout["version"],"slow_mode":false,"tsyn":profile.payload_sync});
     let knobs = layout["controls"].as_array().unwrap();
     for row in knobs {
@@ -95,7 +95,11 @@ fn independent_switch_references_require_all_three_registered_targets() -> Resul
         let Some(keys) = &layout.switch_references else {
             continue;
         };
-        let effect = example(name, layout)?;
+        let effect = if layout.test_only.is_empty() {
+            example(name, layout)?
+        } else {
+            Effect::synthetic_taper(name)?
+        };
         let payload = Buffer::algorithm(effect.payload.as_deref().unwrap())?;
         let matches = |fields: &Payload| portable_layout(name, layout.side, &effect, fields);
         assert!(matches(&payload), "{name}");
@@ -138,9 +142,9 @@ fn portable_legacy_profiles_rebuild_every_controller_and_link_without_a_library(
         let i = usize::from(layout.side == 'B');
         draft.program.effects[i] = example(name, layout)?;
         draft.names[i] = name.clone();
-        if !layout.test_only.is_empty() || BOOK.named(name).is_some() {
+        if !layout.test_only.is_empty() {
             assert!(draft.portable().is_err(), "{name}");
-            continue;
+            draft.program.effects[i] = Effect::synthetic_taper(name)?;
         }
         let resolved = draft
             .resolved_program()
@@ -736,6 +740,29 @@ impl Effect {
         let mut initial = example(name, p)?;
         let raw = initial.payload.as_mut().unwrap();
         let mut fields = Buffer::algorithm(raw)?;
+        fields.insert("bypa".into(), json!(false));
+        fields.insert("bypt_normal".into(), json!(1));
+        for key in [
+            "bypa_normal",
+            "expression_pedal",
+            "in1_sens",
+            "in2_sens",
+            "out1_sens",
+            "out2_sens",
+            "killdry",
+            "preset_mix",
+            "tmpv",
+        ]
+        .into_iter()
+        .chain(
+            p.taper_metadata
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(String::as_str),
+        ) {
+            fields.insert(key.to_owned(), json!(0.5));
+        }
         for row in serde_json::from_str::<Value>(include_str!(
             "../comparison/native_controls/profiles.json"
         ))?["effects"][name]["controls"]
@@ -839,6 +866,91 @@ fn inactive_endpoints_remain_byte_exact_and_unassigned() -> Result<()> {
         original.payload = Some(serde_json::to_vec(&fields)?);
         assert!(with(&original).values().all(|c| c.key != key));
     }
+    Ok(())
+}
+
+#[test]
+fn removing_a_group_keeps_its_decimal_or_applies_one_checked_whole_input() -> Result<()> {
+    use crate::h90::source::tone::native::{native_assignment, tests::samples};
+    let (lib, _) = samples()?;
+    let rules: Value = serde_json::from_str(include_str!("assignments.json"))?;
+    let mut count = 0;
+    for rule in rules
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v[2].get("raw").is_some())
+    {
+        count += 1;
+        let name = rule[0].as_str().unwrap();
+        let label = rule[1].as_str().unwrap();
+        let key = rule[2]["key"].as_str().unwrap();
+        let layout = &LAYOUTS[name];
+        let mut source = example(name, layout)?;
+        let mut fields = Buffer::algorithm(source.payload.as_deref().unwrap())?;
+        fields.insert("preset_name".into(), json!("Synthetic"));
+        fields.insert(key.into(), json!(11.875));
+        source.payload = Some(serde_json::to_vec(&fields)?);
+        let object = legacy_knobs(name, &source, &fields).unwrap()[key];
+        let action = if layout.controllers[key].len() == 1 {
+            json!({"remove":true})
+        } else {
+            json!({"remove_all":true})
+        };
+        let apply = |effect: &Effect, setting: Option<f64>| -> Result<Effect> {
+            let mut bank: Bank = serde_json::from_value(
+                json!({"algorithm":name,"reference":1,"assignments":{(label):action}}),
+            )?;
+            if let Some(value) = setting {
+                bank.controls
+                    .insert(label.into(), ControlValue::Number(value));
+            }
+            let mut next = effect.clone();
+            native_assignment::revise(&mut next, layout.side, &bank, &lib.profile)?;
+            Ok(next)
+        };
+        let mut expected = source.clone();
+        expected.assignments.retain(|r| r.target != object);
+        assert!(apply(&source, None)? == expected);
+        replace_number(expected.payload.as_mut().unwrap(), key, json!(42.))?;
+        assert!(apply(&source, Some(42.))? == expected);
+        for invalid in [-1., 0.5, rule[2]["raw"]["max"].as_f64().unwrap() + 1.] {
+            assert!(apply(&source, Some(invalid)).is_err());
+        }
+        for issue in 0..7 {
+            let mut bad = source.clone();
+            let mut data = fields.clone();
+            match issue {
+                0 => {
+                    data.insert("tsyn".into(), json!(true));
+                }
+                1 => {
+                    bad.properties.get_mut(&4).unwrap().scalar = PropertyValue::Integer(1);
+                }
+                2 => {
+                    data.insert(format!("{key}_denormalized_pretaper"), json!(0.3));
+                }
+                3 => {
+                    data.insert(format!("{key}_start_exp"), json!(0.3));
+                }
+                4 => {
+                    data.remove("preset_name");
+                }
+                5 => {
+                    bad.assignments.pop();
+                }
+                _ => {
+                    data.insert(key.into(), json!(9));
+                }
+            }
+            bad.payload = Some(serde_json::to_vec(&data)?);
+            assert!(
+                apply(&bad, Some(42.)).is_err(),
+                "{name}.{label} fault {issue}"
+            );
+        }
+    }
+    assert_eq!(count, 12);
     Ok(())
 }
 
@@ -971,4 +1083,10 @@ fn private_positions_require_a_stable_pin_and_the_entire_independent_layout() ->
         assert!(lib.compile(&bytes, None).is_err());
     }
     Ok(())
+}
+
+impl Effect {
+    pub(in crate::h90) fn synthetic_legacy(name: &str) -> Result<Effect> {
+        example(name, &LAYOUTS[name])
+    }
 }

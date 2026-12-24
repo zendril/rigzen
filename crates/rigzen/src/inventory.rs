@@ -10,6 +10,7 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 mod assistant;
+mod native;
 
 #[derive(Args)]
 pub(crate) struct Inputs {
@@ -90,6 +91,8 @@ use rmcp::schemars;
 struct Manifest {
     qc: Option<Quad>,
     h90: Option<Eventide>,
+    #[serde(default)]
+    native_scenes: Vec<native::Trial>,
 }
 
 #[derive(Deserialize)]
@@ -273,6 +276,15 @@ impl Manifest {
                     .with_context(|| format!("invalid saved H90 example {}", i + 1))?;
             }
         }
+        ensure!(
+            self.native_scenes.len() <= 99,
+            "too many native scene trials"
+        );
+        for (index, trial) in self.native_scenes.into_iter().enumerate() {
+            trial
+                .replay(root, &mut builder)
+                .with_context(|| format!("invalid native scene trial {}", index + 1))?;
+        }
         builder.finish()
     }
 }
@@ -285,7 +297,7 @@ fn load_manifest(path: &Path, layout: Option<&Path>) -> Result<Inventory> {
     let m: Manifest =
         serde_json::from_value(rigzen_core::device_profile::strict_json(&read(path)?)?)?;
     ensure!(
-        m.qc.is_some() || m.h90.is_some(),
+        m.qc.is_some() || m.h90.is_some() || !m.native_scenes.is_empty(),
         "empty inventory manifest"
     );
     m.load(path.parent().context("missing manifest folder")?, layout)
@@ -308,7 +320,12 @@ impl Inputs {
                 evidence: self.evidence,
                 saves: Vec::new(),
             });
-            Manifest { qc, h90: None }.load(Path::new(""), self.deployment.as_deref())?
+            Manifest {
+                qc,
+                h90: None,
+                native_scenes: vec![],
+            }
+            .load(Path::new(""), self.deployment.as_deref())?
         };
         if self.mcp {
             return assistant::serve(report);

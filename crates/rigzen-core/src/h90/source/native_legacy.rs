@@ -23,6 +23,9 @@ struct Layout {
     controllers: BTreeMap<String, Vec<u8>>,
     /// Ordered X, Y and Z references. These are preserved, never editable.
     switch_references: Option<[String; 3]>,
+    /// Additional saved decimal metadata for a complete, read-only layout.
+    /// A missing declaration keeps the test-only layout library dependent.
+    taper_metadata: Option<Vec<String>>,
     #[serde(default)]
     preserved_expression: Vec<String>,
     #[serde(default)]
@@ -51,23 +54,23 @@ static LAYOUTS: LazyLock<BTreeMap<String, Layout>> =
 
 pub(in crate::h90) const SWITCH_KEYS: [&str; 3] = ["x_switch", "y_switch", "z_switch"];
 
-pub(super) fn complete(name: &str, fields: &Payload) -> bool {
+pub(super) fn complete(name: &str, side: char, effect: &Effect, fields: &Payload) -> bool {
     let Some(layout) = LAYOUTS.get(name) else {
         return false;
     };
     // The full native layout is checked separately. A reference can only
     // name the profiled scalar at this exact switch and must survive edits.
-    layout.test_only.is_empty()
-        && SWITCH_KEYS
-            .iter()
-            .enumerate()
-            .all(|(i, &key)| match &layout.switch_references {
-                None => !fields.contains_key(key),
-                Some(keys) => {
-                    fields.get(key).and_then(Value::as_str) == Some(keys[i].as_str())
-                        && fields.get(&keys[i]).is_some_and(Value::is_number)
-                }
-            })
+    SWITCH_KEYS
+        .iter()
+        .enumerate()
+        .all(|(i, &key)| match &layout.switch_references {
+            None => !fields.contains_key(key),
+            Some(keys) => {
+                fields.get(key).and_then(Value::as_str) == Some(keys[i].as_str())
+                    && fields.get(&keys[i]).is_some_and(Value::is_number)
+            }
+        })
+        && (layout.test_only.is_empty() || layout.complete_taper(name, side, effect, fields))
 }
 
 pub(super) fn validate_profile(
@@ -125,12 +128,24 @@ pub(super) fn validate_profile(
         };
         if let Some(keys) = &p.switch_references {
             ensure!(
-                p.test_only.is_empty()
+                (p.test_only.is_empty() || p.taper_metadata.is_some())
                     && keys.iter().collect::<BTreeSet<_>>().len() == keys.len()
                     && keys
                         .iter()
                         .all(|k| float(k) && !SWITCH_KEYS.contains(&k.as_str())),
                 "invalid H90 switch references for {name}"
+            );
+        }
+        if let Some(extra) = &p.taper_metadata {
+            ensure!(
+                !p.test_only.is_empty()
+                    && p.switch_references.is_some()
+                    && extra.iter().collect::<BTreeSet<_>>().len() == extra.len()
+                    && extra.iter().all(|key| matches!(
+                        key.as_str(),
+                        "instrument" | "olvl" | "routing_type"
+                    ) && !float(key)),
+                "invalid preserved H90 taper metadata for {name}"
             );
         }
         for (key, ids) in &p.controllers {
@@ -397,6 +412,58 @@ impl Effect {
 }
 
 impl Layout {
+    fn complete_taper(&self, name: &str, side: char, effect: &Effect, fields: &Payload) -> bool {
+        let Some(extra) = &self.taper_metadata else {
+            return false;
+        };
+        let Some(knobs) = legacy_knobs(name, effect, fields) else {
+            return false;
+        };
+        // Each saved knob has its own decimal companion. Never calculate
+        // either scalar from the other or offer them as editable controls.
+        let common = [
+            "bypa_normal",
+            "expression_pedal",
+            "in1_sens",
+            "in2_sens",
+            "out1_sens",
+            "out2_sens",
+            "killdry",
+            "preset_mix",
+            "tmpv",
+        ];
+        let metadata = 4 + SWITCH_KEYS.len() + 4 + common.len() + extra.len();
+        fields.len()
+            == metadata
+                + 2 * knobs.len()
+                + 2 * self.preserved_expression.len()
+                + self.preserved_switch.len()
+            && fields.get("preset_name").is_some_and(Value::is_string)
+            && fields.get("bypt_normal").is_some_and(Value::is_i64)
+            && fields.get("bypa").is_some_and(Value::is_boolean)
+            && fields.get("slow_mode") == Some(&Value::Bool(false))
+            && common
+                .into_iter()
+                .chain(extra.iter().map(String::as_str))
+                .all(|key| fields.get(key).is_some_and(Value::is_f64))
+            && self.preserved_expression.iter().all(|key| {
+                ["start_exp", "end_exp"].into_iter().all(|suffix| {
+                    fields
+                        .get(&format!("{key}_{suffix}"))
+                        .is_some_and(Value::is_f64)
+                })
+            })
+            && self.preserved_switch.iter().all(|key| {
+                fields
+                    .get(&format!("{key}_hot_switch"))
+                    .is_some_and(Value::is_f64)
+            })
+            && self
+                .test_only
+                .values()
+                .all(|&i| effect.taper_point(name, side, i).is_some())
+    }
+
     fn candidates(&'static self, name: &str) -> Option<Vec<Candidate>> {
         let mut result = Vec::new();
         if !(self.tempo_mode || self.payload_sync) {

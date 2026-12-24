@@ -527,7 +527,17 @@ A further 32 batches on the same firmware verified 465 additional scene settings
 
 Four more trials verified six settings on the same firmware. Glitch SYNC SOURCE, Dual Delay SYNC L and Misha Laser MODE changed while their dependent controls stayed shared. Minivoicer QUANTIZE, V1 ACTIVE and V2 ACTIVE changed individually with MIDI fixed at Off. Each trial restored A, preserved B through H and returned to the original vacant grid with an unchanged directory. None of these trials saved a preset or measured audio.
 
-This brings scene coverage to **6,236 of 6,273 shared control keys**. The 37 remaining shared-only settings include eight room settings with ambiguous dependencies, eleven Looper X controls and five external Return or loop mix settings. Count the 348 microphone selectors separately. A measured switch or pair of values does not establish every mode or step.
+Six more trials on the disconnected row verified **6,246 of 6,273 shared control keys** for scenes. Each used a complete shared reversal on the same QC. Use `--scene-batch alternate-parent` and supply its v6 journal with `--evidence`. The v26 preview lists every dependent that must stay at its observed shared value. Rigzen assigns one control to scene A, changes and restores it and checks all eight scenes. After checking the nine controls below, Rigzen returned to the original clean vacant grid with an unchanged directory. These trials made no preset saves.
+
+| Control | Scope |
+| --- | --- |
+| Dual Delay SYNC R | The left and right sync controls require separate evidence. |
+| Cory Wong Delay-y-y, Crystal Delay and Rabea Atlas Delay MODE | Shared SYNC and all dependent values must remain fixed. |
+| Micro Processor (ST) MOD SOURCE, Phase Doctor phase adjustment, Gojira WOW MODE, Pitch Correction MODE and Glitch MODE | Only the two observed choices qualify for scenes. Use `scene_choices` for these edits. The full shared menu remains available. |
+
+For the tenth control, Phase Doctor STEREO LINK, use a separate `--scene-batch parent-switch` plan. This v23 test pinned all four right-channel settings, including the nested phase selector and its two dependents. The link reversed exactly with the other seven scenes unchanged. This grants no scene edits on the right-channel selector.
+
+Of the other 27 shared keys, 11 operate Looper X and five involve external routing. Eight room settings have ambiguous dependencies. The other three involve a nested switch, linked delay times or MIDI-dependent controls. Count the 348 microphone selectors separately. Their current evidence covers shared string values only.
 
 ### Test switches and dependent controls
 

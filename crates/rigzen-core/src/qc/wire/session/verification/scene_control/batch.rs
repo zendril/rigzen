@@ -75,6 +75,7 @@ impl VerificationPlan {
                     | "sync"
                     | "sync-group"
                     | "parent-switch"
+                    | "alternate-parent"
                     | "fixed-parents"
                     | "cabinet-phi"
                     | "hidden-room"
@@ -126,6 +127,7 @@ impl VerificationPlan {
                             | "sync-group"
                             | "cabinet"
                             | "parent-switch"
+                            | "alternate-parent"
                             | "fixed-parents"
                             | "cabinet-phi"
                             | "hidden-room"
@@ -136,6 +138,7 @@ impl VerificationPlan {
             "unknown scene batch"
         );
         let hidden = matches!(kind, "hidden-room" | "hidden-effects");
+        let parent = matches!(kind, "parent-switch" | "alternate-parent");
         let cabinet = kind == "cabinet";
         let kind = if cabinet { "shared" } else { kind };
         let mut plan = if kind == "bypass" {
@@ -177,7 +180,8 @@ impl VerificationPlan {
             }
             ensure!(
                 hidden
-                    || matches!(kind, "shared" | "sync-group" | "parent-switch")
+                    || parent
+                    || matches!(kind, "shared" | "sync-group")
                     || (spec.generated() && !matches!(spec.category, 13 | 14 | 27 | 29)),
                 "use ordinary generated QC models for a scene batch"
             );
@@ -204,8 +208,8 @@ impl VerificationPlan {
                 } else {
                     let (children, approval) = if kind == "fixed-parents" {
                         book.fixed_parent_probes(trial.id)?
-                    } else if kind == "parent-switch" {
-                        book.parent_switch_probes(trial.id)?
+                    } else if parent {
+                        book.parent_switch_probes(trial.id, kind == "alternate-parent")?
                     } else if kind == "sync-group" {
                         book.sync_group_probes(trial.id)?
                     } else if kind == "sync" {
@@ -232,7 +236,7 @@ impl VerificationPlan {
                 "no eligible {kind} scene controls on {}",
                 trial.id
             );
-            let count = if matches!(kind, "sync" | "sync-group" | "parent-switch") {
+            let count = if parent || matches!(kind, "sync" | "sync-group") {
                 1
             } else {
                 trial.probes.len()
@@ -256,7 +260,7 @@ impl VerificationPlan {
                 Ok(())
             })?;
             details_for_trial["controls"] = json!(trial.probes[..count]);
-            if matches!(kind, "sync" | "sync-group" | "parent-switch") {
+            if parent || matches!(kind, "sync" | "sync-group") {
                 details_for_trial["preserve_shared"] =
                     json!(trial.probes[1..].iter().map(|p| {
                     json!({"index":p.index,"key":p.key,"measured_start":p.measured_start})
@@ -264,7 +268,9 @@ impl VerificationPlan {
             }
             details.push(details_for_trial);
         }
-        let version = if kind == "cabinet-phi" {
+        let version = if kind == "alternate-parent" {
+            26
+        } else if kind == "cabinet-phi" {
             25
         } else if kind == "fixed-parents" {
             24
@@ -369,7 +375,7 @@ impl VerificationPlan {
                     "Require both shared parents and each active child from one complete v6 trial on this QC. Leave both parents shared at insertion. Assign each listed child, change A and reverse it exactly. Check every grid and return through the other blank."
                 )
             };
-        } else if kind == "parent-switch" {
+        } else if parent {
             review["requires_shared_reversal"] = true.into();
             review["shared_parent_writes"] = 0.into();
             review["shared_child_writes"] = 0.into();
@@ -377,6 +383,17 @@ impl VerificationPlan {
             review["method"] = json!(
                 "Require the same unit's complete v6 parent reversal. Check every dependent at its measured shared value. Assign only the parent, invert A, then reverse it exactly. Check all scenes and unrelated bytes and return to the original clean blank."
             );
+            if kind == "alternate-parent"
+                && plan
+                    .trials
+                    .iter()
+                    .any(|t| t.probes[0].parent_choices().is_some())
+            {
+                review["measured_values_only"] = true.into();
+                review["method"] = json!(
+                    "Require the same QC's complete v6 reversal. Pin all companions at the measured shared values. Assign only the parent, repeat its verified step on A and reverse it exactly. Check every scene and unrelated byte and return to the original clean blank."
+                );
+            }
         } else if kind == "sync-group" {
             review["requires_shared_reversal"] = true.into();
             review["asset_selection"] = false.into();
@@ -443,7 +460,9 @@ fn changes(
             p.measured_start.map_or_else(
                 || p.matches_insertion(table.values[0]),
                 |raw| raw.to_bits() == table.values[0].to_bits()
-            ) && if matches!(kind, "sync-group" | "parent-switch") && ordinal > 0 {
+            ) && if matches!(kind, "sync-group" | "parent-switch" | "alternate-parent")
+                && ordinal > 0
+            {
                 p.measured_start == Some(p.target)
             } else {
                 table.values[0] != p.target
@@ -453,11 +472,11 @@ fn changes(
             p.key
         );
     }
-    // A sync trial carries two read-only dependencies after the switch.
-    // Neither dependency gets a packet or a scene receipt.
-    let edits = if kind == "parent-switch" {
+    // Parent trials carry read-only dependencies after the switch.
+    // No dependency gets a packet or a scene receipt.
+    let edits = if matches!(kind, "parent-switch" | "alternate-parent") {
         ensure!(
-            (2..=7).contains(&trial.probes.len())
+            (2..=if kind == "alternate-parent" { 8 } else { 7 }).contains(&trial.probes.len())
                 && trial.probes[0].target != trial.probes[0].expected,
             "incomplete QC parent switch group"
         );
@@ -566,6 +585,7 @@ pub(super) fn exercise(
                 "sync"
                     | "sync-group"
                     | "parent-switch"
+                    | "alternate-parent"
                     | "fixed-parents"
                     | "cabinet-phi"
                     | "hidden-room"
@@ -581,7 +601,7 @@ pub(super) fn exercise(
             json!({"model":trial.id,"keys":["bypass"],"assignment_index":trial.measured_bypass_index()?})
         } else if kind == "sync" {
             json!({"model":trial.id,"keys":["SYNC"],"shared_dependencies_preserved":2})
-        } else if matches!(kind,"sync-group"|"parent-switch") {
+        } else if matches!(kind,"sync-group"|"parent-switch"|"alternate-parent") {
             json!({"model":trial.id,"keys":[trial.probes[0].key],"shared_dependencies_preserved":trial.probes.len()-1})
         } else {
             json!({"model":trial.id,"keys":trial.probes.iter().map(|p|&p.key).collect::<Vec<_>>()})
@@ -628,6 +648,7 @@ pub(super) fn replay(
             | "sync"
             | "sync-group"
             | "parent-switch"
+            | "alternate-parent"
             | "fixed-parents"
             | "cabinet-phi"
             | "hidden-room"
@@ -655,7 +676,7 @@ pub(super) fn replay(
     })?;
     log.finish(result)?;
     for trial in &plan.trials {
-        if kind == "parent-switch" {
+        if matches!(kind, "parent-switch" | "alternate-parent") {
             catalog.record_parent_scene(&digest, plan.source.device(), trial)?;
             continue;
         }

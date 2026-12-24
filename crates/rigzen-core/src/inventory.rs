@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod deployment;
 mod h90;
+mod native_scene;
 pub mod profile;
 mod qc;
 mod qc_saved;
@@ -115,6 +116,7 @@ pub struct Builder {
     library_id: Option<String>,
     selections: BTreeSet<String>,
     saves: BTreeSet<String>,
+    native_scenes: BTreeSet<String>,
     shared: Vec<u32>,
     scenes: Vec<u32>,
 }

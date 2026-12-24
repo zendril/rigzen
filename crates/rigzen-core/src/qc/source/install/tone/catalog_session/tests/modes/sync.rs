@@ -230,9 +230,9 @@ fn parent_switch_scene_keeps_children_shared_even_through_untouched_revisions() 
     );
     let grant = |book: &mut Catalog| -> Result<()> {
         let starts = [(4, 0), (5, 0.5f32.to_bits()), (6, 0.5f32.to_bits())];
-        book.record_parent_starts("proof", [(1136, starts.into())].into());
+        book.record_parent_starts("proof", [((1136, 4), starts.into())].into());
         let mut trial = book.trial(1136)?;
-        trial.probes = book.parent_switch_probes(1136)?.0;
+        trial.probes = book.parent_switch_probes(1136, false)?.0;
         book.record_parent_scene(&book.target_sha()?, &digest(b"synthetic"), &trial)
     };
     for variant in [
@@ -253,6 +253,17 @@ fn parent_switch_scene_keeps_children_shared_even_through_untouched_revisions() 
     }
     let mut c = measure_id(&synthetic_repo(&xml), 1136, None)?;
     grant(&mut c)?;
+    // Another field can carry the same native name. Existing v23
+    // approvals and companion guards must keep the disambiguated key.
+    let duplicate = xml.replacen("Unused", "MIDCUT", 1);
+    let mut named = measure_id(&synthetic_repo(&duplicate), 1136, None)?;
+    grant(&mut named)?;
+    let scope = named.session_controls(&named.trial(1136)?)?;
+    assert!(scope.preserved_children("MIDCUT").is_none());
+    assert_eq!(scope.preserved_children("MIDCUT [4]").unwrap().len(), 2);
+    let original = draft(&named, json!({"R1C1":{"id":1136}}))?;
+    let updated = original.revise(&named, "R1C1", "MIDCUT [4]", Some('A'), json!(true))?;
+    assert_eq!(rehearse(&named, &original, &updated)?["repeat_requests"], 0);
     let d = draft(&c, json!({"R1C1":{"id":1136}}))?;
     let revised = d.revise(&c, "R1C1", "MIDCUT", Some('A'), json!(true))?;
     let prior = Binding::new(&d, &c, Purpose::Working)?;
@@ -318,7 +329,10 @@ fn dual_delay_scene_requires_the_matching_parent_and_all_preserved_children() ->
         .replace(r#"<Category id="1""#,r#"<Category id="6""#)
         .replace(r#"<Parameter max="1" min="0" name="SYNC L" steps="2""#,
             r#"<Parameter defaultValue="1" max="1" min="0" name="SYNC L" stepNames="Off,On" steps="2""#)
-        .replace(r#"toggleOn="1" type="comboBox""#,r#"toggleOn="1" type="rotarySwitch""#);
+        .replace(r#"toggleOn="1" type="comboBox""#,r#"toggleOn="1" type="rotarySwitch""#)
+        .replace(r#"<Parameter max="1" min="0" name="SYNC R" steps="2""#,
+            r#"<Parameter defaultValue="1" max="1" min="0" name="SYNC R" stepNames="Off,On" steps="2""#)
+        .replace(r#"toggleOn="6" type="comboBox""#,r#"toggleOn="6" type="rotarySwitch""#);
     let mut c = measure_id(&synthetic_repo(&xml), 6012, None)?;
     let base = draft(&c, json!({"R1C1":{"id":6012}}))?;
     let revise =
@@ -333,9 +347,9 @@ fn dual_delay_scene_requires_the_matching_parent_and_all_preserved_children() ->
         (2, 0.5f32.to_bits()),
         (3, 0.5f32.to_bits()),
     ];
-    c.record_parent_starts("proof", [(6012, pins.into())].into());
+    c.record_parent_starts("proof", [((6012, 1), pins.into())].into());
     let mut trial = c.trial(6012)?;
-    trial.probes = c.parent_switch_probes(6012)?.0;
+    trial.probes = c.parent_switch_probes(6012, false)?.0;
     c.record_parent_scene(&hash, &device, &trial)?;
     let assigned = revise(&c, "SYNC L")?;
     assert!(revise(&c, "SYNC R").is_err());
@@ -346,5 +360,68 @@ fn dual_delay_scene_requires_the_matching_parent_and_all_preserved_children() ->
     );
     let result = rehearse(&c, &base, &assigned)?;
     assert_eq!(result["repeat_requests"], 0);
+    // Neither an independent left assignment nor a bare receipt at the
+    // right address qualifies the other side's dependent readbacks.
+    c.record_scene_trial(&hash, &device, 6012, 6)?;
+    assert!(revise(&c, "SYNC R").is_err());
+    assert!(c.parent_switch_probes(6012, true).is_err());
+    let right = [
+        (6, 1f32.to_bits()),
+        (7, 0.75f32.to_bits()),
+        (8, 0.25f32.to_bits()),
+    ];
+    let grant_right = |c: &mut Catalog| -> Result<()> {
+        c.record_parent_starts("proof", [((6012, 6), right.into())].into());
+        let mut trial = c.trial(6012)?;
+        trial.probes = c.parent_switch_probes(6012, true)?.0;
+        assert_eq!(trial.probes[0].key, "SYNC R");
+        c.record_parent_scene(&hash, &device, &trial)
+    };
+    let mut only_right = measure_id(&synthetic_repo(&xml), 6012, None)?;
+    grant_right(&mut only_right)?;
+    assert!(revise(&only_right, "SYNC L").is_err());
+    let one = revise(&only_right, "SYNC R")?;
+    let result = rehearse(&only_right, &base, &one)?;
+    assert_eq!(result["revision_requests"], 2);
+    assert_eq!(result["repeat_requests"], 0);
+    assert!(
+        one.revise(&only_right, "R1C1", "DELAY TIME R (ms)", None, json!(710))
+            .is_err()
+    );
+    grant_right(&mut c)?;
+    let both = assigned.revise(&c, "R1C1", "SYNC R", Some('A'), json!(false))?;
+    let parents =
+        &c.tone_models(Some(6012))?["models"][0]["catalog_session"]["scene_parent_switches"];
+    assert_eq!(parents[0]["control"], "SYNC L");
+    assert_eq!(parents[1]["control"], "SYNC R");
+    assert_eq!(
+        parents[1]["keep_shared_at_insertion"],
+        json!(["SYNC NOTE R", "DELAY TIME R"])
+    );
+    let result = rehearse(&c, &assigned, &both)?;
+    assert_eq!(result["revision_requests"], 2);
+    assert_eq!(result["repeat_requests"], 0);
+    let prior = Binding::new(&base, &c, Purpose::Working)?;
+    let grid = rehearsal::inserted(&prior)?;
+    let defaults = prior.inspect(&grid, true)?;
+    let bound = prior.continuation(&both, &c, Purpose::Working)?;
+    let delta = Delta::new(&defaults, &defaults, &defaults, &bound, &grid, None)?;
+    assert_eq!(delta.steps.len(), 4);
+    let after = bound.inspect(&delta.projected, false)?;
+    assert!(
+        Delta::new(&after, &after, &defaults, &bound, &delta.projected, None)?
+            .steps
+            .is_empty()
+    );
+    for index in [2, 3, 7, 8] {
+        let mut drift = crate::qc::decode_binary(&delta.projected)?;
+        drift.chains[0].models[0].params[index]
+            .param_values
+            .fill(ParamValue::from_float(0.875));
+        assert!(bound.inspect(&drift.encode_to_vec(), false).is_err());
+        let mut drift = crate::qc::decode_binary(&delta.projected)?;
+        drift.chains[0].models[0].params[index].scene_mode = true;
+        assert!(bound.inspect(&drift.encode_to_vec(), false).is_err());
+    }
     Ok(())
 }

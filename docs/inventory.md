@@ -108,6 +108,31 @@ unchanged. Check `deployment.physical_blocker_count` and
 [review configuration coverage](install.md#check-configuration-coverage)
 for prerequisites and manual work. Keep the report private.
 
+## Replay a native QC scene trial
+
+The optional `native_scenes` list can stand alone or accompany the QC and H90 inputs. Each entry refers to the original private [scene probe](scene-map.md#test-a-native-scene-trigger). Keep the exact input name in the private manifest. Use the original isolation declarations, scene and trigger. Add `"footswitch": true` for a physical press and `"references": ["reference-1"]` when the original plan used saved program references.
+
+```json
+{
+  "native_scenes": [
+    {
+      "qc": "qc-before",
+      "playlist": "pedal-before",
+      "map": "scene-map.yaml",
+      "scene": "B",
+      "probe_input": "Example MIDI Input",
+      "xlr_disconnected": true,
+      "headphones_off": true,
+      "run": "scene-trial"
+    }
+  ]
+}
+```
+
+Filter by `--kind native_scene` to see each result. Rigzen reconstructs the plan and checks its intent, all four QC observations, both H90 observations, MIDI window and final receipt. A duplicate observation or a host selection in the journal stops the replay. The report omits names, positions and input identifiers.
+
+**Scene** records the observed QC change. **Live** describes the paired result. A silent run with an empty MIDI table is a control. A configured run needs one matching Program Change, the intended H90 transition and a receipt covering the observations to reach partial status. A legacy count-only receipt cannot meet that standard. A match in one window leaves the physical DIN path, cause and repeatability unverified.
+
 ## Interpret the results
 
 Each workflow operation identifies its evidence or marks its scope as editorial. A count applies to the selected population only. Missing evidence leaves a check unverified. Review the following distinctions when choosing a next test.

@@ -157,9 +157,12 @@ fn fixed_parents_must_share_one_approval_and_cannot_be_assigned_with_their_child
     let mut c = measured(&xml, None, "one")?;
     let (children, approval) = c.fixed_parent_probes(7025)?;
     assert_eq!(approval, "one");
-    c.record_parent_starts("one", [(7025, [(6, 0), (0, 1f32.to_bits())].into())].into());
+    c.record_parent_starts(
+        "one",
+        [((7025, 6), [(6, 0), (0, 1f32.to_bits())].into())].into(),
+    );
     let mut trial = c.trial(7025)?;
-    trial.probes = c.parent_switch_probes(7025)?.0;
+    trial.probes = c.parent_switch_probes(7025, false)?.0;
     c.record_parent_scene(&c.target_sha()?, &digest(b"synthetic"), &trial)?;
     let base = draft(&c, json!({"R1C1":{"id":7025}}))?;
     assert!(

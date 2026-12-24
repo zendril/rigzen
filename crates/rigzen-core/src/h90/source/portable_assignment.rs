@@ -12,7 +12,7 @@ struct Slot {
 fn slots(name: &str, side: char, effect: &Effect) -> BTreeMap<&'static str, Slot> {
     // Supplemental library rules can depend on a particular saved layout,
     // directory or original source. A detached file has none of those pins.
-    if BOOK.named(name).is_none() {
+    if BOOK.named(name).is_none() || native_edit::preserved_assignments(name, side, effect) {
         return BTreeMap::new();
     }
     let occupied = editable(name, side, effect).unwrap_or_default();

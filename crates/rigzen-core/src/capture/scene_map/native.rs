@@ -10,6 +10,39 @@ pub struct NativeProbe {
     pub(super) physical: bool,
 }
 
+/// A complete, checked scene transition. A previously printed JSON summary
+/// cannot be substituted for the individual observations.
+pub struct NativeObservation(Value);
+
+impl NativeObservation {
+    pub fn into_result(self) -> Value {
+        self.0
+    }
+
+    pub(crate) fn report(&self) -> &Value {
+        &self.0
+    }
+}
+
+pub fn check_scene_receipt(verified: &Value, receipt: &[u8]) -> Result<bool> {
+    if receipt == serde_json::to_vec_pretty(verified)? {
+        return Ok(true);
+    }
+    // The first private pilot kept only counts and program numbers in
+    // pair.json. Recompute every field it did record and flag that limit.
+    if verified["format"] == "rigzen.native-scene-test" {
+        let mut legacy = verified.clone();
+        legacy
+            .as_object_mut()
+            .context("expected an object receipt")?
+            .remove("observation_sha256");
+        if receipt == serde_json::to_vec_pretty(&legacy)? {
+            return Ok(false);
+        }
+    }
+    anyhow::bail!("scene receipt changed")
+}
+
 impl NativeProbe {
     /// Validate both command-line and offline MCP native trial requests.
     pub fn requested(
@@ -73,6 +106,18 @@ impl ScenePlan<'_> {
         after: &Playlist,
         log: &Log,
     ) -> Result<Value> {
+        Ok(self
+            .native_observation(prior, [before, reached, guard, final_qc], after, log)?
+            .into_result())
+    }
+
+    pub fn native_observation(
+        &self,
+        prior: &Playlist,
+        [before, reached, guard, final_qc]: [&Qc; 4],
+        after: &Playlist,
+        log: &Log,
+    ) -> Result<NativeObservation> {
         let config = self.probe().context("expected a native QC scene trial")?;
         ensure!(
             before.target.is_some(),
@@ -134,6 +179,6 @@ impl ScenePlan<'_> {
         result["h90_saved_files_unchanged"] = true.into();
         result["native_midi_cause_verified"] = false.into();
         result["din_path_verified"] = false.into();
-        Ok(result)
+        Ok(NativeObservation(result))
     }
 }

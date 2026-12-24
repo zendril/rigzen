@@ -3,7 +3,7 @@
 use super::*;
 
 fn bindings(name: &str, side: char, effect: &Effect) -> Result<Controls> {
-    if name == BOOK.thru.name {
+    if name == BOOK.thru.name || name == "Mute" {
         return Ok(Controls::new());
     }
     if let Some(raw) = &effect.payload {
@@ -56,7 +56,7 @@ pub(in super::super) fn revise_portable(
     let changes = edits
         .iter()
         .map(|edit| {
-            let label = match BOOK.named(name) {
+            let label = match BOOK.named(name).filter(|model| model.code == effect.code) {
                 Some(model) => model.control_by_name(&edit.control)?.name,
                 None => edit.control.as_str(),
             };

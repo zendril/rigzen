@@ -95,8 +95,8 @@ pub struct Options {
     #[arg(long,requires="id",conflicts_with_all=["structure","extended","tone","per_model","discard_existing","clear_only","mic_map"])]
     scene_key: Option<String>,
     /// Isolate controls or bypass on A. Hidden room and effects require matching v17 and v19 evidence respectively.
-    #[arg(long, requires="id", value_parser=["numeric","switches","all","dependent","measured","bypass","shared-bypass","shared","activated","sync","sync-group","parent-switch","fixed-parents","cabinet-phi","hidden-room","hidden-effects"],
-        requires_if("dependent","evidence"), requires_if("measured","evidence"), requires_if("shared-bypass","evidence"), requires_if("shared","evidence"), requires_if("activated","evidence"), requires_if("sync","evidence"), requires_if("sync-group","evidence"),requires_if("parent-switch","evidence"), requires_if("fixed-parents","evidence"), requires_if("cabinet-phi","evidence"), requires_if("hidden-room","evidence"), requires_if("hidden-effects","evidence"),
+    #[arg(long, requires="id", value_parser=["numeric","switches","all","dependent","measured","bypass","shared-bypass","shared","activated","sync","sync-group","parent-switch","alternate-parent","fixed-parents","cabinet-phi","hidden-room","hidden-effects"],
+        requires_if("dependent","evidence"), requires_if("measured","evidence"), requires_if("shared-bypass","evidence"), requires_if("shared","evidence"), requires_if("activated","evidence"), requires_if("sync","evidence"), requires_if("sync-group","evidence"), requires_if("parent-switch","evidence"), requires_if("alternate-parent","evidence"), requires_if("fixed-parents","evidence"), requires_if("cabinet-phi","evidence"), requires_if("hidden-room","evidence"), requires_if("hidden-effects","evidence"),
         conflicts_with_all=["library","catalog","revision","restore_retained","structure","extended","tone","per_model","discard_existing","clear_only","mic_map","scene_key","unverified","looper_menu"])]
     scene_batch: Option<String>,
     /// Maximum number of eligible controls to exercise per model. Zero includes all.
@@ -166,6 +166,7 @@ impl Options {
                             | "sync"
                             | "sync-group"
                             | "parent-switch"
+                            | "alternate-parent"
                             | "fixed-parents"
                             | "cabinet-phi"
                             | "hidden-room"
@@ -297,6 +298,7 @@ impl Options {
                     | "sync"
                     | "sync-group"
                     | "parent-switch"
+                    | "alternate-parent"
                     | "fixed-parents"
                     | "cabinet-phi"
                     | "hidden-room"
@@ -312,6 +314,7 @@ impl Options {
                         | "sync"
                         | "sync-group"
                         | "parent-switch"
+                        | "alternate-parent"
                         | "fixed-parents"
                         | "cabinet-phi"
                         | "hidden-room"

@@ -65,6 +65,8 @@ pub(super) struct Effects {
     #[serde(default)]
     pub parent_switches: BTreeMap<u32, ParentSwitch>,
     #[serde(default)]
+    pub alternate_parents: BTreeMap<u32, ParentSwitch>,
+    #[serde(default)]
     pub fixed_parents: BTreeMap<u32, FixedParents>,
 }
 
@@ -119,7 +121,28 @@ pub(super) struct ParentSwitch {
     pub package: Option<[u32; 2]>,
     #[serde(default)]
     pub hidden_children: bool,
+    // A second gate on some delay settings. It must stay shared.
+    pub fixed_sync: Option<usize>,
+    pub selector: Option<ParentSelector>,
+    // A dependent selector with its own read-only children.
+    pub nested: Option<NestedSelector>,
     pub controls: BTreeMap<usize, PreservedField>,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct NestedSelector {
+    pub index: usize,
+    pub steps: String,
+    pub initial: String,
+    pub child_steps: BTreeMap<usize, String>,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ParentSelector {
+    pub kind: String,
+    pub child_steps: BTreeMap<usize, String>,
 }
 
 // Name, native type, exact toggleOn and toggleOff declarations. These
@@ -393,6 +416,11 @@ impl Rules {
                     .parent_switches
                     .iter()
                     .all(|(id, rule)| reviewed.effects.parent_switches.get(id) == Some(rule))
+                && self
+                    .effects
+                    .alternate_parents
+                    .iter()
+                    .all(|(id, rule)| reviewed.effects.alternate_parents.get(id) == Some(rule))
                 && self.effects.fixed_parents.iter().all(|(id, rule)| reviewed
                     .effects
                     .fixed_parents

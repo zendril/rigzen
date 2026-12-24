@@ -1,6 +1,7 @@
 //! Host-assisted pairing or independent observation of a native scene change.
 //! Neither operation writes the preset MIDI tables.
 use super::{Qc, guard};
+mod discovery;
 mod native;
 use crate::{
     digest,
@@ -8,7 +9,7 @@ use crate::{
     qc::sweep::{Isolation, check_silent_grid, scene_index},
 };
 use anyhow::{Context, Result, ensure};
-pub use native::NativeProbe;
+pub use native::{NativeObservation, NativeProbe, check_scene_receipt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::OnceLock};

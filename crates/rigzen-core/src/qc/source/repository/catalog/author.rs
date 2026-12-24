@@ -56,6 +56,8 @@ struct Field<'a> {
     shared: bool,
     scenes: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    scene_choices: Option<[Value; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     requires: Option<Requirement>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     requires_all: Vec<Requirement>,
@@ -265,6 +267,7 @@ fn fields(index: &Index, id: u32) -> std::result::Result<Spec<'_>, &'static str>
                 catalog_default: p.default.as_deref(),
                 shared: true,
                 scenes: false,
+                scene_choices: None,
                 requires: None,
                 requires_all: vec![],
                 requires_one_of: None,
@@ -358,6 +361,12 @@ impl Spec<'_> {
                 ensure!(!table.is_empty(), "empty scene table for {at}.{key}");
                 for (letter, setting) in table {
                     crate::qc::sweep::scene_index(letter.parse()?)?;
+                    if let Some(choices) = &field.scene_choices {
+                        ensure!(
+                            choices.contains(setting),
+                            "scene {at}.{key} requires a tested choice from {choices:?}"
+                        );
+                    }
                     let normalized = match field.domain.validate(setting)? {
                         Some(position) => position,
                         None if matches!(field.domain, Domain::Switch) => {
@@ -605,6 +614,7 @@ impl Catalog {
                 field.scenes = field.draft_only.is_none()
                     && Self::coupled_settings(id, field.index).is_none()
                     && self.scene_trial(id, field.index);
+                field.scene_choices = self.scene_choices(id, field.index);
                 if field.draft_only == Some("looper_configuration")
                     && self.looper_menu_verified(&field.key)
                 {

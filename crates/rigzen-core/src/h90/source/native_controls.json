@@ -1,4 +1,26 @@
 {
+  "Tape Echo": {
+    "preserved": {
+      "side":"A","code":5964548,"tempo_mode":true,
+      "controllers":{"alg-hotknob-obj":[2],"mmix":[4],"dmix":[0],"dlya":[5,3,4],"dlyb":[0],"fbka":[5],"satr":[4],"wow_":[4],"flut":[4],"fltr":[4]},
+      "fields":{
+        "decimal":["mmix","dmix","dlya","dlyb","fbka","fbkb","satr","wow_","flut","fltr","flut_start_exp","flut_end_exp","mmix_start_exp","mmix_end_exp","wow__start_exp","wow__end_exp","bypa_normal","expression_pedal","in1_sens","in2_sens","out1_sens","out2_sens","killdry","preset_mix","repeat"],
+        "integer":["bypt_normal","tmpv"],
+        "flags":["slow_mode","tsyn"]
+      }
+    }
+  },
+  "Spring": {
+    "preserved": {
+      "side":"B","code":6161409,"tempo_mode":false,
+      "controllers":{"mmix":[4],"dcay":[4],"tnsn":[4],"tint":[3],"tspd":[1]},
+      "fields":{
+        "decimal":["mmix","dcay","tnsn","nspr","styp","mod_","ldmp","hdmp","reso","trpp","tint","tspd","tint_hot_switch","tspd_start_exp","tspd_end_exp","bypa_normal","in1_sens","in2_sens","out1_sens","out2_sens","killdry","preset_mix"],
+        "integer":["bypt_normal","expression_pedal","tmpv"],
+        "flags":["slow_mode","tsyn"]
+      }
+    }
+  },
   "Aggravate": {
     "codes": [0],
     "objects": {

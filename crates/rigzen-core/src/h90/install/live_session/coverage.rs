@@ -212,15 +212,7 @@ impl LiveSession {
         Ok((report, proposal))
     }
 
-    /// Include every remaining net change. Applying a second compatible
-    /// revision cannot turn an earlier working-only edit into a saved field.
-    fn project_revision(&self, writer: &NativeLibrary, steps: &[Move]) -> Result<Value> {
-        if self.restore_only {
-            return Ok(json!({"status":"restoration_required"}));
-        }
-        if !self.manual.is_empty() {
-            return Ok(json!({"status":"manual_change"}));
-        }
+    fn projected_settings(&self, steps: &[Move]) -> Result<Vec<(&Target, f32)>> {
         let mut net = self.changed_settings()?;
         for step in steps {
             let target = self
@@ -234,6 +226,25 @@ impl LiveSession {
                 net.push((target, expected));
             }
         }
+        Ok(net)
+    }
+
+    /// Recompute advice for the complete audition on this selection.
+    /// Keep this outside the recorded review, intent and verification.
+    pub fn save_projection(&self, library: &Library) -> Result<Value> {
+        self.project_revision(&self.writer(library)?, &[])
+    }
+
+    /// Include every remaining net change. Applying a second compatible
+    /// revision cannot turn an earlier working-only edit into a saved field.
+    fn project_revision(&self, writer: &NativeLibrary, steps: &[Move]) -> Result<Value> {
+        if self.restore_only {
+            return Ok(json!({"status":"restoration_required"}));
+        }
+        if !self.manual.is_empty() {
+            return Ok(json!({"status":"manual_change"}));
+        }
+        let net = self.projected_settings(steps)?;
         if net.is_empty() {
             return Ok(json!({"status":"unchanged","net_changes":0}));
         }
@@ -249,11 +260,19 @@ impl LiveSession {
         } else if warnings.iter().any(|w| w["check"] == "position_rounding") {
             report["save_restriction"] = json!("position_rounding");
         }
+        if report.get("save_restriction").is_some() {
+            report["new_save_blocked"] = true.into();
+        }
         if !warnings.is_empty() {
             report["recall_checks"] = Value::Array(warnings);
         }
         if !net.iter().any(|(t, _)| t.micropitch_shape()) && self.project(writer, &net).is_ok() {
             report["status"] = "native_roundtrip".into();
+            if report["new_save_blocked"] == true
+                && let Some([warning]) = report["recall_checks"].as_array().map(Vec::as_slice)
+            {
+                report["reviewed_revisions"] = self.reviewed_revisions(writer, &net, warning);
+            }
             return Ok(report);
         }
         let blocked = net
@@ -279,6 +298,92 @@ impl LiveSession {
             report["save_restriction"] = "unverified_taper".into();
         }
         Ok(report)
+    }
+
+    // Supply the entire set of overrides for a new audition, only after
+    // replaying the pinned tone planner and checking its native projection.
+    // A successful recall on another selection cannot supply these checks.
+    fn reviewed_revisions(
+        &self,
+        writer: &NativeLibrary,
+        net: &[(&Target, f32)],
+        warning: &Value,
+    ) -> Value {
+        let Some(&(target, _)) = net
+            .iter()
+            .find(|(t, value)| recall_checks::precision(t, *value).as_ref() == Some(warning))
+        else {
+            return json!([]);
+        };
+        let mut candidates = vec![("leave_original", target.current)];
+        if let Some(n) = warning["prior_exact_example_request"]["changes"][0]["value"].as_f64()
+            && n != f64::from(target.current)
+            && target.validate_requested(n).is_ok()
+        {
+            candidates.push(("prior_exact_example", n as f32));
+        }
+        Value::Array(
+            candidates
+                .into_iter()
+                .filter_map(|(action, value)| {
+                    self.review_revision(writer, net, target, value)
+                        .ok()
+                        .map(|mut item| {
+                            item["action"] = action.into();
+                            item
+                        })
+                })
+                .collect(),
+        )
+    }
+
+    fn review_revision(
+        &self,
+        writer: &NativeLibrary,
+        net: &[(&Target, f32)],
+        target: &Target,
+        value: f32,
+    ) -> Result<Value> {
+        let mut settings = Vec::new();
+        for &(t, prior) in net {
+            let next = if t.address == target.address {
+                value
+            } else {
+                prior
+            };
+            if next != t.current {
+                recall_checks::check_new_save(t, next)?;
+                settings.push(definition::observed(t, next)?);
+            }
+        }
+        let tone = LiveTone::parse(&serde_json::to_vec(&json!({
+            "format":"rigzen.h90.live-tone","version":1,"program":self.source,
+            "settings":settings
+        }))?)?;
+        let request = self.tone_request(&tone)?;
+        let actual = self.projected_settings(&self.plan(&request)?.steps)?;
+        ensure!(
+            actual.len() == settings.len()
+                && actual.iter().all(|(t, value)| {
+                    !t.micropitch_shape()
+                        && settings.iter().any(|s| {
+                            s.side == t.side
+                                && s.control == t.control
+                                && (s.value as f32).to_bits() == value.to_bits()
+                        })
+                }),
+            "alternate H90 revision differs from the reviewed controls"
+        );
+        if !actual.is_empty() {
+            self.project(writer, &actual)?;
+        }
+        Ok(json!({
+            "basis":"original_pinned_program","side":target.side,"control":target.control,
+            "value":value,"settings":settings,
+            "status":if actual.is_empty() { "unchanged" } else { "native_roundtrip" },
+            "auditioned":false,"recall_verified":false,"device_writes":0,
+            "automatic_substitution":false,"save_authorized":false
+        }))
     }
 
     fn taper_test(&self, writer: &NativeLibrary, t: &Target, next: f32) -> Result<Value> {
@@ -322,4 +427,53 @@ impl LiveRevision {
         }
         Ok(review)
     }
+}
+
+#[test]
+fn reviewed_revision_preserves_every_other_override_and_never_authorizes_a_save() -> Result<()> {
+    let rig = super::super::tests::Rig::new()?;
+    let session = rig.session()?;
+    let writer = session.writer(&rig.library)?;
+    let knob = |index| {
+        session
+            .targets
+            .iter()
+            .find(|t| t.address == [0, 6, index])
+            .unwrap()
+    };
+    let mix = knob(0);
+    let size = knob(2);
+    let net = [(mix, 23.), (size, 32.)];
+    let original = session.review_revision(&writer, &net, mix, mix.current)?;
+    assert_eq!(
+        original["settings"],
+        json!([{"side":"A","control":"Size","value":32.}])
+    );
+    let revised = session.review_revision(&writer, &net, mix, 22.)?;
+    assert_eq!(revised["status"], "native_roundtrip");
+    assert_eq!(revised["settings"][0]["value"], 22.);
+    assert_eq!(revised["settings"][1], original["settings"][0]);
+    for report in [&revised, &original] {
+        assert_eq!(report["device_writes"], 0);
+        assert_eq!(report["save_authorized"], false);
+        assert_eq!(report["auditioned"], false);
+        assert_eq!(report["recall_verified"], false);
+    }
+    let unchanged = session.review_revision(&writer, &net[..1], mix, mix.current)?;
+    assert_eq!(unchanged["status"], "unchanged");
+    assert_eq!(unchanged["settings"], json!([]));
+    assert!(session.review_revision(&writer, &net, mix, 1000.).is_err());
+    assert_eq!(
+        session.reviewed_revisions(
+            &writer,
+            &net,
+            &json!({"check":"position_rounding","known_nonexact_recall":true})
+        ),
+        json!([])
+    );
+    assert_eq!(
+        session.save_projection(&rig.library)?["status"],
+        "unchanged"
+    );
+    Ok(())
 }

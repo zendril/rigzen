@@ -97,6 +97,7 @@ pub(super) fn simulate(
     Ok(
         json!({"format":"rigzen.h90.live-save-rehearsal","version":1,
         "slot":slot,"name":name,"live":review["live"],"saved_tone":review["saved_tone"],
+        "save_projection":session.save_projection(library)?,
         "aliases_before":review["aliases_before"],"init_sha256":review["init_sha256"],
         "simulated":true,"simulated_submissions":result["simulated_submissions"],
         "other_slots_unchanged":result["other_slots_unchanged"],
@@ -260,6 +261,18 @@ impl Save {
         if let Some(run) = &self.recall {
             let (saved, report) = replay_save(&review, run, &marker)?;
             let parent = marker.parent().context("missing H90 review parent")?;
+            // Re-evaluate the recorded audition using the active rules
+            // without changing a signed recall or its original verdict.
+            let inspection = |mut result: Value| {
+                if self.verify.is_some()
+                    && self.inspect_differences
+                    && result["recall_comparison"]["recovery"].is_object()
+                    && let Ok(projection) = session.save_projection(&library)
+                {
+                    result["recall_comparison"]["audition_projection"] = projection;
+                }
+                result
+            };
             if !self.compare_recall.is_empty() {
                 let draft = NativeLibrary::new(&library)?.compile(
                     &serde_json::to_vec(&report["saved_tone"]["definition"])?,
@@ -294,9 +307,9 @@ impl Save {
                 if reconstructed {
                     result["reconstructed_from_observations"] = true.into();
                 }
-                return Ok(self.report(result));
+                return Ok(inspection(self.report(result)));
             }
-            return self.selection_step(&saved, parent);
+            return self.selection_step(&saved, parent).map(inspection);
         }
         if let Some(run) = &self.verify {
             return Ok(self.report(replay_save(&review, run, &marker)?.1));
@@ -306,7 +319,9 @@ impl Save {
             "H90 save already attempted. Use --verify without resending"
         );
         if !self.execute {
-            return Ok(review.preview().clone());
+            let mut preview = review.preview().clone();
+            preview["save_projection"] = session.save_projection(&library)?;
+            return Ok(preview);
         }
         let approval = self
             .approve

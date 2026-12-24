@@ -55,6 +55,16 @@ For offline MCP, start `rigzen rig-scene --qc QC --playlist PEDAL --mcp`. Call `
 
 ## Test a native scene trigger
 
+Before choosing a map, run `rigzen rig-scene --qc QC --playlist PEDAL` with any qualifying references, or call `rig_scene_preview` with no arguments. Both return the same `native_scene_readiness` assessment from the recorded working grid and saved playlist.
+
+| Status | What the observations support |
+| --- | --- |
+| `control_only` | All three MIDI tables are empty. A trial can check what happens without an assigned message. |
+| `candidate` | Exactly one bank-free channel 1 Program Change appears in the V2 table. Its one-based H90 slot is eligible and differs from the active program. |
+| `blocked` | Check `reason`. An on-load message, an unsupported table configuration, an incomplete or dirty QC capture, an ineligible H90 destination or an already active destination prevents the trial. |
+
+For a single valid V2 message, compare `configured_v2_index`, `program_change` and `candidate.slot`. `candidate.referenced` reports a matching supplemental H90 reference. A standard program can qualify without one. The index does not identify a scene or physical switch. Discovery grants no selection permission and cannot establish transmission.
+
 Use this separate trial when you need to find out whether a scene operation also selects an H90 program. Rigzen can issue a QC scene request or wait for a physical press. Neither path sends a Program Change from the computer. The ordinary host-directed map still requires empty MIDI tables.
 
 Use a clean named QC preset, the same private map and fresh target archives. Choose a different scene mapped to a different program. The trial accepts an empty MIDI configuration for a control test, or exactly one matching bank-free channel 1 Program Change in the current footswitch table. Preset-load messages, nonempty legacy entries, additional messages and ambiguous encodings block the test. Rigzen preserves the observed index without assuming which physical switch it represents.

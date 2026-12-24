@@ -13,6 +13,9 @@ pub(super) struct Bound {
     side: char,
     #[serde(default)]
     setting: bool,
+    /// A direct decimal field, with whole-number requests only. Neither
+    /// display conversion nor a position curve is available from this rule.
+    raw: Option<Domain>,
 }
 
 impl Bound {
@@ -29,8 +32,15 @@ impl Bound {
                 && layout["side"] == json!(self.side)
                 && layout["controllers"][key].is_array()
                 && layout["selectors"].get(key).is_none()
-                && (!self.setting
+                && (!(self.setting || self.raw.is_some())
                     || (layout["tempo_mode"] != true && layout["payload_sync"] != true))
+                && self.raw.as_ref().is_none_or(|raw| !self.setting
+                    && matches!(raw, Domain::Number {
+                        min:0., max:99. | 100., integer:true, unit:Some(unit), step:None, requires:None
+                    } if unit == "raw")
+                    && ["preserved_expression", "preserved_switch"].iter().all(|field| {
+                        layout[*field].as_array().is_none_or(|keys| !keys.iter().any(|k| k == key))
+                    }))
                 && native.controls.get(self.index as usize).is_some_and(|row| {
                     row.saved.as_deref() == Some(key)
                         && row.key.as_deref() == Some(key)
@@ -158,7 +168,7 @@ fn groups(effect: &Effect, name: &str, side: char) -> Option<BTreeMap<&'static s
         let Some(mirrors) = mirrors(key, object, side, raw, &fields, &records) else {
             continue;
         };
-        let setting = DISPLAY
+        let ordinary = DISPLAY
             .get(name)
             .and_then(|m| m.controls.get(label))
             .filter(|d| {
@@ -171,6 +181,22 @@ fn groups(effect: &Effect, name: &str, side: char) -> Option<BTreeMap<&'static s
                         d.accepts_number(n) && d.accepts_number(f64::from(n as f32))
                     })
             });
+        // Existing fractional values are preserved exactly until the
+        // caller supplies a new setting. No companion may share this key.
+        let setting = ordinary.or_else(|| {
+            let raw @ Domain::Number { min, max, .. } = bound.raw.as_ref()? else {
+                return None;
+            };
+            let value = fields[key].as_f64()?;
+            let prefix = format!("{}_", key.trim_end_matches('_'));
+            (mirrors.is_empty()
+                && (*min..=*max).contains(&value)
+                && effect.properties.get(&4)?.scalar == PropertyValue::Integer(0)
+                && fields.get("tsyn")? == &Value::Bool(false)
+                && fields.get("preset_name").is_some_and(Value::is_string)
+                && !fields.keys().any(|k| k != key && k.starts_with(&prefix)))
+            .then_some(raw)
+        });
         result.insert(
             label,
             Group {
@@ -347,9 +373,10 @@ pub(super) fn addable(
 pub(super) fn named(
     effect: &Effect,
     name: &str,
+    side: char,
     profile: &DeviceProfile,
 ) -> impl Iterator<Item = (String, String, Value)> {
-    native_edit::mapped_objects(name, effect, profile)
+    objects::bindings(effect, name, side, profile)
         .into_iter()
         .map(|(label, (key, domain))| {
             let count = effect
@@ -357,13 +384,12 @@ pub(super) fn named(
                 .iter()
                 .filter(|r| r.target == key)
                 .count();
-            (
-                key.to_owned(),
-                label.to_owned(),
-                json!({"kind":"existing_controllers","records":count,
-            "remove":count==1,"remove_all":count>1,"restore":true,"working_write":false,
-            "setting_after_removal":domain}),
-            )
+            let mut info = json!({"kind":"existing_controllers","records":count,
+                "remove":count==1,"remove_all":count>1,"restore":true,"working_write":false});
+            if let Some(domain) = domain {
+                info["setting_after_removal"] = domain;
+            }
+            (key.to_owned(), label.to_owned(), info)
         })
 }
 
@@ -417,6 +443,7 @@ pub(in crate::h90::source::tone::native) fn revise(
 ) -> Result<()> {
     let mut edits = bank.clone();
     let mut removals = Vec::new();
+    let mut protected = Vec::new();
     let mut additions = Vec::new();
     if let Some(requested) = edits.assignments.as_mut() {
         ensure!(
@@ -439,8 +466,8 @@ pub(in crate::h90::source::tone::native) fn revise(
             }
         }
         if effect.payload.is_none() {
-            let objects = native_edit::mapped_objects(&bank.algorithm, effect, profile);
-            for (label, (key, _)) in objects {
+            let objects = objects::bindings(effect, &bank.algorithm, side, profile);
+            for (label, (key, setting)) in objects {
                 let Some(action) = requested.remove(label) else {
                     continue;
                 };
@@ -460,7 +487,17 @@ pub(in crate::h90::source::tone::native) fn revise(
                     remove(&action, count),
                     "expected an explicit H90 removal of the matching set"
                 );
-                effect.assignments.retain(|r| r.target != key);
+                if setting.is_some() {
+                    effect.assignments.retain(|r| r.target != key);
+                } else {
+                    // Keep the assignment in place during ordinary knob checks.
+                    // A removal alone must not unlock a knob via another label.
+                    ensure!(
+                        !edits.controls.contains_key(label),
+                        "no H90 knob domain after controller removal"
+                    );
+                    protected.push(key);
+                }
             }
         }
         for (label, group) in groups(effect, &bank.algorithm, side).unwrap_or_default() {
@@ -507,6 +544,9 @@ pub(in crate::h90::source::tone::native) fn revise(
     if !edits.controls.is_empty() {
         native_edit::controls(effect, side, &edits, profile)?;
     }
+    effect
+        .assignments
+        .retain(|r| !protected.contains(&r.target.as_str()));
     for removal in removals {
         removal.apply(effect)?;
     }

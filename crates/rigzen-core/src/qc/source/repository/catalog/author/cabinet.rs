@@ -40,6 +40,7 @@ fn field<'a>(p: &'a Parameter, index: usize, key: String, domain: Domain<'a>) ->
         catalog_default: p.default.as_deref(),
         shared: true,
         scenes: false,
+        scene_choices: None,
         requires: None,
         requires_all: vec![],
         requires_one_of: None,

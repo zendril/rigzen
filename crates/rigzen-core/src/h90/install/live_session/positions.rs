@@ -369,7 +369,7 @@ impl LiveRevision {
                 .iter()
                 .map(measured)
                 .collect::<Result<Vec<_>>>()?;
-            for t in targets {
+            for mut t in targets {
                 let trial = session
                     .trials
                     .iter()
@@ -419,6 +419,12 @@ impl LiveRevision {
                             }
                             continue;
                         }
+                    }
+                    // The exercise receipt remains a working reversal. A
+                    // separate save probe may now verify the native field
+                    // against this exact pair on the pinned selection.
+                    if trial.standalone && !trial.replay_only && t.draft_control.is_none() {
+                        t.draft_control = t.grid_save_label();
                     }
                     let next = trial.additional(&t);
                     session

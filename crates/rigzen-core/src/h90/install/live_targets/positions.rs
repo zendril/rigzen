@@ -219,6 +219,65 @@ fn grid_origin(sample: &Sample, grid: &crate::h90::profile::ObjectGrid, label: &
         && sample.row.display.as_deref() == grid.labels.split(',').next()
 }
 
+impl Target {
+    // A grid alone grants no saved values. Recheck the two measured
+    // endpoints independently of any YAML, including the exact trial
+    // position. Neither a displayed label nor an ordinal sets the scalar.
+    pub(in crate::h90::install) fn grid_save_label(&self) -> Option<&'static str> {
+        let rule = LIVE.position_rule(&self.algorithm, self.address[2], &self.control)?;
+        let key = rule.grid_save?;
+        let [start, end] = self.points.as_deref()?;
+        let first = &start.row;
+        let last = &end.row;
+        if self.mode != "measured_position"
+            || self.address[1] != 6
+            || rule.replay_only
+            || first.value.to_bits() != self.current.to_bits()
+            || first.position.map(f32::to_bits) != self.position.map(f32::to_bits)
+            || first.value == last.value
+            || first.display == last.display
+            || test_point(first.position?, first.resolution?)? != last.position?
+            || ![start, end].iter().all(|s| {
+                let r = &s.row;
+                s.position_shape()
+                    && r.widget == 31
+                    && r.address == self.address
+                    && r.name == self.control
+                    && r.object == first.object
+                    && r.resolution == first.resolution
+                    && [r.min, r.max] == [self.min, self.max]
+            })
+        {
+            return None;
+        }
+        let verified = match (&rule.grid_trial, &rule.object_grid) {
+            (Some(grid), None) => {
+                key == grid.key
+                    && Some([self.min, self.max]) == rule.bounds
+                    && [first, last].iter().all(|r| {
+                        r.legacy_position
+                            && grid_blocker(&self.algorithm, r).is_none()
+                            && linear_start(r)
+                    })
+            }
+            (None, Some(grid)) => {
+                // Only the first transition in the complete declared
+                // display list was measured. The position is independently
+                // stored, not inferred from the scalar or label count.
+                self.side == grid.side
+                    && first.object == key
+                    && grid_origin(start, grid, rule.label)
+                    && end.object_grid_metadata(grid, rule.label)
+                    && last.value == 1.
+                    && last.display.as_deref() == grid.labels.split(',').nth(1)
+                    && last.position == Some(1. / f32::from(grid.ticks))
+            }
+            _ => false,
+        };
+        verified.then_some(rule.label)
+    }
+}
+
 // The native comparison already checks every working address, key and
 // object against the firmware profile. Here even an unrelated imprecise
 // or missing companion on this effect excludes an isolated trial.

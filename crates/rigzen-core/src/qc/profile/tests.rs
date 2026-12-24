@@ -166,6 +166,16 @@ fn catalog_overrides_preserve_exclusions_and_special_addresses() {
     });
     reject(|v| v["effects"]["parent_switches"]["1136"]["index"] = json!(2));
     reject(|v| v["effects"]["parent_switches"]["6004"]["controls"]["14"][2] = json!("4"));
+    reject(|v| v["effects"]["parent_switches"]["16016"]["nested"]["index"] = json!(1));
+    reject(|v| v["effects"]["parent_switches"]["16016"]["nested"]["child_steps"]["7"] = json!("2"));
+    reject(|v| v["effects"]["alternate_parents"]["6012"]["index"] = json!(1));
+    reject(|v| v["effects"]["alternate_parents"]["6025"]["fixed_sync"] = json!(5));
+    reject(|v| v["effects"]["alternate_parents"]["6026"]["controls"]["5"][2] = json!("10"));
+    reject(|v| v["effects"]["alternate_parents"]["6030"]["package"][0] = json!(1));
+    reject(|v| {
+        v["effects"]["alternate_parents"]["7039"]["selector"]["child_steps"]["7"] = json!("0")
+    });
+    reject(|v| v["effects"]["alternate_parents"]["18013"]["selector"]["kind"] = json!("switch"));
     reject(|v| v["multivoicer"]["interval_indices"][0] = json!(99));
     reject(|v| v["multivoicer"]["intervals"][0]["selected"][0] = json!(29));
 }

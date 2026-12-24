@@ -227,6 +227,12 @@ impl Scale {
     }
 
     pub(in crate::qc) fn check_scene_step(&self, raw: f32) -> Result<()> {
+        if let Some(choices) = &self.scene_choices {
+            ensure!(
+                choices.contains(&self.value(raw)),
+                "untested QC scene choice"
+            );
+        }
         if self.measured_scene_pair() {
             ensure!(
                 !self.value(raw).is_null(),

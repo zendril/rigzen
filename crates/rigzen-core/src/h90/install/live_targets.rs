@@ -471,8 +471,8 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
             let eligible = if position_rule
                 .is_some_and(|r| r.grid_trial.is_some() || r.object_grid.is_some())
             {
-                // A measured grid point is working-only even if a future
-                // native draft happens to expose a matching label.
+                // A grid never obtains a field from an ordinary native
+                // label. Only a complete position exercise can bind one.
                 false
             } else if row.widget == 42 {
                 trial.is_some()

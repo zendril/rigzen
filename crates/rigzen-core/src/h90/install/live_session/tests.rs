@@ -32,7 +32,7 @@ fn reversal_digest(proof: RestoredLibrary) -> String {
 // Start with a real draft and a synthetic selection receipt. Rebuild the
 // wire frames and the full inventory independently for each observation.
 pub(super) struct Rig {
-    library: Library,
+    pub(super) library: Library,
     draft: NativeDraft,
     selection: RecallObservation,
 }

@@ -6,7 +6,9 @@ use rigzen_core::{
     h90::install::Playlist,
     qc::sweep::Isolation,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 use std::path::{Path, PathBuf};
 
 mod mcp;
@@ -22,7 +24,7 @@ pub(crate) struct Args {
     /// Clean H90 target archive for a supported saved library program. Repeat for more slots.
     #[arg(long, value_name = "ARCHIVE")]
     reference: Vec<PathBuf>,
-    /// Private rigzen.scene-map YAML or JSON. Omit to discover eligible saved programs.
+    /// Private rigzen.scene-map YAML or JSON. Omit for saved programs and native trial readiness.
     #[arg(long)]
     map: Option<PathBuf>,
     /// Requested QC scene (A-H). Defaults to following the already selected scene.
@@ -97,47 +99,52 @@ fn check_native_journal(dir: &Path) -> Result<()> {
 }
 
 fn check_receipt(verified: &Value, receipt: &[u8]) -> Result<()> {
-    if receipt == serde_json::to_vec_pretty(verified)? {
-        return Ok(());
+    if !rigzen_core::capture::check_scene_receipt(verified, receipt)? {
+        eprintln!(
+            "Earlier native trial receipt. Rechecked observations, but the original receipt did not bind the exact MIDI event times or capture hashes."
+        );
     }
-    // The first private pilot kept only counts and program numbers in
-    // pair.json. Recompute every field it did record and flag that limit.
-    if verified["format"] == "rigzen.native-scene-test" {
-        let mut legacy = verified.clone();
-        legacy
-            .as_object_mut()
-            .context("expected an object receipt")?
-            .remove("observation_sha256");
-        if receipt == serde_json::to_vec_pretty(&legacy)? {
-            eprintln!(
-                "Earlier native trial receipt. Rechecked observations, but the original receipt did not bind the exact MIDI event times or capture hashes."
-            );
-            return Ok(());
-        }
-    }
-    anyhow::bail!("scene receipt changed")
+    Ok(())
 }
 
-fn verify(plan: &ScenePlan<'_>, dir: &Path) -> Result<Value> {
+fn verify_intent(plan: &ScenePlan<'_>, dir: &Path) -> Result<()> {
     ensure!(
         archive::member(dir, "scene.json")? == serde_json::to_vec_pretty(plan.review())?,
         "scene intent differs from the plan"
     );
+    Ok(())
+}
+
+pub(crate) fn native_replay(
+    plan: &ScenePlan<'_>,
+    dir: &Path,
+) -> Result<rigzen_core::capture::NativeObservation> {
+    verify_intent(plan, dir)?;
+    check_native_journal(dir)?;
+    let log = rigzen_core::monitor::Log::parse(&archive::member(dir, "midi.json")?)?;
+    plan.native_observation(
+        &h90(dir, "prior")?,
+        [
+            &qc(dir, "qc-before")?,
+            &qc(dir, "qc-selected")?,
+            &qc(dir, "qc-guard")?,
+            &qc(dir, "qc-final")?,
+        ],
+        &h90(dir, "observed")?,
+        &log,
+    )
+}
+
+fn verify(plan: &ScenePlan<'_>, dir: &Path) -> Result<Value> {
+    if plan.probe().is_some() {
+        return Ok(native_replay(plan, dir)?.into_result());
+    }
+    verify_intent(plan, dir)?;
     let prior = h90(dir, "prior")?;
     let before = qc(dir, "qc-before")?;
     let reached = qc(dir, "qc-selected")?;
     let guard = qc(dir, "qc-guard")?;
     let last = qc(dir, "qc-final")?;
-    if plan.probe().is_some() {
-        check_native_journal(dir)?;
-        let log = rigzen_core::monitor::Log::parse(&archive::member(dir, "midi.json")?)?;
-        return plan.native_result(
-            &prior,
-            [&before, &reached, &guard, &last],
-            &h90(dir, "observed")?,
-            &log,
-        );
-    }
     ensure!(
         !dir.join("midi.json").try_exists()? && !dir.join("observed").try_exists()?,
         "unexpected native trial evidence in host selection"
@@ -254,7 +261,7 @@ impl Args {
                 plan.review().clone()
             }
         } else {
-            json!({"h90":pedal.scene_programs_with_references(&references)?,"device_access":false})
+            SceneMap::discover(&target, &pedal, &references)?
         };
         println!("{}", serde_json::to_string_pretty(&result)?);
         Ok(())

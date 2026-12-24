@@ -11,7 +11,7 @@ impl Target {
     pub(super) fn measured_key(&self) -> Option<&'static str> {
         (self.mode == "measured_position" && self.address[1] == 6)
             .then(|| LIVE.position_rule(&self.algorithm, self.address[2], &self.control))??
-            .guarded_save
+            .measured_key()
     }
 }
 
@@ -29,6 +29,7 @@ pub(super) fn require_single<'a>(changes: &[(&'a Target, f32)]) -> Result<Option
     ensure!(
         changes.len() == 1
             && t.draft_control == Some(rule.label)
+            && (rule.grid_save.is_none() || t.grid_save_label() == t.draft_control)
             && !rule.replay_only
             && !rule.display_input
             && t.address[0] == u32::from(t.side == 'B')
@@ -126,6 +127,90 @@ pub(super) fn matches_link(t: &Target, row: &Value, check: Option<&Check>) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grid_saves_require_both_points_on_the_tested_grid_and_an_isolated_edit() -> Result<()> {
+        let rig = super::super::super::tests::Rig::new()?;
+        let session = rig.session()?;
+        let sibling = &session.targets[0];
+        let mut count = 0;
+        for rule in &LIVE.positions {
+            let Some(key) = rule.grid_save else { continue };
+            let name = rule.algorithm;
+            let side = if name == "HarPeggiator" { 'B' } else { 'A' };
+            let address = [u32::from(side == 'B'), 6, rule.index];
+            let (max, pair) = if let Some(grid) = &rule.grid_trial {
+                let max = rule.bounds.unwrap()[1];
+                let object = comparison::legacy_field(name, rule.index, key).unwrap().0;
+                let step = 1. / f32::from(grid.ticks);
+                let sample =
+                    |v, p| Sample::legacy_grid_point(address, rule.label, object, max, step, v, p);
+                let (v, p) = if (0.75 / step).round() * step == 0.75 {
+                    (max * 0.75, 0.75)
+                } else {
+                    (1., step)
+                };
+                (max, [sample(0., 0.)?, sample(v, p)?])
+            } else {
+                let grid = rule.object_grid.as_ref().unwrap();
+                let sample = |i: usize| {
+                    Sample::grid_sample(
+                        address,
+                        rule.label,
+                        grid,
+                        i as f32,
+                        i as f32 / f32::from(grid.ticks),
+                        grid.labels.split(',').nth(i).unwrap(),
+                    )
+                };
+                (f32::from(grid.maximum), [sample(0)?, sample(1)?])
+            };
+            let next = pair[1].row.value;
+            let mut t = Target {
+                address,
+                side,
+                algorithm: name.into(),
+                control: rule.label.into(),
+                draft_control: None,
+                current: 0.,
+                min: 0.,
+                max,
+                step: None,
+                mode: "measured_position".into(),
+                position: Some(0.),
+                default: Some(0.),
+                unit: "raw".into(),
+                points: Some(Box::new(pair)),
+            };
+            assert!(require_single(&[(&t, next)]).is_err());
+            t.draft_control = t.grid_save_label();
+            assert_eq!(t.draft_control, Some(rule.label), "{name} {key}");
+            assert!(require_single(&[(&t, next)])?.is_some());
+            assert!(require_single(&[(&t, next), (sibling, sibling.current)]).is_err());
+            assert!(require_single(&[(&t, next.next_up())]).is_err());
+            for fault in 0..7 {
+                let mut bad = t.clone();
+                let [a, b] = bad.points.as_deref_mut().unwrap();
+                match fault {
+                    0 => b.row.resolution = b.row.resolution.map(f32::next_up),
+                    1 => b.row.position = b.row.position.map(f32::next_up),
+                    2 => b.row.display.clone_from(&a.row.display),
+                    3 => b.row.object.push('!'),
+                    4 => b.row.address[0] ^= 1,
+                    5 => b.row.value = b.row.value.next_up(),
+                    _ => a.row.tempo = true,
+                }
+                let value = b.row.value;
+                assert!(
+                    require_single(&[(&bad, value)]).is_err(),
+                    "{name} {key} {fault}"
+                );
+            }
+            count += 1;
+        }
+        assert_eq!(count, 11);
+        Ok(())
+    }
 
     fn measured(
         name: &str,

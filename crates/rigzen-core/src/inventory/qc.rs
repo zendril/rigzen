@@ -211,7 +211,7 @@ impl Cell<'_> {
             },
             ..Stages::default()
         };
-        Row::new(
+        let mut row = Row::new(
             format!("qc/{}/parameter/{index}", self.id),
             "qc_parameter",
             self.model,
@@ -231,7 +231,14 @@ impl Cell<'_> {
                 "requires":field["requires"],"requires_all":field["requires_all"],
                 "requires_one_of":field["requires_one_of"],"group":grouped,"sidechain":dependency,
                 "choices":field["domain"]["choices"],"selector_choices":field["selector"]["choices"]}),
-        )
+        );
+        // The shared menu is still complete. A separately measured scene
+        // pair must never be presented as evidence for its other positions.
+        if scenes && field["scene_choices"].is_array() {
+            row.evidence["scene_choices"] = field["scene_choices"].clone();
+            row.evidence["scene_measured_values_only"] = true.into();
+        }
+        row
     }
 }
 

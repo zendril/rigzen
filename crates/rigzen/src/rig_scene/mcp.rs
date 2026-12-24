@@ -6,11 +6,12 @@ use rmcp::{
     model::{CallToolResult, Implementation, ServerCapabilities, ServerConfig},
     schemars, tool, tool_handler, tool_router,
 };
+use serde_json::json;
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Preview {
-    /// Complete private rigzen.scene-map YAML or JSON. Omit for eligible programs.
+    /// Complete private rigzen.scene-map YAML or JSON. Omit for eligible programs and native trial readiness.
     map_yaml: Option<String>,
     /// Optional requested QC scene. Omit to follow the recorded scene.
     scene: Option<char>,
@@ -57,16 +58,14 @@ impl Server {
             )?;
             return Ok(plan.review().clone());
         }
-        Ok(
-            json!({"h90":self.pedal.scene_programs_with_references(&self.references)?,"device_access":false}),
-        )
+        SceneMap::discover(&self.target, &self.pedal, &self.references)
     }
 }
 
 #[tool_router]
 impl Server {
     #[tool(
-        description = "List compatible saved programs or review a host-directed selection or QC-only scene test. Uses recorded state only. No MIDI or device access.",
+        description = "List compatible saved programs and native trial readiness or review a host-directed selection or QC-only scene test. Uses recorded state only. No MIDI or device access.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,

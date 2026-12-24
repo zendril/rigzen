@@ -147,6 +147,27 @@ fn malformed_sections_and_dangling_cross_references_are_rejected() {
         v["Vibrato"]["controllers"]["smod"] = json!([1])
     });
     reject("assignments", |v| v[0][2]["kind"] = json!("midi_cc"));
+    for (family, key, value) in [
+        (
+            "raw",
+            "raw",
+            json!({"kind":"number","min":0,"max":100,"unit":"raw","integer":true}),
+        ),
+        ("raw", "unknown", json!(true)),
+        ("object", "side", json!("A")),
+        ("object", "inputs", json!([0])),
+        ("object", "unexpected", json!(true)),
+    ] {
+        reject("assignments", |v| {
+            let spec = v
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|r| r[2].get(family).is_some())
+                .unwrap();
+            spec[2][key] = value;
+        });
+    }
     reject("assignments", |v| v[0][2]["knob"] = json!(2));
     reject("domains", |v| v[0]["max"] = json!(-1));
     reject("domains", |v| v[0]["step"] = json!(0));
@@ -302,6 +323,7 @@ fn guarded_positions_require_the_matching_firmware_key_and_live_rule() {
 fn object_grid_trials_cannot_grant_a_native_or_menu_edit() {
     for (path, value) in [
         ("/guarded_save", json!("Tracking-obj")),
+        ("/grid_save", json!("Tracking-obj")),
         ("/display_input", json!(true)),
         ("/probe", json!("time")),
         ("/object_grid/key", json!("Other")),
@@ -343,6 +365,8 @@ fn grid_trials_cannot_enable_ordinary_or_protected_fields() {
         ("grid_trial", json!({"key":"key_","ticks":11})),
         ("bounds", Value::Null),
         ("guarded_save", json!("key_")),
+        ("grid_save", json!("scal")),
+        ("replay_only", json!(true)),
         ("display_input", json!(true)),
         ("probe", json!("object")),
     ] {

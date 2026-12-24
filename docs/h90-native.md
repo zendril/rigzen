@@ -108,6 +108,10 @@ For a vacant target, check `kind` or `kinds` before choosing a source. For examp
 
 For an assigned target, use `{"remove":true}` for one verified record or `{"remove_all":true}` for an explicitly listed group. A group must be removed as a unit. Where `setting_after_removal` gives a domain, you can set the knob in the same revision. Use `{"restore":true}` on the assignment to recover the reference. Restoring a removed mapping clears the knob override made possible by the removal. A simultaneous change to that knob is rejected in either order. Repeating the same draft change leaves the result unchanged. These operations revise a private draft. The live pedal still protects assigned knobs.
 
+Check the exact side and pinned reference before offering a knob change. For example, removing a supported Polyphony Delay A mapping keeps its delay value and subdivision together. Other mappings such as a reviewed Plate Size can allow an explicit whole-number setting in raw units during removal. Omit the setting to keep the original decimal precision.
+
+Across the 38 archived pairs, 18 more assigned knobs passed an offline removal and 12 previously removable knobs passed a simultaneous setting change. Each draft repeated without a change, restored the original program exactly and repeated that restoration. Physical controller response remains untested.
+
 On the 1.13.3.91 library, the offline inventory grew from 15 to 261 assignment targets. Of those, 199 allow individual removal, 55 allow group removal and seven allow addition. Replacement is available on 15 targets and 112 offer a knob change with removal. These actions can overlap. Check the exact example and side before offering a change.
 
 For example, a compatible Hall A can offer High Level expression and Size HotSwitch 2. Each replacement requires one matching controller record and matching endpoints in the effect payload. Rigzen rechecks both after changing the endpoints. A missing field, an additional assignment on that target or a different controller blocks the replacement. Editing the assignment leaves the assigned knob's value alone.
@@ -169,7 +173,9 @@ One paired-side capture on H90 firmware 1.13.3.91 provided 73 algorithms on A an
 
 The count excludes Thru. With a library, both the target directory and the native regression must meet the expected count. The regression builds each available side in a series pair, changes it to parallel, revises the mix and effect gain and checks a repeated revision. It simulates reassignment of program and effect IDs while checking the exact algorithm references and every preserved assignment. It also exercises supported control and assignment changes. This samples pairings and reports each side separately. The results establish local encoding and readback only. Pedal acceptance, recall and listening require independent evidence.
 
-A separate replay of 38 recalled programs found 217 knob readings with controller assignments. All 217 could retain their assignments in a draft. Of these, 86 allowed a single removal and 18 required removing the whole group. Rigzen could restore all 104 and adjust the underlying knob in 17 cases. Five offered a replacement mapping. These are independent capabilities. The regression checked 574 requests, including 120 expected refusals. It made no physical controller measurements.
+An earlier replay of 38 recalled programs found 217 knob readings with controller assignments. All 217 could retain their assignments in a draft. Of these, 86 allowed a single removal and 18 required removing the whole group. Rigzen could restore all 104 and adjust the underlying knob in 17 cases. Five offered a replacement mapping. These are independent capabilities. The regression checked 574 requests, including 120 expected refusals. It made no physical controller measurements.
+
+In the expanded replay, 102 assigned controls allowed removing one mapping and 20 required removing the complete group. All 122 allowed restoration. Of these, 29 also allowed an explicit knob change after removal. The other 95 of the 217 assigned readings remain limited to preserving the mapping. These checks use a draft. They grant no live control of an assigned knob.
 
 The `native_library.assignments` totals count distinct replacement controls by algorithm and side. Use `by_example` to check all controller targets on each pinned reference. The regression tries every listed addition type, removes single records and complete groups, changes eligible knobs after removal and checks replacement endpoints. It repeats each revision and restores the exact native reference twice. When the first endpoint already matches a knob, the regression also tests the other endpoint.
 
@@ -635,10 +641,17 @@ earlier selection removes the proposal from that inventory while retaining
 the other measured points.
 
 The new replay retained every earlier editable reading and its measured
-values. It found **500 editable readings out of 911** on the 38 programs.
+values. It found 500 editable readings out of 911 on the 38 programs.
 All 500 had a verified reversal. Of 52 measured position controls, 46
-offer two points and six offer three. The remaining 411 readings include
-217 with assignments and 145 with unverified domains. Blackhole Gravity
+offer two points and six offer three.
+
+Fresh checks on Quadravox+ Pitch Mix and Delay, Stutter Length and
+PolySynth Attack brought the total to **504 editable readings out of 911**.
+All four verified the outward edit, zero-write repeat, exact reversal and
+unchanged 99 saved programs. The three sessions also rechecked seven existing
+controls and returned to the original clean selection. Of 56 measured position
+controls, 50 offer two points and six offer three. The remaining 407 readings
+include 217 with assignments and 144 with unverified domains. Blackhole Gravity
 still lacks a confirmed domain. The starting positions for HarPeggiator
 Rhythm B and Quadravox Key were off the reviewed grid.
 

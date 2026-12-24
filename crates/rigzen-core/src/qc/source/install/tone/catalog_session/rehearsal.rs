@@ -100,7 +100,7 @@ fn insert(
         for (&i, &bits) in scope
             .sync_preserve
             .iter()
-            .chain(scope.parent_preserve.iter().flat_map(|(_, pins)| pins))
+            .chain(scope.parents().flat_map(|(_, pins)| pins))
         {
             grid.chains[row].models[index].params[i]
                 .param_values

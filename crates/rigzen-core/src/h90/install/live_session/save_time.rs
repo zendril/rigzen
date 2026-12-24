@@ -264,7 +264,7 @@ mod tests {
             }
             assert!(require_single(&[(&t, 3f32.next_up())]).is_err());
         }
-        assert_eq!(total, 5);
+        assert_eq!(total, 6);
         Ok(())
     }
 

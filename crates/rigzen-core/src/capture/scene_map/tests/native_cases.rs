@@ -25,6 +25,170 @@ fn with_pc(order: u64, scene: char, pc: u32) -> Result<Qc> {
     Ok(qc)
 }
 
+#[test]
+fn discovery_distinguishes_a_control_from_a_supported_pc_without_assuming_a_trigger() -> Result<()>
+{
+    let playlist = crate::h90::install::scene_targets()?;
+    let control = SceneMap::discover(&sample(1, 'A')?, &playlist, &[])?;
+    assert_eq!(control["h90"], playlist.scene_programs()?);
+    assert_eq!(control["native_scene_readiness"]["status"], "control_only");
+    assert!(control["native_scene_readiness"].get("candidate").is_none());
+    let qc = with_pc(1, 'A', 0)?;
+    let map = SceneMap::parse(b"format: rigzen.scene-map\nversion: 1\npreset: Neutral\nposition: 12\nscenes:\n  B: {slot: 1, name: Echo}")?;
+    let plan = || {
+        map.plan_for(
+            &qc,
+            &playlist,
+            &[],
+            Some('B'),
+            Isolation::default(),
+            Some(NativeProbe::new("Synthetic", false)?),
+        )
+    };
+    let before = plan()?;
+    let result = SceneMap::discover(&qc, &playlist, &[])?;
+    assert_eq!(plan()?.review(), before.review());
+    assert!(
+        map.plan(&qc, &playlist, Some('B'), Isolation::default())
+            .is_err()
+    );
+    assert_eq!(result["device_writes"], 0);
+    assert_eq!(result["device_access"], false);
+    assert_eq!(result["selection_authorized"], false);
+    let r = &result["native_scene_readiness"];
+    assert_eq!(r["status"], "candidate");
+    assert_eq!(r["program_change"], 0);
+    assert_eq!(r["configured_v2_index"], 119);
+    assert_eq!(
+        r["candidate"],
+        json!({"slot":1,"program":"Echo","eligible":true,
+        "referenced":false,"distinct_from_current":true})
+    );
+    for key in [
+        "scene_assignment_verified",
+        "footswitch_assignment_verified",
+        "midi_transmission_verified",
+    ] {
+        assert_eq!(r[key], false);
+    }
+    for key in ["scene", "footswitch", "plan_id"] {
+        assert!(r.get(key).is_none() && result.get(key).is_none());
+    }
+    for (pc, reason) in [
+        (1, "h90_slot_not_eligible"),
+        (98, "h90_slot_already_active"),
+    ] {
+        let result = SceneMap::discover(&with_pc(1, 'A', pc)?, &playlist, &[])?;
+        let r = &result["native_scene_readiness"];
+        assert_eq!(r["status"], "blocked");
+        assert_eq!(r["reason"], reason);
+        assert_eq!(r["candidate"]["slot"], pc + 1);
+        assert_eq!(r["candidate"]["distinct_from_current"], pc != 98);
+    }
+    Ok(())
+}
+
+#[test]
+fn discovery_requires_a_matching_reference_for_the_exact_pc_destination() -> Result<()> {
+    let (target, hall) = Playlist::scene_test_samples()?;
+    let qc = with_pc(1, 'A', 41)?;
+    let missing = SceneMap::discover(&qc, &target, &[])?;
+    let candidate = &missing["native_scene_readiness"]["candidate"];
+    assert_eq!(candidate["slot"], 42);
+    assert_eq!(candidate["eligible"], false);
+    assert_eq!(candidate["referenced"], false);
+    let refs = std::slice::from_ref(&hall);
+    let included = SceneMap::discover(&qc, &target, refs)?;
+    let r = &included["native_scene_readiness"];
+    assert_eq!(r["status"], "candidate");
+    assert_eq!(r["candidate"]["slot"], 42);
+    assert_eq!(r["candidate"]["referenced"], true);
+    assert_eq!(r["candidate"]["eligible"], true);
+    let active = SceneMap::discover(&qc, &hall, refs)?;
+    assert_eq!(
+        active["native_scene_readiness"]["reason"],
+        "h90_slot_already_active"
+    );
+    let other = SceneMap::discover(&with_pc(1, 'A', 98)?, &hall, refs)?;
+    assert_eq!(
+        other["native_scene_readiness"]["candidate"]["referenced"],
+        false
+    );
+    assert_eq!(other["native_scene_readiness"]["candidate"]["slot"], 99);
+    assert!(SceneMap::discover(&qc, &target, &[hall.clone(), hall]).is_err());
+    Ok(())
+}
+
+#[test]
+fn discovery_blocks_on_load_ambiguous_tables_and_incomplete_or_dirty_qc_captures() -> Result<()> {
+    let playlist = crate::h90::install::scene_targets()?;
+    let blocked = |qc: &Qc, reason: &str| -> Result<()> {
+        let report = SceneMap::discover(qc, &playlist, &[])?;
+        assert_eq!(report["h90"], playlist.scene_programs()?);
+        let r = &report["native_scene_readiness"];
+        assert_eq!(r["status"], "blocked", "{r}");
+        assert_eq!(r["reason"], reason);
+        assert!(r.get("candidate").is_none());
+        Ok(())
+    };
+    for fault in 0..8 {
+        let mut qc = with_pc(1, 'A', 0)?;
+        let mut grid = Definition::read(qc.working_grid()?)?;
+        let pc = grid.midi.general_v2[&119];
+        let entry = grid.midi.general_v2.get_mut(&119).unwrap();
+        match fault {
+            0 => {
+                grid.midi.on_load.insert(0, pc);
+                grid.midi.general_v2.clear();
+            }
+            1 => {
+                grid.midi.general.insert(1, pc);
+            }
+            2 => {
+                grid.midi.general_v2.insert(18, pc);
+            }
+            3 => entry.channel = 2,
+            4 => entry.param2 = 0,
+            5 => entry.param3 = 99,
+            6 => entry.kind = 2,
+            _ => entry.param1 = 0,
+        }
+        qc.snapshot = Qc::historical(&grid.encode()?)?.snapshot;
+        blocked(
+            &qc,
+            match fault {
+                0 => "on_load_midi",
+                1 => "legacy_midi",
+                _ => "unsupported_midi_configuration",
+            },
+        )?;
+    }
+    // Never trust a decoded candidate without verifying the original bytes.
+    let mut stale = with_pc(1, 'A', 0)?;
+    stale
+        .snapshot
+        .midi
+        .get_mut("midi_messages_general_v2")
+        .unwrap()[119]
+        .param3 = 1;
+    blocked(&stale, "unsupported_midi_configuration")?;
+    let mut qc = sample(1, 'A')?;
+    if let QcOrigin::WorkingCapture { dirty, .. } = &mut qc.state.origin {
+        *dirty = true;
+    }
+    blocked(&qc, "clean_named_local_preset_required")?;
+    let mut qc = sample(1, 'A')?;
+    qc.state.directory.as_mut().unwrap().slots[12].name.clear();
+    blocked(&qc, "clean_named_local_preset_required")?;
+    let mut qc = sample(1, 'A')?;
+    qc.state.binding.as_mut().unwrap().records.pop();
+    blocked(&qc, "full_qc_target_required")?;
+    let mut qc = sample(1, 'A')?;
+    qc.target = None;
+    blocked(&qc, "full_qc_target_required")?;
+    Ok(())
+}
+
 fn monitor(messages: &[&[u8]]) -> Result<Log> {
     let mut recorder = Recorder::new(20)?;
     for (i, bytes) in messages.iter().enumerate() {

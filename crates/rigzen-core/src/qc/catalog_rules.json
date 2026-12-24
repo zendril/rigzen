@@ -108,10 +108,49 @@
       "7046": {"count":21,"package":[20,38],"index":2,"name":"AUTO","steps":"Off,On","initial":"0","controls":{"1":["PEDAL","float",null,"2"],"3":["AUTO SPEED","rotarySwitch","2",null],"4":["AUTO RANDOM","float","2",null]}},
       "9019": {"count":6,"index":4,"name":"BOOST","steps":"Off,On","initial":"0","controls":{"5":["BOOST LEVEL","float","4",null]}},
       "9020": {"count":5,"package":[9,26],"index":0,"name":"AUTO-WAH","steps":"Off,On","initial":"0","controls":{"1":["POSITION","float",null,"0"],"2":["SENSITIVITY","float","0",null],"3":["ATTACK","float","0",null],"4":["RELEASE","float","0",null]}},
+      "16016": {"count":9,"index":4,"name":"STEREO LINK","steps":"Unlinked,Linked","initial":"1",
+        "nested":{"index":6,"steps":"Bypass,90°,180°","initial":"0","child_steps":{"7":"1,2","8":"1,2"}},"controls":{
+        "5":["Ø POLARITY R","switch",null,"4"],"6":["Ø ADJUST R","rotarySwitch",null,"4"],
+        "7":["Ø CENTER R","switch","6","4"],"8":["Ø SHIFT R","float","6","4"]
+      }},
       "18018": {"count":17,"package":[20,38],"metadata":{"secondary_stomp_parameter":"16"},"index":1,"name":"MODE","steps":"Pedal,Envelope","initial":"0","controls":{"3":["PEDAL","float",null,"1"],"12":["SPEED","float","1",null],"13":["SENSITIVITY","float","1",null]}},
       "26004": {"count":10,"index":6,"name":"PITCH TRACKING","steps":"Off,On","initial":"1","controls":{"3":["RESAMPLER","float",null,"6"],"4":["FREQ. MULTI","float","6",null],"5":["DISSONANCE","float","6",null]}},
       "26005": {"count":13,"index":1,"name":"SYNC SOURCE","steps":"Global,Block","initial":"0","controls":{"2":["BLOCK TEMPO","float","1",null]}},
       "26006": {"count":6,"index":1,"name":"PITCH TRACKER","steps":"Off,On","initial":"0","controls":{"2":["FREQUENCY","float",null,"1"]}}
+    },
+    "alternate_parents": {
+      "6012": {"count":25,"index":6,"name":"SYNC R","steps":"Off,On","initial":"1","controls":{"7":["SYNC NOTE R","rotarySwitch","6",null],"8":["DELAY TIME R","float",null,"6"]}},
+      "6025": {"count":11,"package":[9,26],"index":5,"name":"MODE","steps":"Single,Dual","initial":"0","fixed_sync":0,"controls":{
+        "0":["SYNC","switch",null,null],"1":["DELAY TIME L","float",null,"0"],"2":["DELAY TIME R","float","5","0"],"3":["SYNC NOTE L","rotarySwitch","0",null],"4":["SYNC NOTE R","rotarySwitch","0,5",null]
+      }},
+      "6026": {"count":15,"index":10,"name":"MODE","steps":"Single,Dual","initial":"1","fixed_sync":1,"controls":{
+        "1":["SYNC","switch",null,null],"2":["DELAY TIME L","float",null,"1"],"3":["DELAY TIME R","float","10","1"],"4":["SYNC NOTE L","rotarySwitch","1",null],"5":["SYNC NOTE R","rotarySwitch","1,10",null],
+        "6":["CRYSTAL 1 PAN","float","10",null],"7":["CRYSTAL 2 PAN","float","10",null]
+      }},
+      "6030": {"count":13,"package":[15,30],"index":8,"name":"MODE","steps":"Single,Dual","initial":"1","fixed_sync":1,"controls":{
+        "1":["SYNC","switch",null,null],"2":["DELAY TIME L","float",null,"1"],"3":["DELAY TIME R","float","8","1"],"4":["SYNC NOTE L","rotarySwitch","1",null],"5":["SYNC NOTE R","rotarySwitch","1,8",null],
+        "7":["CROSS FEED","float","8",null]
+      }},
+      "7039": {"count":18,"index":6,"name":"MOD SOURCE","steps":"LFO,LFO Stereo,+Envelope,-Envelope","initial":"0",
+        "selector":{"kind":"comboBox","child_steps":{"7":"0,1","9":"2,3"}},"controls":{
+        "7":["LFO RATE","float","6",null],"9":["ENV GAIN","float","6",null]
+      }},
+      "16016": {"count":9,"index":1,"name":"Ø ADJUST","steps":"Bypass,90°,180°","initial":"0",
+        "selector":{"kind":"rotarySwitch","child_steps":{"2":"1,2","3":"1,2"}},"controls":{
+        "2":["Ø CENTER","switch","1",null],"3":["Ø SHIFT","float","1",null]
+      }},
+      "18009": {"count":12,"package":[10,27],"index":11,"name":"MODE","steps":"Blade 2,Blade 1,FATSO","initial":"2",
+        "selector":{"kind":"switch","child_steps":{"0":"2"}},"controls":{
+        "0":["FATSO MIX","float","11",null]
+      }},
+      "18013": {"count":8,"index":1,"name":"MODE","steps":"Major,Harmonic Minor,Natural Minor,Melodic Minor,Chromatic","initial":"2",
+        "selector":{"kind":"comboBox","child_steps":{"0":"2"}},"controls":{
+        "0":["ROOT","comboBox",null,"1"]
+      }},
+      "26005": {"count":13,"index":0,"name":"MODE","steps":"Sequence, Pitch Delay, Interfere, Texturizer","initial":"3",
+        "selector":{"kind":"comboBox","child_steps":{"6":"1,3"}},"controls":{
+        "6":["READ POINT","rotarySwitch","0",null]
+      }}
     },
     "sync_groups": {
       "6014": {"count":25,"index":1,"controls":{"2":["SYNC NOTE L","rotarySwitch","1",null],"3":["DELAY TIME L","float",null,"1"],"7":["SYNC NOTE R","rotarySwitch","1",null],"8":["DELAY TIME R","float",null,"1"]}},

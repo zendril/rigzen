@@ -61,22 +61,43 @@ pub(in crate::h90) enum Kind {
 
 static PROFILES: LazyLock<Profiles> = LazyLock::new(|| profile::active("native_profiles"));
 
-/// Only independently identified, complete saved layouts can be detached
-/// from a directory. Missing fields remain dependent on the original example.
+/// A detached file must account for the complete saved object set. The
+/// VocalShift Solo buttons have working addresses but no saved objects.
+/// Keep all three unmapped in comparisons, including after a rebuild.
 pub(in crate::h90) fn portable_objects(name: &str, effect: &Effect) -> Result<()> {
     let layout = PROFILES
         .effects
         .get(name)
         .context("unknown H90 object algorithm")?;
+    let mut working_only = BTreeSet::new();
+    if name == "VocalShift" {
+        ensure!(
+            layout.code == 0 && layout.controls.len() == 36,
+            "unverified H90 VocalShift layout"
+        );
+        working_only.extend([
+            ("SoloA-obj", "Solo A"),
+            ("SoloB-obj", "Solo B"),
+            ("SoloC-obj", "Solo C"),
+        ]);
+    }
     ensure!(
-        layout.matches(effect, None, name) && effect.objects.len() == layout.controls.len(),
+        layout.matches(effect, None, name)
+            && effect.objects.len() + working_only.len() == layout.controls.len(),
         "incomplete H90 object layout for {name}"
     );
     for knob in &layout.controls {
-        let key = knob
-            .saved
-            .as_deref()
-            .context("missing saved H90 field binding")?;
+        let Some(key) = knob.saved.as_deref() else {
+            ensure!(
+                knob.kind == Kind::Integer
+                    && working_only.remove(&(
+                        knob.object.as_str(),
+                        knob.key.as_deref().unwrap_or_default()
+                    )),
+                "missing saved H90 field binding"
+            );
+            continue;
+        };
         let object = effect
             .objects
             .iter()
@@ -91,6 +112,10 @@ pub(in crate::h90) fn portable_objects(name: &str, effect: &Effect) -> Result<()
             "wrong saved type for {name} {key}"
         );
     }
+    ensure!(
+        working_only.is_empty(),
+        "unexpected H90 working-only object"
+    );
     Ok(())
 }
 

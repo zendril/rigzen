@@ -80,6 +80,9 @@ impl NamedObject {
 enum Input {
     Local(u8),
     MidiCc(u8),
+    // A distinct source signature on the two saved PolyFlex objects.
+    // This is a preservation rule only, with no assignable input number.
+    ManualFlex,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -96,8 +99,11 @@ impl Controller {
         let value = |i| f32::from_le_bytes(row.data[i..i + 4].try_into().unwrap());
         let item = Self {
             target: row.target.clone(),
-            input: native_edit::local_controller(row)
-                .map_or(Input::MidiCc(row.data[2]), Input::Local),
+            input: if row.data[2] == 4 && row.kind == 0 {
+                Input::ManualFlex
+            } else {
+                native_edit::local_controller(row).map_or(Input::MidiCc(row.data[2]), Input::Local)
+            },
             normalized: row.kind == 1,
             range: [value(24), value(28)],
         };
@@ -124,6 +130,14 @@ impl Controller {
                 [0, 0, cc, 176, cc, 0, 0, 0, 0, 0, 255, 240, 1, 2, 0, 0],
                 127.,
             ),
+            Input::ManualFlex
+                if !self.normalized
+                    && matches!(self.target.as_str(), "ManualFlexA-obj" | "ManualFlexB-obj")
+                    && start.to_bits() == 0
+                    && end == 1. =>
+            {
+                ([0, 0, 4, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 2, 0, 0], 1.)
+            }
             _ => bail!("unsupported H90 controller input"),
         };
         data[..16].copy_from_slice(&header);
@@ -182,7 +196,10 @@ impl Part {
                 .collect::<Result<_>>()?,
         };
         let name = self.algorithm.as_str();
-        if name == BOOK.thru.name {
+        if name == BOOK.thru.name || name == "Mute" {
+            // The validated directory supplies the algorithm name. Both
+            // empty effects have the same label and code. The protected
+            // names distinguish them in the file and the receiver directory.
             ensure!(
                 side == 'B'
                     && self.label == BOOK.thru.label
@@ -190,7 +207,7 @@ impl Part {
                     && effect.objects.is_empty()
                     && effect.payload.is_none()
                     && effect.assignments.is_empty(),
-                "invalid H90 Thru"
+                "invalid empty H90 {name}"
             );
         } else if let Some(raw) = &effect.payload {
             let fields = Buffer::algorithm(raw)?;
@@ -200,9 +217,16 @@ impl Part {
                     fields.get("preset_name").is_some_and(Value::is_string),
                     "missing H90 preset name"
                 );
+            }
+            if BOOK
+                .named(name)
+                .is_some_and(|model| model.code == effect.code)
+            {
                 // This check operates on a disposable clone. It accounts for
                 // every assignment and every mirror, including inverted ranges.
-                native_assignment::detach_registered(name, side, &mut effect.clone())?;
+                if !native_edit::preserved_assignments(name, side, &effect) {
+                    native_assignment::detach_registered(name, side, &mut effect.clone())?;
+                }
             } else {
                 ensure!(
                     native_edit::portable_layout(name, side, &effect, &fields),
@@ -227,15 +251,34 @@ impl Part {
             }
         } else {
             comparison::native_controls::portable_objects(name, &effect)?;
-            for assignment in &effect.assignments {
+            let mut manual = BTreeSet::new();
+            for (input, assignment) in self.assignments.iter().zip(&effect.assignments) {
+                let local = native_edit::local_controller(assignment).is_some();
+                let flex = matches!(input.input, Input::ManualFlex)
+                    && manual.insert(assignment.target.as_str());
                 ensure!(
-                    native_edit::local_controller(assignment).is_some()
+                    (local || flex)
                         && (effect.objects.iter().any(|o| o.name == assignment.target)
                             || matches!(
                                 assignment.target.as_str(),
                                 "alg-in-gain-obj" | "alg-out-gain-obj" | "alg-hotknob-obj"
                             )),
                     "unknown H90 object controller"
+                );
+            }
+            if !manual.is_empty() {
+                ensure!(
+                    name == "PolyFlex"
+                        && side == 'A'
+                        && effect.code == 0
+                        && manual.len() == 2
+                        && effect.assignments.len() == 3
+                        && effect
+                            .assignments
+                            .iter()
+                            .any(|r| r.target == "alg-hotknob-obj"
+                                && native_edit::known_controller(r)),
+                    "incomplete H90 Manual Flex assignments"
                 );
             }
         }

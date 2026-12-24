@@ -561,8 +561,8 @@ const GROUPS: &[(&str, &[Operation])] = &[
             ),
             (
                 "Control the H90 from native QC scene changes",
-                Editorial(Unverified),
-                "Independently observe the outgoing program or control change, channel and resulting program.",
+                Rows("native_scene", Live),
+                "A configured single PC and matching pedal transition count as partial. Empty tables provide a control only. Check the physical path and repeatability separately.",
                 WiredDevices,
             ),
             (

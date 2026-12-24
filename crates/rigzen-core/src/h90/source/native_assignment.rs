@@ -8,6 +8,8 @@ use crate::h90::{
 
 #[path = "assignment_layout.rs"]
 mod layout;
+#[path = "assignment_objects.rs"]
+mod objects;
 pub(super) use layout::revise;
 #[path = "portable_assignment.rs"]
 mod independent;
@@ -71,6 +73,7 @@ type Candidate = (&'static str, &'static Binding);
 enum Rule {
     Known(Binding),
     Existing(layout::Bound),
+    Object(objects::Bound),
 }
 
 type Supplement = (&'static str, &'static str, Rule);
@@ -89,9 +92,28 @@ fn supplemental() -> impl Iterator<Item = (&'static str, &'static str, &'static 
 pub(super) fn validate_profile(input: Sections<'_>, catalog: &Catalog) -> Result<()> {
     let extra = input.read::<Vec<Supplement>>("assignments")?;
     ensure!(!extra.is_empty(), "empty supplemental H90 assignments");
+    // These operations rely on a reviewed saved layout and controller
+    // evidence, beyond the numeric bounds or a matching object label.
+    let reviewed: Vec<Value> = serde_json::from_str(include_str!("assignments.json"))?;
+    let original: Value =
+        serde_json::from_str(include_str!("../comparison/native_controls/profiles.json"))?;
+    let native: Value = input.read("native_profiles")?;
+    let original_legacy: Value = serde_json::from_str(include_str!("native_legacy.json"))?;
+    let layouts: Value = input.read("native_legacy")?;
+    for row in input.read::<Vec<Value>>("assignments")? {
+        let raw = row[2].get("raw").is_some();
+        if raw || row[2].get("object").is_some() {
+            let name = row[0].as_str().context("missing H90 assignment name")?;
+            ensure!(
+                reviewed.contains(&row)
+                    && native["effects"][name] == original["effects"][name]
+                    && (!raw || layouts[name] == original_legacy[name]),
+                "unreviewed H90 assignment profile for {name}"
+            );
+        }
+    }
     let mut targets = BTreeSet::new();
     let mut labels = BTreeSet::new();
-    let layouts: Value = input.read("native_legacy")?;
     for (name, label, rule) in extra {
         let layout = catalog
             .native
@@ -99,13 +121,21 @@ pub(super) fn validate_profile(input: Sections<'_>, catalog: &Catalog) -> Result
             .get(name)
             .context("unknown H90 assignment layout")?;
         ensure!(
-            layout.product.is_some()
+            layout.product.is_some() != matches!(rule, Rule::Object(_))
                 && labels.insert((name, label))
                 && crate::h90::profile::text(label),
             "invalid or duplicate H90 assignment {name}.{label}"
         );
         let target = match rule {
             Rule::Known(t) => t,
+            Rule::Object(binding) => {
+                binding.validate(layout, name, label)?;
+                ensure!(
+                    targets.insert((name, binding.object)),
+                    "duplicate H90 mapped object {name}.{label}"
+                );
+                continue;
+            }
             Rule::Existing(binding) => {
                 binding.validate(&layouts[name], layout, name, label)?;
                 ensure!(
@@ -364,7 +394,7 @@ impl Effect {
                 )
             })
             .chain(layout::available(self, name, side))
-            .chain(layout::named(self, name, profile))
+            .chain(layout::named(self, name, side, profile))
             .collect()
     }
 

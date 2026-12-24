@@ -11,6 +11,114 @@ pub(super) struct Fields {
     flags: Vec<String>,
 }
 
+/// Some saved expression and switch fields differ from the endpoints in
+/// the controller table. Preserve both independently. This profile grants
+/// no assignment operation, conversion rule or additional editable knob.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Preserved {
+    side: char,
+    code: u32,
+    tempo_mode: bool,
+    controllers: BTreeMap<String, Vec<u8>>,
+    fields: Fields,
+}
+
+const HOT: &str = "alg-hotknob-obj";
+
+impl Preserved {
+    pub(super) fn validate(&self, name: &str, catalog: &Catalog) -> Result<()> {
+        let (code, saved): (_, BTreeSet<_>) = if let Some(model) = catalog.book.named(name) {
+            (model.code, model.controls.iter().map(|c| c.key).collect())
+        } else {
+            let layout = catalog
+                .native
+                .effects
+                .get(name)
+                .context("missing H90 saved layout")?;
+            ensure!(layout.product.is_some(), "missing H90 JSON identity");
+            (
+                layout.code,
+                layout
+                    .controls
+                    .iter()
+                    .filter_map(|c| c.saved.as_deref())
+                    .collect(),
+            )
+        };
+        ensure!(
+            self.code == code
+                && matches!(self.side, 'A' | 'B')
+                && !self.controllers.is_empty()
+                && self.controllers.iter().all(|(key, inputs)| {
+                    !inputs.is_empty()
+                        && inputs.iter().collect::<BTreeSet<_>>().len() == inputs.len()
+                        && if key == HOT {
+                            inputs == &[2]
+                        } else {
+                            saved.contains(key.as_str()) && inputs.iter().all(|&id| id <= 5)
+                        }
+                }),
+            "invalid H90 preserved controller layout for {name}"
+        );
+        self.fields.validate(
+            name,
+            saved.into_iter(),
+            &Keys::new(),
+            &BTreeSet::new(),
+            &Keys::new(),
+            &Keys::new(),
+        )
+    }
+}
+
+pub(super) fn preserved(name: &str, side: char, effect: &Effect, fields: &Payload) -> bool {
+    let Some(Profile::Preserved { preserved: p }) = PROFILES.get(name) else {
+        return false;
+    };
+    if side != p.side
+        || effect.code != p.code
+        || tempo_mode(effect) != Some(p.tempo_mode)
+        || !effect.objects.is_empty()
+        || !p.fields.matches(fields)
+        || fields.iter().any(|(key, value)| {
+            ["_start_exp", "_end_exp", "_hot_switch"]
+                .iter()
+                .any(|suffix| key.ends_with(suffix))
+                && !value.as_f64().is_some_and(|n| (0.0..=1.).contains(&n))
+        })
+    {
+        return false;
+    }
+    let mut targets: BTreeMap<_, _> = if let Some(model) = registered(name, effect, fields) {
+        registered_knobs(model, side)
+            .into_iter()
+            .map(|(i, key)| (key, format!("tjknobs-knob{i}")))
+            .collect()
+    } else if let Some(keys) = crate::h90::comparison::legacy_knobs(name, effect, fields) {
+        keys.into_iter()
+            .map(|(key, target)| (key, target.to_owned()))
+            .collect()
+    } else {
+        return false;
+    };
+    targets.insert(HOT, HOT.to_owned());
+    let mut expected = BTreeSet::new();
+    for (key, inputs) in &p.controllers {
+        let Some(target) = targets.get(key.as_str()) else {
+            return false;
+        };
+        for &input in inputs {
+            if !expected.insert((target.as_str(), input)) {
+                return false;
+            }
+        }
+    }
+    effect.assignments.iter().all(|row| {
+        legacy::source(row).is_some_and(|id| expected.remove(&(row.target.as_str(), id)))
+    }) && expected.is_empty()
+}
+
 impl Fields {
     pub(super) fn validate<'a>(
         &self,

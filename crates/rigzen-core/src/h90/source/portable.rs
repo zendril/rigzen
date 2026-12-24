@@ -8,6 +8,9 @@ mod effect;
 use effect::Part;
 #[path = "replacement.rs"]
 mod replacement;
+#[cfg(test)]
+#[path = "portable_tests.rs"]
+mod tests;
 
 const SIGNATURE: &str = "rigzen.h90.program";
 

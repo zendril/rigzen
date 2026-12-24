@@ -260,7 +260,8 @@ impl LiveSaved<'_> {
             matches!(
                 projection["status"].as_str(),
                 Some("unchanged" | "native_roundtrip")
-            ) && projection["net_changes"] == parsed.settings().len(),
+            ) && projection["net_changes"] == parsed.settings().len()
+                && projection.get("recall_checks").is_none(),
             "alternate H90 settings failed native projection"
         );
         Ok(json!({

@@ -122,12 +122,19 @@ struct TrialDetails {
     // permission to edit the corresponding time, note or companion mode.
     sync_starts: BTreeMap<u32, (String, BTreeMap<usize, u32>)>,
     sync_groups: BTreeSet<u32>,
-    // V6 reversals pin each dependent's native bits. V23 alone authorizes
-    // a parent assignment, never a child request or a different address.
-    parent_starts: BTreeMap<u32, (String, BTreeMap<usize, u32>)>,
-    parent_scenes: BTreeMap<u32, String>,
+    // V6 reversals pin each dependent's native bits. Independent v23 and
+    // v26 trials can cover distinct parents on the same model.
+    parent_starts: BTreeMap<(u32, usize), (String, BTreeMap<usize, u32>)>,
+    parent_scenes: BTreeMap<(u32, usize), ParentScene>,
     // Model to independently tested block-bypass assignment address.
     bypass: BTreeMap<u32, usize>,
+}
+
+struct ParentScene {
+    // Repeated native names get unique generated keys, including on v23.
+    key: String,
+    // A multi-position selector only qualifies the two tested labels.
+    choices: Option<[Value; 2]>,
 }
 
 struct PolarityStart {
@@ -591,7 +598,21 @@ impl Catalog {
     }
 
     pub(crate) fn scene_trial(&self, model: u32, index: usize) -> bool {
+        let rules = &crate::qc::profile::RULES.effects;
+        let guarded = rules
+            .alternate_parents
+            .get(&model)
+            .is_some_and(|r| r.index == index)
+            || rules
+                .parent_switches
+                .get(&model)
+                .is_some_and(|r| r.index == index && r.nested.is_some());
         self.6.parameters.contains(&(model, index))
+            && (!guarded || self.6.parent_scenes.contains_key(&(model, index)))
+    }
+
+    fn scene_choices(&self, model: u32, index: usize) -> Option<[Value; 2]> {
+        self.6.parent_scenes.get(&(model, index))?.choices.clone()
     }
 
     pub(in crate::qc) fn record_inserted_bypass(&mut self, model: u32, bypassed: bool) {

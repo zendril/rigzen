@@ -184,6 +184,9 @@ pub(in crate::h90) struct Position {
     // The exact saved key may be projected only from a completed
     // exercise on this selection. Never a general numeric domain.
     pub guarded_save: Option<&'static str>,
+    // Grid trials remain working-only unless their independent saved
+    // field is also registered for the isolated, repeated endpoint.
+    pub grid_save: Option<&'static str>,
     // Registered legacy drafts can verify the saved key independently
     // even when no raw legacy controller layout is present.
     pub draft_object: Option<&'static str>,
@@ -201,6 +204,12 @@ pub(in crate::h90) struct Position {
     // A nonexact return withdraws the trial while retaining its decoder.
     #[serde(default)]
     pub replay_only: bool,
+}
+
+impl Position {
+    pub(in crate::h90) fn measured_key(&self) -> Option<&'static str> {
+        self.guarded_save.or(self.grid_save)
+    }
 }
 
 #[derive(Deserialize)]
@@ -455,7 +464,19 @@ impl Live {
                             && p.guarded_save.is_some()
                             && (1..=31).contains(&subdivision)
                     })
-                    && p.guarded_save.is_none_or(|key| {
+                    && p.grid_save.is_none_or(|key| {
+                        p.guarded_save.is_none()
+                            && match (&p.grid_trial, &p.object_grid) {
+                                (Some(grid), None) => grid.key == key,
+                                (None, Some(grid)) => {
+                                    key.strip_suffix("-obj") == Some(grid.key)
+                                        && usize::from(grid.ticks) == grid.labels.split(',').count()
+                                        && grid.maximum.checked_add(1) == Some(grid.ticks)
+                                }
+                                _ => false,
+                            }
+                    })
+                    && p.measured_key().is_none_or(|key| {
                         !p.display_input
                             && !p.replay_only
                             && native.effects.get(name).is_some_and(|layout| {

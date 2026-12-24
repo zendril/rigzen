@@ -35,9 +35,13 @@ fn row(name: &str, value: f32) -> Object {
 fn every_extra_binding_uses_an_independent_display_domain_and_round_trips() -> Result<()> {
     let _: Value = crate::source::change_document(include_bytes!("native_controls.json"))?;
     for (name, profile) in PROFILES.iter() {
+        if matches!(profile, Profile::Preserved { .. }) {
+            continue;
+        }
         assert!(BOOK.named(name).is_none());
         let display = &DISPLAY[name];
         let (codes, keys) = match profile {
+            Profile::Preserved { .. } => unreachable!(),
             Profile::Objects { codes, objects, .. } => (codes, objects),
             Profile::Json { codes, fields, .. } => (codes, fields),
         };
@@ -58,6 +62,7 @@ fn every_extra_binding_uses_an_independent_display_domain_and_round_trips() -> R
             assert!(!range.accepts(f64::NAN));
             assert!(!range.accepts(max + 1.));
             match profile {
+                Profile::Preserved { .. } => unreachable!(),
                 Profile::Objects { .. } => {
                     assert!(key.ends_with("-obj"));
                     side.objects.push(row(key, min as f32));
@@ -66,6 +71,7 @@ fn every_extra_binding_uses_an_independent_display_domain_and_round_trips() -> R
             }
         }
         let bindings = match profile {
+            Profile::Preserved { .. } => unreachable!(),
             Profile::Objects { .. } => {
                 side.objects.reverse();
                 let group = ControlGroup {

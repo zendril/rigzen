@@ -26,8 +26,17 @@ pub(super) fn local_controller(record: &Record) -> Option<u8> {
 }
 
 pub(super) fn portable_layout(name: &str, side: char, effect: &Effect, fields: &Payload) -> bool {
-    (legacy::complete(name, fields) && verified_layout(name, side, effect, fields))
+    (legacy::complete(name, side, effect, fields) && verified_layout(name, side, effect, fields))
         || complete_json::matches(name, side, effect, fields)
+        || complete_json::preserved(name, side, effect, fields)
+}
+
+pub(super) fn preserved_assignments(name: &str, side: char, effect: &Effect) -> bool {
+    effect
+        .payload
+        .as_deref()
+        .and_then(|raw| Buffer::algorithm(raw).ok())
+        .is_some_and(|fields| complete_json::preserved(name, side, effect, &fields))
 }
 #[path = "native_measured.rs"]
 mod measured;
@@ -56,6 +65,9 @@ mod complete_json;
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum Profile {
+    Preserved {
+        preserved: complete_json::Preserved,
+    },
     Objects {
         codes: Vec<u32>,
         objects: Keys,
@@ -94,6 +106,10 @@ pub(super) fn validate_profile(
     let profiles = input.read::<BTreeMap<String, Profile>>("native_controls")?;
     ensure!(!profiles.is_empty(), "empty H90 native controls");
     for (name, profile) in &profiles {
+        if let Profile::Preserved { preserved } = profile {
+            preserved.validate(name, catalog)?;
+            continue;
+        }
         let layout = catalog
             .native
             .effects
@@ -102,6 +118,7 @@ pub(super) fn validate_profile(
         let display = displays.get(name).context("missing H90 display layout")?;
         let (codes, keys) =
             match profile {
+                Profile::Preserved { .. } => unreachable!(),
                 Profile::Objects {
                     codes,
                     objects,
@@ -694,13 +711,7 @@ pub(super) fn registered(name: &str, effect: &Effect, fields: &Payload) -> Optio
     .then_some(model)
 }
 
-/// When an assignment has an unknown knob number it may target any
-/// unlocated control. Only expose explicitly distinct known knobs then.
-pub(super) fn registered_targets(
-    model: &'static Model,
-    side: char,
-    effect: &Effect,
-) -> Option<BTreeSet<&'static str>> {
+fn registered_knobs(model: &'static Model, side: char) -> BTreeMap<u8, &'static str> {
     let mut known = BTreeMap::new();
     for target in model.mappings.iter().filter(|t| t.sides.contains(&side)) {
         known.insert(target.knob, target.key);
@@ -716,6 +727,17 @@ pub(super) fn registered_targets(
     if model.name == "Spring" && side == 'B' {
         known.extend([(9, "dcay"), (7, "nspr")]);
     }
+    known
+}
+
+/// When an assignment has an unknown knob number it may target any
+/// unlocated control. Only expose explicitly distinct known knobs then.
+pub(super) fn registered_targets(
+    model: &'static Model,
+    side: char,
+    effect: &Effect,
+) -> Option<BTreeSet<&'static str>> {
+    let known = registered_knobs(model, side);
     let mut blocked = BTreeSet::new();
     let mut unknown = false;
     for row in &effect.assignments {

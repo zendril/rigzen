@@ -842,6 +842,30 @@ fn object_grid_requires_the_exact_list_titles_and_typed_metadata() -> Result<()>
 }
 
 impl Sample {
+    pub(in crate::h90) fn legacy_grid_point(
+        at: Address,
+        label: &str,
+        object: &str,
+        max: f32,
+        resolution: f32,
+        value: f32,
+        position: f32,
+    ) -> Result<Self> {
+        let mut fields = Self::measured_point(at, label, object, 3., 0.5)?.properties;
+        fields.insert(2, Property::Text(Some(value.to_string())));
+        for (key, n) in [
+            (-65535, 0f32),
+            (-65534, max),
+            (-65533, resolution),
+            (-65532, 0.),
+            (0, value),
+            (1, position),
+        ] {
+            fields.insert(key, Property::Float(n.to_bits()));
+        }
+        Self::read(at, &fields)
+    }
+
     pub(in crate::h90) fn measured_point(
         at: Address,
         label: &str,

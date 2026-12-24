@@ -50,7 +50,7 @@ fn field(
         .iter()
         .filter(|p| p.algorithm == name && p.label == label);
     let rule = rules.next()?;
-    let key = rule.guarded_save?;
+    let key = rule.measured_key()?;
     if rules.next().is_some() || rule.replay_only || rule.display_input || tempo_mode(effect)? {
         return None;
     }
@@ -65,9 +65,15 @@ fn field(
             {
                 return None;
             }
-            // Preserve even a higher-precision original decimal on reversal.
-            // The accepted working value must be its exact f32 image.
-            (fields[key].as_f64()? as f32, None)
+            let scalar = fields[key].as_f64()?;
+            // Grid trials require exact decimals on both ends. Existing
+            // non-grid trials can retain a more precise original token.
+            let value = if rule.grid_trial.is_some() {
+                exact(scalar)?
+            } else {
+                scalar as f32
+            };
+            (value, None)
         }
         ProbeKind::Object | ProbeKind::Time => {
             let Profile::Objects { codes, .. } = PROFILES.get(name)? else {
@@ -76,6 +82,9 @@ fn field(
             let directory = groups.iter().flat_map(|g| &g.objects);
             if !codes.contains(&effect.code)
                 || !native_controls::object_float(name, effect, rule.index, key)
+                || rule.object_grid.as_ref().is_some_and(|grid| {
+                    grid.side != side || native_controls::portable_objects(name, effect).is_err()
+                })
                 || directory.clone().filter(|k| k.as_str() == key).count() != 1
                 || effect.assignments.iter().any(|a| {
                     a.target == key
@@ -109,6 +118,13 @@ fn field(
             }
         }
     };
+    if let Some(grid) = &rule.object_grid {
+        let first = value.to_bits() == 0 && position?.to_bits() == 0;
+        let second = value == 1. && position? == 1. / f32::from(grid.ticks);
+        if !first && !second {
+            return None;
+        }
+    }
     (value.is_finite() && rule.bounds.is_none_or(|[a, b]| (a..=b).contains(&value))).then_some(
         Field {
             key,
@@ -178,6 +194,144 @@ mod tests {
     use super::*;
 
     #[test]
+    fn isolated_grid_fields_require_the_exact_pinned_layout_and_no_companions() -> Result<()> {
+        use super::super::super::tests::samples;
+        let mut checked = 0;
+        for rule in &LIVE.positions {
+            let Some(grid) = &rule.grid_trial else {
+                continue;
+            };
+            let name = rule.algorithm;
+            let side = if name == "HarPeggiator" { 'B' } else { 'A' };
+            let mut original = Effect::synthetic_legacy(name)?;
+            let key = grid.key;
+            replace_number(original.payload.as_mut().unwrap(), key, json!(0.))?;
+            let bind = |e: &Effect| field(e, name, side, rule.label, &[]);
+            if rule.grid_save.is_none() {
+                assert!(bind(&original).is_none());
+                continue;
+            }
+            let (mut library, _) = samples()?;
+            let pin = Pin {
+                program: 1,
+                side,
+                sha256: "c".repeat(64),
+            };
+            let mut source = json!({"format":"rigzen.h90.draft","version":1,
+                "name":"Synthetic","routing":"parallel","a":{"algorithm":"Room","reference":3}});
+            let bank = if side == 'A' { "a" } else { "b" };
+            source[bank] = json!({"algorithm":name,"reference":pin,
+                "controls":{(rule.label):{"measured":1.}}});
+            library.examples.insert(
+                name.into(),
+                vec![Example {
+                    reference: pin,
+                    effect: original.clone(),
+                }],
+            );
+            let bytes = serde_json::to_vec(&source)?;
+            let draft = library.compile(&bytes, None)?;
+            assert!(draft.guarded_position);
+            assert_eq!(draft.report["device_write_allowed"], false);
+            let mut after = readback(draft.program.effects[usize::from(side == 'B')].clone())?;
+            let mut expected = original.clone();
+            replace_number(expected.payload.as_mut().unwrap(), key, json!(1.))?;
+            assert!(after == expected);
+            bind(&after).unwrap().encode(&mut after, 0., None)?;
+            assert!(readback(after)? == original);
+            assert!(library.compile(&bytes, Some(&[])).is_err());
+            for invalid in [
+                json!(1.),
+                json!({"measured":1.00000001}),
+                json!({"measured":1.,"position":0.25}),
+            ] {
+                let mut bad = source.clone();
+                bad[bank]["controls"][rule.label] = invalid;
+                assert!(library.compile(&serde_json::to_vec(&bad)?, None).is_err());
+            }
+            for (field, value) in [
+                (
+                    format!("{}_hot_switch", key.trim_end_matches('_')),
+                    json!(0.25),
+                ),
+                ("tsyn".into(), json!(!grid.payload_sync)),
+                (key.into(), json!(1.000000001)),
+                (key.into(), json!(1)),
+            ] {
+                let mut malformed = original.clone();
+                let raw = malformed.payload.as_mut().unwrap();
+                let mut fields = Buffer::algorithm(raw)?;
+                fields.insert(field, value);
+                *raw = serde_json::to_vec(&fields)?;
+                assert!(bind(&malformed).is_none());
+            }
+            let mut bad = original.clone();
+            bad.assignments.pop();
+            assert!(bind(&bad).is_none());
+            original.properties.get_mut(&4).unwrap().scalar = PropertyValue::Integer(1);
+            assert!(bind(&original).is_none());
+            checked += 1;
+        }
+        assert_eq!(checked, 10);
+        Ok(())
+    }
+
+    #[test]
+    fn named_grid_retains_both_typed_fields_and_the_complete_object_directory() -> Result<()> {
+        use crate::h90::comparison::native_controls::{Kind, Profiles};
+        let layout: Profiles = crate::h90::profile::active("native_profiles");
+        let name = "Quadravox+";
+        let rule = LIVE.position_rule(name, 14, "Division").unwrap();
+        let key = rule.grid_save.unwrap();
+        let mut start = effect(0)?;
+        for row in &layout.effects[name].controls {
+            let kind = if row.kind == Kind::Float { 1 } else { 3 };
+            let mut properties = vec![(0, kind, 0)];
+            if row.object == key {
+                properties.push((1, 1, 0));
+            }
+            start.objects.push(Object {
+                name: row.object.clone(),
+                properties,
+            });
+        }
+        let groups = [ControlGroup {
+            name: "Synthetic".into(),
+            objects: start.objects.iter().map(|o| o.name.clone()).collect(),
+        }];
+        let bind = |e: &Effect| field(e, name, 'A', rule.label, &groups);
+        let prior = bind(&start).unwrap();
+        let next = 1. / 35f32;
+        let mut updated = start.clone();
+        prior.encode(&mut updated, 1., Some(f64::from(next)))?;
+        let mut decoded = readback(updated)?;
+        let after = bind(&decoded).unwrap();
+        assert_eq!((after.value, after.position), (1., Some(next)));
+        for fault in 0..6 {
+            let mut bad = decoded.clone();
+            match fault {
+                0 => bad.objects[14].properties[1].2 = next.next_up().to_bits(),
+                1 => bad.objects[14].properties[0].2 = 2f32.to_bits(),
+                2 => bad.objects[14].properties[1].1 = 3,
+                3 => bad.objects[14].properties.push((2, 3, 0)),
+                4 => {
+                    bad.objects.pop();
+                }
+                _ => bad.assignments.push(Record {
+                    target: key.into(),
+                    kind: 0,
+                    data: [0; 32],
+                }),
+            }
+            assert!(bind(&bad).is_none());
+        }
+        assert!(field(&start, name, 'B', rule.label, &groups).is_none());
+        after.encode(&mut decoded, 0., Some(0.))?;
+        assert!(readback(decoded)? == start);
+        Ok(())
+    }
+
+    #[test]
     fn scalar_and_saved_position_have_to_move_together() -> Result<()> {
         for i in 1..=4 {
             let name = "Head Space";
@@ -232,6 +386,41 @@ mod tests {
                 assert!(binding(&bad).is_none());
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn measured_pitch_mix_pins_both_properties_and_reverses_exactly() -> Result<()> {
+        let key = "PitchMix-obj";
+        let groups = [ControlGroup {
+            name: "Synthetic".into(),
+            objects: vec![key.into()],
+        }];
+        let bind = |e: &Effect| field(e, "Quadravox+", 'A', "Pitch Mix", &groups);
+        let mut original = effect(0)?;
+        original.objects.push(Object {
+            name: key.into(),
+            properties: vec![(0, 1, 40f32.to_bits()), (1, 1, 0.25f32.to_bits())],
+        });
+        let start = bind(&original).unwrap();
+        let mut changed = original.clone();
+        assert!(start.encode(&mut changed.clone(), 45., None).is_err());
+        start.encode(&mut changed, 45., Some(0.5))?;
+        let mut decoded = readback(changed)?;
+        assert_eq!(
+            decoded.objects[0].properties,
+            [(0, 1, 45f32.to_bits()), (1, 1, 0.5f32.to_bits())]
+        );
+        bind(&decoded)
+            .unwrap()
+            .encode(&mut decoded, 40., Some(0.25))?;
+        assert!(readback(decoded)? == original);
+        for bad in [(2, 3, 19), (1, 1, 2f32.to_bits()), (1, 3, 0)] {
+            let mut wrong = original.clone();
+            wrong.objects[0].properties[1] = bad;
+            assert!(bind(&wrong).is_none());
+        }
+        assert!(field(&original, "Quadravox+", 'A', "Delay", &groups).is_none());
         Ok(())
     }
 

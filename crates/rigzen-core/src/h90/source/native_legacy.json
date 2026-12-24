@@ -1,17 +1,23 @@
 {
   "HotSawz": {
+    "switch_references":["odep","cuto","atck"],
+    "taper_metadata":["instrument"],
     "side":"A","code":6227973,"payload_sync":true,
     "controllers":{"alg-in-gain-obj":[3],"alg-out-gain-obj":[3],"alg-hotknob-obj":[2],"omix":[5,3],"odep":[0],"reso":[0]},
     "preserved_expression":["odep","lfoa"],"preserved_switch":["envl"],
     "test_only":{"atck":6}
   },
   "Harmadillo": {
+    "switch_references":["dpth","rate","drve"],
+    "taper_metadata":[],
     "side":"B","code":6228246,
     "controllers":{"dpth":[4,2],"rate":[4],"shpe":[3]},
     "preserved_expression":["dpth","rate"],
     "test_only":{"xovr":3,"drve":5}
   },
   "Reverse Reverb": {
+    "switch_references":["mmix","dcay","hilv"],
+    "taper_metadata":["olvl","routing_type"],
     "side":"B","code":0,"tempo_mode":true,
     "controllers":{"alg-hotknob-obj":[2],"dcay":[4],"fdbk":[1]},
     "preserved_expression":["cntr","dify","hilv"],"preserved_switch":["size"],

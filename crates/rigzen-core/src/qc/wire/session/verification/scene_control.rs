@@ -125,7 +125,7 @@ pub(super) fn review(plan: &VerificationPlan) -> Result<Value> {
 fn is_batch(review: &Value) -> Result<bool> {
     match review["version"].as_u64() {
         Some(1) => Ok(false),
-        Some(2..=4 | 12 | 13 | 16 | 20 | 22..=25) => Ok(true),
+        Some(2..=4 | 12 | 13 | 16 | 20 | 22..=26) => Ok(true),
         _ => anyhow::bail!("unsupported QC scene trial version"),
     }
 }
@@ -218,6 +218,10 @@ pub(super) fn replay(
     ensure!(
         (preview["kind"] == "parent-switch") == (preview["version"] == 23),
         "require an independent v23 parent switch trial"
+    );
+    ensure!(
+        (preview["kind"] == "alternate-parent") == (preview["version"] == 26),
+        "require an independent v26 alternate parent trial"
     );
     ensure!(
         (preview["kind"] == "fixed-parents") == (preview["version"] == 24),

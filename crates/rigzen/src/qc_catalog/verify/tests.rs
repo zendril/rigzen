@@ -162,6 +162,7 @@ fn inserted_and_measured_scene_trials_are_explicit() {
         "sync",
         "sync-group",
         "parent-switch",
+        "alternate-parent",
         "fixed-parents",
         "cabinet-phi",
         "hidden-room",

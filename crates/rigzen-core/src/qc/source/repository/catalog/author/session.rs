@@ -23,6 +23,9 @@ pub(in crate::qc) struct Scale {
     // Preserve the original serialized key for existing session approvals.
     #[serde(rename = "effect_pair", skip_serializing_if = "Option::is_none")]
     measured_pair: Option<[f32; 2]>,
+    // A measured scene pair never narrows the independent shared menu.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scene_choices: Option<[Value; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     extended: Option<extended::Extended>,
     // Derived from the pinned trial. Keep both shared prerequisites.
@@ -77,10 +80,13 @@ impl Scale {
             !self.measured_scene_pair() && (self.scene_switch(id) || self.scene_choice()),
             "unverified QC scene switch or choice"
         );
-        self.extended
+        let raw = self
+            .extended
             .as_ref()
             .context("missing QC switch domain")?
-            .encode(value)
+            .encode(value)?;
+        self.check_scene_step(raw)?;
+        Ok(raw)
     }
 
     pub(in crate::qc) fn modes(&self) -> impl Iterator<Item = (&str, f32, f32)> {
@@ -178,6 +184,9 @@ pub(in crate::qc) struct SessionControls {
     pub sync_preserve: BTreeMap<usize, u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_preserve: Option<(String, BTreeMap<usize, u32>)>,
+    // Preserve v23 session fingerprints when the second trial is absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alternate_preserve: Option<(String, BTreeMap<usize, u32>)>,
     pub bypass: bool,
     #[serde(skip)]
     pub inserted_bypassed: bool,
@@ -386,6 +395,7 @@ impl Catalog {
                 second_gate: None,
                 switch_trial: false,
                 measured_pair: None,
+                scene_choices: None,
                 index: p.index,
                 unit: p.unit.clone(),
                 observed,
@@ -466,6 +476,7 @@ impl Catalog {
                     skew,
                     measured_pair: (room.is_some() && spec.hidden_scenes)
                         .then_some([p.expected, p.target]),
+                    scene_choices: self.scene_choices(id, p.index),
                     switch_trial: self.scene_trial(id, p.index)
                         && p.gate.as_ref().is_none_or(|gate| {
                             if p.second_gate.is_some() {
@@ -511,6 +522,7 @@ impl Catalog {
                     verified_edit: true,
                     switch_trial: spec.hidden_scenes,
                     measured_pair: Some([p.expected, p.target]),
+                    scene_choices: None,
                     extended: p.extended,
                     gate: None,
                     second_gate: None,
@@ -531,7 +543,8 @@ impl Catalog {
         Ok(SessionControls {
             sync_children: self.6.sync_children.get(&id).cloned(),
             sync_preserve: self.sync_preserved(id)?,
-            parent_preserve: self.parent_preserved(id)?,
+            parent_preserve: self.parent_preserved(id, false)?,
+            alternate_preserve: self.parent_preserved(id, true)?,
             numeric,
             bypass,
             inserted_bypassed: self
@@ -643,11 +656,15 @@ impl Catalog {
                 let params = self.0.definitions.layout(id, &mut vec![])?;
                 info["scene_sync"] = json!({"control":"SYNC","keep_shared_at_insertion":controls.sync_preserve.keys().map(|&i|&params[i].name).collect::<Vec<_>>(),"child_edits":false});
             }
-            if let Some((key, children)) = &controls.parent_preserve {
+            if controls.parents().next().is_some() {
                 let params = self.0.definitions.layout(id, &mut vec![])?;
-                info["scene_parent_switch"] = json!({"control":key,
+                let parents: Vec<_> = controls.parents().map(|(key, children)| json!({"control":key,
                     "keep_shared_at_insertion":children.keys().map(|&i| &params[i].name).collect::<Vec<_>>(),
-                    "child_edits":false});
+                    "child_edits":false})).collect();
+                info["scene_parent_switch"] = parents[0].clone();
+                if parents.len() > 1 {
+                    info["scene_parent_switches"] = json!(parents);
+                }
             }
             info["scene_choice_keys"] = json!(scene_choices);
             info["scene_dependent_keys"] = json!(dependent);

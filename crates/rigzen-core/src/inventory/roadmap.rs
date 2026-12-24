@@ -49,6 +49,7 @@ pub(super) fn areas(rows: &[Row]) -> Value {
          "next":"Close missing native fields and examine every recall discrepancy separately. Compare complete working state and all unrelated slots. Reopen from the definition.","test":"free_slot"},
         {"id":"midi","area":"Combined rigs and MIDI","status":"partial","source":"docs/roadmap.md",
          "player":"Select the right program on both devices with one action.",
+         "metric":"Monitored native scene trials","count":native_trials(rows),
          "scope":"Paired selection, native outgoing messages and scene-specific control need separate proof.",
          "next":"Verify emitted program and control changes, channel, scene switches, both readbacks and a partial failure return.","test":"wired_devices"},
         {"id":"recovery","area":"Backup, restoration and recovery","status":"partial","source":"docs/roadmap.md",
@@ -85,6 +86,20 @@ fn editable(rows: &[Row]) -> Value {
         return Value::Null;
     }
     json!({"kind":"h90_knob","editable":knobs.filter(|r|r.editable()).count(),"total":total})
+}
+
+fn native_trials(rows: &[Row]) -> Value {
+    let trials = rows.iter().filter(|r| r.kind == "native_scene");
+    let total = trials.clone().count();
+    if total == 0 {
+        return Value::Null;
+    }
+    json!({
+        "kind":"native_scene","total":total,
+        "configured":trials.clone().filter(|r|r.evidence["configured_pc"]==true).count(),
+        "silent_controls":trials.clone().filter(|r|r.reason=="silent_control").count(),
+        "configured_matches":trials.filter(|r|r.reason=="matching_pc_and_transition").count()
+    })
 }
 
 fn save_probes(rows: &[Row]) -> Value {
