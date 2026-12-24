@@ -57,14 +57,15 @@ impl Assignment {
                 .numeric
                 .get(name)
                 .with_context(|| format!("unverified scene control {id} {name}"))?;
-            if name == "SYNC" && !scope.sync_preserve.is_empty() {
+            if let Some(children) = scope.preserved_children(name) {
                 ensure!(
-                    scale.scene_switch(id)
-                        && !scope.numeric.iter().any(|(key, field)| scope
-                            .sync_preserve
-                            .contains_key(&field.index)
-                            && block.controls.contains_key(key)),
-                    "scene SYNC keeps its timing, note and mode companions shared and unchanged"
+                    (scale.scene_switch(id) || scale.scene_choice())
+                        && !scope
+                            .numeric
+                            .iter()
+                            .any(|(key, field)| children.contains_key(&field.index)
+                                && block.controls.contains_key(key)),
+                    "scene {name} keeps every dependent setting shared and unchanged"
                 );
             } else if name == "SYNC"
                 && models::model(id).is_none()
@@ -85,7 +86,9 @@ impl Assignment {
                     "scene SYNC keeps both shared settings at their measured values"
                 );
             }
-            if scale.scene_switch(id) || scale.scene_choice() {
+            // Measured menus may have additional declared labels. Bind them
+            // through the same two-endpoint validator as hidden numbers.
+            if !scale.measured_scene_pair() && (scale.scene_switch(id) || scale.scene_choice()) {
                 let mut values = BTreeMap::new();
                 for (scene, value) in map {
                     let position = scale.scene_switch_value(id, value)?;
@@ -124,6 +127,7 @@ impl Assignment {
         for (scene, values) in scenes {
             let requested = if values.keys().any(|key| {
                 scope.numeric[key].modes().next().is_some()
+                    || scope.numeric[key].measured_scene_pair()
                     || scope.numeric[key].scene_mic_level(id)
             }) {
                 let mut all = catalog.trial(id)?;
@@ -193,15 +197,15 @@ impl Assignment {
         let scope = &bound.controls[&self.column];
         let scale = &scope.numeric[name];
         let mut activate = false;
-        if name == "SYNC" && !scope.sync_preserve.is_empty() {
+        if let Some(children) = scope.preserved_children(name) {
             for (key, child) in &scope.numeric {
-                if let Some(&bits) = scope.sync_preserve.get(&child.index) {
+                if let Some(&bits) = children.get(&child.index) {
                     let address = (self.column, Key::Numeric(key.clone(), None));
                     ensure!(
                         [old, actual, requested, defaults]
                             .iter()
                             .all(|s| s.get(&address) == Some(&Raw::Number(bits))),
-                        "restore shared {key} before using scene SYNC"
+                        "restore shared {key} before using scene {name}"
                     );
                 }
             }
@@ -209,7 +213,7 @@ impl Assignment {
                 let expected = Raw::Number(scale.declared.to_bits());
                 ensure!(
                     *prior == expected && actual.get(&self.key(None)) == Some(&expected),
-                    "restore the shared SYNC value before assigning scenes"
+                    "restore the shared {name} value before assigning scenes"
                 );
             }
         }
@@ -227,7 +231,7 @@ impl Assignment {
                     [old, actual, requested, defaults]
                         .iter()
                         .all(|s| s.get(&address) == Some(&Raw::Number(value.to_bits()))),
-                    "restore shared {key} before using scene SYNC"
+                    "restore shared {key} before using scene {name}"
                 );
             }
             let shared = self.key(None);
@@ -305,7 +309,7 @@ impl Assignment {
                 true,
             )?;
             for (scene, value) in SCENES.into_iter().zip(table.values) {
-                scale.check_step(value)?;
+                scale.check_scene_step(value)?;
                 settings.insert(self.key(Some(scene)), Raw::Number(value.to_bits()));
             }
         } else {
@@ -406,8 +410,8 @@ fn require_shared_parent(
 ) -> Result<()> {
     let scope = &bound.controls[&column];
     let scale = &scope.numeric[name];
-    if name == "SYNC" {
-        for (&index, &bits) in &scope.sync_preserve {
+    if let Some(children) = scope.preserved_children(name) {
+        for (&index, &bits) in children {
             let table = compare::numeric_table(
                 data,
                 column.row().into(),
@@ -419,7 +423,7 @@ fn require_shared_parent(
             table.require_shared(data)?;
             ensure!(
                 table.values[0].to_bits() == bits,
-                "shared QC SYNC companion changed at {index}"
+                "shared QC {name} companion changed at {index}"
             );
         }
     }
@@ -532,6 +536,11 @@ fn project_assignment(
                     false,
                 )?
             };
+            // An unmeasured manual value must never become the inherited
+            // starting value of eight assigned hidden settings.
+            if !column.is_mixer() {
+                bound.controls[column].numeric[name].check_scene_step(table.values[0])?;
+            }
             let mode = table.mode.context("missing QC scene assignment field")?;
             ensure!(
                 data[mode.clone()] == [0],

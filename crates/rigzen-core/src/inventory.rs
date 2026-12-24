@@ -199,8 +199,13 @@ impl Builder {
             self.library_id.as_ref().is_none_or(|id| id == &key),
             "different H90 inventory library"
         );
-        let report = session.controls_with_saving(library)?;
+        let mut report = session.controls_with_saving(library)?;
         let proof = session.inventory_reversals(history)?;
+        // Only after the additional histories have passed the identity,
+        // restoration and saved-program checks can they exclude a trial.
+        for prior in history {
+            prior.exclude_unconfirmed_inventory_trials(&mut report);
+        }
         self.example(&report, pair, &proof)?;
         self.scopes.insert(
             format!("h90/{:02}", self.selections.len()),
@@ -257,6 +262,13 @@ impl Builder {
         let examples = self.selections.len();
         if let (Some(qc), Some(scope)) = (&mut self.qc, &self.qc_scope) {
             qc["saved_examples"] = json!(scope.count());
+            let reopened = self
+                .rows
+                .iter()
+                .filter(|row| row.kind == "qc_save")
+                .filter_map(|row| row.evidence["reopened"]["verified_setting_requests"].as_u64());
+            qc["reopened_examples"] = json!(reopened.clone().count());
+            qc["reopened_edited_examples"] = json!(reopened.filter(|&n| n > 0).count());
         }
         let algorithms = self
             .rows
@@ -313,6 +325,19 @@ impl Builder {
             );
             h90["examples"] = json!(examples);
             h90["saved_examples"] = json!(self.saves.len());
+            h90["unverified_tapers"] = json!(
+                self.rows
+                    .iter()
+                    .filter(|r| r.kind == "h90_knob"
+                        && r.evidence["save_restriction"] == "unverified_taper")
+                    .count()
+            );
+            h90["standalone_position_trials"] = json!(
+                self.rows
+                    .iter()
+                    .filter(|r| r.kind == "h90_knob" && r.evidence["standalone_trial"] == true)
+                    .count()
+            );
             h90["position_trials"] = json!(
                 self.rows
                     .iter()

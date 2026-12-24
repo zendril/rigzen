@@ -1,6 +1,6 @@
-//! One offline conversation over a single independent sound. The library
-//! supplies private definition bytes only. A session has no transport,
-//! credentials, physical destination, journal or device-save capability.
+//! One conversation over a single independent sound. The default session
+//! is offline. An operator can attach one existing working editor at startup.
+//! Library files never grant access to that editor or to a device save.
 use super::{Configuration, SoundDefinition, Target, fingerprint, recovery};
 use crate::{digest, source::Adjustment};
 use anyhow::{Context, Result, ensure};
@@ -14,6 +14,7 @@ use std::{
 
 mod document;
 use document::{Doc, Document, Origin, diff};
+pub mod live;
 mod persistence;
 #[cfg(test)]
 mod tests;
@@ -37,7 +38,7 @@ pub struct Stored {
 pub struct Key(String);
 
 impl Key {
-    fn parse(name: &str) -> Result<Self> {
+    pub fn parse(name: &str) -> Result<Self> {
         ensure!(
             (1..=80).contains(&name.len())
                 && name.as_bytes()[0].is_ascii_alphanumeric()
@@ -84,14 +85,16 @@ enum Phase {
 enum Grant {
     Audition,
     Accept,
+    LiveApply { id: String, count: u64 },
+    LiveAccept(Option<String>),
     Publish(Stored),
 }
 
 impl Grant {
     fn phase(&self) -> Phase {
         match self {
-            Self::Audition => Phase::Previewed,
-            Self::Accept => Phase::Auditioning,
+            Self::Audition | Self::LiveApply { .. } => Phase::Previewed,
+            Self::Accept | Self::LiveAccept(_) => Phase::Auditioning,
             Self::Publish(_) => Phase::SavePreviewed,
         }
     }
@@ -194,6 +197,7 @@ pub struct Session<L> {
     library: L,
     authority: Authority,
     track: Option<Track>,
+    live: Option<live::Attachment>,
 }
 
 impl<L: Library> Session<L> {
@@ -221,6 +225,7 @@ impl<L: Library> Session<L> {
                 sequence: 0,
             },
             track: None,
+            live: None,
         })
     }
 
@@ -252,6 +257,9 @@ impl<L: Library> Session<L> {
                     "Physical audition may require creating a persistent H90 program first. That requires separate operator authorization outside this session."
                 );
             }
+        }
+        if let Some(live) = &self.live {
+            live.status(&mut result, active);
         }
         result
     }
@@ -316,6 +324,12 @@ impl<L: Library> Session<L> {
         self.authority.check()?;
         ensure!(self.track.is_none(), "close the current sound first");
         let key = Key::parse(name)?;
+        if let Some(live) = &self.live {
+            ensure!(
+                definition.is_none() && name == live.key.as_str() && !live.stopped(),
+                "open only the authorized existing key in an active working session"
+            );
+        }
         let original = self.library.read(&key)?;
         let bytes = match (definition, &original) {
             (Some(_), Some(_)) => anyhow::bail!("sound already exists. Open it instead"),
@@ -324,14 +338,25 @@ impl<L: Library> Session<L> {
             _ => anyhow::bail!("sound does not exist"),
         };
         let (draft, origin) = Document::prepare(&key, bytes)?;
+        if let Some(live) = &self.live {
+            ensure!(
+                matches!(origin, Origin::Independent) && draft.sound.target == live.target,
+                "use a resolved independent library definition for the attached device"
+            );
+        }
         let mut result = json!({"validated":true,"draft":draft.fields});
+        if let Configuration::H90Program(program) = &draft.sound.configuration {
+            let (controls, assignments) = program.control_tables()?;
+            result["editable_controls"] = controls;
+            result["controller_assignments"] = assignments;
+        }
         self.track = Some(Track {
             key,
             origin,
             baseline: original.as_ref().map(|_| draft.clone()),
             original,
             draft,
-            applied: None,
+            applied: self.live.as_ref().and_then(|live| live.previous.clone()),
             working: None,
             manual: BTreeMap::new(),
             phase: Phase::Validated,

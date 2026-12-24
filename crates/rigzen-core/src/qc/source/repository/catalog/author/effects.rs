@@ -162,13 +162,6 @@ impl Catalog {
         trial.bypass_test = false;
         Ok(trial)
     }
-
-    pub(in crate::qc) fn record_effects(&mut self, trials: &[Trial]) {
-        self.6.effects.extend(trials.iter().map(|t| t.id));
-    }
-    pub(super) fn effects_verified(&self, id: u32) -> bool {
-        self.6.effects.contains(&id)
-    }
 }
 
 impl Probe {
@@ -180,7 +173,7 @@ impl Probe {
         let same = |v: &Value| v == value || v.as_f64().is_some_and(|n| value.as_f64() == Some(n));
         ensure!(
             same(&extra.from) || same(&extra.to),
-            "use either measured shared setting {} or {} for {}",
+            "use either measured setting {} or {} for {}",
             extra.from,
             extra.to,
             self.key
@@ -199,12 +192,12 @@ impl Spec<'_> {
             .context("missing QC editable count")?
             + self.effects.len() as u64)
             .into();
-        row["hidden_effects"] =
-            json!({"scope":"shared","measured_values_only":true,"audio_verified":false});
+        row["hidden_effects"] = json!({"scope":if self.hidden_scenes {"shared_and_scenes"} else {"shared"},"measured_values_only":true,"audio_verified":false});
         if let Some(controls) = row["controls"].as_array_mut() {
             for p in &self.effects {
                 let extra = p.extended.as_ref().context("missing hidden QC test")?;
-                controls.push(json!({"index":p.index,"key":p.key,"shared":true,"scenes":false,"hidden":true,
+                controls.push(json!({"index":p.index,"key":p.key,"shared":true,"scenes":self.hidden_scenes,"hidden":true,
+                    "scene_write_observed":self.hidden_scenes,
                     "shared_write_observed":true,"catalog_default":extra.from,"audio_verified":false,
                     "domain":{"kind":"choice","unit":p.unit,"choices":[extra.from,extra.to]}}));
             }

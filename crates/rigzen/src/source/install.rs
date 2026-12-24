@@ -33,6 +33,14 @@ pub struct Input {
 }
 
 impl Input {
+    pub(crate) fn paired(source: PathBuf, preset: String) -> Self {
+        Self {
+            collection: false,
+            preset: Some(preset),
+            ..Self::whole(source)
+        }
+    }
+
     pub(crate) fn whole(source: PathBuf) -> Self {
         Self {
             source,

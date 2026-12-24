@@ -95,10 +95,14 @@ struct TrialDetails {
     reviews: Vec<[String; 2]>,
     // Pinned Off-grid digests from fully replayed, discarded sidechain trials.
     sidechains: BTreeMap<u32, [u8; 32]>,
-    effects: BTreeSet<u32>,
+    // A hidden control needs its complete v17 or v19 parent and a
+    // separate v22 reversal of every listed address on the same QC.
+    hidden: BTreeMap<u32, HiddenTrial>,
     // No permission follows from generic insertion observations or old mic menus.
     cabinets: BTreeSet<u32>,
-    hidden_rooms: BTreeSet<u32>,
+    // Two independent restorations must agree on the complete cell and mask.
+    // A conflict remains a veto, without changing older trial permissions.
+    polarity_starts: BTreeMap<(u32, u8), Option<PolarityStart>>,
     // Only complete, independent v9 and v11 runs can qualify a v21 preview.
     mic_starts: BTreeMap<u8, Option<mic_starts::Start>>,
     measured_mic: Option<u32>,
@@ -118,8 +122,24 @@ struct TrialDetails {
     // permission to edit the corresponding time, note or companion mode.
     sync_starts: BTreeMap<u32, (String, BTreeMap<usize, u32>)>,
     sync_groups: BTreeSet<u32>,
+    // V6 reversals pin each dependent's native bits. V23 alone authorizes
+    // a parent assignment, never a child request or a different address.
+    parent_starts: BTreeMap<u32, (String, BTreeMap<usize, u32>)>,
+    parent_scenes: BTreeMap<u32, String>,
     // Model to independently tested block-bypass assignment address.
     bypass: BTreeMap<u32, usize>,
+}
+
+struct PolarityStart {
+    approval: String,
+    observed_us: u64,
+    fingerprints: [String; 2],
+}
+
+struct HiddenTrial {
+    version: u8,
+    approval: String,
+    scenes: bool,
 }
 
 #[derive(Default)]

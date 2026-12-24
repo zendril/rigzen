@@ -210,6 +210,20 @@ pub(crate) struct Verified {
 }
 
 impl Inputs {
+    /// Rebuild the original source and verify the independent observations.
+    /// A serialized result, including a previous audit, cannot supply the anchor.
+    pub(crate) fn deployment_anchor(
+        source: PathBuf,
+        preset: String,
+        evidence: PathBuf,
+    ) -> Result<ManualAnchor> {
+        let inputs = Self {
+            input: Input::paired(source, preset),
+            evidence,
+        };
+        Ok(inputs.verify(None)?.anchor)
+    }
+
     pub(crate) fn check_session(input: Input, evidence: PathBuf) -> Result<Value> {
         Ok(Self { input, evidence }.verify(None)?.report)
     }

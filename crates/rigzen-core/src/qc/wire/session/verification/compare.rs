@@ -191,6 +191,11 @@ pub(in crate::qc) fn cell_bytes(data: &[u8], column: usize) -> Result<(&[u8], &[
     cell_at(data, 0, column)
 }
 
+pub(in crate::qc) fn cabinet_start(data: &[u8]) -> Result<[String; 2]> {
+    let (cell, mask) = cell_at(data, 2, 0)?;
+    Ok([crate::digest(cell), crate::digest(mask)])
+}
+
 pub(super) fn cell_at(data: &[u8], lane: usize, column: usize) -> Result<(&[u8], &[u8])> {
     let masks = messages(&fields(data, row(data, 18, lane)?)?, 1)?;
     ensure!(masks.len() == 8 && column < 8, "invalid QC bypass row");

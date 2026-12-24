@@ -15,6 +15,7 @@ use rigzen_core::h90::{
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 mod mcp;
+pub(crate) use mcp::attach_sound;
 mod save;
 pub(crate) use save::{RecordedSave, Save, recorded};
 
@@ -36,6 +37,12 @@ pub(crate) struct Edit {
     /// Supply name, side, control, assignment and optional setting after removal.
     #[arg(long,conflicts_with_all=["changes","restore","revision","verify","mcp","exercise","exercise_knobs","exercise_positions","save_trial","audition","refresh","execute"])]
     assignment_draft: Option<String>,
+    /// Offline only. Compare one accepted edit with a separate saved copy at a former INIT.
+    #[arg(long, requires = "history", conflicts_with_all = ["assignment_draft","changes","restore","revision","verify","refresh","mcp","exercise","exercise_knobs","exercise_positions","save_trial","audition","execute"])]
+    inspect_taper: Option<PathBuf>,
+    /// Verify an ordinary outward selection of the observed saved copy, offline.
+    #[arg(long, requires = "inspect_taper")]
+    taper_recall: Option<PathBuf>,
     /// JSON changes with side, control and value (number or one of the exact display_choices).
     #[arg(long, conflicts_with_all = ["restore", "verify", "revision"])]
     changes: Option<String>,
@@ -600,6 +607,17 @@ fn apply(
     id: &str,
     dir: &Path,
 ) -> Result<Value> {
+    apply_before(session, request, history, id, dir, None)
+}
+
+fn apply_before(
+    session: &mut LiveSession,
+    request: &LiveRequest,
+    history: usize,
+    id: &str,
+    dir: &Path,
+    expires: Option<std::time::Instant>,
+) -> Result<Value> {
     let revision = plan(session, request, history)?;
     ensure!(
         revision.review()["edit_id"] == id,
@@ -607,11 +625,11 @@ fn apply(
     );
     #[cfg(windows)]
     {
-        crate::live::h90_revision(session, revision, id, dir)
+        crate::live::h90_revision(session, revision, id, dir, expires)
     }
     #[cfg(not(windows))]
     {
-        let _ = dir;
+        let _ = (dir, expires);
         anyhow::bail!("live H90 editing requires Windows")
     }
 }
@@ -647,6 +665,30 @@ impl Edit {
             return Ok(report);
         }
         let (mut session, library) = open(&source, &self.library, &self.selection, &self.history)?;
+        if let Some(dir) = &self.inspect_taper {
+            let [edit] = self.history.as_slice() else {
+                anyhow::bail!("use one complete H90 change journal directly after selection");
+            };
+            let review: Value = serde_json::from_slice(&archive::member(edit, "review.json")?)?;
+            ensure!(
+                review["request"]["operation"] == "change"
+                    && review["edit_count"] == 1
+                    && crate::h90_library_create::result_recorded(edit)?,
+                "expected one complete H90 working change"
+            );
+            delivery_marker(edit, &review)?;
+            let recall = self
+                .taper_recall
+                .as_deref()
+                .map(save::reference_recall)
+                .transpose()?;
+            return session.inspect_taper(
+                &library,
+                &LiveTone::parse(&source)?,
+                &archive::checked(dir)?.installation_playlist()?,
+                recall.as_ref(),
+            );
+        }
         if let Some(input) = self.assignment_draft {
             let value = rigzen_core::source::Adjustment::literal(input)?;
             let request: mcp::AssignmentDraft = serde_json::from_value(value)?;
@@ -727,6 +769,55 @@ mod tests {
     use super::{LiveRequest, MAX_HISTORY, check_history};
     use crate::Cli;
     use clap::Parser;
+
+    #[test]
+    fn taper_inspection_requires_a_history_and_cannot_open_a_device() {
+        let accepts = |extra: &[&str]| {
+            Cli::try_parse_from(
+                [
+                    "rigzen",
+                    "h90-live",
+                    "tone.yaml",
+                    "--library",
+                    "examples",
+                    "--selection",
+                    "selected",
+                ]
+                .into_iter()
+                .chain(extra.iter().copied()),
+            )
+            .is_ok()
+        };
+        let mut args = vec!["--inspect-taper", "reference"];
+        assert!(!accepts(&args));
+        assert!(!accepts(&[
+            "--history",
+            "changed",
+            "--taper-recall",
+            "outward"
+        ]));
+        args.extend(["--history", "changed"]);
+        assert!(accepts(&args));
+        args.extend(["--taper-recall", "outward"]);
+        assert!(accepts(&args));
+        for conflict in [
+            &["--mcp"][..],
+            &["--refresh", "fresh"],
+            &["--changes", "[]"],
+            &["--verify", "observed"],
+            &["--audition"],
+            &[
+                "--execute",
+                "--muted",
+                "--approve",
+                "approval",
+                "--out",
+                "run",
+            ],
+        ] {
+            assert!(!accepts(&[args.as_slice(), conflict].concat()));
+        }
+    }
 
     #[test]
     fn discard_accepts_only_a_fully_reversed_prior_position_without_a_receipt() {

@@ -2,11 +2,11 @@
 //! Changes to other scenes, selectors or channels must stop the trial.
 use super::*;
 
-struct Mics<'a> {
-    board: Cabinet<'a>,
-    drift: bool,
+pub(super) struct CabinetScenes<'a> {
+    pub(super) board: Cabinet<'a>,
+    pub(super) drift: bool,
 }
-impl Transport for Mics<'_> {
+impl Transport for CabinetScenes<'_> {
     fn receive(&mut self, wait: Duration) -> Result<Option<[u8; 129]>> {
         self.board.receive(wait)
     }
@@ -21,8 +21,12 @@ impl Transport for Mics<'_> {
         let body = &raw[request.encoded_len()..];
         let n = self.board.inner.edits - 1;
         self.board.inner.edits += 1;
-        let id = self.board.scalars.unwrap();
-        let (index, value) = write(id, n / 3 * 2 + usize::from(n % 3 == 2));
+        let step = n / 3 * 2 + usize::from(n % 3 == 2);
+        let (index, value) = if let Some(id) = self.board.room {
+            room::write(id, step)
+        } else {
+            write(self.board.scalars.unwrap(), step)
+        };
         let params = &mut self.board.inner.grid.chains[2].models[0].params;
         if n.is_multiple_of(3) {
             assert_eq!(
@@ -89,25 +93,12 @@ fn record(
             _ => 4,
         }
     );
-    let mut board = Mics {
+    let mut board = CabinetScenes {
         board: Cabinet::new(s)?,
         drift,
     };
     board.board.scalars = Some(id);
-    verify_models(
-        &mut board,
-        plan.approve(preview["plan_id"].as_str().unwrap())?,
-        |mut event, bytes| {
-            let n = log.events.len() + 1;
-            event["sequence"] = n.into();
-            if let Some(bytes) = bytes {
-                event["file"] = format!("grid-{n:06}.pb").into();
-                log.snapshots.insert(n, bytes.to_vec());
-            }
-            log.events.push(event);
-            Ok(())
-        },
-    )?;
+    log.record(&mut board, plan)?;
     Ok(preview)
 }
 

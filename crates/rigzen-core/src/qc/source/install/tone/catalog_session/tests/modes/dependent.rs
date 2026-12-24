@@ -112,3 +112,89 @@ fn scene_choice_accepts_exact_labels_only_while_parent_stays_shared() -> Result<
     assert_eq!(report["repeat_requests"], 0);
     Ok(())
 }
+
+#[test]
+fn fixed_parents_must_share_one_approval_and_cannot_be_assigned_with_their_children() -> Result<()>
+{
+    use crate::qc::source::repository::tests::synthetic_repo;
+    let xml = format!(
+        r#"<?xml version="1.0" ?><Models><Category id="7" name="Synthetic"><Model id="7025" name="Test"><Parameter defaultValue="100" max="100" min="0" name="MIX" toggleOff="6" type="float" units="%"/><Parameter defaultValue="50" max="100" min="0" name="RATE" toggleOff="2" type="float" units="%"/><Parameter defaultValue="0" max="1" min="0" name="SYNC" stepNames="Off,On" steps="2" type="switch"/>{0}{0}{0}<Parameter defaultValue="0" max="1" min="0" name="OUT MODE" stepNames="Mono,Wet/Dry" steps="2" type="switch"/>{0}</Model></Category></Models>"#,
+        r#"<Parameter hidden="true" name="Unused" type="float"/>"#,
+    );
+    let measured = |data: &str, omit, other| -> Result<Catalog> {
+        let mut book = measure_id(&synthetic_repo(data), 7025, omit)?;
+        book.record_active_pairs("one", vec![(7025, 2, 1)]);
+        book.record_active_pairs(other, vec![(7025, 6, 0)]);
+        Ok(book)
+    };
+    assert!(
+        measured(&xml, None, "two")?
+            .fixed_parent_probes(7025)
+            .is_err()
+    );
+    for omitted in [0, 1, 2, 6] {
+        assert!(
+            measured(&xml, Some(omitted), "one")
+                .and_then(|c| c.fixed_parent_probes(7025))
+                .is_err()
+        );
+    }
+    for changed in [
+        xml.replace("OUT MODE", "MODE"),
+        xml.replace("RATE", "SPEED"),
+        xml.replace("Mono,Wet/Dry", "Off,On"),
+        xml.replace(r#"toggleOff="6""#, r#"toggleOff="2""#),
+        xml.replace(r#"toggleOff="2""#, r#"toggleOn="2""#),
+        xml.replace(r#"name="Unused""#, r#"linkedSceneMode="0" name="Unused""#),
+        xml.replace(r#"name="Unused""#, r#"toggleOn="1" name="Unused""#),
+    ] {
+        assert!(
+            measured(&changed, None, "one")
+                .and_then(|c| c.fixed_parent_probes(7025))
+                .is_err()
+        );
+    }
+    let mut c = measured(&xml, None, "one")?;
+    let (children, approval) = c.fixed_parent_probes(7025)?;
+    assert_eq!(approval, "one");
+    c.record_parent_starts("one", [(7025, [(6, 0), (0, 1f32.to_bits())].into())].into());
+    let mut trial = c.trial(7025)?;
+    trial.probes = c.parent_switch_probes(7025)?.0;
+    c.record_parent_scene(&c.target_sha()?, &digest(b"synthetic"), &trial)?;
+    let base = draft(&c, json!({"R1C1":{"id":7025}}))?;
+    assert!(
+        base.revise(&c, "R1C1", "MIX (%)", Some('B'), json!(35))
+            .is_err()
+    );
+    for p in children {
+        c.record_scene_trial(&c.target_sha()?, &digest(b"synthetic"), 7025, p.index)?;
+    }
+    let assigned = base.revise(&c, "R1C1", "OUT MODE", Some('A'), json!("Wet/Dry"))?;
+    let result = rehearse(&c, &base, &assigned)?;
+    assert_eq!(result["repeat_requests"], 0);
+    assert!(
+        assigned
+            .revise(&c, "R1C1", "MIX (%)", Some('B'), json!(35))
+            .and_then(|d| Binding::new(&d, &c, Purpose::Working))
+            .is_err()
+    );
+    let both = base
+        .revise(&c, "R1C1", "MIX (%)", Some('B'), json!(35))?
+        .revise(&c, "R1C1", "RATE (%)", Some('C'), json!(40))?;
+    let prior = Binding::new(&base, &c, Purpose::Working)?;
+    let grid = rehearsal::inserted(&prior)?;
+    let defaults = prior.inspect(&grid, true)?;
+    let next = prior.continuation(&both, &c, Purpose::Working)?;
+    let delta = Delta::new(&defaults, &defaults, &defaults, &next, &grid, None)?;
+    for i in [2, 6] {
+        let mut drift = crate::qc::decode_binary(&delta.projected)?;
+        drift.chains[0].models[0].params[i]
+            .param_values
+            .fill(ParamValue::from_float(1.));
+        assert!(next.inspect(&drift.encode_to_vec(), false).is_err());
+        let mut assigned = crate::qc::decode_binary(&delta.projected)?;
+        assigned.chains[0].models[0].params[i].scene_mode = true;
+        assert!(next.inspect(&assigned.encode_to_vec(), false).is_err());
+    }
+    Ok(())
+}

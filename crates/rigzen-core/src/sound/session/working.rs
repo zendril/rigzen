@@ -129,6 +129,7 @@ impl<L: Library> Session<L> {
     }
 
     pub fn preview(&mut self) -> Result<Value> {
+        self.offline()?;
         let (auth, t) = self.active()?;
         t.stage(Phase::Validated);
         let plan = t.plan()?;
@@ -144,6 +145,7 @@ impl<L: Library> Session<L> {
     }
 
     pub fn audition(&mut self, id: &str) -> Result<Value> {
+        self.offline()?;
         let (auth, t) = self.active()?;
         t.require(Phase::Previewed, id)?;
         t.stage(Phase::Interrupted);
@@ -169,6 +171,7 @@ impl<L: Library> Session<L> {
     }
 
     pub fn simulate_turn(&mut self, edit: Adjustment) -> Result<Value> {
+        self.offline()?;
         let (_, t) = self.active()?;
         t.stage(Phase::Validated);
         ensure!(
@@ -209,8 +212,19 @@ impl<L: Library> Session<L> {
             t.phase != Phase::LibraryConflict,
             "reopen the changed library entry"
         );
+        if let Some(live) = &self.live {
+            ensure!(
+                !live.stopped() && !adopt_manual,
+                "a stopped live session or a manual turn cannot be recovered by a file refresh"
+            );
+        }
         t.check_file(&self.library)?;
         t.stage(Phase::Validated);
+        if self.live.is_some() {
+            return Ok(
+                json!({"library_rechecked":true, "requires_new_preview":true, "status":self.status()}),
+            );
+        }
         let plan = t.plan()?;
         let observed = plan.report(t);
         match plan.next {
@@ -228,6 +242,7 @@ impl<L: Library> Session<L> {
     }
 
     pub fn accept(&mut self, id: &str) -> Result<Value> {
+        self.offline()?;
         let (_, t) = self.active()?;
         t.require(Phase::Auditioning, id)?;
         t.stage(Phase::Validated);

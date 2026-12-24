@@ -362,8 +362,10 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
         );
         let free_object = payload.is_none() && mode_off(saved_mode, mode);
         let guarded_mode = payload.is_none() && mode_agrees(saved_mode, mode);
+        // position_fields admits only specifically pinned, non-timing
+        // grid trials when the legacy payload carries its sync flag.
         let trial_fields = payload
-            .filter(|_| free_time)
+            .filter(|_| mode_off(saved_mode, mode))
             .and_then(|fields| effect.position_fields(name, ['A', 'B'][bank], fields));
         let bindings = effect.verified_assignments(name, ['A', 'B'][bank]);
         let variant = comparison::live_variant(
@@ -402,9 +404,9 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
             }
             let standalone =
                 crate::h90::profile::LIVE.guarded_numeric(name, row.address[2], &row.name);
-            let registered = crate::h90::profile::LIVE
-                .position_rule(name, row.address[2], &row.name)
-                .and_then(|rule| rule.draft_object);
+            let position_rule =
+                crate::h90::profile::LIVE.position_rule(name, row.address[2], &row.name);
+            let registered = position_rule.and_then(|rule| rule.draft_object);
             let spec = match row.address[1] {
                 4 => common(
                     row,
@@ -466,7 +468,13 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
             // A timing trial has already matched the registered object,
             // unsynced scalar and subdivision. Resolve a draft name only
             // through an independent binding in the ordinary native writer.
-            let eligible = if row.widget == 42 {
+            let eligible = if position_rule
+                .is_some_and(|r| r.grid_trial.is_some() || r.object_grid.is_some())
+            {
+                // A measured grid point is working-only even if a future
+                // native draft happens to expose a matching label.
+                false
+            } else if row.widget == 42 {
                 trial.is_some()
                     && crate::h90::profile::LIVE.position(name, row.address[2], &row.name)
                         == Some(crate::h90::profile::ProbeKind::Time)
@@ -588,6 +596,12 @@ pub(super) fn inventory(before: &WorkingObservation, names: [&str; 2]) -> Result
                     info["position_trial"] = json!({"side":side, "control":trial.target.control,
                         "value":trial.position});
                 }
+            } else if info["reason"] == "unverified_domain"
+                && let Some(row) = row
+                && row.legacy_position
+                && let Some(blocker) = positions::grid_blocker(name, row)
+            {
+                info["position_trial_blocker"] = blocker.into();
             } else if info["reason"] == "unverified_domain"
                 && let Some(row) = row
                 && row.legacy_position
@@ -1187,6 +1201,100 @@ mod tests {
             row.position = Some(0.);
             assert!(knob(algorithm, &row, &checked).is_none());
         }
+    }
+
+    #[test]
+    fn isolated_grid_trials_require_an_exact_unlinked_aligned_start() {
+        let mut count = 0;
+        for rule in &crate::h90::profile::LIVE.positions {
+            let Some(grid) = &rule.grid_trial else {
+                continue;
+            };
+            let [min, max] = rule.bounds.unwrap();
+            let (object, integer) =
+                comparison::legacy_field(rule.algorithm, rule.index, grid.key).unwrap();
+            assert!(!integer);
+            let step = 1. / f32::from(grid.ticks);
+            let row = Row {
+                address: [0, 6, rule.index],
+                name: rule.label.into(),
+                object: object.into(),
+                display: Some("Original".into()),
+                legacy_position: true,
+                value: min,
+                min,
+                max,
+                position: Some(0.),
+                widget: 31,
+                resolution: Some(step),
+                ..gain()
+            };
+            let checked = [
+                json!({"status":"exact","key":grid.key,"address":row.address,
+                "working":min,"saved":min,"linked":{}}),
+            ];
+            let fields = std::collections::BTreeMap::from([(grid.key, object)]);
+            let trial = |row: &Row, checked: &[Value]| {
+                positions::proposal(rule.algorithm, row, checked, &fields)
+            };
+            let point = trial(&row, &checked).unwrap();
+            assert!(point > 0. && point < 1.);
+            assert_eq!((point / step).round() * step, point);
+            assert!(positions::standalone(rule.algorithm, &row, &checked, point));
+            assert!(knob(rule.algorithm, &row, &checked).is_none());
+            for bad in [
+                Row {
+                    resolution: Some(step.next_up()),
+                    ..row.clone()
+                },
+                Row {
+                    tempo: true,
+                    ..row.clone()
+                },
+                Row {
+                    legacy_position: false,
+                    ..row.clone()
+                },
+                Row {
+                    max: max.next_up(),
+                    ..row.clone()
+                },
+                Row {
+                    object: "tjknobs-knob99".into(),
+                    ..row.clone()
+                },
+                Row {
+                    display: None,
+                    ..row.clone()
+                },
+            ] {
+                assert!(trial(&bad, &checked).is_none());
+            }
+            let unaligned = Row {
+                position: Some(step / 2.),
+                value: (step / 2.) * max,
+                ..row.clone()
+            };
+            let mut changed = checked.clone();
+            changed[0]["working"] = json!(unaligned.value);
+            changed[0]["saved"] = json!(unaligned.value);
+            assert_eq!(
+                positions::grid_blocker(rule.algorithm, &unaligned),
+                Some("off_grid_start")
+            );
+            assert!(trial(&unaligned, &changed).is_none());
+            let mut changed = checked.clone();
+            changed[0]["linked"] = json!({"subdivision":{"status":"exact"}});
+            assert!(trial(&row, &changed).is_none());
+            let mut precision = checked.clone();
+            precision[0]["status"] = "precision".into();
+            precision[0]["scalar_status"] = "precision".into();
+            precision[0]["saved"] = json!(1e-50);
+            assert_eq!(positions::same_scalar(&precision[0], min), Some(true));
+            assert!(trial(&row, &precision).is_none());
+            count += 1;
+        }
+        assert_eq!(count, 12);
     }
 
     #[test]

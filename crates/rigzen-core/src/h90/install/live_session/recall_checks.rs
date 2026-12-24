@@ -9,11 +9,12 @@ pub(super) fn precision(t: &Target, value: f32) -> Option<Value> {
     if t.measured_time() {
         return timing::position_warning(t, value);
     }
-    if t.algorithm != "Flanger"
-        || t.control != "Speed Mod"
-        || t.address[1..] != [6, 7]
+    let domain = crate::h90::profile::LIVE.numeric(&t.algorithm, t.address[2])?;
+    let risk = domain.position_rounding.as_ref()?;
+    if t.control != domain.label
+        || t.address[1] != 6
         || t.mode != "display"
-        || (t.min, t.max) != (0., 99.)
+        || (t.min, t.max) != (domain.min, domain.max)
         || value.fract() != 0.
         || !(t.min..=t.max).contains(&value)
     {
@@ -22,23 +23,34 @@ pub(super) fn precision(t: &Target, value: f32) -> Option<Value> {
     let position = value / t.max;
     let scaled = position * t.max;
     (scaled != value).then(|| {
-        let mut alternatives=Vec::new();
-        for increment in [-1.,1.] {
-            let mut v=value+increment;
+        let mut alternatives = Vec::new();
+        for increment in [-1., 1.] {
+            let mut v = value + increment;
             while (t.min..=t.max).contains(&v) {
-                if v/t.max*t.max==v && t.validate_requested(f64::from(v)).is_ok() {
-                    alternatives.push(json!({"operation":"change","changes":[{"side":t.side,"control":t.control,"value":v}]}));
+                if v / t.max * t.max == v && t.validate_requested(f64::from(v)).is_ok() {
+                    alternatives.push(json!({"operation":"change",
+                        "changes":[{"side":t.side,"control":t.control,"value":v}]}));
                     break;
                 }
-                v+=increment;
+                v += increment;
             }
         }
+        // Distinguish an observed successful example from a neighbouring
+        // integer that merely round trips mathematically. Neither replaces
+        // the requested value or authorizes a change.
+        let example = alternatives.iter().find(|r| {
+            value == risk.failed
+                && t.side == risk.observed_side
+                && t.address[0] == u32::from(risk.observed_side == 'B')
+                && r["changes"][0]["value"] == risk.exact_alternative
+        });
         json!({
             "side":t.side, "control":t.control, "algorithm":t.algorithm,
             "check":"position_rounding", "requested":value, "position":position,
             "rescaled":scaled, "recall_verified":false,
             "alternative_requests":alternatives,"requires_new_audition":true,
-            "known_nonexact_recall":value==55.,"save_allowed":false
+            "prior_exact_example_request":example,"automatic_substitution":false,
+            "known_nonexact_recall":value==risk.failed,"save_allowed":false
         })
     })
 }
@@ -57,7 +69,9 @@ pub(super) fn check_new_save(t: &Target, v: f32) -> Result<()> {
         );
     }
     anyhow::bail!(
-        "Flanger Speed Mod {v} loses precision on the position scale. Audition a listed exact alternative before saving, or restore the control"
+        "{} {} {v} loses precision on the position scale. Audition a listed exact alternative before saving, or restore the control",
+        t.algorithm,
+        t.control
     )
 }
 
@@ -85,6 +99,9 @@ pub(super) fn subdivision(row: &Value) -> Option<Value> {
         {
             warning["known_intermittent_recall"] = true.into();
             warning["automatic_trial"] = false.into();
+            warning["saved_scalar"] = row["saved"].clone();
+            warning["stored_correction_available"] = false.into();
+            warning["requires_full_recall_comparison"] = true.into();
         }
         warning
     })
@@ -124,6 +141,16 @@ mod tests {
             54.
         );
         assert_eq!(warning["requested"], 55.);
+        assert_eq!(
+            warning["prior_exact_example_request"],
+            warning["alternative_requests"][0]
+        );
+        assert_eq!(warning["automatic_substitution"], false);
+        let mut opposite = target.clone();
+        opposite.address[0] = 0;
+        opposite.side = 'A';
+        assert!(precision(&opposite, 55.).unwrap()["prior_exact_example_request"].is_null());
+        assert!(check_new_save(&opposite, 55.).is_err());
         assert!(check_new_save(&target, 55.).is_err());
         check_new_save(&target, 54.).unwrap();
         for n in 0..=99 {
@@ -158,6 +185,8 @@ mod tests {
         let warning = subdivision(&affected).unwrap();
         assert_eq!(warning["known_intermittent_recall"], true);
         assert_eq!(warning["automatic_trial"], false);
+        assert_eq!(warning["stored_correction_available"], false);
+        assert_eq!(warning["requires_full_recall_comparison"], true);
         assert_eq!(warning["recall_verified"], false);
         affected["address"][2] = json!(13);
         assert!(subdivision(&affected).unwrap()["automatic_trial"].is_null());

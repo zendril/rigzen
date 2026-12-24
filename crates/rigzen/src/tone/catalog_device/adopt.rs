@@ -23,6 +23,9 @@ pub struct Adopt {
     /// Second, later named-grid observation for offline inspection.
     #[arg(long, required_unless_present = "device", conflicts_with_all = ["device","session","xlr_disconnected","headphones_off"])]
     check: Option<PathBuf>,
+    /// Offline only. Check the preserved load against a full private H90 target.
+    #[arg(long,requires_all=["before","check"],conflicts_with="device")]
+    paired_h90: Option<PathBuf>,
     /// Verify the current clean selection on Scene A twice, without QC writes.
     #[arg(long, requires = "session")]
     device: bool,
@@ -63,16 +66,27 @@ impl Adopt {
         } else {
             let first = archive::checked(&self.before.context("missing first QC observation")?)?;
             let second = archive::checked(&self.check.context("missing second QC observation")?)?;
+            let h90 = self
+                .paired_h90
+                .as_deref()
+                .map(|dir| archive::checked(dir)?.installation_playlist())
+                .transpose()?;
             let mut result = if let Ok(before) = first.created() {
-                Reopened::adopt(&catalog, self.position, before, second.created()?)?.status()?
+                let session = Reopened::adopt(&catalog, self.position, before, second.created()?)?;
+                let mut data = session.status()?;
+                if let Some(target) = h90 {
+                    data["paired_h90"] = session.inspect_paired_load(target)?;
+                }
+                data
             } else {
-                Reopened::inspect_targets(
+                Reopened::inspect_target_pair(
                     &catalog,
                     self.position,
                     [
                         (&first.qc()?, first.qc_catalog()?),
                         (&second.qc()?, second.qc_catalog()?),
                     ],
+                    h90,
                 )?
             };
             result["device_access"] = false.into();
@@ -106,6 +120,8 @@ mod tests {
             )
         };
         assert!(parse("--before pre --check post").is_ok());
+        assert!(parse("--before pre --check post --paired-h90 target").is_ok());
+        assert!(parse("--device --session new --paired-h90 target").is_err());
         assert!(parse("--device --session new").is_ok());
         for invalid in [
             "",

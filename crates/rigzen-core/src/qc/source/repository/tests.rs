@@ -542,9 +542,21 @@ pub(crate) fn example_for(grid: &[u8], blob: &str, omit_tempo: bool) -> Vec<u8> 
 }
 
 pub(crate) fn routing_catalog(grid: &[u8]) -> Vec<u8> {
+    routing_catalog_with_plugin(grid, false)
+}
+
+pub(crate) fn routing_catalog_with_plugin(grid: &[u8], plugin: bool) -> Vec<u8> {
     let extra = format!(
         r#"{DRIVE}<Model id="37" name="Test"><Parameter defaultValue="0" max="12" min="-12" name="Level" skew="2" type="float" units="dB"/></Model>"#
     );
+    let extra = if plugin {
+        extra.replace(
+            r#"name="Chief DS1""#,
+            r#"name="Chief DS1" plugin_id="9" sku="7""#,
+        )
+    } else {
+        extra
+    };
     example_with_models(grid, "abc", false, &extra)
 }
 

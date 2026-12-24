@@ -769,6 +769,79 @@ impl Sample {
 }
 
 impl Sample {
+    pub(in crate::h90) fn grid_sample(
+        at: Address,
+        label: &str,
+        grid: &crate::h90::profile::ObjectGrid,
+        value: f32,
+        position: f32,
+        display: &str,
+    ) -> Result<Self> {
+        let text = |s: &str| Property::Text(Some(s.into()));
+        let num = |v: f32| Property::Float(v.to_bits());
+        Self::read(
+            at,
+            &BTreeMap::from([
+                (-65536, text(label)),
+                (-65535, num(0.)),
+                (-65534, num(grid.maximum.into())),
+                (-65533, num(1. / f32::from(grid.ticks))),
+                (-65532, num(0.)),
+                (-65531, text(grid.key)),
+                (-65530, text("%s %+3.0f%%")),
+                (-65529, text(grid.labels)),
+                (-65526, text(&format!("{}-obj", grid.key))),
+                (-65522, num(0.)),
+                (-65521, num(1.)),
+                (-65520, Property::Integer(31)),
+                (-65518, Property::Integer(3)),
+                (-65515, text(grid.section)),
+                (-65514, Property::Integer(3)),
+                (0, num(value)),
+                (1, num(position)),
+                (2, text(display)),
+                (3, text(label)),
+            ]),
+        )
+    }
+}
+
+#[test]
+fn object_grid_requires_the_exact_list_titles_and_typed_metadata() -> Result<()> {
+    let rule = crate::h90::profile::LIVE
+        .position_rule("PolySynth", 21, "Play Style")
+        .unwrap();
+    let grid = rule.object_grid.as_ref().unwrap();
+    let sample = Sample::grid_sample([0, 6, 21], rule.label, grid, 0., 0., "Poly")?;
+    assert!(sample.object_grid_metadata(grid, rule.label));
+    for (key, bad) in [
+        (-65529, "Hybrid,Poly,Mono"),
+        (-65515, "Effect"),
+        (-65530, "%.1f"),
+        (-65531, "Other"),
+        (-65526, "Other-obj"),
+        (-65536, "Play Style "),
+        (3, "Play Style "),
+        (2, "Poly "),
+        (2, "Unknown"),
+    ] {
+        let mut altered = sample.clone();
+        altered
+            .properties
+            .insert(key, Property::Text(Some(bad.into())));
+        assert!(!altered.object_grid_metadata(grid, rule.label), "{key}");
+    }
+    for key in [
+        -65535, -65534, -65533, -65532, -65522, -65521, -65520, -65518, -65514, 4,
+    ] {
+        let mut altered = sample.clone();
+        altered.properties.insert(key, Property::Integer(9));
+        assert!(!altered.object_grid_metadata(grid, rule.label), "{key}");
+    }
+    Ok(())
+}
+
+impl Sample {
     pub(in crate::h90) fn measured_point(
         at: Address,
         label: &str,

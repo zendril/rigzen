@@ -1,5 +1,8 @@
 use super::*;
 
+mod paired;
+mod plugins;
+
 // Give the source its own directory, saved title, custom scene labels and
 // opaque scene colors. No Rigzen save journal describes these settings.
 fn independent() -> Result<(Catalog, CreatedGrid)> {
@@ -354,6 +357,64 @@ fn adopted_variation_rechecks_the_complete_original_and_recalled_settings() -> R
         assert_eq!(status["requires_original_session"], true);
         assert!(status.get("insertion_defaults").is_none());
         assert_eq!(reopened.preview_cached(&alt, &c)?["request_count"], 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn preserves_only_strictly_validated_primary_latches() -> Result<()> {
+    use crate::qc::preset::Stomp;
+    let (c, sample) = independent()?;
+    for case in [
+        "latch",
+        "missing",
+        "empty",
+        "shared",
+        "momentary",
+        "label",
+        "mode",
+        "legacy",
+    ] {
+        let mut g = fresh(&sample, 55);
+        mutate(&mut g, |p| {
+            let a = Stomp {
+                row: 2,
+                column: 1,
+                stomp_index: 2,
+                kind: Some(0),
+            };
+            p.stomp_mode_assignments.push(a.clone());
+            if case != "missing" {
+                p.stomp_is_momentary.insert(2, case == "momentary");
+            }
+            match case {
+                "empty" => p.stomp_mode_assignments[0].column = 3,
+                "shared" => p.stomp_mode_assignments.push(Stomp { row: 3, ..a }),
+                "label" => {
+                    p.stomp_labels.insert(2, "Stage".into());
+                }
+                "mode" => p.stomp_mode_assignments[0].kind = Some(1),
+                "legacy" => p.legacy_stomp_mode_stomp_data.push(Default::default()),
+                _ => {}
+            }
+        })?;
+        let next = fresh(&g, 56);
+        let session = Reopened::adopt(&c, POS, g, next);
+        if case != "latch" {
+            assert!(session.is_err(), "{case}");
+            continue;
+        }
+        let session = session?;
+        assert_eq!(session.status()?["preserved_primary_latches"]["count"], 1);
+        let (draft, session) = edit_mixer(&c, &session.draft().clone(), session)?;
+        let mut e = variation_reads(&session)?;
+        let plan = VariationPlan::new(session, &draft, &c, ALT, TITLE, Isolation::default())?;
+        assert_eq!(
+            plan.verify(&e)?["preserved_primary_latches"]["editable"],
+            false
+        );
+        mutate(&mut e.recalled, |p| p.stomp_mode_assignments.clear())?;
+        assert!(plan.verify(&e).is_err());
     }
     Ok(())
 }

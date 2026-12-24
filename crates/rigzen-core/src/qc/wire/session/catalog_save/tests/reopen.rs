@@ -77,6 +77,8 @@ fn inventory_keeps_catalog_save_instances_private_and_separate() -> Result<()> {
     let report = builder.finish()?;
     let summary = report.summary();
     assert_eq!(summary["qc"]["saved_examples"], 1);
+    assert_eq!(summary["qc"]["reopened_examples"], 0);
+    assert_eq!(summary["qc"]["reopened_edited_examples"], 0);
     assert_eq!(summary["kinds"]["qc_save"], 1);
     assert_eq!(summary["kinds"]["qc_saved_block"], 4);
     for (kind, totals) in primary.summary()["totals"].as_object().unwrap() {
@@ -355,6 +357,7 @@ fn variation_reads(s: &Reopened) -> Result<VariationEvidence> {
     original.listing = created.listing.clone();
     let recalled = fresh(&created, 66);
     Ok(VariationEvidence {
+        paired_h90: None,
         before,
         created,
         original,

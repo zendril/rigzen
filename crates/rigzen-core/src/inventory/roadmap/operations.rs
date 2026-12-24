@@ -29,6 +29,7 @@ enum Basis {
     SavedRoute(&'static str),
     SavedStructure(&'static str),
     Variation(&'static str),
+    EditAfterRecall,
     Mapping(&'static str),
     AssignedKnob,
     AssignedDraft(&'static str),
@@ -69,6 +70,7 @@ impl Basis {
             Rows(kind, stage) => (kind, stage),
             Structure(_) => ("qc_structure", Live),
             SavedRoute(_) | SavedStructure(_) | Variation(_) => ("qc_save", Recall),
+            EditAfterRecall => ("qc_save", Live),
             Mapping(_) => ("h90_assignment", Author),
             AssignedKnob => ("h90_knob", Live),
             AssignedDraft(_) => ("h90_knob", Author),
@@ -84,6 +86,23 @@ impl Basis {
                 SavedRoute(op) if row.evidence["active_route"] != op => continue,
                 SavedStructure(op) if row.evidence["last_structure"] != op => continue,
                 Variation(op) if row.evidence["variation_source"] != op => continue,
+                EditAfterRecall => {
+                    let visit = &row.evidence["reopened"];
+                    state = match visit["verified_setting_requests"].as_u64() {
+                        Some(count)
+                            if row.stages.recall == Supported
+                                && visit["route_preserved"] == true
+                                && visit["repeat_preview_requests"] == 0 =>
+                        {
+                            if count == 0 {
+                                Partial
+                            } else {
+                                Supported
+                            }
+                        }
+                        _ => Unverified,
+                    };
+                }
                 Mapping(op) => {
                     let Some(ops) = row.evidence["operations"].as_array() else {
                         continue;
@@ -140,6 +159,7 @@ impl Basis {
         };
         let mut evidence = json!({"kind":kind, "stage":stage, "total":total, "counts":counts});
         match self {
+            EditAfterRecall => evidence["requires_reopened_edit"] = true.into(),
             Mapping(op) => evidence["operation"] = op.into(),
             Structure(op) => evidence["control"] = op.into(),
             SavedRoute(op) => evidence["active_route"] = op.into(),
@@ -410,6 +430,12 @@ const GROUPS: &[(&str, &[Operation])] = &[
                 Offline,
             ),
             (
+                "Edit controller mappings in an independent program",
+                Rows("h90_assignment_binding", Author),
+                "Only registered bindings on a matching layout can be changed. Verify the saved endpoints and physical response separately.",
+                Offline,
+            ),
+            (
                 "Create or remove arbitrary mappings",
                 Editorial(Unsupported),
                 "General expression, HotSwitch and MIDI assignment creation and deletion remain open.",
@@ -431,6 +457,12 @@ const GROUPS: &[(&str, &[Operation])] = &[
                 Rows("qc_save", Recall),
                 "A matching definition, accepted grid and original records are needed. Preserve the other 255 records.",
                 FreeSlot,
+            ),
+            (
+                "Reopen a recalled QC preset and edit its settings",
+                EditAfterRecall,
+                "Count each verified save once. A clean visit alone is partial. Require a settings change with readback, preserved routing and an unchanged repeat preview.",
+                IsolatedDevice,
             ),
             (
                 "Recall a saved QC stereo splitter in Normal mode",
@@ -542,6 +574,18 @@ const GROUPS: &[(&str, &[Operation])] = &[
                 "Back up and restore local revisions",
                 Editorial(Supported),
                 "Verify original file hashes, exclusive destinations and a round trip on synthetic files.",
+                Offline,
+            ),
+            (
+                "Adjust one selected sound through the shared library",
+                Editorial(Partial),
+                "Attach one authorized working session. Check the full definition, live preview, approval, readback and unchanged repeat. Device saves are separate.",
+                IsolatedDevice,
+            ),
+            (
+                "Review an unchanged deployment against installation history",
+                Editorial(Partial),
+                "Verify the earlier QC installation and recall against a later matching target. Keep licensing and other dependencies visible. A review cannot authorize a write.",
                 Offline,
             ),
             (
@@ -694,6 +738,16 @@ fn draft_permissions_and_recalls_are_independent() {
             json!({"variation_source":source}),
         )
     };
+    let mut sample = qc(Value::Null);
+    let status = |row: &Row| EditAfterRecall.assess(std::slice::from_ref(row)).0;
+    assert_eq!(status(&sample), Unverified);
+    sample.evidence["reopened"] = json!({"verified_setting_requests":0,
+        "repeat_preview_requests":0,"route_preserved":true});
+    assert_eq!(status(&sample), Partial);
+    sample.evidence["reopened"]["verified_setting_requests"] = 2.into();
+    assert_eq!(status(&sample), Supported);
+    sample.evidence["reopened"]["route_preserved"] = false.into();
+    assert_eq!(status(&sample), Unverified);
     let recalled = [qc(Value::Null), qc(json!("reopened"))];
     assert_eq!(Variation("adopted").assess(&recalled).0, Unverified);
     assert_eq!(Variation("reopened").assess(&recalled).1["total"], 1);

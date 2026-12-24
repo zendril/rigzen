@@ -66,6 +66,27 @@ pub(crate) fn variation_save(dir: &Path, catalog: &Catalog) -> Result<SavedTone>
     source(dir, catalog, 0)
 }
 
+/// Accept only a direct child. Visit::open replays the complete parent
+/// chain and requires the child's name to match the two reopen observations.
+pub(crate) fn with_reopen(
+    saved: SavedTone,
+    parent: &Path,
+    name: &str,
+    catalog: &Catalog,
+) -> Result<SavedTone> {
+    ensure!(
+        is_child(name),
+        "expected a direct QC revisit directory name"
+    );
+    let child = parent.join(name);
+    ensure!(
+        child.symlink_metadata()?.is_dir(),
+        "invalid QC visit directory"
+    );
+    let visit = Visit::open(&child, catalog, 0)?;
+    saved.with_visit(&visit.session, catalog)
+}
+
 /// Replay only a completed original session. An editing visit or a summary
 /// cannot substitute for the initial placement, revisions and terminal save.
 pub(crate) fn original_save(dir: &Path, catalog: &Catalog) -> Result<SavedTone> {
@@ -411,8 +432,7 @@ pub(super) fn run(
             draft,
             catalog,
             (pos, name),
-            isolation,
-            options.approve.as_deref(),
+            options,
         );
     }
     ensure!(

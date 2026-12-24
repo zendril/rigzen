@@ -261,9 +261,10 @@ If delivery is uncertain, stop. Preserve the QC state, definition and private jo
 
 Use `rigzen sound` to draft, revise and keep a QC sound or H90 program
 with an assistant. One process holds one conversation. The library holds
-one independent definition per sound. **Audition and recall here are
-offline simulations.** This command has no device connection or audio
-output. A physical H90 audition can require persistent creation first.
+one independent definition per sound. **The default session stays
+offline.** To work on an already selected sound, [attach its existing
+session](#edit-a-library-sound-on-one-device). Library recall always
+checks the local file. A physical H90 audition can require persistent creation first.
 Arrange that separately with explicit approval.
 
 Choose an existing, dedicated folder under your control in a private
@@ -374,7 +375,106 @@ Supported drafts must resolve without a live session, pinned library
 examples or missing assets. For an existing connected sound, resolve
 the [QC grid](#keep-an-accepted-qc-sound) or
 [H90 program](h90.md#keep-an-independent-h90-program) separately first.
-Use the existing device workflows for physical audition, save and recall.
+Use the device workflows for initial placement, device save and recall.
+
+### Edit a library sound on one device
+
+On Windows, attach a single existing key to a single verified working
+session. Keep monitoring isolated, close other editors and leave the
+selection unchanged. Use a complete independent QC or H90 definition,
+such as the result of [QC resolution](#keep-an-accepted-qc-sound) or
+[H90 acceptance](h90-native.md#refine-a-recalled-sound). A compact QC
+draft with simulated defaults cannot stand in for an observed grid.
+
+For the QC, first [apply the initial tone](#work-on-one-authorized-qc-grid)
+and verify it, or [adopt a supported clean preset](qc-adoption.md). Return to scene A. Supply that journal and its exact
+`start_id`. A [reopened catalog session](qc-reopen.md) uses its own
+`start_id`. For a catalog session include the original `--catalog`,
+`--qc-library` if applicable, each `--evidence` directory and the
+[monitoring declarations](qc-catalog.md#edit-a-connected-catalog-tone)
+that hold for this rig.
+
+```sh
+rigzen sound --library sounds --live-key warm-clean --device --muted --allow-edits --qc-session SESSION --approve START_ID
+```
+
+For the H90, use a [verified outward selection](h90-native.md#refine-a-recalled-sound),
+the pinned draft that was recalled and its native reference library.
+Supply any earlier journal entries as repeated `--history` arguments
+in order. Use a new private directory for this session's numbered
+observations and edits.
+
+```sh
+rigzen sound --library sounds --live-key room --device --muted --allow-edits --h90-source ORIGINAL.yaml --h90-library EXAMPLES --h90-selection SELECTION --out NEW_JOURNAL
+```
+
+Add `--mcp` for the same tools over stdio. The default one-hour grant can
+be shortened with `--ttl-seconds`. Startup checks local evidence only.
+The paths and device cannot be changed by tool arguments. The examples
+leave the library read-only. Add `--allow-library-write` at startup if
+you want the separate [file publication](#try-a-conversation) step.
+
+For an independent H90 file, `sound_open` lists the editable controls
+by side under `editable_controls`. A live edit also needs a matching
+control on this particular selection. The editor rebuilds the full program
+and checks its protected fields before proposing a working change.
+A control that only has a working position can require the device-specific
+editor and its original pinned library.
+
+Open the authorized key and ask for a change. For the H90 example, open
+`room` and use `{"at":"A","control":"Mix","value":22}` if the selected
+program supports that control. Omit `sound_adjust` to preview the file
+as it stands. Read each response before the next request.
+
+```jsonl
+{"op":"sound_open","args":{"key":"warm-clean"}}
+{"op":"sound_adjust","args":{"changes":[{"at":"R1C2","control":"GAIN","value":4.1}]}}
+{"op":"sound_live_preview","args":{}}
+{"op":"sound_live_apply","args":{"preview_id":"OUTER_PREVIEW_ID"}}
+{"op":"sound_live_accept","args":{"audition_id":"AUDITION_ID"}}
+```
+
+1. `sound_live_preview` reads the device. Check the exact changes,
+   preserved manual settings and planned writes. The complete definition
+   must be reproducible through the existing editor's supported controls.
+   Changing the name, routing, models, hardware destination or controller
+   assignments is outside this grant. An H90 preview journals a fresh
+   observation of the selected program and all 99 saved programs.
+2. Only after approval, pass the **outer** `preview_id` once to
+   `sound_live_apply`. It rechecks the file, session and device, then
+   verifies the working result. An unchanged repeat sends zero settings
+   writes. Repeat adjustment, preview and apply to refine the same sound.
+   On a delivery error, preserve the journal and working state. Stop
+   and inspect both before any further action. Never resend the request.
+3. A conflicting hand adjustment blocks delivery. Unrelated supported
+   changes stay in place. For pending manual settings, use `sound_adjust`
+   to match the observed values or restore the controls by hand. Preview
+   again and check for zero writes before accepting. H90 manual protection
+   remains active even when the library definition matches.
+4. After reviewing the audition, use the latest `audition_id` with
+   `sound_live_accept`. The QC replays the verified working journal. The
+   H90 takes another full read and requires unchanged state since
+   `program_review`. The returned independent YAML is checked against the
+   draft. No file has been published yet.
+
+Use `sound_save_preview` and `sound_save` separately to publish to the
+private library. A hardware save and recall require the existing
+[QC](#work-on-one-authorized-qc-grid) or [H90](h90-live-save.md) review.
+Keep the device journal for those operations. For H90 history include
+every numbered entry, including preview and acceptance observations.
+No library operation plays audio or establishes a listening result.
+
+On Windows with an H90 on 1.13.3.91, an independent Band Delay sound
+opened at Mod Depth 10. Changing it to 9 took one working edit. A repeat
+took none. A new session reopened the original file with the complete
+history and restored the starting knob position in one edit. The next
+repeat took none. Readback matched after each acceptance. The starting
+program and its working snapshot matched after return, and all 99 saved
+programs stayed byte-identical. The test made no program or library save.
+
+On a QC running CorOS 4.1.0, the [adopted Gain trial](qc-adoption.md#connected-variation)
+verified an unchanged opening, one working edit, acceptance and a
+zero-request repeat. The separately approved variation passed recall.
 
 ## Keep an accepted QC sound
 

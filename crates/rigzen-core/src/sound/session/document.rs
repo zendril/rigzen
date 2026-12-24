@@ -98,7 +98,9 @@ impl Document {
     }
 
     fn program(key: &Key, program: &PortableProgram) -> Result<Doc> {
-        Self::canonical(key, &serde_json::to_vec(program)?)
+        // The independent reader compares JSON numbers exactly. Expand native
+        // f32 fields into the same JSON value representation used at export.
+        Self::canonical(key, &serde_json::to_vec(&serde_json::to_value(program)?)?)
     }
 
     pub fn adjust(self: &Arc<Self>, key: &Key, edits: &[Adjustment]) -> Result<Doc> {
@@ -134,7 +136,7 @@ impl Document {
             }
             Configuration::H90Program(p) => match format {
                 Format::Yaml => serde_saphyr::to_string(&serde_json::to_value(p)?)?.into_bytes(),
-                Format::Json => serde_json::to_vec_pretty(p)?,
+                Format::Json => serde_json::to_vec_pretty(&serde_json::to_value(p)?)?,
             },
             _ => anyhow::bail!("incomplete definition"),
         };

@@ -4,6 +4,7 @@ use super::*;
 use std::collections::BTreeMap;
 mod bypass;
 mod effects;
+mod polarity;
 mod shared;
 mod sync;
 mod two_switch;

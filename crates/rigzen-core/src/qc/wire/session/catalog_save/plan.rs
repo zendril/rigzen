@@ -1,6 +1,7 @@
 //! A successful working session is the only entry point. The serialized
 //! plan and saved observations can never stand in for that authorization.
 use super::*;
+use crate::qc::preset::MidiMessage;
 use crate::{
     digest,
     qc::Catalog,
@@ -37,8 +38,21 @@ fn untitled<'a>(raw: &'a [u8], title: &str) -> Result<&'a [u8]> {
 /// Preserve even their tags and positions. No new fields, tags, cloud
 /// attributes, selectors, unknowns or changed float bits are accepted.
 pub(super) fn settings<'a>(raw: &'a [u8], title: &str) -> Result<Vec<&'a [u8]>> {
-    use prost::encoding::WireType;
+    let (fields, load) = preserved_settings(raw, title)?;
+    ensure!(load.is_none(), "QC tone requires silent MIDI tables");
+    Ok(fields)
+}
+
+/// Adoption may retain the first on-load PC read-only. Compare original
+/// wire slices, even for omitted vs explicit default fields such as PC 0.
+pub(super) fn preserved_settings<'a>(
+    raw: &'a [u8],
+    title: &str,
+) -> Result<(Vec<&'a [u8]>, Option<MidiMessage>)> {
+    use prost::{Message, encoding::WireType};
     let data = untitled(raw, title)?;
+    let mut load = None;
+    let mut tables = [0; 3];
     let mut start = 0;
     let mut fields = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -47,9 +61,24 @@ pub(super) fn settings<'a>(raw: &'a [u8], title: &str) -> Result<Vec<&'a [u8]>> 
         let body = &data[field.body.clone()];
         if matches!(field.tag, 16 | 17 | 33) {
             ensure!(
-                crate::qc::source::midi_record(body)?.is_empty(),
-                "QC tone requires silent MIDI tables"
+                field.wire == WireType::LengthDelimited,
+                "invalid QC MIDI record"
             );
+            let table = match field.tag {
+                16 => 0,
+                17 => 1,
+                _ => 2,
+            };
+            tables[table] += 1;
+            if !crate::qc::source::midi_record(body)?.is_empty() {
+                ensure!(
+                    table == 0 && tables[table] == 1,
+                    "only the first QC preset-load entry can contain MIDI. Clear additional load, expression, scene and switch messages first"
+                );
+                let message = MidiMessage::decode(body)?;
+                crate::qc::source::install::on_load::check(message)?;
+                load = Some(message);
+            }
         }
         if crate::qc::source::personal_metadata(field.tag) && !matches!(field.tag, 12 | 25 | 26) {
             let recognized = match (field.tag, field.wire) {
@@ -69,7 +98,8 @@ pub(super) fn settings<'a>(raw: &'a [u8], title: &str) -> Result<Vec<&'a [u8]>> 
         }
         start = field.body.end;
     }
-    Ok(fields)
+    ensure!(tables == [12, 10, 120], "missing or extra QC MIDI records");
+    Ok((fields, load))
 }
 
 impl CatalogSavePlan {

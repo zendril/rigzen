@@ -157,10 +157,11 @@ impl Draft {
         &self,
         catalog: &Catalog,
     ) -> BTreeSet<crate::qc::wire::StructuralTest> {
-        if self
-            .doc
-            .lanes
-            .contains_key(super::super::catalog_session::stereo::AT)
+        if !self.doc.protected_plugins.is_empty()
+            || self
+                .doc
+                .lanes
+                .contains_key(super::super::catalog_session::stereo::AT)
         {
             BTreeSet::new()
         } else if self.doc.splits().next().is_some() {

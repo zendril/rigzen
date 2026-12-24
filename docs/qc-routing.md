@@ -147,3 +147,26 @@ A Windows trial on a full-size QC running CorOS 4.1.0 placed a drive, two amp an
 A second save test used seven blocks with separate parallel paths on rows 1 and 2 and on rows 3 and 4. Rigzen moved both merge points and changed three Scene B values, one drive gain and one level on each mixer. The QC returned to A. Repeating the definition required zero requests. One creation in a vacant position, departure and recall preserved the revised routing, title and working settings. The other 255 directory entries stayed unchanged.
 
 To refine the saved tone, [reopen its private session](qc-reopen.md) with the accepted definition while the preset is selected on Scene A. In the connected test, changing treble, reverb decay and the second mixer's B level took five requests including two scene selections. The saved variation passed a separate recall and the original working grid matched its saved recall byte for byte.
+
+### Reopened routing trials
+
+Five further CorOS 4.1.0 trials on Windows each used a vacant position.
+Each trial created one preset, selected the original empty grid, recalled
+the preset and opened a new editing session. All 255 unrelated directory
+records survived creation. All 256 records stayed unchanged during recall.
+
+| Saved layout | What the return check covered |
+| --- | --- |
+| Stereo Split active | Both mirrored selectors matched in all eight scenes. |
+| Transfer between branches | The block remained on the destination branch. |
+| Collapsed split | The link remained with the split removed. |
+| Unlinked row | The lower row remained disconnected. |
+| Active sidechain | The compressor's source selector matched the upstream Gain block in all eight scenes. |
+
+In the reopened stereo Split session, one change moved Distortion from
+5 to 4. Each of the other sessions moved one Gain level to −1 dB. Both
+the change and the reversal took one settings request each. Both repeat
+previews requested zero writes. Every reversal restored the recalled grid
+byte for byte and cleared the edit marker. These trials checked the
+working settings after recall. Independent stored files, signal continuity
+and listening remain separate checks.

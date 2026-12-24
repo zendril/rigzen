@@ -423,7 +423,13 @@ Include the complete exercise journal in this selection’s history. Only the or
 
 Some legacy knobs show a blend, note or other label with no verified text input. Look in `read_only_controls` for a `position_trial`. The knob stays read-only for ordinary changes until the trial passes. Only the specific proposed position can be tested. These tests can make large changes. Start at the original working sound with monitoring isolated.
 
-The saved and working values must match exactly with tempo sync off. Rigzen checks the whole controller layout and excludes mapped targets, saved expression endpoints, other companion fields, and selectors such as waveforms or pre/post routing. It also checks the original value and position for a reversible conversion and the proposed position against the recorded increment. Only the pedal can confirm the result.
+Rigzen checks the original value and position for a reversible conversion and the proposed position against the recorded increment. It excludes mapped targets, saved expression endpoints, other companion fields and protected selectors. The pedal must confirm the result.
+
+The profile includes single-control grid trials for Diatonic Key and Scale, HarPeggiator Sequence A/B, Rhythm A/B and Effects A/B, Mod Delay Mod Shape, Quadravox Key and Mode, and Synthonizer Shape A. Each requires an exact saved scalar, a matching unassigned working knob, the declared saved layout and the effect tempo mode off in both the file and the working read. Diatonic and HarPeggiator also require the sync flag in the algorithm payload to be set. Only those specific non-timing fields qualify on such a layout. The widget bounds and grid identify a candidate. They grant no choice labels, editable range or save permission.
+
+Two object controls can also offer a standalone grid trial on side A. Quadravox+ Division and PolySynth Play Style must each start at the exact saved and working zero position and value. Rigzen checks the full object layout, ordered labels and linked fields, including the other knobs on that effect. The trial requests one recorded step for Division or position 0.75 for Play Style. Neither proposal predicts the resulting number or display. Keep the journal even if the trial stops. A new setting requires `object_grid_trial.accepted` to be true and verification to confirm the return. The resulting pair is working-only.
+
+For these trials, look for `standalone_trial: true` and a `position_trial` on the same row. `position_trial_blocker: off_grid_start` means the starting position falls between recorded steps. `position_resolution_mismatch` means the pedal reports a different increment. Leave the control alone in either case. Never round the starting point or try to enter a nearby label.
 
 Start with one trial. Set `TRIALS` to a JSON array containing the exact `position_trial` object for that control and use the same array for preview and execution.
 
@@ -437,6 +443,8 @@ rigzen h90-live pair.yaml --library LIBRARY --selection SELECT --history TEST
 In MCP use `h90_preview` with `exercise_positions: true` and the same `changes` array. Omitting the array in either interface selects the trials eligible for a batch. For a standalone trial, pass only that control’s listed proposal. A replay-only position is unavailable for new trials. The `value` in a trial is the proposed position. Rigzen reads the resulting scalar and label from the pedal. It checks all three fields in the notification and independent observation, reads again without another edit, then requires an exact return before testing the next knob.
 
 After a complete exercise, keep its journal in the history of this selection. For `mode: measured_position`, choose one of the two `measured_points` by its display and pass its numeric `value` to an ordinary change. These are the only allowed settings until an additional trial passes. Each readback must match the recorded value, position and display. Check `save_probe` and the complete save projection separately. A tone file alone cannot authorize a measured point after a new recall. An interrupted exercise unlocks no controls.
+
+For a grid trial, the private inventory keeps `position_trial` and `standalone_trial` as flags while the control is read-only. Include the verified journal in this selection’s exercise history when rebuilding the inventory. The two measured values then have limited working support and a verified return. Saving remains blocked. Keep the original selection and all 99 saved files unchanged. A separate recall starts a new qualification.
 
 After a verified return, some independent 0–100 widgets offer one `additional_position_trial` in `controls`. To test it, use that object alone in the changes array, keeping the first exercise in history. Automatic tests skip this proposal. A fresh notification, readback, repeat and complete reversal must confirm a distinct point. Keep both journals in order. Use the exact numeric `value` from `additional_measured_point` for working edits. This extra value cannot be saved. The original `measured_points`, display choices and `save_probe_value` still refer to the first pair. No intermediate value is inferred.
 
@@ -596,7 +604,7 @@ A later pass on the same 38 examples brought the total to **470 editable reading
 
 At that stage the inventory marked 427 of these 470 readings as supported and 43 as partial. The partial group includes the 40 measured pairs and three other restricted controls. Inspect the permitted values before proposing a revision. The remaining 441 of 911 readings stay read-only, including 217 assigned to controllers.
 
-The remaining four timing trials that Rigzen can propose have no confirmed edit permission on these examples. A selection notification was incomplete before either Quadravox+ trial. Stutter Length and PolySynth Attack returned to their original settings, but incomplete reads prevented a full receipt. The retained observations allowed a safe return without introducing an editable value.
+At this stage, four timing trials still lacked confirmed edit permission on these examples. A selection notification was incomplete before either Quadravox+ trial. Stutter Length and PolySynth Attack returned to their original settings, but incomplete reads prevented a full receipt. The retained observations allowed a safe return without introducing an editable value.
 
 Three separate timing probes returned the same normalized position and display but a raw value one floating-point step lower. A fourth moved below the displayed precision. All four are withdrawn from new trials. The [recovery checks](#exercise-and-restore-controls) preserve those discrepancies.
 
@@ -607,6 +615,32 @@ On firmware 1.13.3.91, 16 sessions completed 48 reversible exercises. Each check
 Comparing all 911 knob readings on the same 38 programs retained every previous edit and added Hall Decay, 17 feedback readings and Room Reflection. All **489 editable readings** have reversal evidence. The inventory lists 427 with their supported domains and 62 with restricted choices. Among the latter, 35 measured position controls offer two points and six offer three. Other limited controls include selectors and the newly exercised numeric choices. Of the 422 unavailable readings, 217 are assigned to controllers and 156 still lack a verified numeric domain.
 
 The six extra working values cover Octaver Oct-Fuzz Mix, Filter Pong and Mod Delay Delay Mix, Synthonizer Vox Mix, and Crystals and H910 H949 Pitch Mix. These values require the original pair and the additional exercise in the same selection. They do not extend the [save projection](h90-live-save.md#expanded-offline-save-checks).
+
+### Additional working menu points
+
+On Windows with firmware 1.13.3.91, eleven more readings passed an
+isolated change, unchanged repeat and exact reversal. The trials covered
+Synthonizer Shape A, Mod Delay Mod Shape, Quadravox Mode, Diatonic Key
+and Scale, HarPeggiator Sequence A and B, Rhythm A and Effects A and B,
+and Quadravox+ Division. Each returned to the starting program with the
+same working snapshot and all 99 saved programs unchanged. Only the
+measured pair of values is available for each control. These tests
+authorize no interpolation or native save.
+
+PolySynth Play Style returned a percentage between menu labels. Its
+working value changed and returned exactly, but its display did not
+match a declared choice. The history remains usable for verifying the
+return. The control stays read-only. Replaying this reversal with the matching
+earlier selection removes the proposal from that inventory while retaining
+the other measured points.
+
+The new replay retained every earlier editable reading and its measured
+values. It found **500 editable readings out of 911** on the 38 programs.
+All 500 had a verified reversal. Of 52 measured position controls, 46
+offer two points and six offer three. The remaining 411 readings include
+217 with assignments and 145 with unverified domains. Blackhole Gravity
+still lacks a confirmed domain. The starting positions for HarPeggiator
+Rhythm B and Quadravox Key were off the reviewed grid.
 
 ### Working control results
 

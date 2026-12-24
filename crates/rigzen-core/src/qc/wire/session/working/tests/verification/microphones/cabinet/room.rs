@@ -199,6 +199,135 @@ fn exact_room_proof_only_grants_tested_shared_endpoints() -> Result<()> {
 }
 
 #[test]
+fn hidden_room_scenes_pin_the_mode_empty_loader_and_both_measured_values() -> Result<()> {
+    for id in [CAB, MODEL, LITE] {
+        let (s, _) = room(id)?;
+        let scene = |book: &qc::Catalog| {
+            VerificationPlan::shared_scene_batch(
+                s.source()?,
+                8,
+                &[id],
+                "hidden-room",
+                Isolation::default(),
+                book,
+            )
+        };
+        assert!(scene(&s.catalog()?).is_err());
+        let shared = plan(&s, id)?;
+        let mut receiver = Cabinet::new(&s)?;
+        receiver.room = Some(id);
+        let mut parent = Archive::default();
+        parent.run(&mut receiver)?;
+        let baseline = || parent.replay(&s, s.catalog()?, shared.review());
+        let book = baseline()?;
+        let trial = scene(&book)?;
+        let review = trial.review().clone();
+        assert_eq!(review["version"], 22);
+        assert_eq!(
+            review["trials"][0]["shared_plan"],
+            shared.review()["plan_id"]
+        );
+        assert_eq!(review["shared_version"], 17);
+        assert_eq!(review["controls"], 5);
+        assert_eq!(review["asset_selection"], false);
+        let board = |drift, fault| -> Result<_> {
+            let mut board = Cabinet::new(&s)?;
+            board.room = Some(id);
+            board.fault = fault;
+            Ok(scenes::CabinetScenes { board, drift })
+        };
+        let mut changed = board(
+            false,
+            Some((1, Fault::Hidden(if id == LITE { 22 } else { 28 }))),
+        )?;
+        assert!(
+            Archive::default()
+                .record(&mut changed, scene(&book)?)
+                .is_err()
+        );
+        assert_eq!(
+            (changed.board.inner.edits, changed.board.inner.recalls),
+            (1, 0)
+        );
+        let mut changed = board(true, None)?;
+        assert!(
+            Archive::default()
+                .record(&mut changed, scene(&book)?)
+                .is_err()
+        );
+        assert_eq!(
+            (changed.board.inner.edits, changed.board.inner.recalls),
+            (3, 0)
+        );
+        let mut log = Archive::default();
+        let mut target = board(false, None)?;
+        log.record(&mut target, trial)?;
+        assert_eq!(
+            (target.board.inner.edits, target.board.inner.recalls),
+            (16, 2)
+        );
+        let complete = log.replay(&s, book, &review)?;
+        log.snapshots.remove(&5);
+        assert!(log.replay(&s, baseline()?, &review).is_err());
+        let row = &complete.tone_models(Some(id))?["models"][0];
+        let size = if id == MODEL { "ROOM SIZE" } else { "SIZE" };
+        assert_eq!(row["catalog_session"]["scene_choice_keys"], json!([size]));
+        assert!(
+            row["catalog_session"]["scene_numeric_keys"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("ROOM MIX (%)"))
+        );
+        assert_eq!(row["hidden_room"]["scope"], "shared_and_scenes");
+        let mut block = json!({"id":id});
+        if id == LITE {
+            block["assets"] = json!(["Example"]);
+            assert_eq!(row["catalog_session"]["requires_library"], true);
+        }
+        let draft = crate::tone::Draft::parse(
+            &serde_json::to_vec(&json!({
+                "format":"rigzen.tone","version":1,"name":"Synthetic room","blocks":{"R1C1":block}
+            }))?,
+            &complete,
+        )?;
+        let mut next = draft.clone();
+        for control in row["controls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["hidden"] == true && c["audio_verified"] == false)
+        {
+            assert_eq!(control["scenes"], true);
+            let key = control["key"].as_str().unwrap();
+            let values = &control["domain"]["choices"];
+            assert_eq!(values.as_array().unwrap().len(), 2);
+            next = next.revise(&complete, "R1C1", key, Some('B'), values[1].clone())?;
+        }
+        assert!(
+            next.revise(&complete, "R1C1", "ROOM MIX (%)", Some('H'), json!(51))
+                .is_err()
+        );
+        let third = if id == MODEL { "Small" } else { "Large" };
+        assert!(
+            next.revise(&complete, "R1C1", size, Some('H'), json!(third))
+                .is_err()
+        );
+        assert!(
+            next.revise(&complete, "R1C1", "PLUGIN MODE", Some('H'), json!(true))
+                .is_err()
+        );
+        if id != LITE {
+            let result = crate::tone::catalog_session::rehearse(&complete, &draft, &next)?;
+            assert_eq!(result["revision_requests"], 12);
+            assert_eq!(result["repeat_requests"], 0);
+        } else {
+            assert!(crate::tone::catalog_session::rehearse(&complete, &draft, &next).is_err());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn stale_dependency_mode_or_room_shape_cannot_start_a_change() -> Result<()> {
     let (mut s, xml) = room(CAB)?;
     for index in [19, 23, 28] {

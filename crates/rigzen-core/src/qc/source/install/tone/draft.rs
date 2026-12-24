@@ -85,7 +85,8 @@ impl Draft {
 
     pub(super) fn serial_settings(&self, scenes: bool) -> Result<IsolatedBlocks> {
         ensure!(
-            self.doc.splits().next().is_none()
+            self.doc.protected_plugins.is_empty()
+                && self.doc.splits().next().is_none()
                 && self.doc.blocks.values().all(|b| b.sidechain.is_none())
                 && self.doc.lanes.is_empty()
                 && (scenes || self.doc.scenes.is_empty()),
@@ -220,6 +221,33 @@ impl Draft {
                 .is_none_or(|s| s == catalog.draft_sha()),
             "different QC catalog for this tone"
         );
+        if !doc.protected_plugins.is_empty() {
+            ensure!(
+                !migration
+                    && doc.catalog_sha256.is_some()
+                    && doc.lanes.is_empty()
+                    && doc.scenes.is_empty(),
+                "protected QC plugins require the adopted catalog, fixed routing and original scenes"
+            );
+            let mut expected = BTreeMap::new();
+            for (at, block) in &doc.blocks {
+                let plugin = !catalog.spec(block.id)?.plugins.is_empty();
+                if plugin {
+                    expected.insert(at.clone(), block.id);
+                }
+                ensure!(
+                    block.sidechain.is_none()
+                        && block.bypass.is_none()
+                        && block.controls.values().all(Value::is_number)
+                        && (!plugin || block.controls.is_empty() && block.assets.is_empty()),
+                    "protected QC adoption permits only shared numeric settings on local blocks ({at})"
+                );
+            }
+            ensure!(
+                doc.protected_plugins == expected,
+                "protected QC plugin identities changed"
+            );
+        }
         doc.catalog_sha256 = Some(catalog.draft_sha().to_owned());
         for (s, label) in &doc.scenes {
             ensure!(
@@ -294,6 +322,19 @@ impl Draft {
         edits: &[crate::source::Adjustment],
     ) -> Result<Self> {
         ensure!(!edits.is_empty(), "supply at least one QC adjustment");
+        ensure!(
+            self.doc.protected_plugins.is_empty()
+                || edits.iter().all(|e| {
+                    e.scene.is_none()
+                        && e.value.is_number()
+                        && self
+                            .doc
+                            .blocks
+                            .get(&e.at)
+                            .is_some_and(|b| b.controls.contains_key(&e.control))
+                }),
+            "this protected QC visit permits only existing shared local numeric controls"
+        );
         let mut next = self.doc.clone();
         let mut labels = BTreeSet::new();
         let mut copied = false;
@@ -371,6 +412,10 @@ impl Draft {
     /// session, approval, or device-capable object crosses this boundary.
     pub fn reviewed_definition(&self) -> Result<Value> {
         ensure!(
+            self.doc.protected_plugins.is_empty(),
+            "protected QC plugins cannot be reconstructed"
+        );
+        ensure!(
             self.doc.blocks.values().all(|b| b
                 .controls
                 .keys()
@@ -429,6 +474,11 @@ impl Draft {
             "defaults":"inherited_unknown","native_encoding_verified":false});
         self.describe_route(&mut report)?;
         self.describe_connections(&mut report);
+        if !self.doc.protected_plugins.is_empty() {
+            report["protected_plugins"] = json!(self.doc.protected_plugins);
+            report["requires_original_session"] = true.into();
+            report["working_only"] = true.into();
+        }
         if !self.doc.scenes.is_empty() {
             report["scenes"] = json!(self.doc.scenes);
         }
@@ -496,6 +546,14 @@ impl DraftGrid {
 
     pub fn preview(&self, next: &Draft) -> Result<Value> {
         ensure!(!self.saved, "this catalog draft was saved and closed");
+        ensure!(
+            next.doc.protected_plugins.is_empty()
+                && self
+                    .current
+                    .as_ref()
+                    .is_none_or(|d| d.doc.protected_plugins.is_empty()),
+            "protected QC plugins require the original adopted visit"
+        );
         let mut report = next.check()?;
         if let Some(old) = &self.current {
             ensure!(
@@ -616,7 +674,9 @@ impl DraftGrid {
             saved: serde_json::from_value(doc["saved"].clone())?,
         };
         ensure!(
-            result.revision > 0 && result.snapshot()? == *doc,
+            result.revision > 0
+                && result.current()?.doc.protected_plugins.is_empty()
+                && result.snapshot()? == *doc,
             "invalid catalog draft checkpoint"
         );
         Ok(result)

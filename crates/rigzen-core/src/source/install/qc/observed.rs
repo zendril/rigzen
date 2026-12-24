@@ -120,6 +120,10 @@ impl QcPlan {
 }
 
 impl ManualAnchor {
+    pub(crate) fn returned_qc(&self) -> &Qc {
+        &self.start
+    }
+
     pub fn review(&self) -> &Value {
         &self.review
     }

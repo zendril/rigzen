@@ -400,6 +400,26 @@ impl LiveRevision {
                         session.additional.push(t);
                     }
                 } else {
+                    if let Some(accepted) = trial.confirmed_object_grid(&t) {
+                        self.review["object_grid_trial"] =
+                            json!({"accepted":accepted, "working_only":true,"save_allowed":false});
+                        if !accepted {
+                            session
+                                .trials
+                                .retain(|trial| trial.target.address != t.address);
+                            for row in session
+                                .read_only
+                                .iter_mut()
+                                .filter(|r| r["address"] == json!(t.address))
+                            {
+                                row.as_object_mut()
+                                    .context("missing H90 object row")?
+                                    .remove("position_trial");
+                                row["position_trial_blocker"] = "unconfirmed_object_grid".into();
+                            }
+                            continue;
+                        }
+                    }
                     let next = trial.additional(&t);
                     session
                         .read_only

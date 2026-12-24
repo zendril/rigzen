@@ -27,7 +27,7 @@ pub(crate) struct Inputs {
     #[arg(long, requires = "catalog")]
     evidence: Vec<PathBuf>,
     /// New private full inventory (.json). Never overwritten.
-    #[arg(long, conflicts_with_all=["html","mcp"])]
+    #[arg(long, conflicts_with = "mcp")]
     out: Option<PathBuf>,
     /// New private stand-alone, searchable report.
     #[arg(long, conflicts_with = "mcp")]
@@ -109,6 +109,7 @@ struct QuadSave {
     session: PathBuf,
     #[serde(default)]
     variation: bool,
+    reopen: Option<String>,
     catalog: Option<PathBuf>,
     library: Option<PathBuf>,
     // None uses the primary trials. An explicit list restores the original
@@ -180,13 +181,24 @@ impl Quad {
                     &book
                 };
             let path = root.join(save.session);
-            if save.variation {
+            let replay = if save.variation {
                 crate::tone::variation_save(&path, scope)
-                    .and_then(|tone| builder.add_qc_variation(&tone))
             } else {
-                crate::tone::original_save(&path, scope).and_then(|tone| builder.add_qc_save(&tone))
-            }
-            .with_context(|| format!("invalid saved QC example {}", i + 1))?;
+                crate::tone::original_save(&path, scope)
+            };
+            replay
+                .and_then(|tone| {
+                    let tone = match save.reopen {
+                        Some(name) => crate::tone::with_reopen(tone, &path, &name, scope)?,
+                        None => tone,
+                    };
+                    if save.variation {
+                        builder.add_qc_variation(&tone)
+                    } else {
+                        builder.add_qc_save(&tone)
+                    }
+                })
+                .with_context(|| format!("invalid saved QC example {}", i + 1))?;
         }
         Ok((builder, book))
     }

@@ -53,7 +53,10 @@ struct PedalResolution {
     /// Swap both effects only when every controller can follow.
     #[serde(default)]
     swap: bool,
-    /// Optional revisions of a resolved program. Use registered knobs or routing.
+    /// Optional resolved-file changes. Use registered knobs, routing, or
+    /// a.assignments / b.assignments. Copy the control label and current
+    /// mapping from controller_assignments. Pass value with expected and set.
+    /// Use "unassigned" for an empty target or an explicit removal.
     changes: Option<Vec<PedalChange>>,
 }
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -397,7 +400,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Resolve a complete H90 program or draft to private, independent YAML. Use pinned examples for library effects. Optional swap preserves supported controllers or fails. Offline only.",
+        description = "Resolve an H90 program or draft to independent YAML. Inspect controller_assignments for supported file-only changes. Use pinned examples for library effects. Optional swap preserves supported controllers or fails. Offline only.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,

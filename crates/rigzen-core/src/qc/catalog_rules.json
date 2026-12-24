@@ -70,6 +70,43 @@
       {"name":"LOW PASS","kind":"float","fields":{"max":"12000","min":"800","skew":"1.0","steps":"200","units":"Hz"},"test":6000},
       {"name":"PRE DELAY","kind":"float","fields":{"max":"200.0","min":"1.0","skew":"0.6","steps":"200","units":"ms"},"test":12}
     ],
+    "fixed_parents": {
+      "6030": {"count":13,"package":[15,30],"parents":{
+        "1":{"name":"SYNC","steps":"Off,On","initial":true,"controls":{"4":"SYNC NOTE L"}},
+        "8":{"name":"MODE","steps":"Single,Dual","initial":true,"controls":{"7":"CROSS FEED (%)"}}
+      }},
+      "7025": {"count":8,"parents":{
+        "2":{"name":"SYNC","steps":"Off,On","initial":false,"controls":{"1":"RATE (%)"}},
+        "6":{"name":"OUT MODE","steps":"Mono,Wet/Dry","initial":false,"controls":{"0":"MIX (%)"}}
+      }},
+      "7046": {"count":21,"package":[20,38],"parents":{
+        "2":{"name":"AUTO","steps":"Off,On","initial":false,"controls":{"1":"PEDAL (%)"}},
+        "5":{"name":"SYNC","steps":"Off,On","initial":false,"controls":{"7":"RATE HEEL (Hz)","8":"RATE TOE (Hz)"}}
+      }}
+    },
+    "parent_switches": {
+      "1136": {"count":11,"index":4,"name":"MIDCUT","steps":"OFF,ON","initial":"0","controls":{"5":["LEVEL","float","4",null],"6":["INTENSITY","float","4",null]}},
+      "1137": {"count":13,"index":6,"name":"MIDCUT","steps":"OFF,ON","initial":"0","controls":{"7":["LEVEL","float","6",null],"8":["INTENSITY","float","6",null]}},
+      "1138": {"count":12,"index":5,"name":"MIDCUT","steps":"OFF,ON","initial":"0","controls":{"6":["LEVEL","float","5",null],"7":["INTENSITY","float","5",null]}},
+      "1165": {"count":12,"package":[1,5],"index":0,"name":"INPUT","steps":"LOW,HIGH","initial":"1","controls":{"7":["GAIN I","float","0",null]}},
+      "1170": {"count":16,"package":[11,28],"index":11,"name":"CHANNEL","steps":"Normal,OD","initial":"1","controls":{"0":["GAIN NORMAL","float",null,"11"],"4":["MASTER NORMAL","float",null,"11"],"9":["BRIGHT","switch",null,"11"],"12":["CRUNCH","switch",null,"11"],"13":["GAIN OD","float","11",null],"14":["MASTER OD","float","11",null]}},
+      "1176": {"count":14,"index":0,"name":"CHANNEL","steps":"Clean,OD","initial":"1","controls":{"5":["OD CONTENT","float","0",null],"6":["OD VOLUME","float","0",null]}},
+      "6004": {"count":24,"index":5,"name":"PING PONG","steps":"Off,On","initial":"0","hidden_children":true,"controls":{"14":["STEREO WIDTH","float","5",null]}},
+      "6008": {"count":23,"index":4,"name":"PING PONG","steps":"Off,On","initial":"0","hidden_children":true,"controls":{"22":["STEREO WIDTH","float","4",null]}},
+      "6010": {"count":23,"index":4,"name":"PING PONG","steps":"Off,On","initial":"0","hidden_children":true,"controls":{"22":["STEREO WIDTH","float","4",null]}},
+      "6011": {"count":21,"index":4,"name":"PING PONG","steps":"Off,On","initial":"0","hidden_children":true,"controls":{"20":["STEREO WIDTH","float","4",null]}},
+      "6018": {"count":28,"package":[3,13],"index":5,"name":"PING PONG","steps":"Off,On","initial":"1","hidden_children":true,"controls":{"17":["STEREO WIDTH","float","5",null]}},
+      "6019": {"count":28,"package":[10,27],"index":5,"name":"PING PONG","steps":"Off,On","initial":"1","hidden_children":true,"controls":{"17":["STEREO WIDTH","float","5",null]}},
+      "6022": {"count":22,"package":[11,28],"index":4,"name":"PING PONG","steps":"Off,On","initial":"1","hidden_children":true,"controls":{"20":["STEREO WIDTH","float","4",null]}},
+      "6023": {"count":22,"package":[1,5],"index":4,"name":"PING PONG","steps":"Off,On","initial":"1","hidden_children":true,"controls":{"20":["STEREO WIDTH","float","4",null]}},
+      "6024": {"count":22,"package":[5,17],"index":4,"name":"PING PONG","steps":"Off,On","initial":"1","hidden_children":true,"controls":{"20":["STEREO WIDTH","float","4",null]}},
+      "7025": {"count":8,"index":6,"name":"OUT MODE","steps":"Mono,Wet/Dry","initial":"0","controls":{"0":["MIX","float",null,"6"]}},
+      "7046": {"count":21,"package":[20,38],"index":2,"name":"AUTO","steps":"Off,On","initial":"0","controls":{"1":["PEDAL","float",null,"2"],"3":["AUTO SPEED","rotarySwitch","2",null],"4":["AUTO RANDOM","float","2",null]}},
+      "9019": {"count":6,"index":4,"name":"BOOST","steps":"Off,On","initial":"0","controls":{"5":["BOOST LEVEL","float","4",null]}},
+      "9020": {"count":5,"package":[9,26],"index":0,"name":"AUTO-WAH","steps":"Off,On","initial":"0","controls":{"1":["POSITION","float",null,"0"],"2":["SENSITIVITY","float","0",null],"3":["ATTACK","float","0",null],"4":["RELEASE","float","0",null]}},
+      "26004": {"count":10,"index":6,"name":"PITCH TRACKING","steps":"Off,On","initial":"1","controls":{"3":["RESAMPLER","float",null,"6"],"4":["FREQ. MULTI","float","6",null],"5":["DISSONANCE","float","6",null]}},
+      "26006": {"count":6,"index":1,"name":"PITCH TRACKER","steps":"Off,On","initial":"0","controls":{"2":["FREQUENCY","float",null,"1"]}}
+    },
     "sync_groups": {
       "6014": {"count":25,"index":1,"controls":{"2":["SYNC NOTE L","rotarySwitch","1",null],"3":["DELAY TIME L","float",null,"1"],"7":["SYNC NOTE R","rotarySwitch","1",null],"8":["DELAY TIME R","float",null,"1"]}},
       "6025": {"count":11,"package":[9,26],"index":0,"controls":{"1":["DELAY TIME L","float",null,"0"],"2":["DELAY TIME R","float","5","0"],"3":["SYNC NOTE L","rotarySwitch","0",null],"4":["SYNC NOTE R","rotarySwitch","0,5",null],"5":["MODE","switch",null,null]}},
@@ -113,6 +150,12 @@
     {"id":13007,"name":"Return 1/2","sends":[],"returns":[1,2]},
     {"id":13008,"name":"FX Loop 1/2","sends":[1,2],"returns":[1,2]}
   ],
+  "cabinet_polarity": {
+    "models":{"12078":[1,4,5,9,12,13],"32089":[1,3,4,5,9,11,12,13]},
+    "parent":12115,"package":[13,30],"parameters":28,
+    "indices":[6,14],"fields":{"min":"0","max":"1","steps":"2","units":""},
+    "room_switches":[19,21],"room_distances":[24,25],"mode":23
+  },
   "cabinet": {
     "factory_selector": {"name":"ir selector","kind":"string","indices":[1,9],"fields":{"max":"999","min":"0","steps":"1000","units":""},
       "measured_pair":{"model":12001,"parent":12000,"parameters":21,"index":9}},

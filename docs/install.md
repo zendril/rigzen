@@ -140,9 +140,9 @@ rigzen profiles deployment rig.yaml --device h90 --h90-capture pedal --baseline-
    evidence and unsupported layouts before proceeding.
 2. Follow `steps` in order. Each `depends_on` names earlier checks.
    `create` is a proposal for a vacant position. `skip` requires matching
-   settings. A title alone never proves ownership. An occupied QC record
-   remains unverified because a working grid does not establish saved
-   contents.
+   settings. A title alone never proves ownership. For a paired QC
+   installation, [replay the original evidence](#recognize-an-unchanged-qc-recall)
+   to check whether the current selection can be left alone.
 3. A checked H90 baseline can identify drift when the same unique program
    on the same device and playlist previously matched the full definition
    in that slot. `update` flags this conflict for review. Replacement
@@ -152,6 +152,27 @@ rigzen profiles deployment rig.yaml --device h90 --h90-capture pedal --baseline-
    No review digest authorizes execution. `--out` writes a new report.
    With `--mcp`, `profile_report` returns the same result fixed at startup.
    Restart after changing any input.
+
+### Recognize an unchanged QC recall
+
+An occupied QC position normally stays blocked. When repeating a paired
+installation, supply the **original** collection and evidence index plus
+a **later** clean target capture of the returned preset. Use the same
+flags for `profiles coverage` with a layout.
+
+```sh
+rigzen profiles deployment rig.yaml --qc-capture later --h90-capture pedal --catalog source-catalog.json --qc-history session/rig-evidence.json --qc-source collection.json --qc-preset pair
+```
+
+Rigzen rebuilds the original plan, rechecks its installation and recall
+observations and verifies the device, directory, selection, scene, catalog
+and working bytes against the later capture. The requested settings must
+also match exactly. A prior report cannot substitute for those inputs.
+A qualifying QC position gets `skip` with state `recalled_unchanged`.
+The summary counts it separately from file matches. This preserves the
+position without claiming an independent QC saved-file read. Protected
+positions, dependency warnings and the separate checks for both H90
+programs still apply. The review never writes to either device.
 
 ### Rehearse a damaged destination
 

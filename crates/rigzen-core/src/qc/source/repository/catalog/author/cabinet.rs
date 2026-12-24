@@ -353,7 +353,7 @@ impl Spec<'_> {
         let mut bound = BTreeMap::new();
         for room in &self.room {
             if let Some(value) = controls.remove(&room.field.key) {
-                room.accepts(&value)?;
+                validate_setting(&value, room.field.scenes, |v| room.accepts(v))?;
                 bound.insert(room.field.key.clone(), value);
             }
         }
@@ -366,17 +366,7 @@ impl Spec<'_> {
                     }
                     Ok(())
                 };
-                if field.scenes
-                    && let Some(table) = value.as_object()
-                {
-                    ensure!(!table.is_empty(), "empty QC cabinet scene table");
-                    for (letter, setting) in table {
-                        crate::qc::sweep::scene_index(letter.parse()?)?;
-                        check(setting)?;
-                    }
-                } else {
-                    check(&value)?;
-                }
+                validate_setting(&value, field.scenes, check)?;
                 bound.insert(field.key.clone(), value);
             }
         }

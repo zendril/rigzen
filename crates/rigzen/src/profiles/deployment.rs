@@ -97,6 +97,15 @@ struct Options {
     /// Checked QC target archive. Repeat once per setlist.
     #[arg(long)]
     qc_capture: Vec<PathBuf>,
+    /// Original paired rig-evidence index to replay against a later QC capture.
+    #[arg(long,requires_all=["qc_capture","qc_source","qc_preset"])]
+    qc_history: Option<PathBuf>,
+    /// Unchanged collection index used for the historical installation.
+    #[arg(long, requires = "qc_history")]
+    qc_source: Option<PathBuf>,
+    /// Installed preset key in the original collection.
+    #[arg(long, requires = "qc_history")]
+    qc_preset: Option<String>,
     /// Checked H90 target archive with a complete saved playlist.
     #[arg(long)]
     h90_capture: Option<PathBuf>,
@@ -150,13 +159,21 @@ impl Options {
         let playlist = |path: &Path| archive::checked(path)?.installation_playlist();
         let h90 = self.h90_capture.as_deref().map(playlist).transpose()?;
         let baseline = self.baseline_h90.as_deref().map(playlist).transpose()?;
-        let inventory = if self.simulate_empty {
+        let mut inventory = if self.simulate_empty {
             Inventory::simulated_empty()
         } else if let Some(file) = self.simulation {
             Inventory::simulation(&private_files::read(&file)?)?
         } else {
             Inventory::archives(&qc, h90.as_ref(), baseline.as_ref())?
         };
+        if let Some(index) = self.qc_history {
+            let anchor = crate::rig_audit::Inputs::deployment_anchor(
+                self.qc_source.context("missing original QC collection")?,
+                self.qc_preset.context("missing original preset key")?,
+                index,
+            )?;
+            inventory = inventory.with_qc_history(&anchor)?;
+        }
         self.sources.load(layout, |bytes, scope, review, layout| {
             deployment::plan(bytes, scope, &inventory, review, |file| {
                 member(layout, file)

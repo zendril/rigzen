@@ -165,6 +165,8 @@ impl Catalog {
         let mut activated_pairs = Vec::new();
         let mut two_switch_starts = Vec::new();
         let mut sync_starts = BTreeMap::new();
+        let mut parent_starts = BTreeMap::new();
+        let mut polarity_starts = BTreeMap::new();
         for t in &plan.trials {
             let Some(last) = events[current..]
                 .iter()
@@ -374,6 +376,10 @@ impl Catalog {
             if review["version"] == 6 {
                 two_switch_starts.extend(self.two_switch_starts(t, &passed, &grid)?);
                 sync_starts.extend(self.sync_starts(t, &passed, &grid));
+                parent_starts.extend(self.parent_starts(t, &passed, &grid));
+            }
+            if let Some(version @ (6 | 11)) = review["version"].as_u64() {
+                polarity_starts.extend(self.polarity_observation(t, &passed, &grid, version as u8));
             }
             // This method consumes the catalog. Failed or incomplete v9/v11
             // journals cannot publish observations or qualify a v21 preview.
@@ -429,6 +435,17 @@ impl Catalog {
                 "incomplete shared bypass or cabinet trial"
             );
         }
+        // A malformed or incomplete older batch may still contribute its
+        // original shared prefix. Never count that prefix toward v25.
+        let polarity_complete = !polarity_starts.is_empty()
+            && complete_batch
+            && !plan.source.dirty()
+            && events.last().is_some_and(|e| {
+                e["shared_bypass_verified"] == 0
+                    && e["shared_parameters_verified"]
+                        == rows.values().map(|m| m.settings.len()).sum::<usize>()
+                    && e["audio_playback"] == false
+            });
         self.add_observations(
             plan.review()["catalog_sha256"]
                 .as_str()
@@ -436,13 +453,38 @@ impl Catalog {
             plan.source.device(),
             rows,
         )?;
-        if review["version"] == 19 {
-            self.record_effects(&plan.trials);
-        }
         if review["version"] == 11 {
             self.record_cabinet_trials(&plan.trials);
-        } else if review["version"] == 17 {
-            self.record_room_trials(&plan.trials);
+            if polarity_complete {
+                self.record_polarity_starts(
+                    11,
+                    &plan.approval,
+                    plan.source.observed_us(),
+                    polarity_starts,
+                )?;
+            }
+        } else if review["version"] == 6
+            && polarity_complete
+            && matches!(
+                completed_shared_run(
+                    &plan,
+                    &events[current..],
+                    current,
+                    position,
+                    &blank,
+                    &mut read_grid
+                ),
+                Ok(true)
+            )
+        {
+            self.record_polarity_starts(
+                6,
+                &plan.approval,
+                plan.source.observed_us(),
+                polarity_starts,
+            )?;
+        } else if let Some(version @ (17 | 19)) = review["version"].as_u64() {
+            self.record_hidden_trials(version as u8, &plan.approval, &plan.trials);
         }
         // A completed prefix can still contribute ordinary shared settings.
         // A new scene trial needs both addresses from the very same v6 run,
@@ -450,7 +492,8 @@ impl Catalog {
         if !(active_pairs.is_empty()
             && activated_pairs.is_empty()
             && two_switch_starts.is_empty()
-            && sync_starts.is_empty())
+            && sync_starts.is_empty()
+            && parent_starts.is_empty())
             && complete_batch
             && !plan.source.dirty()
             && completed_shared_run(
@@ -466,6 +509,7 @@ impl Catalog {
             self.record_activated_pairs(&plan.approval, activated_pairs);
             self.record_two_switch_starts(&plan.approval, two_switch_starts);
             self.record_sync_starts(&plan.approval, sync_starts);
+            self.record_parent_starts(&plan.approval, parent_starts);
         }
         Ok(self)
     }

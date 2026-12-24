@@ -28,7 +28,7 @@ fn offline_inventory_cli_and_mcp_share_coverage_filters_and_never_grant_access()
     .unwrap();
     let inventory =
         |args: &[&str]| run(&[&["inventory", "--manifest", "book/inputs.json"][..], args].concat());
-    let export = inventory(&["--out", "test.json"]);
+    let export = inventory(&["--out", "test.json", "--html", "same.html"]);
     assert!(
         export.status.success(),
         "{}",
@@ -55,6 +55,10 @@ fn offline_inventory_cli_and_mcp_share_coverage_filters_and_never_grant_access()
             .success()
     );
     assert!(inventory(&["--html", "report.html"]).status.success());
+    assert_eq!(
+        fs::read(root.join("same.html")).unwrap(),
+        fs::read(root.join("report.html")).unwrap()
+    );
     let report = fs::read_to_string(root.join("report.html")).unwrap();
     assert!(report.contains("rigzen.inventory") && !report.contains("__RIGZEN_DATA__"));
     let full: Value = serde_json::from_slice(&fs::read(root.join("test.json")).unwrap()).unwrap();
@@ -108,6 +112,7 @@ fn offline_inventory_cli_and_mcp_share_coverage_filters_and_never_grant_access()
         call(2, "inventory_summary", json!({}))["result"]["structuredContent"],
         summary
     );
+    assert!(summary["kinds"].get("h90_assignment_binding").is_none());
     assert_eq!(
         call(
             3,

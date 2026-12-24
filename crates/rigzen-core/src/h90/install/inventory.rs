@@ -493,7 +493,13 @@ impl Playlist {
             .collect()
     }
 
-    pub(super) fn fingerprint(&self) -> Result<String> {
+    #[cfg(test)]
+    pub(crate) fn with_test_edit_marker(mut self) -> Self {
+        self.edit_marker = Some(1);
+        self
+    }
+
+    pub(crate) fn fingerprint(&self) -> Result<String> {
         let state = self
             .entries
             .iter()

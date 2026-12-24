@@ -69,7 +69,16 @@ impl VerificationPlan {
         ensure!(
             matches!(
                 kind,
-                "shared-bypass" | "shared" | "activated" | "sync" | "sync-group"
+                "shared-bypass"
+                    | "shared"
+                    | "activated"
+                    | "sync"
+                    | "sync-group"
+                    | "parent-switch"
+                    | "fixed-parents"
+                    | "cabinet-phi"
+                    | "hidden-room"
+                    | "hidden-effects"
             ),
             "unsupported shared QC scene batch"
         );
@@ -115,12 +124,18 @@ impl VerificationPlan {
                             | "activated"
                             | "sync"
                             | "sync-group"
-                            | "cabinet",
+                            | "cabinet"
+                            | "parent-switch"
+                            | "fixed-parents"
+                            | "cabinet-phi"
+                            | "hidden-room"
+                            | "hidden-effects",
                         true
                     )
             ),
             "unknown scene batch"
         );
+        let hidden = matches!(kind, "hidden-room" | "hidden-effects");
         let cabinet = kind == "cabinet";
         let kind = if cabinet { "shared" } else { kind };
         let mut plan = if kind == "bypass" {
@@ -161,7 +176,8 @@ impl VerificationPlan {
                 continue;
             }
             ensure!(
-                matches!(kind, "shared" | "sync-group")
+                hidden
+                    || matches!(kind, "shared" | "sync-group" | "parent-switch")
                     || (spec.generated() && !matches!(spec.category, 13 | 14 | 27 | 29)),
                 "use ordinary generated QC models for a scene batch"
             );
@@ -172,14 +188,25 @@ impl VerificationPlan {
             }
             let mut details_for_trial = json!({"model":trial.id, "plugin":trial.plugin});
             if let Some(book) = measured {
-                if cabinet {
+                if hidden {
+                    details_for_trial["shared_plan"] = book
+                        .hidden_scene_probes(trial, kind == "hidden-room")?
+                        .into();
+                } else if kind == "cabinet-phi" {
+                    details_for_trial =
+                        book.cabinet_polarity_probes(trial, plan.source.observed_us())?;
+                } else if cabinet {
                     book.cabinet_scene_probes(trial)?;
                 } else if kind == "shared" {
                     book.shared_scene_probes(trial)?;
                 } else if kind == "measured" {
                     book.measured_scene_probes(trial)?;
                 } else {
-                    let (children, approval) = if kind == "sync-group" {
+                    let (children, approval) = if kind == "fixed-parents" {
+                        book.fixed_parent_probes(trial.id)?
+                    } else if kind == "parent-switch" {
+                        book.parent_switch_probes(trial.id)?
+                    } else if kind == "sync-group" {
                         book.sync_group_probes(trial.id)?
                     } else if kind == "sync" {
                         book.sync_scene_probes(trial.id)?
@@ -205,7 +232,7 @@ impl VerificationPlan {
                 "no eligible {kind} scene controls on {}",
                 trial.id
             );
-            let count = if matches!(kind, "sync" | "sync-group") {
+            let count = if matches!(kind, "sync" | "sync-group" | "parent-switch") {
                 1
             } else {
                 trial.probes.len()
@@ -229,7 +256,7 @@ impl VerificationPlan {
                 Ok(())
             })?;
             details_for_trial["controls"] = json!(trial.probes[..count]);
-            if matches!(kind, "sync" | "sync-group") {
+            if matches!(kind, "sync" | "sync-group" | "parent-switch") {
                 details_for_trial["preserve_shared"] =
                     json!(trial.probes[1..].iter().map(|p| {
                     json!({"index":p.index,"key":p.key,"measured_start":p.measured_start})
@@ -237,7 +264,15 @@ impl VerificationPlan {
             }
             details.push(details_for_trial);
         }
-        let version = if kind == "sync-group" {
+        let version = if kind == "cabinet-phi" {
+            25
+        } else if kind == "fixed-parents" {
+            24
+        } else if kind == "parent-switch" {
+            23
+        } else if hidden {
+            22
+        } else if kind == "sync-group" {
             20
         } else if kind == "sync" {
             16
@@ -272,6 +307,15 @@ impl VerificationPlan {
             }
             review["bypass_assignments"] = ids.len().into();
             review["bypass_writes"] = (2 * ids.len()).into();
+        } else if hidden {
+            review["requires_shared_reversal"] = true.into();
+            review["shared_version"] = if kind == "hidden-room" { 17 } else { 19 }.into();
+            review["measured_values_only"] = true.into();
+            review["asset_selection"] = false.into();
+            review["audio_verified"] = false.into();
+            review["method"] = json!(
+                "Require the exact shared trial for each model and verify all measured starting values. Assign each listed hidden setting, apply its tested value on A and restore it exactly. Preserve B through H and all unrelated bytes. Clear the assignments through the other verified blank."
+            );
         } else if cabinet {
             review["cabinet_scope"] = true.into();
             review["requires_shared_reversal"] = true.into();
@@ -289,6 +333,29 @@ impl VerificationPlan {
             review["measured_numeric"] = true.into();
             review["method"] = json!(
                 "Require all measured insertion values. Assign each numeric setting, repeat its verified shared step on A and reverse it. Check every scene and return through the other blank."
+            );
+        } else if kind == "cabinet-phi" {
+            review["requires_shared_reversal"] = true.into();
+            review["asset_selection"] = false.into();
+            review["room_writes"] = 0.into();
+            review["method"] = json!(
+                "Require matching v6 and v11 cabinet insertions on this QC. Recheck the whole cell and bypass mask before assigning either polarity switch. Invert and restore A on each separately. Preserve B through H, microphones, room and every unrelated byte. Return to the original blank."
+            );
+        } else if kind == "fixed-parents" {
+            review["requires_shared_reversal"] = true.into();
+            review["fixed_shared_parents"] = 2.into();
+            review["shared_parent_writes"] = 0.into();
+            review["asset_selection"] = false.into();
+            review["method"] = json!(
+                "Require both shared parents and each active child from one complete v6 trial on this QC. Leave both parents shared at insertion. Assign each listed child, change A and reverse it exactly. Check every grid and return through the other blank."
+            );
+        } else if kind == "parent-switch" {
+            review["requires_shared_reversal"] = true.into();
+            review["shared_parent_writes"] = 0.into();
+            review["shared_child_writes"] = 0.into();
+            review["asset_selection"] = false.into();
+            review["method"] = json!(
+                "Require the same unit's complete v6 parent reversal. Check every dependent at its measured shared value. Assign only the parent, invert A, then reverse it exactly. Check all scenes and unrelated bytes and return to the original clean blank."
             );
         } else if kind == "sync-group" {
             review["requires_shared_reversal"] = true.into();
@@ -333,6 +400,7 @@ fn changes(
     }
     let activate = kind == "activated";
     // Validate the whole group before sending the first assignment.
+    trial.check_room(&grid, 2, 0, true)?;
     for (ordinal, p) in trial.probes.iter().enumerate() {
         let table = compare::numeric_table(&grid, 2, 0, trial.id, p.index, false)?;
         if p.measured_start.is_some() {
@@ -355,7 +423,7 @@ fn changes(
             p.measured_start.map_or_else(
                 || p.matches_insertion(table.values[0]),
                 |raw| raw.to_bits() == table.values[0].to_bits()
-            ) && if kind == "sync-group" && ordinal > 0 {
+            ) && if matches!(kind, "sync-group" | "parent-switch") && ordinal > 0 {
                 p.measured_start == Some(p.target)
             } else {
                 table.values[0] != p.target
@@ -367,7 +435,14 @@ fn changes(
     }
     // A sync trial carries two read-only dependencies after the switch.
     // Neither dependency gets a packet or a scene receipt.
-    let edits = if kind == "sync-group" {
+    let edits = if kind == "parent-switch" {
+        ensure!(
+            (2..=7).contains(&trial.probes.len())
+                && trial.probes[0].target != trial.probes[0].expected,
+            "incomplete QC parent switch group"
+        );
+        &trial.probes[..1]
+    } else if kind == "sync-group" {
         ensure!(
             (3..=6).contains(&trial.probes.len()) && trial.probes[0].key == "SYNC",
             "incomplete QC SYNC group"
@@ -437,9 +512,18 @@ pub(super) fn exercise(
     let kind = plan.review()["kind"]
         .as_str()
         .context("missing QC scene trial kind")?;
-    for trial in &plan.trials {
+    for (number, trial) in plan.trials.iter().enumerate() {
         let inserted = execute(Step::Insert { model: trial.id }, at, &grid, false)?;
         compare::inserted(&grid, &inserted, trial)?;
+        if kind == "cabinet-phi" {
+            let reviewed = &plan.review()["trials"][number];
+            ensure!(
+                reviewed["model"] == trial.id
+                    && reviewed["cell_and_mask_sha256"]
+                        == json!(compare::cabinet_start(&inserted)?),
+                "QC polarity trial cabinet or bypass mask differs from both prior insertions"
+            );
+        }
         let assigned = changes(trial, inserted, kind, |task, old, expected| {
             ensure!(
                 execute(task, at, old, true)? == expected,
@@ -456,7 +540,18 @@ pub(super) fn exercise(
                 grid == plan.source.working_grid(),
                 "scene batch clean start changed"
             );
-        } else if trial.bypass_test || matches!(kind, "sync" | "sync-group") {
+        } else if trial.bypass_test
+            || matches!(
+                kind,
+                "sync"
+                    | "sync-group"
+                    | "parent-switch"
+                    | "fixed-parents"
+                    | "cabinet-phi"
+                    | "hidden-room"
+                    | "hidden-effects"
+            )
+        {
             ensure!(
                 *alternate.get_or_insert_with(|| grid.clone()) == grid,
                 "QC scene trial alternate blank changed"
@@ -466,8 +561,8 @@ pub(super) fn exercise(
             json!({"model":trial.id,"keys":["bypass"],"assignment_index":trial.measured_bypass_index()?})
         } else if kind == "sync" {
             json!({"model":trial.id,"keys":["SYNC"],"shared_dependencies_preserved":2})
-        } else if kind=="sync-group" {
-            json!({"model":trial.id,"keys":["SYNC"],"shared_dependencies_preserved":trial.probes.len()-1})
+        } else if matches!(kind,"sync-group"|"parent-switch") {
+            json!({"model":trial.id,"keys":[trial.probes[0].key],"shared_dependencies_preserved":trial.probes.len()-1})
         } else {
             json!({"model":trial.id,"keys":trial.probes.iter().map(|p|&p.key).collect::<Vec<_>>()})
         });
@@ -505,7 +600,18 @@ pub(super) fn replay(
     let profile = if preview["version"] == 2 { 4 } else { 8 };
     let measured = matches!(
         kind,
-        "dependent" | "measured" | "shared-bypass" | "shared" | "activated" | "sync" | "sync-group"
+        "dependent"
+            | "measured"
+            | "shared-bypass"
+            | "shared"
+            | "activated"
+            | "sync"
+            | "sync-group"
+            | "parent-switch"
+            | "fixed-parents"
+            | "cabinet-phi"
+            | "hidden-room"
+            | "hidden-effects"
     )
     .then_some(&*catalog);
     // Original v13 approvals must replay with their original scope even
@@ -529,6 +635,10 @@ pub(super) fn replay(
     })?;
     log.finish(result)?;
     for trial in &plan.trials {
+        if kind == "parent-switch" {
+            catalog.record_parent_scene(&digest, plan.source.device(), trial)?;
+            continue;
+        }
         if kind == "sync-group" {
             catalog.record_sync_group(&digest, plan.source.device(), trial)?;
             continue;
@@ -542,6 +652,9 @@ pub(super) fn replay(
         }
         for p in &trial.probes {
             catalog.record_scene_trial(&digest, plan.source.device(), trial.id, p.index)?;
+        }
+        if matches!(kind, "hidden-room" | "hidden-effects") {
+            catalog.record_hidden_scenes(trial)?;
         }
     }
     Ok(())

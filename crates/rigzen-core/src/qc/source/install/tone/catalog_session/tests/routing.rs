@@ -161,6 +161,16 @@ impl Fixture {
 }
 
 impl Session {
+    pub(in crate::qc) fn plugin_routing_target() -> Result<Vec<u8>> {
+        let neutral = super::super::super::simulation::neutral_grid("Test", true)?;
+        Ok(
+            crate::qc::source::repository::tests::routing_catalog_with_plugin(
+                &neutral.encode()?,
+                true,
+            ),
+        )
+    }
+
     // The persistence tests enter through the same checked placement and
     // revision replay as an operator reopening a working session.
     pub(in crate::qc) fn parallel_save_sample() -> Result<(Self, Draft)> {

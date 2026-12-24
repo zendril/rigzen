@@ -79,6 +79,49 @@ impl LiveRevision {
 }
 
 impl LiveSession {
+    /// An exact reversal can still have an unrecognized forward display.
+    /// Keep its proof, but don't recommend the same isolated experiment.
+    /// This changes only the inventory copy, never the primary session.
+    pub(crate) fn exclude_unconfirmed_inventory_trials(&self, report: &mut Value) {
+        let Some(rows) = report["read_only_controls"].as_array_mut() else {
+            return;
+        };
+        for rejected in &self.read_only {
+            if rejected["position_trial_blocker"] != "unconfirmed_object_grid" {
+                continue;
+            }
+            let Ok(at) = serde_json::from_value::<Address>(rejected["address"].clone()) else {
+                continue;
+            };
+            if !self.exercised.complete.contains_key(&at) {
+                continue;
+            }
+            for row in rows.iter_mut().filter(|r| {
+                r["position_trial"].is_object()
+                    && r["standalone_trial"] == true
+                    && [
+                        "address",
+                        "algorithm",
+                        "side",
+                        "control",
+                        "current",
+                        "position",
+                    ]
+                    .iter()
+                    .all(|&k| !rejected[k].is_null() && r[k] == rejected[k])
+            }) {
+                if let Some(obj) = row.as_object_mut() {
+                    obj.remove("position_trial");
+                    obj.remove("standalone_trial");
+                    obj.insert(
+                        "position_trial_blocker".into(),
+                        "unconfirmed_object_grid".into(),
+                    );
+                }
+            }
+        }
+    }
+
     pub(crate) fn inventory_reversals(
         &self,
         others: &[LiveSession],

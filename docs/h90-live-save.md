@@ -29,7 +29,7 @@ The controls report includes `save_projection.status` for the current sound. Pre
 
 Check `save_projection.recall_checks` even when the draft round-trips. A `position_rounding` warning shows the requested Flanger Speed Mod value, its normalized position and the value obtained by converting that position back on the 0–99 scale in single precision. An `unstored_subdivision` warning identifies a linked timing control with sync off and no matching saved subdivision. Verify the full working data after selection in both cases. Neither warning predicts the firmware's behavior or changes the requested value.
 
-New saves reject Flanger Speed Mod entries that lose precision on that scale. Only 55 has the specific repeated failure recorded below. Review `alternative_requests` and audition a new value before a new save. When VocalShift Delay C lacks a stored subdivision, `known_intermittent_recall` identifies the affected control and `save_coverage.trial_restriction` explains why Rigzen omits the combined trial. An explicit edit can still be reviewed and saved. Compare the complete recall including the inactive subdivision.
+New saves reject Flanger Speed Mod entries that lose precision on that scale. Only 55 has the specific repeated failure recorded below. Review `alternative_requests` and audition a new value before a new save. For Speed Mod on B at 55, `prior_exact_example_request` distinguishes the observed 54 example from nearby values that only passed the numerical check. Rigzen never substitutes it automatically. When VocalShift Delay C lacks a stored subdivision, `known_intermittent_recall` identifies the affected control and `save_coverage.trial_restriction` explains why Rigzen omits the combined trial. An explicit edit can still be reviewed and saved. Compare the complete recall including the inactive subdivision.
 
 A control can have a successful offline probe and a separate `save_restriction`. For MicroPitch Shape, the alternate label on the rate control prevents binding the same controls after a fresh selection. The projection stays `working_only` until Shape returns to LFO. The automatic test skips that selector and any Flanger probe with a rounding warning. Check `save_coverage.omitted_from_trial` for these exceptions.
 
@@ -51,6 +51,36 @@ A different code on a different example needs its own evidence. These checks do 
 The private saved definition retains the exact `measured` scalar and includes `position` only for fields that store both. Keep both fields unchanged. Reopening that definition can compare the saved file for recall. It cannot authorize another import or supply exercise evidence. The original working display and position must still match on recall, including on effects that store only the scalar.
 
 Stutter Trigger Mode requires a separate working revision. Its `dependent_amounts` restriction allows unrelated changes in the same saved program if Chance and Env Sens both stay at their original values.
+
+### Inspect a saved taper field
+
+The following knobs have two saved numbers on the checked examples. A working edit confirms the knob value and display. It leaves the second saved number, the taper companion, untested.
+
+| Algorithm | Side | Working controls |
+| --- | --- | --- |
+| HotSawz | A | Attack |
+| Harmadillo | B | X-Over, Drive |
+| Reverse Reverb | B | Mix, Late Dry, Diffusion, Low Level, High Level, Contour, Mod Level |
+
+Look for `save_restriction: unverified_taper` and `taper_requirement` in `h90-live` or `h90_controls`. Each row names both saved fields. `preserved_taper_test` checks a private copy with the old companion left intact. These knobs stay out of automatic save trials and normal saves. No matching saved scalar for any of the ten tested edits was found in the reviewed libraries and trial playlists.
+
+Use the following **offline** comparison for a separately authorized reference experiment. It needs one completed, ordinary change immediately after the original library selection. Preserve the selection journal, the edit journal and its attempt record. Use the accepted live `sound.yaml` with exactly that change and confirm an identical audition requires zero edits. An exercise that reversed the change cannot supply the marked audition.
+
+The reference must already exist on the same pedal. A player would need separate approval to use the pedal's own save function to store the exact audition with a fresh name in one verified inactive INIT, leave the original intact and return cleanly to the position used before `SELECT`. Reserve the destination independently and back up the playlist first. Capture a [complete target archive](install.md#target-reads) named `REFERENCE` after that return. If the destination, save or cleanup is uncertain, stop. The comparison performs none of those actions.
+
+```sh
+rigzen h90-live sound.yaml --library LIBRARY --selection SELECT --history EDIT --inspect-taper REFERENCE
+```
+
+The report requires one new identity set, 98 unchanged programs and matching device, playlist, effects, routing and assignments. It checks the two literal numeric fields on the registered layout. Replacing those tokens with their original spellings and restoring the original name and identities must reproduce the whole source. Any other changed field blocks the comparison. `pair` reports the observed scalar and companion separately. This establishes a difference between saved files. `save_operation_verified` stays false.
+
+For an independent check, keep `reference_yaml` as a private selection reference for the existing file. Use [ordinary library recall](h90-native.md#recall-and-return) with `REFERENCE` as the playlist, `REFERENCE/manifest.json` as the library and the reported slot. Selection and return require their own reviews. Supply the outward journal as `OUTWARD`.
+
+```sh
+rigzen h90-live sound.yaml --library LIBRARY --selection SELECT --history EDIT --inspect-taper REFERENCE --taper-recall OUTWARD
+```
+
+`reference_recall_verified` requires matching selection notifications, an independent clean read, all 99 saved positions unchanged during selection and the exact working audition including positions and displays. Keep any `recall_differences`. A single matched point cannot establish a conversion, authorize a write or verify a Rigzen import. Retain all evidence privately for a profile review. These inspection checks have synthetic test coverage. A physical reference trial is still needed.
 
 ### Prepare a repeatable save trial
 
@@ -137,6 +167,12 @@ After the [additional exercises](h90-native.md#additional-verified-timing-and-me
 
 Replaying the [feedback and timing exercises](h90-native.md#feedback-decay-and-additional-points) brought the offline total to **479 of 489** editable knob readings on those examples. The ten extra taper fields remain unverified. Check `save_restriction` and `recall_check` even when the offline result is `native_roundtrip`. A saved timing value can decode correctly while the recalled knob position differs.
 
+The [eleven additional menu readings](h90-native.md#additional-working-menu-points)
+brought working coverage to 500 on those same examples. The offline
+save probe still passes for 479. The other 21 comprise ten unverified
+tapers and eleven working-only measurements. None of the new working
+measurements contributed a saved program or a recall.
+
 The probes verify one change and an exact return on a copy. The complete proposed revision has its own `save_projection`. Only a verified creation followed by a separate successful recall establishes persistence of that specific audition on the pedal.
 
 ### Broader live-save trials
@@ -170,7 +206,7 @@ A separate PolySynth Freeze Rel exercise moved from 1,250 to 1,316 ms with sync 
 
 On first recall and a separate selection after returning home, the value and display were 1,316 ms. The inactive subdivision remained 20. Both selections reported position 0.374926894903183 instead of the auditioned 0.375. Both returns restored the original working program. The first recall stays failed. Audibility remains untested.
 
-The firmware profile records the measured discrepancy in `recall_position_mismatches`. A new save at the same value and auditioned position is blocked. The live control stays available, and `recall_check` reports the different position. Rigzen never substitutes the recalled position for the one you requested. Earlier journals still verify offline. Use `--compare-recall` with both selections to inspect the repeated difference.
+The firmware profile records the measured discrepancy in `recall_position_mismatches`. A new save at the same value and auditioned position is blocked. The live control stays available, and `recall_check` reports the different position. Rigzen never substitutes the recalled position for the one you requested. A `restore_request`, when available, identifies the original measured value for separate review on that working session. It grants no permission to edit or save. Earlier journals still verify offline. Use `--compare-recall` with both selections to inspect the repeated difference.
 
 The inventory now covers **42 verified saves and 39 exact first recalls**. Among 189 changed settings, 176 belonged to full matches, 11 matched within programs with another discrepancy, and two differed. These counts refer to the tested examples only.
 
@@ -186,7 +222,7 @@ If the new program was selected but its settings differed from the audition, kee
 rigzen h90-live-save sound.yaml --library LIBRARY --selection SELECT --history EDIT --name "Evening" --slot N --stage REVIEW --recall SAVE --verify RECALLED --inspect-differences
 ```
 
-Inspection still requires the verified save, matching notifications, a clean independent read of the selected program and all 99 saved files unchanged during recall. Review every entry in `recall_differences`. Even when `edited_targets_match` is true, a difference elsewhere leaves both `recall_verified` and `auditioned_controls_match` false. Keep this result separate from a successful tone recall.
+Inspection still requires the verified save, matching notifications, a clean independent read of the selected program and all 99 saved files unchanged during recall. Review every entry in `recall_differences`. The offline verification also shows `recall_comparison.properties` with pattern `single` and any matching `recovery` finding. This can isolate an unstored inactive subdivision, an adjacent scalar or a measured position discrepancy from the original journal alone. It cannot establish whether the difference will recur. Even when `edited_targets_match` is true, a difference elsewhere leaves both `recall_verified` and `auditioned_controls_match` false. Keep this result separate from a successful tone recall.
 
 If the pedal remains on that exact clean selection and the differences are understood, review the return to the starting position. Check the destination and `library_save.recall_differences` in the preview. Use its new `selection_id` only for this return, with monitoring and MIDI still isolated.
 

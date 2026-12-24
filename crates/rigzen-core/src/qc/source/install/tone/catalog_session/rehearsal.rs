@@ -96,7 +96,12 @@ fn insert(
                     .fill(ParamValue::from_text(menu.default_key.clone()));
             }
         }
-        for (&i, &bits) in &binding.controls[&column].sync_preserve {
+        let scope = &binding.controls[&column];
+        for (&i, &bits) in scope
+            .sync_preserve
+            .iter()
+            .chain(scope.parent_preserve.iter().flat_map(|(_, pins)| pins))
+        {
             grid.chains[row].models[index].params[i]
                 .param_values
                 .fill(ParamValue::from_float(f32::from_bits(bits)));

@@ -1,6 +1,9 @@
 use super::*;
 use crate::h90::assignments::performance_with;
 
+#[path = "portable_assignment_tests.rs"]
+mod portable_file;
+
 fn sample() -> Result<NativeLibrary> {
     let (mut lib, _) = super::super::tests::samples()?;
     let bytes = crate::h90::source::tests::program(false, Some(20));

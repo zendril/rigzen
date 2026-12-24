@@ -59,6 +59,7 @@ impl LiveSession {
         let mut knobs = Vec::new();
         let mut gains = Vec::new();
         let mut skipped = Vec::new();
+        let mut source = None;
         // A conditional control can move between the live and read-only
         // lists after a selector change. Match by address, never by order.
         for row in rows {
@@ -71,6 +72,17 @@ impl LiveSession {
             let group = usize::from(knob);
             total[group] += 1;
             let result = if knob && target.draft_control.is_none() {
+                if source.is_none() {
+                    source = Some(writer.compile(&serde_json::to_vec(&self.source)?, None)?);
+                }
+                if let Some(requirement) = source
+                    .as_ref()
+                    .and_then(|draft| taper::requirement(&draft.program, target))
+                {
+                    row["save_restriction"] = "unverified_taper".into();
+                    row["taper_requirement"] = requirement;
+                    skipped.push(json!({"side":target.side, "control":target.control,"reason":"unverified_taper"}));
+                }
                 "no_native_field"
             } else if let Some(value) = target.probe() {
                 if self.project(&writer, &[(target, value)]).is_ok() {
@@ -225,22 +237,24 @@ impl LiveSession {
         if net.is_empty() {
             return Ok(json!({"status":"unchanged","net_changes":0}));
         }
+        // An unrelated blocked field must not hide a known recall risk.
+        let mut report = json!({"net_changes":net.len()});
+        let warnings = net
+            .iter()
+            .filter_map(|(t, v)| recall_checks::precision(t, *v))
+            .chain(self.read_only.iter().filter_map(recall_checks::subdivision))
+            .collect::<Vec<_>>();
+        if warnings.iter().any(|w| w["known_nonexact_recall"] == true) {
+            report["save_restriction"] = json!("known_nonexact_recall");
+        } else if warnings.iter().any(|w| w["check"] == "position_rounding") {
+            report["save_restriction"] = json!("position_rounding");
+        }
+        if !warnings.is_empty() {
+            report["recall_checks"] = Value::Array(warnings);
+        }
         if !net.iter().any(|(t, _)| t.micropitch_shape()) && self.project(writer, &net).is_ok() {
-            let mut result = json!({"status":"native_roundtrip","net_changes":net.len()});
-            let warnings = net
-                .iter()
-                .filter_map(|(t, v)| recall_checks::precision(t, *v))
-                .chain(self.read_only.iter().filter_map(recall_checks::subdivision))
-                .collect::<Vec<_>>();
-            if warnings.iter().any(|w| w["known_nonexact_recall"] == true) {
-                result["save_restriction"] = json!("known_nonexact_recall");
-            } else if warnings.iter().any(|w| w["check"] == "position_rounding") {
-                result["save_restriction"] = json!("position_rounding");
-            }
-            if !warnings.is_empty() {
-                result["recall_checks"] = Value::Array(warnings);
-            }
-            return Ok(result);
+            report["status"] = "native_roundtrip".into();
+            return Ok(report);
         }
         let blocked = net
             .iter()
@@ -250,17 +264,19 @@ impl LiveSession {
             })
             .map(|(t, _)| json!({"side":t.side,"control":t.control}))
             .collect::<Vec<_>>();
-        let mut report = json!({"status":"working_only","net_changes":net.len(),
-            "blocked_changes":blocked,"combination_only":blocked.is_empty()});
-        // An explicit single change can investigate a preserved companion.
-        // This never runs as an automatic save probe, stages a file or
-        // releases a candidate to the native import path.
-        if let ([_], [(t, next)]) = (steps, net.as_slice())
+        report["status"] = "working_only".into();
+        report["combination_only"] = blocked.is_empty().into();
+        report["blocked_changes"] = blocked.into();
+        // A single explicit change, proposed or already auditioned, can
+        // investigate preservation. Never stage or release a candidate.
+        if let [(t, next)] = net.as_slice()
+            && steps.len() <= 1
             && t.draft_control.is_none()
             && t.mode == "display"
             && let Ok(test) = self.taper_test(writer, t, *next)
         {
             report["preserved_taper_test"] = test;
+            report["save_restriction"] = "unverified_taper".into();
         }
         Ok(report)
     }

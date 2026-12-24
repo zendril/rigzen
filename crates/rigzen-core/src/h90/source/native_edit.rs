@@ -457,6 +457,14 @@ fn object_value(object: &Object) -> Option<f32> {
 }
 
 fn objects(name: &str, effect: &Effect, groups: &[ControlGroup]) -> Controls {
+    let directory = groups
+        .iter()
+        .flat_map(|g| g.objects.iter().map(String::as_str))
+        .collect::<BTreeSet<_>>();
+    object_controls(name, effect, &directory)
+}
+
+fn object_controls(name: &str, effect: &Effect, directory: &BTreeSet<&str>) -> Controls {
     let Some(Profile::Objects {
         codes,
         objects: keys,
@@ -473,10 +481,6 @@ fn objects(name: &str, effect: &Effect, groups: &[ControlGroup]) -> Controls {
     let Some(model) = DISPLAY.get(name) else {
         return Controls::new();
     };
-    let directory = groups
-        .iter()
-        .flat_map(|g| g.objects.iter().map(String::as_str))
-        .collect::<BTreeSet<_>>();
     if effect.assignments.iter().any(|m| {
         !directory.contains(m.target.as_str())
             && !matches!(
@@ -533,7 +537,7 @@ fn objects(name: &str, effect: &Effect, groups: &[ControlGroup]) -> Controls {
         .collect();
     if !tempo_sync {
         for (key, &index) in independent {
-            if let Some((label, control)) = reviewed_object(name, index, key, effect, &directory) {
+            if let Some((label, control)) = reviewed_object(name, index, key, effect, directory) {
                 controls.insert(label, control);
             }
         }
@@ -541,7 +545,7 @@ fn objects(name: &str, effect: &Effect, groups: &[ControlGroup]) -> Controls {
             && effect.code == 0
             && controls.contains_key("Chance")
             && controls.contains_key("Env Sens")
-            && let Some(c) = trigger_mode(effect, &directory)
+            && let Some(c) = trigger_mode(effect, directory)
         {
             controls.insert("Trigger Mode", c);
         }
@@ -556,7 +560,7 @@ fn objects(name: &str, effect: &Effect, groups: &[ControlGroup]) -> Controls {
             original: 1.,
             ..
         }) = controls.get("Quant")
-        && let Some(control) = quant_error(effect, &directory)
+        && let Some(control) = quant_error(effect, directory)
     {
         controls.insert("Quant Error", control);
     }
@@ -916,28 +920,9 @@ pub(super) fn independent_decimals(
     )
 }
 
-/// A detached file has no current directory or selection. Limit revisions
-/// to registered JSON controls with independently checked entry rules.
-pub(super) fn revise_portable(
-    effect: &mut Effect,
-    name: &str,
-    side: char,
-    control: &str,
-    value: &Value,
-) -> Result<()> {
-    let model = BOOK
-        .named(name)
-        .context("editing this algorithm requires the pinned H90 library")?;
-    let raw = effect.payload.as_deref().context("missing H90 controls")?;
-    let field = model.control_by_name(control)?;
-    let permitted =
-        payload_controls(name, side, effect, raw).context("unverified H90 control profile")?;
-    let item = permitted
-        .get(field.name)
-        .context("assigned or protected H90 control")?;
-    let next = item.value(&serde_json::from_value(value.clone())?)?;
-    item.apply(effect, next)
-}
+#[path = "portable_controls.rs"]
+mod portable;
+pub(super) use portable::{describe_portable, portable_changes, revise_portable};
 
 fn inspect(name: &str, side: char, effect: &Effect, profile: &DeviceProfile) -> Controls {
     if let Some(raw) = &effect.payload {
@@ -1022,7 +1007,16 @@ pub(super) fn controls(
             format!("no editable native H90 control {side}.{label} on this reference. Check editable_controls"))?;
         Ok((control, control.value(value)?))
     }).collect::<Result<Vec<_>>>()?;
-    if bank.algorithm == "Stutter"
+    apply_controls(effect, &bank.algorithm, &matches, edits)
+}
+
+fn apply_controls(
+    effect: &mut Effect,
+    algorithm: &str,
+    matches: &Controls,
+    edits: Vec<(&Control, f32)>,
+) -> Result<()> {
+    if algorithm == "Stutter"
         && edits
             .iter()
             .any(|(c, v)| c.key == "TRIGMODE-obj" && c.original != *v)

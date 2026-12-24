@@ -8,6 +8,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(in crate::h90) struct PositionRounding {
+    pub observed_side: char,
+    pub failed: f32,
+    pub exact_alternative: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(in crate::h90) struct Numeric {
     pub algorithm: &'static str,
     pub index: u32,
@@ -17,6 +25,7 @@ pub(in crate::h90) struct Numeric {
     pub max: f32,
     pub unit: &'static str,
     pub step: Option<u8>,
+    pub position_rounding: Option<PositionRounding>,
 }
 
 #[derive(Deserialize)]
@@ -114,6 +123,55 @@ pub(in crate::h90) struct RecallPositionMismatch {
     pub recalled: f32,
 }
 
+/// A legacy display can have an exact normalized grid even when its
+/// labels have no known mapping to numbers. These fields bind an isolated
+/// working trial to the saved layout. They grant no text or file input.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::h90) struct PositionGrid {
+    pub key: &'static str,
+    pub ticks: u16,
+    #[serde(default)]
+    pub payload_sync: bool,
+}
+
+/// A named, unsynced position widget with its own ordered display list.
+/// The list identifies the widget. It grants no menu or text commands.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::h90) struct ObjectGrid {
+    pub side: char,
+    pub key: &'static str,
+    pub section: &'static str,
+    pub ticks: u16,
+    pub maximum: u16,
+    pub labels: &'static str,
+}
+
+impl ObjectGrid {
+    fn valid(&self, native: &Profiles, name: &str, index: u32) -> bool {
+        let mut seen = BTreeSet::new();
+        matches!(self.side, 'A' | 'B')
+            && self.ticks >= 4
+            && text(self.section)
+            && self
+                .labels
+                .split(',')
+                .all(|label| text(label) && label == label.trim() && seen.insert(label))
+            && (2..=usize::from(self.maximum) + 1).contains(&seen.len())
+            && native.effects.get(name).is_some_and(|layout| {
+                layout.product.is_none()
+                    && layout.code == 0
+                    && layout.controls.get(index as usize).is_some_and(|r| {
+                        r.kind == Kind::Float
+                            && r.key.as_deref() == Some(self.key)
+                            && r.object.strip_suffix("-obj") == Some(self.key)
+                            && r.saved.as_deref() == Some(r.object.as_str())
+                    })
+            })
+    }
+}
+
 /// This identifies a candidate for a single normalized position probe.
 /// It does not declare any input syntax, conversion or writable domain.
 #[derive(Deserialize)]
@@ -136,6 +194,8 @@ pub(in crate::h90) struct Position {
     pub recall_position_mismatches: Vec<RecallPositionMismatch>,
     // Exact legacy widget identity. These are never a writable interval.
     pub bounds: Option<[f32; 2]>,
+    pub grid_trial: Option<PositionGrid>,
+    pub object_grid: Option<ObjectGrid>,
     #[serde(default)]
     pub display_input: bool,
     // A nonexact return withdraws the trial while retaining its decoder.
@@ -267,6 +327,19 @@ impl Live {
                     && -2410. <= d.min
                     && d.min < d.max
                     && d.max <= 12000.
+                    && d.position_rounding.as_ref().is_none_or(|risk| {
+                        let lost = risk.failed;
+                        let other = risk.exact_alternative;
+                        d.widget == 31
+                            && d.min == 0.
+                            && d.max.fract() == 0.
+                            && matches!(risk.observed_side, 'A' | 'B')
+                            && [lost, other]
+                                .iter()
+                                .all(|v| (d.min..=d.max).contains(v) && v.fract() == 0.)
+                            && lost / d.max * d.max != lost
+                            && other / d.max * d.max == other
+                    })
                     && d.step.is_none_or(|step| step == 1
                         && d.widget == 1
                         && d.min.fract() == 0.
@@ -335,6 +408,34 @@ impl Live {
                             && low < high
                     })
                     && (!p.display_input || p.probe == ProbeKind::Legacy && !p.replay_only)
+                    && p.object_grid.as_ref().is_none_or(|grid| {
+                        p.probe == ProbeKind::Object
+                            && !p.replay_only
+                            && p.guarded_save.is_none()
+                            && grid.valid(native, name, index)
+                            && !self.activation.iter().any(|a| {
+                                a.algorithm == name
+                                    && (a.selector == label || a.controls.contains_key(label))
+                            })
+                    })
+                    && p.grid_trial.as_ref().is_none_or(|grid| {
+                        p.probe == ProbeKind::Legacy
+                            && p.bounds.is_some()
+                            && !p.display_input
+                            && p.draft_object.is_none()
+                            && p.guarded_save.is_none()
+                            && grid.ticks >= 4
+                            && text(grid.key)
+                            && native.effects.get(name).is_some_and(|layout| {
+                                let mut matching = layout
+                                    .controls
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(_, row)| row.saved.as_deref() == Some(grid.key));
+                                matching.next().is_some_and(|(i, _)| i == index as usize)
+                                    && matching.next().is_none()
+                            })
+                    })
                     && p.draft_object.is_none_or(|object| {
                         p.probe == ProbeKind::Legacy
                             && p.bounds.is_some()

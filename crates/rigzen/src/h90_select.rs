@@ -429,6 +429,7 @@ mod tests {
                 .into_iter()
                 .chain(more.iter().copied()),
             )
+            .map(drop)
         };
         assert!(parse(&[]).is_ok());
         assert!(parse(&["--trial-h90-pair"]).is_ok());
@@ -555,6 +556,7 @@ mod tests {
                 .into_iter()
                 .chain(more.iter().copied()),
             )
+            .map(drop)
         };
         assert!(reload(&[]).is_ok());
         assert!(reload(&live).is_err());

@@ -5,6 +5,10 @@ use super::{Effect, Row, Target, Value, live_knob::Sample, matched};
 use crate::h90::profile::{LIVE, ProbeKind};
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+#[path = "object_grid_tests.rs"]
+mod object_grid_tests;
+
 pub(in crate::h90::install) struct Trial {
     pub target: Target,
     pub position: f32,
@@ -38,6 +42,11 @@ pub(super) fn proposal(
         return None;
     }
     if rule.probe != ProbeKind::Legacy
+        || rule.grid_trial.as_ref().is_some_and(|grid| {
+            saved_key != grid.key
+                || checked["status"] != "exact"
+                || grid_blocker(algorithm, row).is_some()
+        })
         || rule.draft_object.is_some_and(|obj| obj != row.object)
         || rule
             .bounds
@@ -89,6 +98,23 @@ pub(super) fn linear_start(row: &Row) -> bool {
     let low = f64::from(row.min);
     (((f64::from(row.value) - low) / span) as f32).to_bits() == position.to_bits()
         && ((f64::from(position) * span + low) as f32).to_bits() == row.value.to_bits()
+}
+
+/// A quarter may be a valid trial point even when the initial position
+/// isn't on the grid. New isolated trials must be able to request both.
+pub(super) fn grid_blocker(algorithm: &str, row: &Row) -> Option<&'static str> {
+    let grid = LIVE
+        .position_rule(algorithm, row.address[2], &row.name)?
+        .grid_trial
+        .as_ref()?;
+    let step = 1. / f32::from(grid.ticks);
+    if row.resolution != Some(step) {
+        return Some("position_resolution_mismatch");
+    }
+    if row.position.is_none_or(|p| (p / step).round() * step != p) {
+        return Some("off_grid_start");
+    }
+    None
 }
 
 fn quarter(position: f32) -> f32 {
@@ -179,9 +205,70 @@ impl Trial {
 
 pub(super) fn standalone(algorithm: &str, row: &Row, controls: &[Value], tested: f32) -> bool {
     LIVE.position_rule(algorithm, row.address[2], &row.name)
-        .is_none_or(|rule| rule.bounds.is_none() || rule.draft_object.is_some())
+        .is_none_or(|rule| {
+            rule.bounds.is_none() || rule.draft_object.is_some() || rule.grid_trial.is_some()
+        })
         || row.position.is_none_or(|p| tested != quarter(p))
         || matched(row, controls).is_none_or(|check| check["status"] != "exact")
+}
+
+fn grid_origin(sample: &Sample, grid: &crate::h90::profile::ObjectGrid, label: &str) -> bool {
+    sample.object_grid_metadata(grid, label)
+        && sample.row.value.to_bits() == 0
+        && sample.row.position.map(f32::to_bits) == Some(0)
+        && sample.row.display.as_deref() == grid.labels.split(',').next()
+}
+
+// The native comparison already checks every working address, key and
+// object against the firmware profile. Here even an unrelated imprecise
+// or missing companion on this effect excludes an isolated trial.
+fn exact_siblings(name: &str, bank: u32, controls: &[Value], effect: &Effect) -> bool {
+    crate::h90::comparison::native_controls::portable_objects(name, effect).is_ok()
+        && controls.len() == effect.objects.len()
+        && controls.iter().enumerate().all(|(i, row)| {
+            row["address"] == serde_json::json!([bank, 6, i])
+                && row["status"] == "exact"
+                && row["scalar_status"] == "exact"
+                && row["working"] == row["saved"]
+                && effect
+                    .objects
+                    .iter()
+                    .find(|o| row["key"] == o.name)
+                    .is_some_and(|o| {
+                        row["linked"].as_object().is_some_and(|linked| {
+                            linked.len() + 1 == o.properties.len()
+                                && linked
+                                    .values()
+                                    .all(|v| v["status"] == "exact" && v["saved"] == v["working"])
+                        })
+                    })
+        })
+}
+
+impl Trial {
+    // Keep a complete return replayable if the pedal reports an unknown
+    // label. It confers no permission to repeat the new point.
+    pub(in crate::h90::install) fn confirmed_object_grid(&self, measured: &Target) -> Option<bool> {
+        let t = &self.target;
+        let grid = LIVE
+            .position_rule(&t.algorithm, t.address[2], &t.control)?
+            .object_grid
+            .as_ref()?;
+        Some(
+            self.standalone
+                && !self.replay_only
+                && measured.draft_control.is_none()
+                && measured.points.as_deref().is_some_and(|[base, point]| {
+                    base.row.address == t.address
+                        && point.row.address == t.address
+                        && grid_origin(base, grid, &t.control)
+                        && point.object_grid_metadata(grid, &t.control)
+                        && point.row.position == Some(self.position)
+                        && point.row.value != base.row.value
+                        && point.row.display != base.row.display
+                }),
+        )
+    }
 }
 
 // Object effects store a second typed value beside their scalar. Confirm
@@ -247,6 +334,25 @@ pub(super) fn object(
         || !sample.position_shape()
     {
         return None;
+    }
+    let rule = LIVE.position_rule(algorithm, row.address[2], &row.name)?;
+    if let Some(grid) = &rule.object_grid {
+        // These two lists describe named widgets, not numeric input. Start
+        // only at the exact zero endpoint witnessed in both saved fields.
+        if row.address != [u32::from(grid.side == 'B'), 6, rule.index]
+            || row.value.to_bits() != 0
+            || position.to_bits() != 0
+            || row.min.to_bits() != 0
+            || row.max != f32::from(grid.maximum)
+            || row.default.map(f32::to_bits) != Some(0)
+            || row.display.as_deref() != grid.labels.split(',').next()
+            || row.resolution != Some(1. / f32::from(grid.ticks))
+            || !grid_origin(sample, grid, rule.label)
+            || !exact_siblings(algorithm, row.address[0], controls, effect)
+        {
+            return None;
+        }
+        return test_point(position, row.resolution?);
     }
     // A small interior step on the explicitly normalized position axis.
     // Do not infer a scalar, display unit or translation for the test point.

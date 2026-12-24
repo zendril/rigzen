@@ -6,7 +6,32 @@ use std::collections::BTreeMap;
 
 type Address = [u32; 3];
 
+fn first_read(report: &Value) -> Value {
+    json!({
+        "auditioned_controls_match":false, "edited_targets_match":report["edited_targets_match"],
+        "other_saved_positions_different_since_save":0,
+        "recall_differences":report["recall_differences"]
+    })
+}
+
 impl LiveSaved<'_> {
+    /// Diagnose the first failure offline without requiring or suggesting
+    /// a second selection. Keep diagnostics outside the signed return proof.
+    pub fn diagnose_recall(&self, first: &RecordedRecall) -> Result<Value> {
+        let (mut report, _) =
+            self.inspect_recall(&first.log, &first.read, &first.snapshot, &first.events)?;
+        let reads = [first_read(&report)];
+        let properties = self.properties(&reads, &report)?;
+        let recovery = self.recovery(&reads, &properties);
+        report["recall_comparison"] = json!({
+            "reads":reads,"properties":properties,"recovery":recovery,
+            "saved_program_unchanged":true,"independent_reads_proven":false,
+            "recall_cause_verified":false,"recall_verified":false,"automatic_retry":false
+        });
+        report["device_writes"] = 0.into();
+        Ok(report)
+    }
+
     /// Replay one failed saved-edit recall and ordinary library selections
     /// of those same saved bytes. The caller supplies each journal explicitly.
     pub fn compare_recalls(
@@ -18,11 +43,7 @@ impl LiveSaved<'_> {
     ) -> Result<Value> {
         let (mut report, _) =
             self.inspect_recall(&first.log, &first.read, &first.snapshot, &first.events)?;
-        let mut reads = vec![json!({
-            "auditioned_controls_match":false, "edited_targets_match":report["edited_targets_match"],
-            "other_saved_positions_different_since_save":0,
-            "recall_differences":report["recall_differences"]
-        })];
+        let mut reads = vec![first_read(&report)];
         let mut seen = BTreeSet::new();
         for record in later {
             let RecordedRecall {
@@ -96,9 +117,10 @@ impl LiveSaved<'_> {
             .into_iter()
             .find(|(t, _)| t.address == address)?;
         let warning = recall_checks::precision(target, requested)?;
+        let single = reads.len() == 1 && p["pattern"] == "single";
         if warning["check"] == "measured_position_mismatch" {
             return (p["field"] == "position"
-                && p["pattern"] == "repeated"
+                && (single || p["pattern"] == "repeated")
                 && p["scalar_unchanged"] == true
                 && p["display_unchanged"] == true
                 && p["auditioned_position"] == warning["position"]
@@ -108,12 +130,17 @@ impl LiveSaved<'_> {
                     .iter()
                     .all(|v| *v == warning["recalled_position"]))
             .then(|| {
-                json!({"finding":"repeated_measured_position_difference",
+                let finding = if single {
+                    "measured_position_difference"
+                } else {
+                    "repeated_measured_position_difference"
+                };
+                json!({"finding":finding,
                     "first_recall_verified":false,"check":warning,"automatic_retry":false})
             });
         }
         if p["field"] != "scalar"
-            || p["pattern"] != "repeated"
+            || !single && p["pattern"] != "repeated"
             || p["position_unchanged"] != true
             || p["display_unchanged"] != true
             || p["saved_scalar"] != p["auditioned_scalar"]
@@ -259,7 +286,7 @@ fn checked_delay(reads: &[Value], p: &Value) -> Option<Value> {
         || p["display_unchanged"] != true
         || !p["saved_scalar"].is_number()
         || p["saved_scalar"] != p["auditioned_scalar"]
-        || reads.len() < 2
+        || reads.is_empty()
         || reads[0]["auditioned_controls_match"] != false
         || !reads.iter().all(|r| r["edited_targets_match"] == true)
     {
@@ -293,6 +320,9 @@ impl Series {
                 a == b
             }
         };
+        if self.values.len() == 1 {
+            return "single";
+        }
         let first = &self.values[0];
         if same(first, &self.before) {
             "later_only"
@@ -364,6 +394,9 @@ fn unchanged_inactive_delay_can_isolate_but_never_verify_a_failed_selection() {
         json!({"edited_targets_match":true,"auditioned_controls_match":false}),
         json!({"edited_targets_match":true,"auditioned_controls_match":true}),
     ];
+    let single = checked_delay(&reads[..1], &p).unwrap();
+    assert_eq!(single["first_recall_verified"], false);
+    assert_eq!(single["later_exact_selections"], json!([]));
     let diagnosis = checked_delay(&reads, &p).unwrap();
     assert_eq!(diagnosis["first_recall_verified"], false);
     assert_eq!(diagnosis["later_exact_selections"], json!([2]));

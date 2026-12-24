@@ -178,15 +178,61 @@ impl PortableProgram {
         Self::from_native(&program, [&self.b.algorithm, &self.a.algorithm])
     }
 
+    /// Only profile-checked, independently editable knobs may bridge a complete
+    /// program to the live editor. Replaying those knobs must account for
+    /// every difference, including protected controllers and routing.
+    pub(in crate::h90) fn working_changes(&self, desired: &Self) -> Result<Vec<Adjustment>> {
+        ensure!(
+            self.names() == desired.names(),
+            "H90 working edits cannot replace an effect"
+        );
+        let before = self.compile()?;
+        let after = desired.compile()?;
+        let mut changes = Vec::new();
+        for (i, side) in ['A', 'B'].into_iter().enumerate() {
+            native_edit::portable_changes(
+                self.names()[i],
+                side,
+                &before.effects[i],
+                &after.effects[i],
+                &mut changes,
+            )?;
+        }
+        let rebuilt = if changes.is_empty() {
+            serde_json::to_value(self)?
+        } else {
+            serde_json::to_value(self.revised(&changes)?)?
+        };
+        ensure!(
+            rebuilt == serde_json::to_value(desired)?,
+            "H90 working edits must preserve the selected program, algorithms, routing and assignments"
+        );
+        Ok(changes)
+    }
+
     pub(crate) fn revised(&self, changes: &[Adjustment]) -> Result<Self> {
+        // A working or simulated sound session never edits the controller table.
+        self.revise(changes, false)
+    }
+
+    fn revise(&self, changes: &[Adjustment], file_only: bool) -> Result<Self> {
         ensure!(!changes.is_empty(), "supply H90 changes");
         let mut program = self.compile()?;
         let mut seen = BTreeSet::new();
+        let mut assignments = [Vec::new(), Vec::new()];
+        let mut knobs = [Vec::new(), Vec::new()];
         for edit in changes {
             ensure!(edit.scene.is_none(), "H90 programs have no QC scene");
-            let (side, index) = match edit.at.as_str() {
-                "A" => ('A', 0),
-                "B" => ('B', 1),
+            match edit.at.as_str() {
+                "A" => knobs[0].push(edit),
+                "B" => knobs[1].push(edit),
+                "a.assignments" | "b.assignments" => {
+                    ensure!(
+                        file_only,
+                        "revise controllers separately with offline h90-resolve"
+                    );
+                    assignments[usize::from(edit.at == "b.assignments")].push(edit);
+                }
                 "layout" if edit.control == "routing" => {
                     ensure!(seen.insert(('R', "routing")), "duplicate H90 routing");
                     program.routing = edit
@@ -194,39 +240,45 @@ impl PortableProgram {
                         .as_str()
                         .context("expected a routing name")?
                         .to_owned();
-                    continue;
                 }
-                _ => bail!("portable revisions support registered knobs and routing only"),
+                _ => bail!("unknown independent H90 revision location"),
             };
-            let name = self.names()[index];
-            let model = BOOK
-                .named(name)
-                .context("no independently editable H90 model")?;
-            let field = model.control_by_name(&edit.control)?;
-            ensure!(seen.insert((side, field.key)), "duplicate H90 knob");
-            native_edit::revise_portable(
-                &mut program.effects[index],
-                name,
-                side,
-                field.name,
-                &edit.value,
-            )?;
+        }
+        // Keep all originally assigned knobs locked for the entire request.
+        // Do not let a removal or a knob alias bypass that protection.
+        for (i, side) in ['A', 'B'].into_iter().enumerate() {
+            let effect = &mut program.effects[i];
+            let name = self.names()[i];
+            if !knobs[i].is_empty() {
+                native_edit::revise_portable(effect, name, side, &knobs[i], &mut seen)?;
+            }
+            if !assignments[i].is_empty() {
+                native_assignment::revise_file(effect, name, side, &assignments[i], &mut seen)?;
+            }
         }
         Self::from_native(&program, self.names())
+    }
+
+    pub(crate) fn control_tables(&self) -> Result<(Value, Value)> {
+        let program = self.compile()?;
+        Ok((
+            native_edit::describe_portable(self.names(), &program)?,
+            native_assignment::controller_assignments(self.names(), &program),
+        ))
     }
 
     fn report(&self) -> Result<Value> {
         let definition = serde_json::to_value(self)?;
         let yaml = serde_saphyr::to_string(&definition)?;
         let read = Self::parse(&crate::source::change_document(yaml.as_bytes())?)?;
-        ensure!(
-            read.compile()? == self.compile()?,
-            "H90 YAML changed the program"
-        );
+        let program = read.compile()?;
+        ensure!(program == self.compile()?, "H90 YAML changed the program");
         let built = read.build()?;
         Ok(
             json!({"format":"rigzen.h90.resolved","version":1,"definition":definition,"yaml":yaml,
             "native_sha256":built.report["h90"]["sha256"],"algorithms":self.names(),"routing":self.routing,
+            "editable_controls":native_edit::describe_portable(self.names(), &program)?,
+            "controller_assignments":native_assignment::controller_assignments(self.names(), &program),
             "assignments":built.report["h90"]["assignments"],"native_roundtrip_verified":true,
             "requires_library":false,"requires_session":false,"device_access":false,"device_writes":0,
             "device_write_allowed":false,"hardware_verified":false,"saved":false,"recall_verified":false}),
@@ -293,7 +345,7 @@ fn independent(mut doc: Tone) -> Result<PortableProgram> {
 }
 
 impl NativeDraft {
-    pub(super) fn portable(&self) -> Result<PortableProgram> {
+    pub(in crate::h90) fn portable(&self) -> Result<PortableProgram> {
         PortableProgram::from_native(&self.program, self.names.each_ref().map(String::as_str))
     }
 
@@ -355,7 +407,13 @@ pub fn resolve_revision(
         _ => bail!("expected an H90 program or draft"),
     };
     if let Some(edits) = changes {
-        let mut report = source.revised(edits)?.report()?;
+        let next = source.revise(edits, true)?;
+        let mut report = next.report()?;
+        let before = source.compile()?;
+        let after = next.compile()?;
+        report["assignment_changes"] = json!(
+            [0, 1].map(|i| { native_assignment::changes(&before.effects[i], &after.effects[i]) })
+        );
         report["changed"] =
             json!(report["definition"]["settings_sha256"] != source.settings_sha256);
         return Ok(report);

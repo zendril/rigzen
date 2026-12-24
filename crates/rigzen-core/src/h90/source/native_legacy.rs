@@ -61,6 +61,32 @@ pub(super) fn validate_profile(
 ) -> Result<()> {
     let layouts = input.read::<BTreeMap<String, Layout>>("native_legacy")?;
     ensure!(!layouts.is_empty(), "empty H90 legacy layouts");
+    for trial in &catalog.live.positions {
+        if let Some(grid) = &trial.grid_trial {
+            let name = trial.algorithm;
+            let key = grid.key;
+            let profile = layouts
+                .get(name)
+                .context("missing H90 position grid layout")?;
+            ensure!(
+                !profile.tempo_mode
+                    && profile.payload_sync == grid.payload_sync
+                    && profile.test_only.is_empty()
+                    && !profile.controllers.contains_key(key)
+                    && !profile.selectors.contains_key(key)
+                    && !profile.fields.values().any(|saved| saved == key)
+                    && !profile.independent.contains_key(key)
+                    && !profile.measured.contains_key(key)
+                    && !profile.menus.contains_key(key)
+                    && !profile
+                        .preserved_expression
+                        .iter()
+                        .chain(&profile.preserved_switch)
+                        .any(|saved| saved == key),
+                "invalid H90 isolated position field {name}.{key}"
+            );
+        }
+    }
     for (name, p) in &layouts {
         let layout = catalog
             .native
@@ -309,7 +335,6 @@ impl Effect {
         let profile = LAYOUTS.get(name)?;
         if profile.tempo_mode
             || !profile.test_only.is_empty()
-            || profile.payload_sync
             || fields.values().any(|v| v.is_object() || v.is_array())
         {
             return None;
@@ -321,7 +346,17 @@ impl Effect {
         let mut objects = legacy_knobs(name, self, fields)?;
         objects.retain(|&key, object| {
             let prefix = format!("{}_", key.trim_end_matches('_'));
-            !profile.controllers.contains_key(key)
+            // A synchronized payload is never a general source of position
+            // trials. Only a separately declared field can be considered,
+            // with both saved and working effect tempo modes off.
+            (!profile.payload_sync
+                || crate::h90::profile::LIVE.positions.iter().any(|p| {
+                    p.algorithm == name
+                        && p.grid_trial
+                            .as_ref()
+                            .is_some_and(|grid| grid.payload_sync && grid.key == key)
+                }))
+                && !profile.controllers.contains_key(key)
                 && !profile.selectors.contains_key(key)
                 && !fields.contains_key(*object)
                 && !fields
@@ -330,7 +365,7 @@ impl Effect {
                 && fields[key].is_f64()
                 && number_token(raw, key).is_ok()
         });
-        Some(objects)
+        (!objects.is_empty()).then_some(objects)
     }
 }
 
@@ -497,24 +532,19 @@ pub(super) fn keys(
 }
 
 impl Effect {
-    /// Private copy for a single explicit offline hypothesis. This does not
-    /// produce a NativeDraft or enter editable_controls. Verify the complete
-    /// decimal layout, every companion and all controller records first.
-    pub(in crate::h90) fn preserved_taper_test(
-        &mut self,
+    /// Read the exact two saved tokens on a checked layout. The companion
+    /// is an opaque observation. It is neither a position nor a conversion.
+    pub(in crate::h90) fn taper_point(
+        &self,
         name: &str,
         side: char,
         index: u32,
-        next: f32,
-    ) -> Option<&'static str> {
+    ) -> Option<(&'static str, f64, f64)> {
         let layout = LAYOUTS.get(name)?;
         let (key, _) = layout.test_only.iter().find(|(_, i)| **i == index)?;
         let (_, _, _, 31, min, max, _) = numeric_domain(name, index)? else {
             return None;
         };
-        if !(min..=max).contains(&next) || next.fract() != 0. {
-            return None;
-        }
         let raw = self.payload.as_deref()?;
         let fields = Buffer::algorithm(raw).ok()?;
         if !keys(name, side, self, &fields)?.is_empty()
@@ -530,7 +560,7 @@ impl Effect {
             let v = fields.get(k)?;
             let n = v.as_f64()?;
             (v.is_f64() && (n == 0. || n as f32 != 0.) && (-100.0..=12000.0).contains(&n))
-                .then_some(n as f32)
+                .then_some(n)
         };
         for (&k, &object) in &objects {
             let taper = format!("{k}_denormalized_pretaper");
@@ -555,7 +585,25 @@ impl Effect {
             }
         }
         let previous = token(key)?;
-        if !(min..=max).contains(&previous) || previous == next {
+        let companion = token(&format!("{key}_denormalized_pretaper"))?;
+        ((min..=max).contains(&(previous as f32)) && objects.contains_key(key.as_str()))
+            .then_some((key, previous, companion))
+    }
+
+    /// Private copy for a single explicit offline hypothesis. This does not
+    /// produce a NativeDraft or enter editable_controls.
+    pub(in crate::h90) fn preserved_taper_test(
+        &mut self,
+        name: &str,
+        side: char,
+        index: u32,
+        next: f32,
+    ) -> Option<&'static str> {
+        let (key, previous, _) = self.taper_point(name, side, index)?;
+        let (_, _, _, 31, min, max, _) = numeric_domain(name, index)? else {
+            return None;
+        };
+        if !(min..=max).contains(&next) || next.fract() != 0. || previous as f32 == next {
             return None;
         }
         replace_number(self.payload.as_mut()?, key, json!(f64::from(next))).ok()?;

@@ -40,13 +40,12 @@ fn layout(grid: &Preset, catalog: &Catalog) -> Result<Binding> {
     ensure!(
         !grid.name.is_empty()
             && grid.default_scene == Some(0)
-            && grid.stomp_mode_assignments.is_empty()
             && grid.legacy_stomp_mode_stomp_data.is_empty()
             && grid.midi_messages.len() == 12
             && grid.midi_messages_general.len() == 10
             && grid.midi_messages_general_v2.len() == 120
             && routing::no_active_sidechains(grid),
-        "QC adoption requires a named scene A preset without stomps, MIDI or active sidechains"
+        "QC adoption requires a named scene A preset with complete MIDI tables and no legacy stomps or active sidechains"
     );
     let mut raw = json!({"format":"rigzen.tone","version":1,"name":grid.name,"blocks":{}});
     for (row, lane) in grid.chains.iter().enumerate() {
@@ -107,18 +106,36 @@ fn layout(grid: &Preset, catalog: &Catalog) -> Result<Binding> {
     let draft = Draft::parse(&serde_json::to_vec(&raw)?, catalog)?;
     let base = Binding::new(&draft, catalog, Purpose::Working)?;
     ensure!(
-        base.blocks.values().all(|b| !b.plugin) && base.coupled.scope.is_empty(),
-        "QC adoption requires local blocks without coupled controls or plugin dependencies"
+        base.coupled.scope.is_empty(),
+        "QC adoption requires blocks without coupled controls"
     );
     Ok(base)
 }
 
 fn definition(grid: &mut Preset, bytes: &[u8], catalog: &Catalog) -> Result<Binding> {
+    if !grid.stomp_mode_assignments.is_empty() {
+        // The strict native decoder also checks duplicate map keys, unknown
+        // fields and exact assignment encoding. Only preserve known primary
+        // one-cell latches. No footswitch edit or execution is authorized.
+        let native = crate::qc::source::Definition::read(bytes)
+            .context("QC stomp preservation needs a fully understood native preset")?;
+        ensure!(
+            crate::qc::source::install::stomp::supported(&native),
+            "QC adoption supports only primary one-cell latches with explicit modes and no custom switch labels"
+        );
+    }
     let base = layout(grid, catalog)?;
     ensure!(
         base.routes(bytes, Some(&base))?.is_empty(),
         "unsupported existing QC route"
     );
+    if base.blocks.values().any(|b| b.plugin) {
+        let protected = plugins::protect(&base, grid, bytes, catalog)?;
+        for (row, _) in base.draft.doc.splits() {
+            routing::centered(grid, usize::from(row))?;
+        }
+        return Ok(protected);
+    }
     let mut doc = base.draft.doc.clone();
     for (&slot, trial) in &base.blocks {
         let (r, c) = (usize::from(slot.row()), usize::from(slot.column()));
@@ -176,9 +193,22 @@ impl Reopened {
         position: u8,
         targets: [(&crate::capture::Qc, &[u8]); 2],
     ) -> Result<Value> {
+        Self::inspect_target_pair(catalog, position, targets, None)
+    }
+
+    pub fn inspect_target_pair(
+        catalog: &Catalog,
+        position: u8,
+        targets: [(&crate::capture::Qc, &[u8]); 2],
+        h90: Option<crate::h90::install::Playlist>,
+    ) -> Result<Value> {
         let [first, second] =
             targets.map(|(sample, repo)| CreatedGrid::adoption_target(position, sample, repo));
-        let mut result = Self::adopt(catalog, position, first?, second?)?.status()?;
+        let session = Self::adopt(catalog, position, first?, second?)?;
+        let mut result = session.status()?;
+        if let Some(target) = h90 {
+            result["paired_h90"] = session.inspect_paired_load(target)?;
+        }
         result["archived_targets_only"] = true.into();
         result["device_access"] = false.into();
         result["requires_live_check"] = true.into();
@@ -222,6 +252,8 @@ impl Reopened {
             pin(&second)?,
         ))?);
         let session = Self {
+            original_receipt: None,
+            verified_edits: 0,
             baseline: Baseline::Adopted,
             bound,
             source: first,

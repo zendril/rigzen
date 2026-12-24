@@ -125,7 +125,7 @@ pub(super) fn review(plan: &VerificationPlan) -> Result<Value> {
 fn is_batch(review: &Value) -> Result<bool> {
     match review["version"].as_u64() {
         Some(1) => Ok(false),
-        Some(2..=4 | 12 | 13 | 16 | 20) => Ok(true),
+        Some(2..=4 | 12 | 13 | 16 | 20 | 22..=25) => Ok(true),
         _ => anyhow::bail!("unsupported QC scene trial version"),
     }
 }
@@ -207,6 +207,25 @@ pub(super) fn replay(
     ensure!(
         (preview["kind"] == "sync-group") == (preview["version"] == 20),
         "require an independent v20 SYNC group trial"
+    );
+    ensure!(
+        matches!(
+            preview["kind"].as_str(),
+            Some("hidden-room" | "hidden-effects")
+        ) == (preview["version"] == 22),
+        "require an independent v22 measured scene trial"
+    );
+    ensure!(
+        (preview["kind"] == "parent-switch") == (preview["version"] == 23),
+        "require an independent v23 parent switch trial"
+    );
+    ensure!(
+        (preview["kind"] == "fixed-parents") == (preview["version"] == 24),
+        "require an independent v24 fixed-parent trial"
+    );
+    ensure!(
+        (preview["kind"] == "cabinet-phi") == (preview["version"] == 25),
+        "require an independent v25 cabinet polarity trial"
     );
     if is_batch(preview)? {
         return batch::replay(catalog, source, preview, journal, read);

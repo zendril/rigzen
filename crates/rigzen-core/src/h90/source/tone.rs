@@ -963,9 +963,8 @@ fn settings_catalog(program: bool) -> Value {
     data
 }
 
-/// A data contract shared by CLI and assistant. An observation can never
-/// register an algorithm or extend the set of writable parameters.
-pub fn discover(algorithm: Option<&str>) -> Value {
+/// The same checked profile declarations feed model lookup and inventory.
+pub(crate) fn registered_controls(algorithm: Option<&str>) -> BTreeMap<&'static str, Value> {
     let mut models = BTreeMap::new();
     for m in &BOOK.algorithms {
         if algorithm.is_some_and(|n| !n.eq_ignore_ascii_case(m.name)) {
@@ -998,6 +997,13 @@ pub fn discover(algorithm: Option<&str>) -> Value {
             .collect::<BTreeMap<_, _>>();
         models.insert(m.name, json!({"version":m.version,"controls":controls}));
     }
+    models
+}
+
+/// A data contract shared by CLI and assistant. An observation can never
+/// register an algorithm or extend the set of writable parameters.
+pub fn discover(algorithm: Option<&str>) -> Value {
+    let models = registered_controls(algorithm);
     let combinations = BOOK
         .layouts
         .iter()

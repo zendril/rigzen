@@ -5,7 +5,7 @@ use crate::qc::source::repository::Parameter;
 
 // Recognize only the complete reviewed pair of empty off-lists.
 // The whole room section stays excluded from scene assignment.
-fn empty_room_levels(params: &[&Parameter]) -> Option<[usize; 2]> {
+pub(super) fn empty_room_levels(params: &[&Parameter]) -> Option<[usize; 2]> {
     let pair = RULES
         .cabinet
         .room_switches
@@ -222,8 +222,23 @@ impl Scale {
                 .is_some_and(|e| e.mode.is_none() && e.labels.is_empty())
     }
 
+    pub(in crate::qc) fn measured_scene_pair(&self) -> bool {
+        self.switch_trial && self.verified_edit && self.measured_pair.is_some()
+    }
+
+    pub(in crate::qc) fn check_scene_step(&self, raw: f32) -> Result<()> {
+        if self.measured_scene_pair() {
+            ensure!(
+                !self.value(raw).is_null(),
+                "unmeasured hidden QC scene value"
+            );
+        }
+        self.check_step(raw)
+    }
+
     pub(in crate::qc) fn measured_scene_field(&self, id: u32) -> bool {
         (!models::scene_switch(id, self.index) && self.scene_switch(id))
+            || self.measured_scene_pair()
             || self.scene_mic_level(id)
             || (id / 1000 == 29 && self.index == RULES.cabinet.ir_size.index && self.scene_choice())
     }

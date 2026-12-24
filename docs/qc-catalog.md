@@ -350,7 +350,7 @@ rigzen qc-catalog verify --capture private/blank --spare 8 --hidden-room --id 12
 
 Preview 1–16 distinct IDs. Use the [isolated procedure](#verify-individual-settings) only after reviewing the plugin dependencies and the five changes on each block. A trial requires all five exact insertion values and either the reviewed plugin mode or an empty loader. Every edit and reversal must match a full grid readback. No files or plugin modes are changed.
 
-Include the complete journal alongside other evidence in `tone models`, `tone adjust` and the connected session, or pass the same evidence to MCP. Look for `hidden_room.measured_values_only`. Use one of the two values in each control's `domain.choices`. The numeric keys are `ROOM MIX (%)`, `PRE DELAY (ms)`, `REV HI PASS (Hz)` and `REV LOW PASS (Hz)`. The size key is `SIZE` or `ROOM SIZE` depending on the model. All five are shared. Authoring an IR loader still requires its private asset library.
+Include the complete journal alongside other evidence in `tone models`, `tone adjust` and the connected session, or pass the same evidence to MCP. Look for `hidden_room.measured_values_only`. Use one of the two values in each control's `domain.choices`. The numeric keys are `ROOM MIX (%)`, `PRE DELAY (ms)`, `REV HI PASS (Hz)` and `REV LOW PASS (Hz)`. The size key is `SIZE` or `ROOM SIZE` depending on the model. This trial enables shared settings only. A [separate scene trial](#verify-hidden-settings-by-scene) can qualify those same values on A through H. Authoring an IR loader still requires its private asset library.
 
 In 12 isolated trials on CorOS 4.1.0, 52 models accepted all five shared settings. All 260 changes returned to their original values and each trial restored the blank with all 256 directory records intact. The result covers the two measured choices per control. Plugin activation, room response and audio remain unverified.
 
@@ -445,6 +445,58 @@ Review the version 20 plan separately with the [isolated test procedure](#verify
 
 On CorOS 4.1.0, five group trials verified the remaining 17 shared Sync switches by scene. All 59 dependent settings stayed shared and unchanged. Each trial changed and restored Scene A, preserved B through H and returned to a clean blank without changing the directory. Together with the 44 earlier switches this covers all 61 Sync switches in this set.
 
+#### Change a switch by scene while keeping its dependent controls shared
+
+A player can ask for mid cut only on A, leaving its level and intensity at the original settings. The `parent-switch` trial checks one reviewed two-position switch per model. It requires the complete version 6 shared reversal from this QC. The plan also checks every control that switch exposes or hides. Preview one model first.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 1136 --scene-batch parent-switch --evidence private/shared
+```
+
+Review the version 23 plan under the [isolated test procedure](#verify-individual-settings). Check `shared_v6_plan`, every index and initial value in `preserve_shared`, and zero `shared_child_writes`. Each model takes one insertion, one scene assignment and two requests to change and restore A. Every readback must preserve B through H, all dependent fields and all other grid bytes. The trial clears assignments through the alternate blank and checks the original blank and directory. Stop on any drift or uncertain delivery. An incomplete trial grants no scene access.
+
+After a successful trial, supply the shared journal before the scene journal in both CLI and MCP. Check `catalog_session.scene_parent_switch` in `tone models`. Omit every key listed under `keep_shared_at_insertion` when the parent varies by scene. A previous edit to one of these controls needs a separate revision restoring it before assigning the switch. For example, with the matching evidence for 1136 at `R1C1`, this requests the switch alone.
+
+```sh
+rigzen tone adjust sound.yaml --catalog private/catalog.json --evidence private/shared --evidence private/parent-scenes --at R1C1 --control MIDCUT --scene A --value true
+```
+
+The reviewed layouts also include PING PONG with hidden stereo width, and selected two-position input, channel, wah and pitch switches. Assignment of a parent never establishes permission for any child, a different model, a plugin license, saved recall or an audible change.
+
+#### Vary settings under two fixed switches
+
+For model 7025, a player can ask for different mix and rate settings on two scenes while SYNC stays off and OUT MODE stays mono. For model 6030 the eligible controls are the left note division and cross feed. For model 7046 they are pedal position and the heel and toe rates. These layouts have two independent switches. Each setting depends on just one of them.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 7025 --scene-batch fixed-parents --evidence private/shared
+```
+
+Check version 24, both switches in the listed controls' `gate` fields and zero `shared_parent_writes` before using the [isolated procedure](#verify-individual-settings). Both switches and each listed setting must have passed one complete version 6 trial on the same QC. All must match the active shared values at insertion. The trial uses one insertion and three requests per setting to assign it, change A and restore A. Every other byte, including both shared switches and scenes B through H, must stay unchanged. A failed request or incomplete return through the other blank grants no new access.
+
+After a complete trial, provide the shared journal followed by the version 24 journal to CLI or MCP. Leave the switches at their required shared values. If a switch has separate evidence for scene assignment, choose either that assignment or the dependent setting on this grid. For example, with 7025 at `R1C1` and the matching evidence, adjust one scene.
+
+```sh
+rigzen tone adjust sound.yaml --catalog private/catalog.json --evidence private/shared --evidence private/fixed-parents --at R1C1 --control "RATE (%)" --scene C --value 53
+```
+
+#### Reverse microphone polarity by scene on the short plugin cabinets
+
+For 12078 and 32089, the two polarity switches have their own trial. The 28-setting layout includes two room levels whose dependency lists are empty. The trial leaves the entire room section untouched. It requires completed version 6 switch and version 11 cabinet trials on this QC. Both must show byte-identical inserted blocks and bypass masks, including the original microphone choices and hidden plugin mode.
+
+```sh
+rigzen qc-catalog verify --capture private/newer-blank --spare 8 --id 12078 --scene-batch cabinet-phi --evidence private/shared --evidence private/cabinet
+```
+
+Check the version 25 preview against both prior plan IDs. Each cabinet requires one insertion, six requests for the two switches and two blank selections when tested alone. Follow the [isolated test procedure](#verify-individual-settings). If the new insertion differs from either earlier observation, stop before assigning any switch. Each assignment must change only its own scope. Each edit and its reversal must preserve scenes B through H and every unrelated byte. The trial must return to the original clean blank and preserve the directory.
+
+After full replay, CLI and MCP accept a boolean for each tested polarity switch by scene. For example, invert just the second channel on scene B.
+
+```sh
+rigzen tone adjust sound.yaml --catalog private/catalog.json --evidence private/shared --evidence private/cabinet --evidence private/polarity --at R1C1 --control "phi [14]" --scene B --value true
+```
+
+The trial cannot change a microphone choice, authorize a room setting by scene, verify plugin activation or establish an audible result.
+
 #### Connected scene coverage on CorOS 4.1.0
 
 On a full-size QC, 77 completed batches verified 4,512 distinct model and control pairs across 553 models. Each test assigned the control to scenes, changed scene A, checked that B through H stayed unchanged and reversed the value. Every batch restored the original blank and preserved the entire preset directory.
@@ -463,7 +515,11 @@ A subsequent pass on the same QC took the catalog from 4,680 to 5,042 working sc
 
 The [cabinet and IR tests](#verify-cabinet-levels-and-room-controls) added 706 distinct scene settings. The other 90 already had scene evidence. At that point, 5,748 of the 5,840 shared control keys supported scene changes. Four factory microphone selectors brought the total to 5,844 editable addresses.
 
-After the additional Sync, cabinet and effects trials, 5,765 of 6,273 shared control keys have scene evidence. The other 508 remain shared only. The 348 microphone selectors are counted separately. In total, 6,621 of the 8,339 declared parameter addresses permit a working change. The 777 additions are limited to measured values. They comprise 344 microphone pairs, 260 room controls and 173 effects controls. Use each control’s offered choices when revising a sound.
+The earlier Sync, cabinet and effects pass verified 5,765 of 6,273 shared control keys by scene. At that point 508 remained shared only. The 348 microphone selectors are counted separately. In total, 6,621 of the 8,339 declared parameter addresses permit a working change. The 777 additions are limited to measured values. They comprise 344 microphone pairs, 260 room controls and 173 effects controls. Use each control’s offered choices when revising a sound.
+
+A further 32 batches on the same firmware verified 465 additional scene settings across 93 models. These comprised 173 hidden effect controls, 260 hidden room settings, 21 switches with dependent controls held fixed, seven settings with two shared parents and four cabinet polarity switches. Each address had earlier shared evidence. The tests changed and restored A, checked B through H and verified a clean return to a vacant position with an unchanged directory. They did not save the presets or measure audio.
+
+This brings scene coverage to **6,230 of 6,273 shared control keys**. The 43 remaining shared-only settings include eight room settings with ambiguous dependencies, eleven Looper X controls and five external Return or loop mix settings. Count the 348 microphone selectors separately. A measured switch or pair of values does not establish every mode or step.
 
 ### Test switches and dependent controls
 
@@ -491,9 +547,30 @@ rigzen qc-catalog verify --capture private/blank --spare 8 --id 6001 --hidden-ef
 
 Check each address, setting, plugin requirement and predicted insertion value in the version 19 plan. Use a separate approval and the [isolated test procedure](#verify-individual-settings) with up to 16 IDs. Rigzen checks the initial shared values, changes and reverses each setting independently and reads the grid after each change. A complete replay through the return to the clean blank is required.
 
-Supply the completed trial as another `--evidence` folder. Inspect `tone models` for the two allowed values under each hidden control's `domain.choices`. Use those exact shared values, including any mode label. Hidden controls remain unavailable by scene. A reversal verifies stored values only. It cannot establish an audible effect, plugin activation or the calibration of other positions.
+Supply the completed trial as another `--evidence` folder. Inspect `tone models` for the two allowed values under each hidden control's `domain.choices`. Use those exact shared values, including any mode label. To assign a setting to scenes, qualify it separately. A reversal verifies stored values only. It cannot establish an audible effect, plugin activation or the calibration of other positions.
 
 On CorOS 4.1.0, seven isolated groups verified 173 shared controls across 25 models. The checks included dynamic mode, depth, attack, release, knee and threshold on 14 models, modulation depth on 14 and high-pass filter settings on 11. Both observed values on each control passed independent readback. Every trial restored its starting blank and preserved the directory.
+
+### Verify hidden settings by scene
+
+A player can ask for more room in one scene or a different delay dynamics mode in another. First supply the complete shared trial from this QC. Use version 17 for a reviewed cabinet or Lite IR loader and version 19 for an eligible delay or reverb. Preview the matching version 22 trial offline against a clean blank and a distinct vacant alternate.
+
+```sh
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 12050 --scene-batch hidden-room --evidence private/room-shared
+rigzen qc-catalog verify --capture private/blank --spare 8 --id 6001 --scene-batch hidden-effects --evidence private/effects-shared
+```
+
+Review each model's `shared_plan` and `controls`. Choose 1–16 distinct models of the same kind with at most 192 settings total. Each model takes one insertion and three grid requests per setting. Follow the [isolated procedure](#verify-individual-settings) only with separate approval for the exact preview. The trial checks all starting values before assignment, including the plugin mode or empty loader when applicable. It assigns each listed setting, changes A and restores its exact value. Each readback must preserve B through H and every unrelated byte. Selection through the other blank clears the assignments. A missing read, drift or uncertain delivery stops the trial. Preserve the journal and inspect the state before any further action.
+
+Supply the shared journal **before** the scene journal to the CLI or MCP. For example, after the delay trial qualifies, inspect the allowed labels and adjust a draft with model 6001 at `R1C1`. The MCP tool `tone_adjust` accepts the same change.
+
+```sh
+rigzen tone models 6001 --catalog private/catalog.json --evidence private/effects-shared --evidence private/effects-scenes
+rigzen tone adjust private/delay.yaml --catalog private/catalog.json --evidence private/effects-shared --evidence private/effects-scenes --changes '[{"at":"R1C1","control":"DYN MODE","scene":"B","value":"Duck"}]' --yaml
+rigzen tone mcp --catalog private/catalog.json --evidence private/effects-shared --evidence private/effects-scenes
+```
+
+Look for `scenes: true` and `domain.choices` on the exact control. A qualified delay can use `DYN MODE: {A: "Off", B: "Duck"}` in its block's `controls`. Omitted scenes inherit the insertion value. Use only the two tested settings even when the declaration lists additional choices or a continuous range. A matching revision sends zero requests. The trial verifies working changes only. Saving, recalling and checking the sound by ear are separate.
 
 ### Verify controls with more than one prerequisite
 

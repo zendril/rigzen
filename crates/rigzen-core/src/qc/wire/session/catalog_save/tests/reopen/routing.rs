@@ -33,11 +33,20 @@ fn open_route(kind: &str) -> Result<(Catalog, Draft, Reopened)> {
         SavedTone::from_save(session, &draft, Isolation::default(), evidence, &catalog)
             .with_context(|| format!("saving {kind}"))?;
     assert_eq!(review["checked_route"], saved.receipt()["checked_route"]);
+    if matches!(kind, "transfer" | "collapse" | "unlink") {
+        assert_eq!(saved.last_structure, Some(kind));
+    }
     let visit = saved.reopen(&draft, &catalog, &read, fresh(&read, 56))?;
     assert_eq!(visit.status()?["checked_route"], review["checked_route"]);
     assert_eq!(visit.preview_cached(&draft, &catalog)?["request_count"], 0);
     assert_eq!(visit.status()?["permits_routing"], false);
     Ok((catalog, draft, visit))
+}
+
+fn saved_again(kind: &str) -> Result<SavedTone> {
+    let (session, draft, book) = sample(kind)?;
+    let evidence = saved_reads(&session)?;
+    Ok(SavedTone::from_save(session, &draft, Isolation::default(), evidence, &book)?.0)
 }
 
 #[test]
@@ -69,6 +78,11 @@ fn full_route_must_survive_creation_recall_and_reopen() -> Result<()> {
         assert!(plan.verify(&reads).is_err(), "{kind} recall");
 
         let (catalog, draft, visit) = open_route(kind)?;
+        let saved = saved_again(kind)?.with_visit(&visit, &catalog)?;
+        assert_eq!(saved.visit_edits, Some(0));
+        assert!(saved.with_visit(&visit, &catalog).is_err());
+        let other = if kind == "Split" { "Normal" } else { "Split" };
+        assert!(saved_again(other)?.with_visit(&visit, &catalog).is_err());
         let mut changed = fresh(visit.current(), 57);
         changed.state.dirty = true;
         drift(kind, &mut changed)?;
@@ -82,7 +96,7 @@ fn full_route_must_survive_creation_recall_and_reopen() -> Result<()> {
 
 #[test]
 fn reopened_numeric_edit_and_variation_retain_the_exact_route() -> Result<()> {
-    for kind in ["Split", "sidechain"] {
+    for kind in ["Split", "sidechain", "transfer", "collapse", "unlink"] {
         let (catalog, draft, visit) = open_route(kind)?;
         let (cell, row, col) = if kind == "Split" {
             ("R3C3", 2, 2)
@@ -110,10 +124,21 @@ fn reopened_numeric_edit_and_variation_retain_the_exact_route() -> Result<()> {
             visit.preview_cached(&revised, &catalog)?["request_count"],
             0
         );
+        let saved = saved_again(kind)?.with_visit(&visit, &catalog)?;
+        assert_eq!(saved.visit_edits, Some(1));
+        let mut inventory = crate::inventory::Builder::new(Some(&catalog))?;
+        inventory.add_qc_save(&saved)?;
+        let report = inventory.finish()?;
+        assert_eq!(report.summary()["qc"]["reopened_examples"], 1);
+        assert_eq!(report.summary()["qc"]["reopened_edited_examples"], 1);
         let mut evidence = variation_reads(&visit)?;
         let plan = VariationPlan::new(visit, &revised, &catalog, ALT, TITLE, Isolation::default())?;
         let receipt = plan.verify(&evidence)?;
-        assert!(receipt["checked_route"].is_object());
+        assert_eq!(
+            receipt["checked_route"].is_object(),
+            matches!(kind, "sidechain" | "Split"),
+            "explicit selector check for {kind}"
+        );
         assert_eq!(plan.review()["checked_route"], receipt["checked_route"]);
         let recall = fresh(&evidence.recalled, 67);
         drift(kind, &mut evidence.recalled)?;
@@ -121,6 +146,9 @@ fn reopened_numeric_edit_and_variation_retain_the_exact_route() -> Result<()> {
         evidence.recalled = fresh(&recall, 66);
         let alt = Draft::parse(receipt["saved_yaml"].as_str().unwrap().as_bytes(), &catalog)?;
         let saved = plan.saved_tone(evidence)?;
+        // A copy preserves the route but does not repeat the structural action.
+        assert_eq!(saved.last_structure, None);
+        assert_eq!(saved.variation_source, Some("reopened"));
         let next = saved.reopen(&alt, &catalog, &recall, fresh(&recall, 68))?;
         assert_eq!(next.preview_cached(&alt, &catalog)?["request_count"], 0);
     }

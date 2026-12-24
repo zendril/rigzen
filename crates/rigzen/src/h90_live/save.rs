@@ -159,6 +159,31 @@ fn check_selection(run: &Path, marker: &Path, slot: u8, log: &RecallObservation)
     Ok(receipt)
 }
 
+// Use the original attempt record and receipt checks. The core independently
+// recomputes the complete selection review from the verified reference.
+pub(super) fn reference_recall(run: &Path) -> Result<RecordedRecall> {
+    let log = read_selection(run)?;
+    let intent: Value = serde_json::from_slice(&log.intent)?;
+    let id = intent["selection_id"]
+        .as_str()
+        .context("missing H90 selection ID")?;
+    let slot = serde_json::from_value(intent["slot"].clone())?;
+    ensure!(
+        id.len() == 64
+            && id.bytes().all(|b| b.is_ascii_hexdigit())
+            && (1..=99).contains(&slot)
+            && intent["library_trial"] == "recall",
+        "expected an outward H90 reference selection"
+    );
+    let full = std::path::absolute(run)?;
+    let marker = full
+        .parent()
+        .context("missing H90 selection parent")?
+        .join(format!("h90-select-{id}.attempt.json"));
+    check_selection(run, &marker, slot, &log)?;
+    recorded(run, log)
+}
+
 pub(crate) fn recorded(run: &Path, log: RecallObservation) -> Result<RecordedRecall> {
     let after = run.join("after");
     Ok(RecordedRecall {
@@ -340,8 +365,10 @@ impl Save {
                 note_return(&mut result, home.preview());
                 result["save_id"] = saved.receipt()["save_id"].clone();
                 result
+            } else if self.inspect_differences {
+                saved.diagnose_recall(&recorded(out, log)?)?
             } else {
-                recalled(saved, &log, out, self.inspect_differences)?.0
+                recalled(saved, &log, out, false)?.0
             };
             if receipt["reconstructed_from_observations"] == true {
                 report["reconstructed_from_observations"] = true.into();

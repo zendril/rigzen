@@ -101,8 +101,24 @@ impl Builder {
             "different QC inventory catalog or unit"
         );
         let proof = saved.receipt();
+        let paired = proof.get("paired_h90");
+        let format_verified = match paired {
+            None => proof["version"] == 1,
+            Some(pair) => {
+                saved.variation_source.is_some()
+                    && proof["version"] == 2
+                    && pair["on_load_preserved"] == true
+                    && pair["active_slot_matched"] == true
+                    && pair["saved_positions_unchanged"] == 99
+                    && pair["h90_configuration_writes"] == 0
+                    && pair["midi_transmission_verified"] == false
+                    && pair["observed_us"]
+                        .as_array()
+                        .is_some_and(|reads| reads.len() == 4)
+            }
+        };
         ensure!(
-            proof["version"] == 1
+            format_verified
                 && proof["saved"] == true
                 && proof["create_count"] == 1
                 && proof["selection_count"] == 2
@@ -133,6 +149,23 @@ impl Builder {
             recall: Supported,
             ..Stages::default()
         };
+        let mut evidence = json!({"save_example":n,"blocks":blocks.len(),"departure_verified":true,
+                "working_settings_match":true,"unrelated_records_unchanged":255,
+                "active_route":active_route(&proof["checked_route"]),
+                "last_structure":saved.last_structure,
+                "variation_source":saved.variation_source,
+                "all_records_unchanged_during_recall":256,"independent_saved_bytes_verified":false});
+        if paired.is_some() {
+            evidence["paired_h90"] = json!({
+                "on_load_preserved":true, "full_target_reads":4,
+                "active_slot_matched":true, "saved_positions_unchanged":99,
+                "midi_transmission_verified":false, "h90_configuration_writes":0
+            });
+        }
+        if let Some(count) = saved.visit_edits {
+            evidence["reopened"] = json!({"verified_setting_requests":count,
+                "repeat_preview_requests":0, "route_preserved":true});
+        }
         self.rows.push(Row::new(
             format!("qc/saved/{n:02}"),
             "qc_save",
@@ -144,12 +177,7 @@ impl Builder {
             },
             stages,
             "verified_working_recall",
-            json!({"save_example":n,"blocks":blocks.len(),"departure_verified":true,
-                "working_settings_match":true,"unrelated_records_unchanged":255,
-                "active_route":active_route(&proof["checked_route"]),
-                "last_structure":saved.last_structure,
-                "variation_source":saved.variation_source,
-                "all_records_unchanged_during_recall":256,"independent_saved_bytes_verified":false}),
+            evidence,
         ));
         for (i, (id, model)) in blocks.into_iter().enumerate() {
             self.rows.push(Row::new(

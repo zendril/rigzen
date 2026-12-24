@@ -46,6 +46,7 @@ pub(super) fn validate(device: Device, requirements: &Requirements) -> Result<()
 #[serde(rename_all = "snake_case")]
 pub(super) enum Evidence {
     Unverified,
+    RecalledUnchanged,
     ArchiveMatch,
     ProjectedMatch,
     Pending,
@@ -156,6 +157,7 @@ impl Report {
             let state = match (p.state, inventory.simulated()) {
                 (Finding::Matching, true) => Evidence::ProjectedMatch,
                 (Finding::Matching, false) => Evidence::ArchiveMatch,
+                (Finding::RecalledUnchanged, false) => Evidence::RecalledUnchanged,
                 _ => Evidence::Unverified,
             };
             evidence.insert(key.clone(), state);

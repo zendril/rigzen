@@ -3,7 +3,10 @@
 use super::super::domain::Curve;
 use super::*;
 mod dependent;
+mod hidden;
 mod measured;
+mod parent;
+mod polarity;
 mod shared;
 mod sync;
 mod sync_group;
@@ -17,8 +20,9 @@ pub(in crate::qc) struct Scale {
     pub verified_edit: bool,
     #[serde(skip)]
     switch_trial: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    effect_pair: Option<[f32; 2]>,
+    // Preserve the original serialized key for existing session approvals.
+    #[serde(rename = "effect_pair", skip_serializing_if = "Option::is_none")]
+    measured_pair: Option<[f32; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     extended: Option<extended::Extended>,
     // Derived from the pinned trial. Keep both shared prerequisites.
@@ -35,6 +39,16 @@ pub(in crate::qc) struct Scale {
 }
 
 impl Scale {
+    /// Only a direct numeric field that passed its own same-unit trial.
+    /// Hidden, mode-dependent and inferred controls remain opaque.
+    pub(in crate::qc) fn measured_numeric(&self) -> bool {
+        self.verified_edit
+            && self.observed.is_some()
+            && self.extended.is_none()
+            && self.gate.is_none()
+            && self.second_gate.is_none()
+    }
+
     pub(super) fn withheld(&self, id: u32, pending: bool) -> bool {
         self.pending_band_gain(id) || (pending && self.extended.is_none())
     }
@@ -60,7 +74,7 @@ impl Scale {
 
     pub(in crate::qc) fn scene_switch_value(&self, id: u32, value: &Value) -> Result<f32> {
         ensure!(
-            self.scene_switch(id) || self.scene_choice(),
+            !self.measured_scene_pair() && (self.scene_switch(id) || self.scene_choice()),
             "unverified QC scene switch or choice"
         );
         self.extended
@@ -89,7 +103,7 @@ impl Scale {
     }
 
     pub(in crate::qc) fn value(&self, value: f32) -> Value {
-        if let (Some([start, test]), Some(pair)) = (self.effect_pair, &self.extended) {
+        if let (Some([start, test]), Some(pair)) = (self.measured_pair, &self.extended) {
             return if value.to_bits() == start.to_bits() {
                 pair.from.clone()
             } else if value.to_bits() == test.to_bits() {
@@ -162,6 +176,8 @@ pub(in crate::qc) struct SessionControls {
     pub sync_children: Option<[String; 2]>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub sync_preserve: BTreeMap<usize, u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_preserve: Option<(String, BTreeMap<usize, u32>)>,
     pub bypass: bool,
     #[serde(skip)]
     pub inserted_bypassed: bool,
@@ -223,7 +239,7 @@ impl Catalog {
                     .get(&p.key)
                     .context("missing hidden QC setting scope")?;
                 ensure!(
-                    scale.effect_pair == Some([p.expected, p.target]),
+                    scale.measured_pair == Some([p.expected, p.target]),
                     "changed hidden QC setting scope"
                 );
                 if let Some(value) = values.get(&p.key)
@@ -369,7 +385,7 @@ impl Catalog {
                 gate: None,
                 second_gate: None,
                 switch_trial: false,
-                effect_pair: None,
+                measured_pair: None,
                 index: p.index,
                 unit: p.unit.clone(),
                 observed,
@@ -448,7 +464,8 @@ impl Catalog {
                     integer,
                     increment: None,
                     skew,
-                    effect_pair: None,
+                    measured_pair: (room.is_some() && spec.hidden_scenes)
+                        .then_some([p.expected, p.target]),
                     switch_trial: self.scene_trial(id, p.index)
                         && p.gate.as_ref().is_none_or(|gate| {
                             if p.second_gate.is_some() {
@@ -492,8 +509,8 @@ impl Catalog {
                     observed: Some(p.expected),
                     declared: p.expected,
                     verified_edit: true,
-                    switch_trial: false,
-                    effect_pair: Some([p.expected, p.target]),
+                    switch_trial: spec.hidden_scenes,
+                    measured_pair: Some([p.expected, p.target]),
                     extended: p.extended,
                     gate: None,
                     second_gate: None,
@@ -514,6 +531,7 @@ impl Catalog {
         Ok(SessionControls {
             sync_children: self.6.sync_children.get(&id).cloned(),
             sync_preserve: self.sync_preserved(id)?,
+            parent_preserve: self.parent_preserved(id)?,
             numeric,
             bypass,
             inserted_bypassed: self
@@ -572,6 +590,7 @@ impl Catalog {
             .filter_map(|(key, scale)| {
                 (models::control(id, scale.index)
                     .is_some_and(|c| c.build && c.condition.is_none() && c.range().is_some())
+                    || (scale.measured_scene_pair() && !scale.scene_choice())
                     || scale.scene_mic_level(id)
                     || (scale.extended.is_none()
                         && scale.verified_edit
@@ -623,6 +642,12 @@ impl Catalog {
             if !controls.sync_preserve.is_empty() {
                 let params = self.0.definitions.layout(id, &mut vec![])?;
                 info["scene_sync"] = json!({"control":"SYNC","keep_shared_at_insertion":controls.sync_preserve.keys().map(|&i|&params[i].name).collect::<Vec<_>>(),"child_edits":false});
+            }
+            if let Some((key, children)) = &controls.parent_preserve {
+                let params = self.0.definitions.layout(id, &mut vec![])?;
+                info["scene_parent_switch"] = json!({"control":key,
+                    "keep_shared_at_insertion":children.keys().map(|&i| &params[i].name).collect::<Vec<_>>(),
+                    "child_edits":false});
             }
             info["scene_choice_keys"] = json!(scene_choices);
             info["scene_dependent_keys"] = json!(dependent);

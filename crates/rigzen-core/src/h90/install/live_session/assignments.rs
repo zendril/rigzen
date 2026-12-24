@@ -64,6 +64,9 @@ impl LiveSession {
         );
         let net = self.changed_settings()?;
         if !net.is_empty() {
+            // Assignment drafts must not turn an unsafe working change
+            // into a separately importable library program.
+            self.check_new_save()?;
             self.project(writer, &net)
                 .context("the current H90 edits cannot be kept in a draft")?;
         }

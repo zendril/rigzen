@@ -85,6 +85,65 @@ fn a_failed_exact_recall_overrides_offline_encoding_for_save_status() -> Result<
 }
 
 #[test]
+fn an_isolated_trial_is_a_gap_until_a_verified_reversal_enrolls_the_pair() -> Result<()> {
+    let mut builder = Builder::default();
+    let mut report = json!({"device_writes":0,"selection_id":"one","controls":[],
+    "knobs":{"editable":0,"read_only":2},"read_only_controls":[
+        {"address":[0,6,1],"side":"A","algorithm":"Effect","control":"Key",
+         "reason":"unverified_domain","standalone_trial":true,
+         "position_trial":{"side":"A","control":"Key","value":0.25}},
+        {"address":[0,6,2],"side":"A","algorithm":"Effect","control":"Mode",
+         "reason":"unverified_domain","position_trial_blocker":"off_grid_start"}
+    ]});
+    builder.example(&report, ["Effect", "Thru"], &BTreeMap::new())?;
+    let trial = &builder.rows[0];
+    assert_eq!(trial.evidence["position_trial"], true);
+    assert_eq!(trial.evidence["standalone_trial"], true);
+    assert_eq!(trial.stages.live, Blocked);
+    assert_eq!(trial.stages.reverse, Unverified);
+    let blocked = &builder.rows[1];
+    assert_eq!(blocked.evidence["position_trial"], false);
+    assert_eq!(blocked.evidence["position_trial_blocker"], "off_grid_start");
+    let mut prior = report.clone();
+    prior["selection_id"] = "rejected".into();
+    prior["read_only_controls"][1]["position_trial_blocker"] = "unconfirmed_object_grid".into();
+    let mut replay = Builder::default();
+    replay.example(
+        &prior,
+        ["Effect", "Thru"],
+        &BTreeMap::from([([0, 6, 2], ("verified_pair", true))]),
+    )?;
+    let rejected = &replay.rows[1];
+    assert_eq!(
+        rejected.evidence["position_trial_blocker"],
+        "unconfirmed_object_grid"
+    );
+    assert_eq!(rejected.evidence["position_trial"], false);
+    assert_eq!(rejected.stages.live, Blocked);
+    assert_eq!(rejected.stages.reverse, Supported);
+    report["selection_id"] = "two".into();
+    report["read_only_controls"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
+    report["knobs"] = json!({"editable":1,"read_only":1});
+    report["controls"] = json!([{"address":[0,6,1],"side":"A","algorithm":"Effect",
+        "control":"Key","mode":"measured_position","allowed_values":[1,2],
+        "save_probe":"no_native_field"}]);
+    let next = builder.rows.len();
+    let proof = BTreeMap::from([([0, 6, 1], ("verified_pair", false))]);
+    builder.example(&report, ["Effect", "Thru"], &proof)?;
+    let measured = &builder.rows[next];
+    assert_eq!(measured.stages.live, Partial);
+    assert_eq!(measured.stages.reverse, Supported);
+    assert_eq!(measured.stages.save, Blocked);
+    assert_eq!(measured.evidence["allowed_values"], json!([1, 2]));
+    assert!(measured.evidence["min"].is_null() && measured.evidence["max"].is_null());
+    assert!(measured.evidence.get("standalone_trial").is_none());
+    Ok(())
+}
+
+#[test]
 fn optional_extra_neither_extends_the_native_probe_nor_exposes_a_command() -> Result<()> {
     let mut builder = Builder::default();
     let mut report = json!({"device_writes":0,"selection_id":"one","read_only_controls":[],
@@ -121,6 +180,59 @@ fn optional_extra_neither_extends_the_native_probe_nor_exposes_a_command() -> Re
 }
 
 impl Builder {
+    /// Active declarations only. Keep the profile/ prefix separate from
+    /// h90/ observations so these cannot qualify a control or a device.
+    fn assignment_bindings(&mut self) -> Result<()> {
+        for (name, model) in crate::h90::tone::registered_controls(None) {
+            for (label, field) in model["controls"]
+                .as_object()
+                .context("missing registered H90 controls")?
+            {
+                let mapping = &field["assignment"];
+                if mapping.is_null() {
+                    continue;
+                }
+                let key = field["key"]
+                    .as_str()
+                    .context("missing H90 controller key")?;
+                let kind = mapping["kind"]
+                    .as_str()
+                    .context("missing H90 controller kind")?;
+                for side in mapping["sides"]
+                    .as_array()
+                    .context("missing H90 controller sides")?
+                {
+                    let side = side.as_str().context("missing H90 controller side")?;
+                    self.rows.push(Row::new(
+                        format!("profile/h90/assignment/{name}/{side}/{key}/{kind}"),
+                        "h90_assignment_binding",
+                        name,
+                        label,
+                        Stages {
+                            understand: Supported,
+                            author: Partial,
+                            scene: NotApplicable,
+                            ..Stages::default()
+                        },
+                        "requires_matching_program_layout",
+                        json!({
+                            "source":"active_profile","firmware":crate::firmware::H90,
+                            "version":model["version"],"side":side,
+                            "at":format!("{}.assignments",side.to_ascii_lowercase()),
+                            "key":key,"kind":kind,"normalized_endpoints":mapping["normalized_endpoints"],
+                            "allowed_cc":mapping["allowed_cc"],"allowed_hot_switch":mapping["allowed_hot_switch"],
+                            "reversed_range":mapping["reversed_range"],
+                            "file_only":true,"working_write":false,
+                            "requires_matching_layout":true,"inspect":"h90_resolve.controller_assignments",
+                            "operations":["add","replace","remove"]
+                        }),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// A fresh directory may reorder ordinals. Use it for drafting only.
     /// Every live example and save still needs its original pinned library.
     pub fn authoring_library(
@@ -147,6 +259,7 @@ impl Builder {
     pub(super) fn library(&mut self, library: &Library) -> Result<()> {
         let lib = library.summary();
         let native = NativeLibrary::new(library)?.summary(None);
+        self.assignment_bindings()?;
         for (name, counts) in lib["examples"]
             .as_object()
             .context("missing H90 directory")?
@@ -354,6 +467,17 @@ impl Builder {
                         "save_probe":row["save_probe"],"position_trial":row["position_trial"].is_object(),"exercise_replayed":proof.is_some(),
                         "reversal_method":proof.map(|p|p.0),"additional_history":proof.map(|p|p.1)}),
                 );
+                if row["position_trial"].is_object() && row["standalone_trial"] == true {
+                    control_row.evidence["standalone_trial"] = true.into();
+                }
+                if let Some(
+                    blocker @ ("off_grid_start"
+                    | "position_resolution_mismatch"
+                    | "unconfirmed_object_grid"),
+                ) = row["position_trial_blocker"].as_str()
+                {
+                    control_row.evidence["position_trial_blocker"] = blocker.into();
+                }
                 if row["additional_position_trial"].is_object() {
                     control_row.evidence["additional_position_trial"] = true.into();
                 }

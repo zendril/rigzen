@@ -80,6 +80,7 @@ pub(crate) struct Spec<'a> {
     room: Vec<cabinet::room::Setting<'a>>,
     coupled: Vec<coupled::Group<'a>>,
     effects: Vec<verification::Probe>,
+    hidden_scenes: bool,
     pub(crate) category: u32,
 }
 
@@ -87,6 +88,28 @@ pub(crate) struct Spec<'a> {
 pub(crate) struct Assets {
     kind: &'static str,
     pub(crate) count: usize,
+}
+
+// Use the same domain checks for each explicit scene as for a shared
+// setting. Permission to use a scene table is checked separately.
+fn validate_setting(
+    value: &Value,
+    scenes: bool,
+    check: impl Fn(&Value) -> Result<()>,
+) -> Result<()> {
+    if let Some(table) = value.as_object() {
+        ensure!(
+            scenes && !table.is_empty(),
+            "unsupported or empty QC scene table"
+        );
+        for (letter, setting) in table {
+            crate::qc::sweep::scene_index(letter.parse()?)?;
+            check(setting)?;
+        }
+        Ok(())
+    } else {
+        check(value)
+    }
 }
 
 fn visible(value: Option<&str>) -> bool {
@@ -113,6 +136,7 @@ fn fields(index: &Index, id: u32) -> std::result::Result<Spec<'_>, &'static str>
         room: vec![],
         coupled: vec![],
         effects: vec![],
+        hidden_scenes: false,
         category,
     };
     if let Some(registered) = models::model(id) {
@@ -312,7 +336,9 @@ impl Spec<'_> {
         let mut positions = json!({});
         for (key, v) in controls {
             if let Some(setting) = self.effects.iter().find(|p| p.key == *key) {
-                setting.effect_default(v)?;
+                validate_setting(v, self.hidden_scenes, |value| {
+                    setting.effect_default(value).map(|_| ())
+                })?;
                 continue;
             }
             if self.coupled.iter().any(|group| group.member(key)) {
@@ -534,9 +560,11 @@ impl Catalog {
             }
             spec.cabinet = verified;
         }
+        spec.hidden_scenes = self.6.hidden.get(&id).is_some_and(|p| p.scenes);
         if self.room_verified(id) {
             spec.room = self.room_fields(id).map_err(|_| "invalid_hidden_room")?;
-            for r in &spec.room {
+            for r in &mut spec.room {
+                r.field.scenes = spec.hidden_scenes;
                 if spec
                     .fields
                     .iter()

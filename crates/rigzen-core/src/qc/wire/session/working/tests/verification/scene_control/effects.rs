@@ -4,6 +4,8 @@ use super::*;
 use crate::qc::source::repository::tests::synthetic_repo;
 const FX: u32 = 6001;
 const GROUP: u32 = 6014;
+const PARENT: u32 = 6004;
+const FIXED: u32 = 7025;
 const PAIRS: [(u32, u32); 7] = [
     (0x3eae_bc16, 0x3e66_9058),
     (0, 0x3f00_0000),
@@ -15,10 +17,27 @@ const PAIRS: [(u32, u32); 7] = [
 ];
 
 fn fixture(id: u32) -> String {
+    if id == FIXED {
+        return concat!(
+            r#"<?xml version="1.0" ?><Models><Category id="7" name="Synthetic"><Model id="7025" name="Test">"#,
+            r#"<Parameter defaultValue="100" max="100" min="0" name="MIX" toggleOff="6" type="float" units="%"/>"#,
+            r#"<Parameter defaultValue="50" max="100" min="0" name="RATE" toggleOff="2" type="float" units="%"/>"#,
+            r#"<Parameter defaultValue="0" max="1" min="0" name="SYNC" stepNames="Off,On" steps="2" type="switch"/>"#,
+            r#"<Parameter hidden="true" name="Unused" type="float"/>"#,
+            r#"<Parameter hidden="true" name="Unused" type="float"/>"#,
+            r#"<Parameter hidden="true" name="Unused" type="float"/>"#,
+            r#"<Parameter defaultValue="0" max="1" min="0" name="OUT MODE" stepNames="Mono,Wet/Dry" steps="2" type="switch"/>"#,
+            r#"<Parameter hidden="true" name="Unused" type="float"/></Model></Category></Models>"#,
+        ).into();
+    }
     let mut xml = format!(
         r#"<?xml version="1.0" ?><Models><Category id="6" name="Test"><Model id="{id}" name="Synthetic delay">"#
     );
-    for k in 0..if id == FX { 20 } else { 25 } {
+    for k in 0..match id {
+        FX => 20,
+        PARENT => 24,
+        _ => 25,
+    } {
         let s = match (id, k) {
             (FX, 12) => {
                 r#"<Parameter defaultValue="10" hidden="true" max="60" max_string="Inf" min="0" name="DYN DEPTH" skew="0.6" steps="401" type="float" units="dB"/>"#
@@ -42,6 +61,12 @@ fn fixture(id: u32) -> String {
                 r#"<Parameter defaultValue="80" hidden="true" max="100" min="0" name="FEEDBACK DEPTH" steps="101" type="float" units="%"/>"#
             }
             (FX, 19) => r#"<Parameter hidden="true" name="METER" type="grMeter"/>"#,
+            (PARENT, 5) => {
+                r#"<Parameter defaultValue="0" max="1" min="0" name="PING PONG" stepNames="Off,On" steps="2" type="switch"/>"#
+            }
+            (PARENT, 14) => {
+                r#"<Parameter hidden="true" name="STEREO WIDTH" toggleOn="5" type="float"/>"#
+            }
             (GROUP, 1) => {
                 r#"<Parameter defaultValue="0" max="1" min="0" name="SYNC" stepNames="Off,On" steps="2" type="switch"/>"#
             }
@@ -134,9 +159,20 @@ impl Transport for EffectBoard {
             let row = [bytes(42, &model), vec![112, 2]].concat();
             assert_eq!(body, bytes(26, &bytes(90, &row)));
             cell.hash = self.id;
-            cell.params = (0..if self.id == FX { 21 } else { 26 })
+            cell.params = (0..match self.id {
+                FX => 21,
+                FIXED => 9,
+                PARENT => 25,
+                _ => 26,
+            })
                 .map(|i| {
-                    let raw = if self.id == FX && (12..=18).contains(&i) {
+                    let raw = if self.id == FIXED {
+                        match i {
+                            0 => 1.,
+                            1 => 0.5,
+                            _ => 0.,
+                        }
+                    } else if self.id == FX && (12..=18).contains(&i) {
                         f32::from_bits(PAIRS[i - 12].0)
                     } else {
                         match i {
@@ -144,6 +180,7 @@ impl Transport for EffectBoard {
                             3 => 0.125,
                             7 => 0.75,
                             8 => 0.625,
+                            14 if self.id == PARENT => 0.375,
                             _ => 0.,
                         }
                     };
@@ -153,23 +190,78 @@ impl Transport for EffectBoard {
                     }
                 })
                 .collect();
-        } else if self.scene && n == 2 {
+        } else if self.scene && (n - 2).is_multiple_of(3) {
+            let index = match self.id {
+                FX => 12 + (n - 2) / 3,
+                PARENT => 5,
+                FIXED => match n {
+                    2 => 1,
+                    5 => 0,
+                    _ => panic!("unexpected fixed parent assignment"),
+                },
+                _ => 1,
+            };
             assert_eq!(
                 body,
-                &[26, 14, 90, 12, 42, 8, 18, 4, 32, 1, 48, 1, 40, 0, 112, 2]
+                &[
+                    26,
+                    14,
+                    90,
+                    12,
+                    42,
+                    8,
+                    18,
+                    4,
+                    32,
+                    1,
+                    48,
+                    index as u8,
+                    40,
+                    0,
+                    112,
+                    2
+                ]
             );
-            cell.params[1].scene_mode = true;
+            assert!(!cell.params[index].scene_mode);
+            cell.params[index].scene_mode = true;
         } else {
-            let (i, value) = if self.id == FX {
-                let k = (n - 2) / 2;
+            let (i, value) = if self.id == FIXED {
+                if self.scene {
+                    match n {
+                        3 => (1, 0.49),
+                        4 => (1, 0.5),
+                        6 => (0, 0.99),
+                        7 => (0, 1.),
+                        _ => panic!("unexpected fixed parent edit"),
+                    }
+                } else {
+                    [
+                        (2, 1.),
+                        (2, 0.),
+                        (6, 1.),
+                        (6, 0.),
+                        (0, 0.99),
+                        (0, 1.),
+                        (1, 0.49),
+                        (1, 0.5),
+                    ][n - 2]
+                }
+            } else if self.id == FX {
+                let stride = if self.scene { 3 } else { 2 };
+                let k = (n - 2) / stride;
                 let (from, to) = PAIRS[k];
+                assert_eq!(cell.params[k + 12].scene_mode, self.scene);
                 (
                     k + 12,
-                    f32::from_bits(if n.is_multiple_of(2) { to } else { from }),
+                    f32::from_bits(if (n - 2) % stride == stride - 1 {
+                        from
+                    } else {
+                        to
+                    }),
                 )
             } else {
                 (
-                    1,
+                    if self.id == PARENT { 5 } else { 1 },
                     match n - usize::from(self.scene) {
                         2 => 1.,
                         3 => 0.,
@@ -311,6 +403,127 @@ fn hidden_effects_reject_changed_shape_before_any_edit_or_recall() -> Result<()>
 }
 
 #[test]
+fn hidden_effect_scenes_require_the_matching_parent_and_every_reversal() -> Result<()> {
+    let xml = fixture(FX);
+    let fresh = || qc::Catalog::from_target(&synthetic_repo(&xml));
+    let scene = |book: &qc::Catalog, kind: &str| {
+        VerificationPlan::shared_scene_batch(
+            source(&xml)?,
+            8,
+            &[FX],
+            kind,
+            Isolation::default(),
+            book,
+        )
+    };
+    let kind = "hidden-effects";
+    assert!(scene(&fresh()?, kind).is_err());
+    assert!(
+        VerificationPlan::scene_batch(source(&xml)?, 8, &[FX], kind, Isolation::default()).is_err()
+    );
+
+    let mut parent = Archive::default();
+    parent.record(&mut EffectBoard::new(FX, false)?, effects(&xml)?)?;
+    let shared = effects(&xml)?.review().clone();
+    let baseline = || parent.load(fresh()?, source(&xml)?, &shared);
+    let book = baseline()?;
+    assert!(scene(&book, "hidden-room").is_err());
+    let plan = scene(&book, kind)?;
+    let preview = plan.review().clone();
+    assert_eq!(preview["version"], 22);
+    assert_eq!(preview["trials"][0]["shared_plan"], shared["plan_id"]);
+    assert_eq!(preview["shared_version"], 19);
+    assert_eq!(preview["controls"], 7);
+    assert_eq!(preview["grid_requests"], 22);
+    // Includes an insertion mismatch on the last control, a changed
+    // meter, an unrelated setting, and a failed final reversal.
+    for (step, index) in [(1, 18), (2, 19), (3, 16), (22, 18)] {
+        let mut board = EffectBoard::new(FX, true)?;
+        board.drift = Some((step, index));
+        assert!(
+            Archive::default()
+                .record(&mut board, scene(&book, kind)?)
+                .is_err()
+        );
+        assert_eq!((board.inner.edits, board.inner.recalls), (step, 0));
+    }
+    let mut board = EffectBoard::new(FX, true)?;
+    let mut log = Archive::default();
+    let result = log.record(&mut board, plan)?;
+    assert_eq!((board.inner.edits, board.inner.recalls), (22, 2));
+    assert_eq!(result["other_scenes_preserved"], 7);
+    assert_eq!(result["directory_unchanged"], true);
+    assert!(log.load(fresh()?, source(&xml)?, &preview).is_err());
+    for (field, value) in [
+        ("version", json!(20)),
+        ("kind", json!("shared")),
+        ("shared_version", json!(17)),
+    ] {
+        let mut tampered = preview.clone();
+        tampered[field] = value;
+        assert!(log.load(baseline()?, source(&xml)?, &tampered).is_err());
+    }
+    let mut tampered = preview.clone();
+    tampered["trials"][0]["shared_plan"] = json!("wrong");
+    assert!(log.load(baseline()?, source(&xml)?, &tampered).is_err());
+    let complete = log.load(book, source(&xml)?, &preview)?;
+    log.rows.pop();
+    assert!(log.load(baseline()?, source(&xml)?, &preview).is_err());
+
+    let row = &complete.tone_models(Some(FX))?["models"][0];
+    assert_eq!(row["catalog_session"]["scene_numeric"], 6);
+    assert_eq!(
+        row["catalog_session"]["scene_choice_keys"],
+        json!(["DYN MODE"])
+    );
+    let base = draft(&complete, FX)?;
+    let mut next = base.clone();
+    for control in row["controls"].as_array().unwrap() {
+        assert_eq!(control["scenes"], true);
+        let key = control["key"].as_str().unwrap();
+        let pair = &control["domain"]["choices"];
+        assert_eq!(pair.as_array().unwrap().len(), 2);
+        next = next
+            .revise(&complete, "R1C1", key, Some('A'), pair[1].clone())?
+            .revise(&complete, "R1C1", key, Some('H'), pair[0].clone())?;
+    }
+    let parsed = crate::tone::Draft::parse(next.yaml()?.as_bytes(), &complete)?;
+    assert_eq!(parsed.id()?, next.id()?);
+    assert!(crate::tone::Draft::parse(next.yaml()?.as_bytes(), &baseline()?).is_err());
+    let result = crate::tone::catalog_session::rehearse(&complete, &base, &parsed)?;
+    assert_eq!(result["revision_requests"], 14);
+    assert_eq!(result["repeat_requests"], 0);
+    let back = parsed.revise(&complete, "R1C1", "DYN MODE", Some('A'), json!("Off"))?;
+    let result = crate::tone::catalog_session::rehearse(&complete, &parsed, &back)?;
+    assert_eq!(result["revision_requests"], 1);
+    assert_eq!(result["repeat_requests"], 0);
+    for (key, value) in [
+        ("DYN MODE", json!("Gate")),
+        ("ATTACK (ms)", json!(201)),
+        ("METER", json!(1)),
+    ] {
+        assert!(
+            parsed
+                .revise(&complete, "R1C1", key, Some('H'), value)
+                .is_err()
+        );
+    }
+    let scope = complete.session_controls(&complete.trial(FX)?)?;
+    assert!(scope.numeric["DYN MODE"].check_scene_step(1.).is_err());
+    assert!(
+        scope.numeric["DYN MODE"]
+            .scene_switch_value(FX, &json!("Gate"))
+            .is_err()
+    );
+    assert!(
+        scope.numeric["DYN DEPTH (dB)"]
+            .check_scene_step(0.42)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn sync_group_pins_each_read_only_dependency_and_only_grants_the_scene_switch() -> Result<()> {
     let xml = fixture(GROUP);
     let fresh = || qc::Catalog::from_target(&synthetic_repo(&xml));
@@ -378,6 +591,177 @@ fn sync_group_pins_each_read_only_dependency_and_only_grants_the_scene_switch() 
         shared
             .load(fresh()?, source(&xml)?, &receipt)
             .and_then(|cat| scene(&cat))
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn parent_scene_requires_a_complete_same_unit_reversal_and_never_touches_hidden_width() -> Result<()>
+{
+    let xml = fixture(PARENT);
+    let fresh = || qc::Catalog::from_target(&synthetic_repo(&xml));
+    let scene = |c: &qc::Catalog| {
+        VerificationPlan::shared_scene_batch(
+            source(&xml)?,
+            8,
+            &[PARENT],
+            "parent-switch",
+            Isolation::default(),
+            c,
+        )
+    };
+    assert!(scene(&fresh()?).is_err());
+    let shared = VerificationPlan::extended(source(&xml)?, 8, &[PARENT], 0, Isolation::default())?;
+    let review = shared.review().clone();
+    let mut parent = Archive::default();
+    parent.record(&mut EffectBoard::new(PARENT, false)?, shared)?;
+    let baseline = || parent.load(fresh()?, source(&xml)?, &review);
+    let book = baseline()?;
+    let plan = scene(&book)?;
+    let preview = plan.review().clone();
+    assert_eq!(preview["version"], 23);
+    assert_eq!(preview["trials"][0]["shared_v6_plan"], review["plan_id"]);
+    assert_eq!(
+        preview["trials"][0]["preserve_shared"][0]["measured_start"],
+        0.375
+    );
+    assert_eq!(preview["grid_requests"], 4);
+    assert_eq!(preview["controls"], 1);
+    assert_eq!(preview["shared_child_writes"], 0);
+    assert!(!book.scene_trial(PARENT, 5));
+    for (n, index) in [(1, 14), (2, 14), (3, 14), (4, 14), (2, 5), (3, 5), (4, 5)] {
+        let mut board = EffectBoard::new(PARENT, true)?;
+        board.drift = Some((n, index));
+        let mut log = Archive::default();
+        assert!(log.record(&mut board, scene(&book)?).is_err());
+        assert_eq!((board.inner.edits, board.inner.recalls), (n, 0));
+        assert!(log.load(baseline()?, source(&xml)?, &preview).is_err());
+    }
+    let mut log = Archive::default();
+    let mut board = EffectBoard::new(PARENT, true)?;
+    log.record(&mut board, plan)?;
+    assert_eq!((board.inner.edits, board.inner.recalls), (4, 2));
+    let complete = log.load(book, source(&xml)?, &preview)?;
+    assert!(complete.scene_trial(PARENT, 5));
+    assert!(!complete.scene_trial(PARENT, 14));
+    let row = &complete.tone_models(Some(PARENT))?["models"][0];
+    assert_eq!(
+        row["catalog_session"]["scene_parent_switch"]["keep_shared_at_insertion"],
+        json!(["STEREO WIDTH"])
+    );
+    let base = draft(&complete, PARENT)?;
+    let next = base.revise(&complete, "R1C1", "PING PONG", Some('B'), json!(true))?;
+    let result = crate::tone::catalog_session::rehearse(&complete, &base, &next)?;
+    assert_eq!(result["repeat_requests"], 0);
+    assert!(
+        base.revise(&complete, "R1C1", "STEREO WIDTH", None, json!(20))
+            .is_err()
+    );
+    assert!(log.load(fresh()?, source(&xml)?, &preview).is_err());
+    let mut altered = preview.clone();
+    altered["version"] = 20.into();
+    assert!(log.load(baseline()?, source(&xml)?, &altered).is_err());
+    let mut altered = preview.clone();
+    altered["trials"][0]["shared_v6_plan"] = "unrelated".into();
+    assert!(log.load(baseline()?, source(&xml)?, &altered).is_err());
+    log.rows.pop();
+    assert!(log.load(baseline()?, source(&xml)?, &preview).is_err());
+    parent.rows.pop();
+    assert!(
+        parent
+            .load(fresh()?, source(&xml)?, &review)
+            .and_then(|c| scene(&c))
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn two_fixed_parents_require_the_same_full_v6_and_stay_shared_on_assignment_and_replay()
+-> Result<()> {
+    let xml = fixture(FIXED);
+    let fresh = || qc::Catalog::from_target(&synthetic_repo(&xml));
+    let scene = |c: &qc::Catalog| {
+        VerificationPlan::shared_scene_batch(
+            source(&xml)?,
+            8,
+            &[FIXED],
+            "fixed-parents",
+            Isolation::default(),
+            c,
+        )
+    };
+    assert!(scene(&fresh()?).is_err());
+    let v6 = VerificationPlan::extended(source(&xml)?, 8, &[FIXED], 0, Isolation::default())?;
+    let receipt = v6.review().clone();
+    let mut shared = Archive::default();
+    shared.record(&mut EffectBoard::new(FIXED, false)?, v6)?;
+    let baseline = || shared.load(fresh()?, source(&xml)?, &receipt);
+    let book = baseline()?;
+    assert!(book.dependent_scene_probes(FIXED).is_err());
+    let plan = scene(&book)?;
+    let preview = plan.review().clone();
+    assert_eq!(preview["version"], 24);
+    assert_eq!(preview["shared_parent_writes"], 0);
+    assert_eq!(preview["trials"][0]["shared_v6_plan"], receipt["plan_id"]);
+    assert_eq!(preview["grid_requests"], 7);
+    assert_eq!(preview["controls"], 2);
+    for (n, index) in [
+        (1, 2),
+        (1, 6),
+        (1, 0),
+        (1, 1),
+        (2, 6),
+        (3, 2),
+        (4, 0),
+        (5, 2),
+        (6, 6),
+        (7, 1),
+    ] {
+        let mut board = EffectBoard::new(FIXED, true)?;
+        board.drift = Some((n, index));
+        let mut log = Archive::default();
+        assert!(log.record(&mut board, scene(&book)?).is_err());
+        assert_eq!((board.inner.edits, board.inner.recalls), (n, 0));
+        assert!(log.load(baseline()?, source(&xml)?, &preview).is_err());
+    }
+    let mut log = Archive::default();
+    let mut board = EffectBoard::new(FIXED, true)?;
+    log.record(&mut board, plan)?;
+    assert_eq!((board.inner.edits, board.inner.recalls), (7, 2));
+    let complete = log.load(book, source(&xml)?, &preview)?;
+    for index in [0, 1] {
+        assert!(complete.scene_trial(FIXED, index));
+    }
+    for index in [2, 6] {
+        assert!(!complete.scene_trial(FIXED, index));
+    }
+    let base = draft(&complete, FIXED)?;
+    let next = base
+        .revise(&complete, "R1C1", "MIX (%)", Some('H'), json!(45))?
+        .revise(&complete, "R1C1", "RATE (%)", Some('C'), json!(53))?;
+    let report = crate::tone::catalog_session::rehearse(&complete, &base, &next)?;
+    assert_eq!(report["repeat_requests"], 0);
+    assert!(
+        next.revise(&complete, "R1C1", "SYNC", None, json!(true))
+            .is_err()
+    );
+    assert!(
+        next.revise(&complete, "R1C1", "OUT MODE", None, json!("Wet/Dry"))
+            .is_err()
+    );
+    assert!(log.load(fresh()?, source(&xml)?, &preview).is_err());
+    let mut altered = preview.clone();
+    altered["version"] = 2.into();
+    assert!(log.load(baseline()?, source(&xml)?, &altered).is_err());
+    log.rows.pop();
+    assert!(log.load(baseline()?, source(&xml)?, &preview).is_err());
+    shared.rows.pop();
+    assert!(
+        shared
+            .load(fresh()?, source(&xml)?, &receipt)
+            .and_then(|c| scene(&c))
             .is_err()
     );
     Ok(())

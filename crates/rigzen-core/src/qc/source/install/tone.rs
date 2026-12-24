@@ -107,6 +107,10 @@ pub(crate) struct Document {
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     catalog_sha256: Option<String>,
+    /// An existing, independently observed selection is the only source of
+    /// these native cells. Their identities confer no plugin entitlement.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    protected_plugins: BTreeMap<String, u32>,
     blocks: BTreeMap<String, Block>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     lanes: BTreeMap<String, Controls>,
@@ -673,6 +677,7 @@ impl Tone {
         })?;
         ensure!(
             doc.catalog_sha256.is_none()
+                && doc.protected_plugins.is_empty()
                 && !doc.lanes.contains_key(catalog_session::stereo::AT)
                 && doc.parallel_r1.is_none()
                 && doc.blocks.values().all(|b| b.sidechain.is_none()),
@@ -723,6 +728,11 @@ impl Tone {
 
     /// Resolve dependencies after the whole revision. A switch and its
     /// dependent value may change together, regardless of input order.
+    pub fn revise_working(&self, edits: &[crate::source::Adjustment]) -> Result<Self> {
+        self.revise_many(edits, &self.1)
+    }
+
+    /// As above, with an operator-supplied microphone map.
     pub fn revise_many(&self, edits: &[crate::source::Adjustment], menus: &MicMap) -> Result<Self> {
         let next = self.0.edited(edits, false)?;
         let validated = Self::parse_with_mics(&serde_json::to_vec(&next)?, menus)?;

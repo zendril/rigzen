@@ -24,6 +24,11 @@ impl Manual {
         self.0.contains_key(&target.address)
     }
 
+    pub(super) fn approved(&self, target: &Target) -> Option<(f32, f32)> {
+        let state = self.0.get(&target.address)?;
+        Some((state.approved.row.value, state.current.row.value))
+    }
+
     pub(super) fn controls(&self, targets: &[Target]) -> Vec<Value> {
         targets.iter().filter_map(|target| {
             let state = self.0.get(&target.address)?;

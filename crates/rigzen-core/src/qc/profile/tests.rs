@@ -141,6 +141,8 @@ fn catalog_overrides_preserve_exclusions_and_special_addresses() {
     reject(|v| v["cabinet"]["factory_selector"]["indices"][0] = json!(2));
     reject(|v| v["cabinet"]["factory_selector"]["measured_pair"]["model"] = json!(12002));
     reject(|v| v["cabinet"]["factory_selector"]["measured_pair"]["index"] = json!(1));
+    reject(|v| v["cabinet_polarity"]["indices"][0] = json!(19));
+    reject(|v| v["cabinet_polarity"]["models"]["32089"][0] = json!(0));
     reject(|v| v["cabinet"]["hidden_room"]["mode"]["index"] = json!(22));
     reject(|v| v["cabinet"]["hidden_room"]["numeric"][1]["skew"] = json!(0.5));
     reject(|v| v["cabinet"]["hidden_room"]["plugins"][0]["sku"] = json!(4));
@@ -151,6 +153,12 @@ fn catalog_overrides_preserve_exclusions_and_special_addresses() {
     reject(|v| v["effects"]["models"]["6001"]["controls"]["12"][1] = json!(0));
     reject(|v| v["effects"]["shapes"][0]["test"] = json!(60));
     reject(|v| v["effects"]["sync_groups"]["6014"]["index"] = json!(2));
+    reject(|v| v["effects"]["fixed_parents"]["7025"]["parents"]["2"]["initial"] = json!(true));
+    reject(|v| {
+        v["effects"]["fixed_parents"]["6030"]["parents"]["8"]["controls"]["7"] = json!("MIX")
+    });
+    reject(|v| v["effects"]["parent_switches"]["1136"]["index"] = json!(2));
+    reject(|v| v["effects"]["parent_switches"]["6004"]["controls"]["14"][2] = json!("4"));
     reject(|v| v["multivoicer"]["interval_indices"][0] = json!(99));
     reject(|v| v["multivoicer"]["intervals"][0]["selected"][0] = json!(29));
 }

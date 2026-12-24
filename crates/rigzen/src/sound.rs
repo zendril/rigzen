@@ -11,6 +11,7 @@ use std::{
 
 mod assistant;
 mod library;
+mod live;
 type Conversation = Session<library::Directory>;
 
 #[derive(clap::Args)]
@@ -30,16 +31,19 @@ pub(crate) struct Inputs {
     /// Serve MCP over stdio instead of reading one JSON request per line.
     #[arg(long)]
     mcp: bool,
+    #[command(flatten)]
+    live: live::Options,
 }
 
 impl Inputs {
     pub(crate) fn run(self) -> Result<()> {
-        let mut session = Session::new(
+        let session = Session::new(
             library::Directory::open(&self.library)?,
             self.ttl_seconds,
             self.allow_library_write,
             self.allow_routing,
         )?;
+        let mut session = self.live.attach(session, self.ttl_seconds)?;
         if self.mcp {
             return assistant::serve(session, self.allow_library_write);
         }
@@ -161,6 +165,12 @@ enum Request {
     Preview(Empty),
     #[serde(rename = "sound_audition")]
     Audition(Audition),
+    #[serde(rename = "sound_live_preview")]
+    LivePreview(Empty),
+    #[serde(rename = "sound_live_apply")]
+    LiveApply(Audition),
+    #[serde(rename = "sound_live_accept")]
+    LiveAccept(Accept),
     #[serde(rename = "sound_simulate_turn")]
     SimulateTurn(Edit),
     #[serde(rename = "sound_refresh")]
@@ -193,6 +203,9 @@ impl Request {
             ),
             Self::Preview(_) => s.preview(),
             Self::Audition(a) => s.audition(&a.preview_id),
+            Self::LivePreview(_) => s.live_preview(),
+            Self::LiveApply(a) => s.live_apply(&a.preview_id),
+            Self::LiveAccept(a) => s.live_accept(&a.audition_id),
             Self::SimulateTurn(a) => s.simulate_turn(a.into()),
             Self::Refresh(a) => s.refresh(a.adopt_manual),
             Self::Accept(a) => s.accept(&a.audition_id),

@@ -390,7 +390,7 @@ pub(super) struct Editor {
     count: usize,
     current: Tone,
     allow_inserts: bool,
-    expires: std::time::Instant,
+    pub(super) expires: std::time::Instant,
 }
 
 impl Editor {

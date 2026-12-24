@@ -4,6 +4,7 @@
 use super::{Library, LiveRequest, LiveSession, LiveTone, apply};
 use anyhow::{Context, Result, ensure};
 use rigzen_core::h90::install::LiveChange;
+use rigzen_core::sound::session::live as sound;
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -174,6 +175,17 @@ struct Journal {
 }
 
 impl Journal {
+    fn new(root: PathBuf) -> Result<Self> {
+        ensure!(cfg!(windows), "live H90 editing requires Windows");
+        crate::stage::create(&root)?;
+        Ok(Self {
+            root,
+            completed: 0,
+            pending: None,
+            stopped: false,
+        })
+    }
+
     fn prepare(&mut self, request: LiveRequest, report: &Value) -> Result<()> {
         ensure!(
             !self.stopped,
@@ -333,6 +345,80 @@ struct Server {
     tool_router: ToolRouter<Self>,
 }
 
+/// The caller supplies startup paths only. Reuse the original selection
+/// replay, revision sequence, single-use journal and delivery markers.
+pub(crate) fn attach_sound(
+    source: &Path,
+    library: &Path,
+    selection: &Path,
+    history: &[PathBuf],
+    out: PathBuf,
+) -> Result<Box<dyn sound::Editor>> {
+    let (session, library) = super::open(&crate::read(source)?, library, selection, history)?;
+    let editor = State {
+        session,
+        library,
+        initial_history: history.len(),
+        journal: Some(Journal::new(out)?),
+    };
+    Ok(Box::new(editor))
+}
+
+impl sound::Editor for State {
+    fn stopped(&self) -> bool {
+        self.journal.as_ref().is_none_or(|log| log.stopped)
+    }
+
+    fn preview(&mut self, intent: sound::Intent<'_>) -> Result<sound::Preview> {
+        let observed = self.refresh()?;
+        let (request, pending_manual_changes) = intent.h90_request(&self.session, &self.library)?;
+        let log = self.journal.as_mut().context("missing H90 journal")?;
+        let history = self.initial_history + log.completed;
+        let revision = super::plan(&self.session, &request, history)?;
+        ensure!(
+            history + usize::from(!revision.is_empty()) < super::MAX_HISTORY - 1,
+            "reserve H90 history for acceptance and restoration"
+        );
+        let plan = revision.preview_with_saving(&self.session, &self.library)?;
+        ensure!(
+            plan["save_projection"]["status"] != "working_only",
+            "the selected H90 edit has no independent program projection"
+        );
+        log.prepare(request, &plan)?;
+        Ok(sound::Preview {
+            plan,
+            pending_manual_changes,
+            refresh: Some(observed),
+        })
+    }
+
+    fn apply(&mut self, id: &str, expires: std::time::Instant) -> Result<Value> {
+        let log = self.journal.as_mut().context("missing H90 journal")?;
+        let history = self.initial_history + log.completed;
+        log.deliver(id, |request, path| {
+            super::apply_before(&mut self.session, request, history, id, path, Some(expires))
+        })
+    }
+
+    fn program_review(&self) -> Result<Value> {
+        let tone = LiveTone::parse(&serde_json::to_vec(&self.session.tone()?["definition"])?)?;
+        self.session.resolve_program(&self.library, &tone, None)
+    }
+
+    fn accept(&mut self, review_id: Option<&str>) -> Result<String> {
+        let id = review_id.context("missing H90 acceptance review")?;
+        let tone = LiveTone::parse(&serde_json::to_vec(&self.session.tone()?["definition"])?)?;
+        self.refresh()?;
+        let resolved = self
+            .session
+            .resolve_program(&self.library, &tone, Some(id))?;
+        Ok(resolved["yaml"]
+            .as_str()
+            .context("missing independent H90 program")?
+            .to_owned())
+    }
+}
+
 type Response = std::result::Result<CallToolResult, ErrorData>;
 
 impl Server {
@@ -490,18 +576,7 @@ pub(super) async fn serve(
     output: Option<PathBuf>,
 ) -> Result<()> {
     let tool_router = routes(output.is_some());
-    let journal = if let Some(root) = output {
-        ensure!(cfg!(windows), "live H90 editing requires Windows");
-        crate::stage::create(&root)?;
-        Some(Journal {
-            root,
-            completed: 0,
-            pending: None,
-            stopped: false,
-        })
-    } else {
-        None
-    };
+    let journal = output.map(Journal::new).transpose()?;
     let server = Server {
         state: Mutex::new(State {
             session,

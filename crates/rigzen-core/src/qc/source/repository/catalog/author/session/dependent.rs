@@ -42,6 +42,89 @@ impl Catalog {
         self.scene_dependents(id, true, None)
     }
 
+    /// Keep the legacy single-parent approval unchanged. A v24 trial must
+    /// account for every reviewed child of both parents, all active at
+    /// insertion and reversed under one complete v6 approval on this QC.
+    pub(in crate::qc) fn fixed_parent_probes(
+        &self,
+        id: u32,
+    ) -> Result<(Vec<verification::Probe>, String)> {
+        let rule = RULES
+            .effects
+            .fixed_parents
+            .get(&id)
+            .context("no reviewed pair of fixed QC parents for this block")?;
+        let index = &self.0.definitions;
+        let model = index.models.get(&id).context("missing QC model")?;
+        let params = index.layout(id, &mut vec![])?;
+        ensure!(
+            model.category == id / 1000
+                && model.metadata.is_empty()
+                && model.parent.is_none()
+                && model.plugin == rule.package.map(|p| p[0])
+                && model.sku == rule.package.map(|p| p[1])
+                && params.len() == rule.count
+                && rule.parents.len() == 2,
+            "wrong QC fixed-parent layout or package"
+        );
+        let mut proof = None;
+        let mut probes = Vec::new();
+        for (&at, parent) in &rule.parents {
+            let switch = params[at];
+            let (on, off) = if parent.initial {
+                ("toggleOn", "toggleOff")
+            } else {
+                ("toggleOff", "toggleOn")
+            };
+            ensure!(
+                switch.name == parent.name
+                    && switch.kind == "switch"
+                    && switch.fields.get("stepNames") == Some(&parent.steps)
+                    && switch.default.as_deref() == Some(if parent.initial { "1" } else { "0" })
+                    && !switch.fields.contains_key("toggleOn")
+                    && !switch.fields.contains_key("toggleOff"),
+                "wrong fixed QC parent switch"
+            );
+            for i in parent.controls.keys().copied().chain([at]) {
+                let p = params[i];
+                ensure!(
+                    p.replace.is_none()
+                        && !p.fields.contains_key("hidden")
+                        && !p.fields.contains_key("toggleStep")
+                        && p.fields.get("dynamic").is_none_or(|s| s == "false"),
+                    "hidden or dynamic QC fixed-parent control"
+                );
+            }
+            let (children, approval) = self.scene_dependents(id, false, Some(at))?;
+            ensure!(
+                proof.as_ref().is_none_or(|old| old == &approval)
+                    && children.len() == parent.controls.len(),
+                "need both QC shared parents and every reviewed active child in the same complete v6 trial"
+            );
+            for p in &children {
+                let child = params[p.index];
+                let gate = p.gate.as_ref().context("missing QC fixed parent")?;
+                ensure!(
+                    parent.controls.get(&p.index) == Some(&p.key)
+                        && matches!(child.kind.as_str(), "float" | "rotarySwitch")
+                        && child.fields.get(on) == Some(&at.to_string())
+                        && !child.fields.contains_key(off)
+                        && p.second_gate.is_none()
+                        && gate.index == at
+                        && gate.key == parent.name
+                        && gate.initial.to_bits() == f32::from(u8::from(parent.initial)).to_bits(),
+                    "changed QC fixed-parent relationship"
+                );
+            }
+            proof = Some(approval);
+            probes.extend(children);
+        }
+        Ok((
+            probes,
+            proof.context("missing QC fixed-parent verification")?,
+        ))
+    }
+
     pub(super) fn scene_dependents(
         &self,
         id: u32,

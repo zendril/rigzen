@@ -30,7 +30,7 @@ struct Group {
     entries: Vec<MidiMessage>,
 }
 
-pub(super) fn check(message: MidiMessage) -> Result<()> {
+pub(in crate::qc) fn check(message: MidiMessage) -> Result<()> {
     ensure!(
         message.kind == 3
             && (1..=16).contains(&message.channel)

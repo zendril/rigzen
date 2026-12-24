@@ -435,6 +435,13 @@ fn deployment_reviews_a_fixed_private_layout_over_cli_and_mcp() {
         "--sound",
         "room",
     ];
+    for extra in [
+        ["--qc-history", "evidence"],
+        ["--qc-source", "collection"],
+        ["--qc-preset", "pair"],
+    ] {
+        f.fail(&[&flags[..3], &extra].concat(), "required arguments");
+    }
     let report = f.json(&flags);
     assert_eq!(report["format"], "rigzen.deployment-plan");
     assert_eq!(report["summary"]["proposed_creates"], 1);

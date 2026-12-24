@@ -158,7 +158,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Start one offline QC or H90 conversation over JSON lines or MCP.
+    /// Start a QC or H90 library conversation, offline unless attached to an authorized working session.
     Sound(Box<sound::Inputs>),
     /// Manage and review device support data offline.
     Profiles(Box<profiles::Inputs>),

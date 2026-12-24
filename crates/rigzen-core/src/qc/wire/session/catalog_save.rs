@@ -1,11 +1,14 @@
 //! Native QC CREATE from the selected catalog session only. Each transition
-//! is journaled and guarded on the same exclusive handle. No upload,
-//! overwrite, MIDI, automatic retry or attempted rollback.
+//! is journaled and guarded on an exclusive handle. Paired variation
+//! selections release the QC between independent H90 checks. No upload,
+//! overwrite, direct MIDI sends, automatic retry or attempted rollback.
 mod plan;
 mod reopened;
 mod variation;
 pub use reopened::{ReopenStep, read_reopened, update_reopened};
-pub use variation::{VariationEvidence, VariationPlan, VariationStep, save_variation};
+pub use variation::{
+    VariationEvidence, VariationPlan, VariationRig, VariationStep, save_variation,
+};
 #[cfg(test)]
 mod tests;
 

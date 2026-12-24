@@ -17,6 +17,28 @@ fn change(files: &mut Files, section: &str, edit: impl FnOnce(&mut Value)) {
 }
 
 #[test]
+fn a_position_warning_requires_both_a_loss_and_a_representable_example() {
+    for (field, value) in [
+        ("failed", json!(54)),
+        ("exact_alternative", json!(55)),
+        ("exact_alternative", json!(100)),
+        ("observed_side", json!("C")),
+    ] {
+        let mut files = defaults();
+        change(&mut files, "domains", |rows| {
+            let row = rows
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|r| r["algorithm"] == "Flanger" && r["label"] == "Speed Mod")
+                .unwrap();
+            row["position_rounding"][field] = value;
+        });
+        assert!(validate(&files).is_err(), "invalid {field} accepted");
+    }
+}
+
+#[test]
 fn defaults_and_normalized_sections_are_valid() -> Result<()> {
     let mut files = defaults();
     validate(&files)?;
@@ -259,4 +281,76 @@ fn guarded_positions_require_the_matching_firmware_key_and_live_rule() {
         v["firmware"] = json!("different")
     });
     assert!(validate(&files).is_err());
+}
+
+#[test]
+fn object_grid_trials_cannot_grant_a_native_or_menu_edit() {
+    for (path, value) in [
+        ("/guarded_save", json!("Tracking-obj")),
+        ("/display_input", json!(true)),
+        ("/probe", json!("time")),
+        ("/object_grid/key", json!("Other")),
+        ("/object_grid/side", json!("C")),
+        ("/object_grid/ticks", json!(3)),
+        ("/object_grid/maximum", json!(1)),
+        ("/object_grid/section", json!("")),
+        ("/object_grid/labels", json!("Poly,Poly")),
+    ] {
+        let mut files = defaults();
+        change(&mut files, "domains", |v| {
+            let t = v
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|row| row["object_grid"]["key"] == "Tracking")
+                .unwrap();
+            if path.starts_with("/object_grid/") {
+                *t.pointer_mut(path).unwrap() = value;
+            } else {
+                t[&path[1..]] = value;
+            }
+        });
+        assert!(validate(&files).is_err(), "{path}");
+    }
+}
+
+#[test]
+fn grid_trials_cannot_enable_ordinary_or_protected_fields() {
+    for (key, value) in [
+        (
+            "grid_trial",
+            json!({"key":"scal","ticks":11,"payload_sync":true}),
+        ),
+        (
+            "grid_trial",
+            json!({"key":"key_","ticks":2,"payload_sync":true}),
+        ),
+        ("grid_trial", json!({"key":"key_","ticks":11})),
+        ("bounds", Value::Null),
+        ("guarded_save", json!("key_")),
+        ("display_input", json!(true)),
+        ("probe", json!("object")),
+    ] {
+        let mut files = defaults();
+        change(&mut files, "domains", |v| {
+            let trial = v
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|r| r["algorithm"] == "Diatonic" && r["index"] == 9)
+                .unwrap();
+            trial[key] = value;
+        });
+        assert!(validate(&files).is_err(), "{key}");
+    }
+    for (key, value) in [
+        ("tempo_mode", json!(true)),
+        ("selectors", json!({"key_":1})),
+        ("preserved_expression", json!(["key_"])),
+        ("controllers", json!({"key_":[2]})),
+    ] {
+        let mut files = defaults();
+        change(&mut files, "native_legacy", |v| v["Diatonic"][key] = value);
+        assert!(validate(&files).is_err(), "{key}");
+    }
 }

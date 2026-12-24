@@ -618,6 +618,39 @@ impl Sample {
             }
     }
 
+    /// For an object grid compare the original typed metadata, including
+    /// both titles, the entire ordered list and its untrimmed display.
+    pub(in crate::h90) fn object_grid_metadata(
+        &self,
+        grid: &crate::h90::profile::ObjectGrid,
+        label: &str,
+    ) -> bool {
+        let p = &self.properties;
+        let raw = |key| match p.get(&key) {
+            Some(Property::Text(Some(s))) => Some(s.as_str()),
+            _ => None,
+        };
+        self.position_shape()
+            && p.len() == 19
+            && raw(-65536) == Some(label)
+            && raw(3) == Some(label)
+            && raw(-65526).and_then(|s| s.strip_suffix("-obj")) == Some(grid.key)
+            && raw(-65531) == Some(grid.key)
+            && raw(-65530) == Some("%s %+3.0f%%")
+            && raw(-65529) == Some(grid.labels)
+            && raw(-65515) == Some(grid.section)
+            && raw(2).is_some_and(|display| grid.labels.split(',').any(|s| s == display))
+            && p.get(&-65520) == Some(&Property::Integer(31))
+            && [-65518, -65514]
+                .iter()
+                .all(|k| p.get(k) == Some(&Property::Integer(3)))
+            && [-65535, -65532]
+                .iter()
+                .all(|k| p.get(k) == Some(&Property::Float(0)))
+            && p.get(&-65534) == Some(&Property::Float(f32::from(grid.maximum).to_bits()))
+            && p.get(&-65533) == Some(&Property::Float((1. / f32::from(grid.ticks)).to_bits()))
+    }
+
     pub(in crate::h90) fn time_subdivision(&self) -> Option<u32> {
         match (
             self.row.widget,

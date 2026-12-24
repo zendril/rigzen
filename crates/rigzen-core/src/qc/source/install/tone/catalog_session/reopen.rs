@@ -8,6 +8,7 @@ use crate::qc::{
 };
 
 mod adopt;
+mod plugins;
 
 // A variation receives its own verified recall. Its inherited, opaque
 // baseline still does not establish new insertion defaults.
@@ -19,6 +20,7 @@ enum Baseline {
 }
 
 pub struct SavedTone {
+    pub(crate) visit_edits: Option<usize>,
     pub(crate) variation_source: Option<&'static str>,
     pub(crate) last_structure: Option<&'static str>,
     baseline: Baseline,
@@ -29,6 +31,9 @@ pub struct SavedTone {
 }
 
 pub struct Reopened {
+    // Derived during replay only. Keep the journal identity stable.
+    original_receipt: Option<String>,
+    verified_edits: usize,
     baseline: Baseline,
     bound: Binding,
     defaults: Settings,
@@ -100,6 +105,7 @@ impl SavedTone {
             "the recalled QC settings do not match the saved definition"
         );
         Ok(Self {
+            visit_edits: None,
             last_structure: None,
             variation_source: None,
             baseline,
@@ -108,6 +114,30 @@ impl SavedTone {
             recalled,
             receipt,
         })
+    }
+
+    /// Attach one replayed visit to the exact original or variation. A
+    /// confirmation with no settings requests proves reopening only.
+    pub fn with_visit(mut self, visit: &Reopened, catalog: &Catalog) -> Result<Self> {
+        let repeat = visit.preview_cached(visit.draft(), catalog)?;
+        ensure!(
+            self.visit_edits.is_none()
+                && visit.original_receipt.as_ref()
+                    == Some(&digest(&serde_json::to_vec(&self.receipt)?))
+                && pin(&self.recalled)? == pin(&visit.source)?
+                && visit.pending == json!([])
+                && repeat["can_apply"] == true
+                && repeat["request_count"] == 0
+                && repeat["pending_manual_changes"] == json!([])
+                && visit
+                    .bound
+                    .saved_route(visit.current.working_grid())?
+                    .as_ref()
+                    == self.receipt.get("checked_route"),
+            "expected a matching QC reopen with a verified route and no pending changes"
+        );
+        self.visit_edits = Some(visit.verified_edits);
+        Ok(self)
     }
 
     pub fn receipt(&self) -> &Value {
@@ -204,6 +234,8 @@ impl SavedTone {
             pin(&second)?,
         ))?);
         Ok(Reopened {
+            original_receipt: Some(digest(&serde_json::to_vec(&self.receipt)?)),
+            verified_edits: 0,
             baseline: self.baseline,
             bound: self.bound,
             defaults: self.defaults,
@@ -224,6 +256,7 @@ impl Reopened {
     }
 
     pub fn resolve_sound(&self, expected: &str) -> Result<super::super::Resolution> {
+        self.require_portable()?;
         ensure!(
             self.pending == json!([])
                 && self.actual == self.bound.requested(&self.defaults)
@@ -253,6 +286,27 @@ impl Reopened {
     }
     pub fn start_id(&self) -> &str {
         &self.start_id
+    }
+
+    fn describe_preserved(&self, report: &mut Value) -> Result<()> {
+        if self.baseline == Baseline::Insertion {
+            return Ok(());
+        }
+        self.describe_plugins(report);
+        let grid = crate::qc::decode_binary(self.source.working_grid())?;
+        if !grid.stomp_mode_assignments.is_empty() {
+            report["preserved_primary_latches"] = json!({
+                "count":grid.stomp_mode_assignments.len(), "editable":false, "included_in_draft":false
+            });
+        }
+        if let Some(pc) = self.source.preserved_load(self.name())? {
+            report["preserved_on_load"] = json!({
+                "channel":pc.channel,"program_change":pc.param3,"bank_select":false,
+                "editable":false,"included_in_draft":false,"requires_paired_variation":true,
+                "preset_load_can_discard_unsaved_h90_edits":true
+            });
+        }
+        Ok(())
     }
 
     pub fn status(&self) -> Result<Value> {
@@ -291,6 +345,7 @@ impl Reopened {
         if let Some(route) = self.bound.saved_route(self.current.working_grid())? {
             value["checked_route"] = route;
         }
+        self.describe_preserved(&mut value)?;
         self.bound.pin_mic_scope(&mut value)?;
         Ok(value)
     }
@@ -302,6 +357,7 @@ impl Reopened {
         observed: &CreatedGrid,
     ) -> Result<(Binding, Delta)> {
         catalog.check_trial_device(observed.device())?;
+        self.check_plugins(observed)?;
         let next = self.bound.continuation(draft, catalog, Purpose::Working)?;
         ensure!(
             self.bound.saved_route(observed.working_grid())?
@@ -328,7 +384,9 @@ impl Reopened {
             observed.working_grid(),
             Some(catalog),
         )?;
+        self.check_plugin_revision(&next, &delta, &actual)?;
         let review = &mut delta.review;
+        self.describe_preserved(review)?;
         review["mode"] = "qc_reopened".into();
         review["position"] = self.position().into();
         review["revision"] = self
@@ -406,6 +464,7 @@ impl Reopened {
         catalog: &Catalog,
         name: &str,
     ) -> Result<Draft> {
+        self.require_portable()?;
         ensure!(
             self.current.dirty()
                 && self.revision > 0
@@ -479,6 +538,7 @@ impl ReopenedUpdate {
     pub(in crate::qc) fn begin(&mut self, id: &str, sample: CreatedGrid) -> Result<()> {
         self.require_preview(id)?;
         ensure!(!self.begun, "QC update already attempted");
+        self.session.check_plugins(&sample)?;
         self.observed
             .confirm_reopened(&sample, &self.next.draft.doc.name)?;
         self.observed = sample;
@@ -511,6 +571,7 @@ impl ReopenedUpdate {
     }
     pub(in crate::qc) fn accept(&mut self, after: CreatedGrid) -> Result<()> {
         let step = self.step()?;
+        self.session.check_plugins(&after)?;
         self.observed
             .reopened_successor(&after, &self.next.draft.doc.name, step.next_scene())?;
         step.compare(
@@ -528,6 +589,7 @@ impl ReopenedUpdate {
             self.begun && self.completed == self.count() && self.observed.scene() == 'A',
             "incomplete reopened QC revision"
         );
+        self.session.check_plugins(&independent)?;
         self.observed
             .reopened_successor(&independent, &self.next.draft.doc.name, 'A')?;
         self.session.check_marker(&self.observed, &independent)?;
@@ -543,7 +605,18 @@ impl ReopenedUpdate {
         report["working_sha256"] = digest(independent.working_grid()).into();
         report["directory_unchanged"] = true.into();
         report["preset_switched"] = false.into();
+        let edits = self
+            .delta
+            .steps
+            .iter()
+            .filter(|s| !matches!(s, Step::Select { .. }))
+            .count();
         let result = Reopened {
+            verified_edits: self
+                .session
+                .verified_edits
+                .checked_add(edits)
+                .context("too many QC edits")?,
             bound: self.next,
             current: independent,
             revision: self.session.revision + 1,

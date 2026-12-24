@@ -9,6 +9,9 @@ use crate::h90::{
 #[path = "assignment_layout.rs"]
 mod layout;
 pub(super) use layout::revise;
+#[path = "portable_assignment.rs"]
+mod independent;
+pub(super) use independent::{controller_assignments, revise_file};
 
 #[cfg(test)]
 #[path = "native_assignment_tests.rs"]
@@ -497,14 +500,36 @@ pub(super) fn replace(effect: &mut Effect, side: char, bank: &Bank) -> Result<()
     let Some(overrides) = &bank.assignments else {
         return Ok(());
     };
+    if overrides.values().any(|value| {
+        matches!(
+            value,
+            Assignment::Add { .. } | Assignment::Remove { .. } | Assignment::Restore { .. }
+        )
+    }) {
+        ensure!(
+            bank.reference.is_some(),
+            "choose an H90 library reference before editing assignments"
+        );
+    }
+    rewrite(effect, side, &bank.algorithm, overrides)
+}
+
+// The library path checks its pin above. The independent file path checks
+// a complete program and each requested prior record before entering here.
+fn rewrite(
+    effect: &mut Effect,
+    side: char,
+    algorithm: &str,
+    overrides: &BTreeMap<String, Assignment>,
+) -> Result<()> {
     ensure!(
         !overrides.is_empty(),
         "expected at least one native H90 assignment"
     );
-    let models = editable(&bank.algorithm, side, effect)
-        .context("no verified assignments on this H90 library reference")?;
+    let models =
+        editable(algorithm, side, effect).context("no verified assignments on this H90 effect")?;
     let empty =
-        vacant(&bank.algorithm, side, effect).context("unverified H90 assignment destinations")?;
+        vacant(algorithm, side, effect).context("unverified H90 assignment destinations")?;
     let mut revised = effect.clone();
     let raw = revised
         .payload
@@ -521,15 +546,6 @@ pub(super) fn replace(effect: &mut Effect, side: char, bank: &Bank) -> Result<()
                 "no unique matching H90 assignment at {side}.{label}. Check editable_assignments and addable_assignments"
             )
         };
-        if matches!(
-            value,
-            Assignment::Add { .. } | Assignment::Remove { .. } | Assignment::Restore { .. }
-        ) {
-            ensure!(
-                bank.reference.is_some(),
-                "choose an H90 library reference before editing assignments"
-            );
-        }
         match value {
             Assignment::Restore { restore: true } => {
                 ensure!(slot.is_some() || vacant.is_some(), "{}", missing());
@@ -584,7 +600,7 @@ pub(super) fn replace(effect: &mut Effect, side: char, bank: &Bank) -> Result<()
     }
     ensure!(revised.assignments.len() <= 128, "too many H90 assignments");
     let checked =
-        editable(&bank.algorithm, side, &revised).context("unverified revised H90 assignments")?;
+        editable(algorithm, side, &revised).context("unverified revised H90 assignments")?;
     ensure!(
         checked.keys().copied().eq(expected),
         "H90 assignment readback mismatch"

@@ -254,7 +254,7 @@ impl Archive {
         };
         self.record(board, plan)
     }
-    fn record(&mut self, board: &mut Cabinet<'_>, plan: VerificationPlan) -> Result<Value> {
+    fn record(&mut self, board: &mut impl Transport, plan: VerificationPlan) -> Result<Value> {
         let approval = plan.review()["plan_id"].as_str().unwrap().to_owned();
         verify_models(board, plan.approve(&approval)?, |mut event, observation| {
             let n = self.events.len() + 1;

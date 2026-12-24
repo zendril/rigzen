@@ -155,7 +155,18 @@ fn inserted_and_measured_scene_trials_are_explicit() {
     ] {
         assert!(parse(&["--inserted-bypass", arg]).is_err());
     }
-    for kind in ["shared-bypass", "shared", "activated", "sync", "sync-group"] {
+    for kind in [
+        "shared-bypass",
+        "shared",
+        "activated",
+        "sync",
+        "sync-group",
+        "parent-switch",
+        "fixed-parents",
+        "cabinet-phi",
+        "hidden-room",
+        "hidden-effects",
+    ] {
         assert!(parse(&["--scene-batch", kind]).is_err());
         assert!(parse(&["--scene-batch", kind, "--evidence", "shared"]).is_ok());
         for flag in ["--library", "--catalog", "--revision", "--restore-retained"] {

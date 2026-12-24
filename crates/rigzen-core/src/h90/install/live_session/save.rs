@@ -17,6 +17,8 @@ mod measured;
 mod recall_checks;
 #[path = "recall_comparison.rs"]
 mod recall_comparison;
+#[path = "taper.rs"]
+mod taper;
 #[path = "save_time.rs"]
 mod timing;
 
@@ -95,15 +97,7 @@ impl LiveSession {
         self.draft_source(&changes)
     }
 
-    /// Review the complete working sound, including protected hand edits.
-    /// Acceptance needs an unchanged, independently journaled refresh after
-    /// this review. It never releases protections or authorizes persistence.
-    pub fn resolve_program(
-        &self,
-        library: &Library,
-        tone: &LiveTone,
-        accept: Option<&str>,
-    ) -> Result<Value> {
+    fn reviewed_draft(&self, library: &Library, tone: &LiveTone) -> Result<(NativeDraft, Value)> {
         let writer = self.writer(library)?;
         let changes = self.changed_settings()?;
         let (draft, summary) = if changes.is_empty() {
@@ -121,6 +115,70 @@ impl LiveSession {
             let evidence = self.save_evidence(&self.current.inventory, &draft)?;
             (draft, evidence["changes"].clone())
         };
+        Ok((draft, summary))
+    }
+
+    /// Translate display controls using only the checked, unique native
+    /// binding for this side and this freshly observed program. A protected
+    /// manual value may match the request, or be left in place, never sent.
+    pub(crate) fn sound_request(
+        &self,
+        library: &Library,
+        desired: &crate::h90::tone::PortableProgram,
+    ) -> Result<(LiveRequest, Value)> {
+        let live = LiveTone::parse(&serde_json::to_vec(&self.tone()?["definition"])?)?;
+        let (draft, _) = self.reviewed_draft(library, &live)?;
+        let mut changes = Vec::new();
+        let mut pending = Vec::new();
+        for edit in draft.portable()?.working_changes(desired)? {
+            let side: char = edit.at.parse()?;
+            let mut hits = self
+                .targets
+                .iter()
+                .filter(|t| t.side == side && t.draft_control == Some(edit.control.as_str()));
+            let target = hits
+                .next()
+                .with_context(|| format!("no live H90 control {side}.{}", edit.control))?;
+            ensure!(hits.next().is_none(), "ambiguous H90 working control");
+            let next = edit
+                .value
+                .as_f64()
+                .context("expected a numeric H90 control")? as f32;
+            if let Some((approved, current)) = self.manual.approved(target) {
+                ensure!(
+                    approved == next,
+                    "manual H90 conflict on {side}.{} with previous value {approved}, working {current}, requested {next}",
+                    target.control
+                );
+                pending.push(json!({"side":side, "control":edit.control,
+                    "previous":approved,"working":current,"requested":next}));
+                continue;
+            }
+            changes.push(definition::observed(target, next)?);
+        }
+        let request = if changes.is_empty() {
+            let repeat = self.tone_request(&live)?;
+            ensure!(
+                self.plan(&repeat)?.is_empty(),
+                "expected a matching H90 readback"
+            );
+            repeat
+        } else {
+            LiveRequest::Change { changes }
+        };
+        Ok((request, Value::Array(pending)))
+    }
+
+    /// Review the complete working sound, including protected hand edits.
+    /// Acceptance needs an unchanged, independently journaled refresh after
+    /// this review. It never releases protections or authorizes persistence.
+    pub fn resolve_program(
+        &self,
+        library: &Library,
+        tone: &LiveTone,
+        accept: Option<&str>,
+    ) -> Result<Value> {
+        let (draft, summary) = self.reviewed_draft(library, tone)?;
         let mut resolved = draft.resolved_program()?;
         let revision = if accept.is_some() {
             self.rechecked_revision
@@ -566,6 +624,29 @@ pub struct LiveSaved<'a> {
     names: [String; 2],
 }
 
+/// A selected program and matching notifications are prerequisites for
+/// either a Rigzen save comparison or an independent reference audit.
+fn checked_library_selection(
+    slot: u8,
+    plan: &Selection<'_>,
+    log: &RecallObservation,
+    read: &WorkingObservation,
+    snapshot: &[u8],
+    events: &[u8],
+) -> Result<Value> {
+    let mut report = plan.verify(log)?;
+    let feedback = log.after.check_library_events(slot, snapshot, events)?;
+    ensure!(
+        feedback["working_body_match"] == true
+            && feedback["property_value_match"] == true
+            && read.matches_clean(&log.after, slot)?
+            && read.inventory.edit_marker.is_none(),
+        "missing independent clean H90 recall or matching notifications"
+    );
+    report["feedback"] = feedback;
+    Ok(report)
+}
+
 impl<'a> LiveSaved<'a> {
     pub(in crate::h90::install) fn verified(
         session: &'a LiveSession,
@@ -610,20 +691,7 @@ impl<'a> LiveSaved<'a> {
         snapshot: &[u8],
         events: &[u8],
     ) -> Result<Value> {
-        let mut report = plan.verify(log)?;
-        let feedback = log
-            .after
-            .check_library_events(self.slot, snapshot, events)?;
-        ensure!(
-            feedback["working_body_match"] == true
-                && feedback["property_value_match"] == true
-                && read.inventory.fingerprint()? == log.after.fingerprint()?
-                && read.slot == self.slot
-                && read.working.edit_marker.is_none()
-                && read.inventory.edit_marker.is_none(),
-            "missing independent clean H90 recall or matching notifications"
-        );
-        report["feedback"] = feedback;
+        let mut report = checked_library_selection(self.slot, plan, log, read, snapshot, events)?;
         report["save_id"] = self.receipt["save_id"].clone();
         Ok(report)
     }

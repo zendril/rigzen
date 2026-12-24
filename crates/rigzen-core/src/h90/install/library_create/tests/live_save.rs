@@ -77,6 +77,54 @@ fn edited() -> Result<(Library, LiveSession, LiveTone, Playlist)> {
 }
 
 #[test]
+fn inventory_separates_independent_bindings_from_example_actions() -> Result<()> {
+    use crate::inventory::{Builder, Query};
+    let (library, clean, _) = open()?;
+    let mut builder = Builder::new(None)?;
+    // Only the checked authoring library is needed for declarations.
+    // No exercised selection or verified playback feeds this inventory.
+    builder.authoring_library(&clean, &library, &library)?;
+    let result = builder.finish()?;
+    let header = result.summary();
+    assert_eq!(header["h90"]["examples"], 0);
+    assert_eq!(header["kinds"]["h90_assignment_binding"], 11);
+    assert!(header["kinds"]["h90_assignment"].as_u64().unwrap() > 0);
+    let rows = result.query(Query {
+        kind: Some("h90_assignment_binding"),
+        ..Default::default()
+    })?;
+    for row in rows["rows"].as_array().unwrap() {
+        assert_eq!(row["stages"]["author"], "partial");
+        for stage in ["live", "reverse", "save", "recall"] {
+            assert_eq!(row["stages"][stage], "unverified");
+        }
+        let info = &row["evidence"];
+        assert_eq!(info["requires_matching_layout"], true);
+        assert_eq!(info["file_only"], true);
+        assert_eq!(info["working_write"], false);
+        assert_eq!(info["normalized_endpoints"], json!([0, 1]));
+        assert!(info.get("current").is_none() && info.get("example").is_none());
+        assert!(
+            !header["queue"]
+                .to_string()
+                .contains(row["id"].as_str().unwrap())
+        );
+    }
+    let midi = result.query(Query {
+        kind: Some("h90_assignment_binding"),
+        search: Some("midi_cc"),
+        ..Default::default()
+    })?;
+    assert_eq!(midi["matches"], 3);
+    for row in midi["rows"].as_array().unwrap() {
+        assert_eq!(row["control"], "Mix");
+        assert_eq!(row["evidence"]["side"], "A");
+        assert_eq!(row["evidence"]["allowed_cc"], json!([20, 21]));
+    }
+    Ok(())
+}
+
+#[test]
 fn inventory_needs_the_original_or_exact_restoration() -> Result<()> {
     let (mut initial, clean, _) = open()?;
     assert!(clean.inventory_pair().is_ok());
@@ -439,6 +487,15 @@ fn compare_clean_recalls_without_replacing_a_failed_saved_edit() -> Result<()> {
         };
     let bad = [(MIX, 31.0_f32.next_up())];
     let first = capture(after, saved.recall()?, &bad)?;
+    let diagnostic = saved.diagnose_recall(&first)?;
+    assert_eq!(diagnostic["recall_verified"], false);
+    assert_eq!(diagnostic["device_writes"], 0);
+    let single = &diagnostic["recall_comparison"];
+    assert_eq!(single["automatic_retry"], false);
+    assert_eq!(single["properties"][0]["pattern"], "single");
+    assert_eq!(single["properties"][0]["adjacent_float"], json!([true]));
+    assert_eq!(single["reads"].as_array().unwrap().len(), 1);
+    assert!(single.get("alternate_audition").is_none());
     let (home, _, _) = observation(after, 99, &[])?;
     let later = |changes: &[([u32; 3], f32)]| {
         capture(&home, review.draft.library_selection(&home, DEST)?, changes)

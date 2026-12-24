@@ -14,7 +14,7 @@ pub(super) struct Part {
     label: String,
     code: u32,
     pub(super) properties: Properties,
-    controls: Settings,
+    pub(super) controls: Settings,
     objects: Vec<NamedObject>,
     assignments: Vec<Controller>,
 }

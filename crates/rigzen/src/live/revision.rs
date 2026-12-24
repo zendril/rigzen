@@ -25,6 +25,7 @@ pub(crate) fn h90_revision(
     mut plan: LiveRevision,
     id: &str,
     dir: &Path,
+    expires: Option<std::time::Instant>,
 ) -> Result<Value> {
     let out = std::path::absolute(dir)?;
     let marker = out
@@ -35,13 +36,23 @@ pub(crate) fn h90_revision(
         !out.try_exists()? && !marker.try_exists()?,
         "existing H90 revision or delivery attempt. Check state before proceeding"
     );
-    let mut io = midi::MidiSession::open()?;
-    let observed = io.read(true, true)?;
+    // No parameter transport is reachable until the preflight, review and
+    // attempt marker below all succeed. Never attach this wording to an
+    // observation made after a possible delivery.
+    let mut io = midi::MidiSession::open()
+        .context("H90 preflight could not open MIDI. No parameter edit was sent")?;
+    let observed = io.read(true, true).context(
+        "H90 preflight read failed. No parameter edit was sent. Check state before continuing",
+    )?;
     let data = serde_json::to_vec_pretty(&observed.report())?;
     let (_, files) = observed.members(&data);
     let members = files.into_iter().map(|(k, v)| (k, v.to_vec())).collect();
     let fresh = WorkingObservation::from_capture(rigzen_core::digest(&data), &members)?;
     plan.authorize(session, id, &fresh)?;
+    ensure!(
+        expires.is_none_or(|at| std::time::Instant::now() < at),
+        "live editing authorization expired during H90 preflight"
+    );
     if plan.is_empty() {
         let mut review = plan.review().clone();
         review["current_observation_verified"] = true.into();

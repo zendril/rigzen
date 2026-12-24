@@ -76,6 +76,10 @@ pub(super) enum Purpose {
 impl Binding {
     pub fn new(draft: &Draft, catalog: &Catalog, purpose: Purpose) -> Result<Self> {
         ensure!(
+            draft.doc.protected_plugins.is_empty(),
+            "protected QC plugins require their original adopted visit"
+        );
+        ensure!(
             draft.doc.blocks.values().all(|b| b.sidechain.is_none()),
             "place and verify the QC blocks first, without an explicit sidechain"
         );
@@ -114,7 +118,7 @@ impl Binding {
                 .collect();
             let bypass = block.bypass.as_ref().and_then(Value::as_bool);
             let mut all = catalog.trial(id)?;
-            let scope = catalog.session_controls(&all)?;
+            let mut scope = catalog.session_controls(&all)?;
             ensure!(
                 matches!(purpose, Purpose::Rehearsal) || !scope.requires_trial,
                 "model {id} requires a completed --evidence model trial on this QC"
@@ -125,8 +129,26 @@ impl Binding {
             );
             coupled.bind(catalog, col, id, &mut values)?;
             catalog.bind_session_values(&mut all, &scope, &values)?;
-            microphones.bind(draft, catalog, col, &all)?;
-            assignments.extend(scenes::Assignment::bind(draft, catalog, col, &scope)?);
+            if draft.doc.protected_plugins.is_empty() {
+                microphones.bind(draft, catalog, col, &all)?;
+                assignments.extend(scenes::Assignment::bind(draft, catalog, col, &scope)?);
+            } else {
+                ensure!(
+                    all.plugin == (draft.doc.protected_plugins.get(name) == Some(&id))
+                        && (!all.plugin || values.is_empty())
+                        && coupled.scope.is_empty()
+                        && values.keys().all(|key| scope
+                            .numeric
+                            .get(key)
+                            .is_some_and(|s| s.measured_numeric())),
+                    "unverified or protected QC plugin setting at {name}"
+                );
+                // Withhold every other field from working, manual and
+                // requested settings. The entire grid stays byte-pinned.
+                all.probes.retain(|p| values.contains_key(&p.key));
+                scope.numeric.retain(|key, _| values.contains_key(key));
+                scope.bypass = false;
+            }
             all.bypass = bypass;
             needs_library |= catalog.bind_assets(&mut all, &block.assets)? > 0;
             for selection in &all.assets {
@@ -161,6 +183,10 @@ impl Binding {
     }
 
     pub fn continuation(&self, draft: &Draft, catalog: &Catalog, purpose: Purpose) -> Result<Self> {
+        ensure!(
+            self.draft.doc.protected_plugins == draft.doc.protected_plugins,
+            "keep the original protected QC plugin identities"
+        );
         self.draft.check_retained(draft)?;
         sidechain::continuation(&self.draft, draft, catalog, purpose)?;
         ensure!(
@@ -236,7 +262,12 @@ impl Binding {
         if !insertion {
             self.check_branches(bytes, false)?;
         }
-        scenes::read_labels(bytes, &mut values, !self.draft.doc.scenes.is_empty())?;
+        if self.draft.doc.protected_plugins.is_empty() {
+            scenes::read_labels(bytes, &mut values, !self.draft.doc.scenes.is_empty())?;
+        } else {
+            // Preserve every label in the original grid, outside the editable scope.
+            scenes::read_labels(bytes, &mut Settings::new(), true)?;
+        }
         Ok(values)
     }
 
@@ -248,7 +279,7 @@ impl Binding {
     ) -> Result<Settings> {
         let mut values = BTreeMap::new();
         for (&column, block) in &self.blocks {
-            if !includes(column) {
+            if !includes(column) || block.plugin && !self.draft.doc.protected_plugins.is_empty() {
                 continue;
             }
             let (row, c) = (usize::from(column.row()), column.column());
@@ -321,7 +352,7 @@ impl Binding {
         }
         for (r, _) in self.draft.doc.splits() {
             let slot = Slot::mixer(r);
-            if includes(slot) {
+            if includes(slot) && self.draft.doc.protected_plugins.is_empty() {
                 self.read_mixer(slot, bytes, insertion, &mut values)?;
             }
         }

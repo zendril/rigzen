@@ -47,8 +47,15 @@ impl CreatedGrid {
     pub(in crate::qc) fn adoption_source(&self, position: u8, name: &str) -> Result<()> {
         self.checked_directory(position, name)?;
         self.reopen_binding(name)?;
-        super::plan::settings(self.working_grid(), name)?;
+        self.preserved_load(name)?;
         Ok(())
+    }
+
+    pub(in crate::qc) fn preserved_load(
+        &self,
+        name: &str,
+    ) -> Result<Option<crate::qc::preset::MidiMessage>> {
+        Ok(super::plan::preserved_settings(self.working_grid(), name)?.1)
     }
 
     pub(in crate::qc) fn reopen_binding(&self, name: &str) -> Result<Binding> {

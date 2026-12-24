@@ -163,6 +163,90 @@ fn drafts_do_not_bypass_standalone_program_validation() {
             .is_some()
         );
     }
+    // File-only controller changes are checked against the same complete
+    // program in both interfaces. A stale batch cannot publish a file.
+    let controllers = &accepted["controller_assignments"];
+    let mix = &controllers["a.assignments"]["controls"]["Mix"];
+    assert_eq!(mix["allowed_cc"], json!([20, 21]));
+    let changes = json!([
+        {"at":"a.assignments","control":"Mix","value":{
+            "expected":mix["current"],"set":{"midi_cc":21,"range":[1,0]}}},
+        {"at":"a.assignments","control":"Decay","value":{
+            "expected":"unassigned","set":{"hot_switch":2,"end":0.5}}},
+        {"at":"b.assignments","control":"Tremolo Speed","value":{
+            "expected":controllers["b.assignments"]["controls"]["Tremolo Speed"]["current"],
+            "set":"unassigned"}}
+    ]);
+    let changed = call("h90_resolve", json!({"definition":yaml,"changes":changes}));
+    assert_eq!(
+        changed,
+        cli(
+            &work,
+            &[
+                "h90-resolve",
+                "accepted.yaml",
+                "--changes",
+                &changes.to_string()
+            ]
+        )
+    );
+    assert_eq!(changed["assignments"], json!([2, 0]));
+    assert_eq!(changed["device_access"], false);
+    let result = cli(
+        &work,
+        &[
+            "h90-resolve",
+            "accepted.yaml",
+            "--changes",
+            &changes.to_string(),
+            "--out",
+            "controllers.yaml",
+        ],
+    );
+    assert_eq!(result["native_sha256"], changed["native_sha256"]);
+    let saved = fs::read_to_string(work.join("controllers.yaml")).unwrap();
+    assert_eq!(changed["yaml"], saved);
+    assert_eq!(
+        cli(&work, &["h90-resolve", "controllers.yaml"]),
+        call("h90_resolve", json!({"definition":saved}))
+    );
+    assert_eq!(
+        call("h90_resolve", json!({"definition":saved,"changes":changes}))["changed"],
+        false
+    );
+    let mut stale = changes.clone();
+    stale[0]["value"]["set"]["range"] = json!([0.25, 0.75]);
+    assert!(
+        call("h90_resolve", json!({"definition":saved,"changes":stale}))
+            .get("error")
+            .is_some()
+    );
+    assert!(
+        !app()
+            .current_dir(&work)
+            .args([
+                "h90-resolve",
+                "controllers.yaml",
+                "--changes",
+                &stale.to_string(),
+                "--out",
+                "conflict.yaml"
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(!work.join("conflict.yaml").exists());
+    assert_eq!(
+        fs::read_to_string(work.join("accepted.yaml")).unwrap(),
+        yaml
+    );
+    assert_eq!(
+        fs::read_to_string(work.join("controllers.yaml")).unwrap(),
+        saved
+    );
+    fs::remove_file(work.join("controllers.yaml")).unwrap();
     fs::remove_file(work.join("accepted.yaml")).unwrap();
     assert!(
         call(

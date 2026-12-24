@@ -5,6 +5,9 @@ use super::*;
 use crate::h90::install::ProgramGoal;
 use crate::{capture::Qc, h90::install::Playlist};
 
+#[cfg(test)]
+mod history_tests;
+
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Debug)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Finding {
@@ -12,6 +15,7 @@ pub(crate) enum Finding {
     Unknown,
     Vacant,
     Matching,
+    RecalledUnchanged,
     ModifiedManaged,
     Unrelated,
     OccupiedUnverified,
@@ -151,6 +155,7 @@ impl Scenario {
 /// report, working snapshot or simulation to a checked device archive.
 pub struct Inventory<'a> {
     qc: BTreeMap<String, &'a Qc>,
+    recalled: Option<Place>,
     h90: Option<&'a Playlist>,
     baseline: Option<&'a Playlist>,
     simulation: Option<Scenario>,
@@ -187,6 +192,7 @@ impl<'a> Inventory<'a> {
         let stamp = fingerprint("deployment-inventories", &(bindings, current))?;
         Ok(Self {
             qc: lists,
+            recalled: None,
             h90,
             baseline,
             simulation: None,
@@ -197,6 +203,7 @@ impl<'a> Inventory<'a> {
     pub fn simulated_empty() -> Self {
         Self {
             qc: BTreeMap::new(),
+            recalled: None,
             h90: None,
             baseline: None,
             simulation: Some(Scenario {
@@ -213,6 +220,46 @@ impl<'a> Inventory<'a> {
             stamp: digest(bytes),
             ..Self::simulated_empty()
         })
+    }
+
+    /// Bind the original QC return to a later, independently captured selection.
+    /// This can only prevent a redundant placement. It never establishes file
+    /// contents, plugin entitlements or permission to change a device.
+    pub fn with_qc_history(self, anchor: &source::ManualAnchor) -> Result<Self> {
+        self.bind_return(anchor.returned_qc(), anchor.review())
+    }
+
+    fn bind_return(mut self, returned: &Qc, history: &Value) -> Result<Self> {
+        ensure!(
+            self.simulation.is_none() && self.recalled.is_none(),
+            "expected one QC installation history with real target archives"
+        );
+        let (setlist, ..) = returned.deployment_binding()?;
+        let current = self
+            .qc
+            .get(setlist)
+            .context("missing later QC setlist capture")?;
+        let (position, _, scene) = returned.clean_local_position()?;
+        let successor = returned.scene_successor(current, scene)?;
+        self.stamp = fingerprint(
+            "deployment-recalled-qc-v1",
+            &(&self.stamp, history, successor),
+        )?;
+        self.recalled = Some(Place::Qc {
+            setlist: setlist.into(),
+            position,
+        });
+        Ok(self)
+    }
+
+    pub(super) fn check_scope(&self, items: &[Member]) -> Result<()> {
+        if let Some(place) = &self.recalled {
+            ensure!(
+                items.iter().any(|item| &item.place == place),
+                "the selected layout does not include the recalled QC position"
+            );
+        }
+        Ok(())
     }
 
     pub(super) fn simulated(&self) -> bool {
@@ -250,7 +297,19 @@ impl<'a> Inventory<'a> {
                 let Some(grid) = item.qc.as_ref() else {
                     return Ok(Finding::Unknown);
                 };
-                q.deployment_position(*position, grid, key, blockers)
+                let state = q.deployment_position(*position, grid, key, blockers)?;
+                if state == Finding::OccupiedUnverified
+                    && self.recalled.as_ref() == Some(&item.place)
+                {
+                    let actual = qc::source::Definition::read(q.working_grid()?)?;
+                    if actual.encode()? == grid.encode()? {
+                        return Ok(Finding::RecalledUnchanged);
+                    }
+                    blockers.insert(format!(
+                        "{key}: requested QC settings differ from the recalled preset"
+                    ));
+                }
+                Ok(state)
             }
             Place::H90 { slot } => {
                 let Some(p) = self.h90 else {

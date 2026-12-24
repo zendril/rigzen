@@ -221,3 +221,87 @@ fn sync_group_requires_unchanged_shared_timing_through_assignment_and_repeat() -
     }
     Ok(())
 }
+
+#[test]
+fn parent_switch_scene_keeps_children_shared_even_through_untouched_revisions() -> Result<()> {
+    let xml = format!(
+        r#"<?xml version="1.0" ?><Models><Category id="1" name="Synthetic"><Model id="1136" name="Test">{0}<Parameter defaultValue="0" max="1" min="0" name="MIDCUT" stepNames="OFF,ON" steps="2" type="switch"/><Parameter defaultValue="5" max="10" min="0" name="LEVEL" toggleOn="4" type="float" units="dB"/><Parameter defaultValue="5" max="10" min="0" name="INTENSITY" toggleOn="4" type="float" units="dB"/>{0}</Model></Category></Models>"#,
+        r#"<Parameter hidden="true" name="Unused" type="float"/>"#.repeat(4)
+    );
+    let grant = |book: &mut Catalog| -> Result<()> {
+        let starts = [(4, 0), (5, 0.5f32.to_bits()), (6, 0.5f32.to_bits())];
+        book.record_parent_starts("proof", [(1136, starts.into())].into());
+        let mut trial = book.trial(1136)?;
+        trial.probes = book.parent_switch_probes(1136)?.0;
+        book.record_parent_scene(&book.target_sha()?, &digest(b"synthetic"), &trial)
+    };
+    for variant in [
+        xml.replace("MIDCUT", "OTHER"),
+        xml.replace("INTENSITY", "LEVEL"),
+        xml.replace("OFF,ON", "HIGH,LOW"),
+        xml.replace(r#"toggleOn="4""#, r#"toggleOn="4,0""#),
+        xml.replace(r#"toggleOn="4""#, r#"toggleOff="4""#),
+        xml.replace(r#"name="Unused""#, r#"name="Unused" toggleOn="4""#),
+        xml.replace(r#"name="Unused""#, r#"name="Unused" toggleOn="5""#),
+        xml.replace(r#"name="Unused""#, r#"name="Unused" linkedSceneMode="6""#),
+    ] {
+        assert!(
+            measure_id(&synthetic_repo(&variant), 1136, None)
+                .and_then(|mut c| grant(&mut c))
+                .is_err()
+        );
+    }
+    let mut c = measure_id(&synthetic_repo(&xml), 1136, None)?;
+    grant(&mut c)?;
+    let d = draft(&c, json!({"R1C1":{"id":1136}}))?;
+    let revised = d.revise(&c, "R1C1", "MIDCUT", Some('A'), json!(true))?;
+    let prior = Binding::new(&d, &c, Purpose::Working)?;
+    let grid = rehearsal::inserted(&prior)?;
+    let defaults = prior.inspect(&grid, true)?;
+    let assigned = prior.continuation(&revised, &c, Purpose::Working)?;
+    let delta = Delta::new(&defaults, &defaults, &defaults, &assigned, &grid, None)?;
+    let after = assigned.inspect(&delta.projected, false)?;
+    assert_eq!(delta.steps.len(), 2);
+    assert!(
+        Delta::new(&after, &after, &defaults, &assigned, &delta.projected, None)?
+            .steps
+            .is_empty()
+    );
+    for key in ["LEVEL (dB)", "INTENSITY (dB)"] {
+        let shared = d.revise(&c, "R1C1", key, None, json!(6))?;
+        assert!(Binding::new(&shared, &c, Purpose::Working).is_ok());
+        assert!(
+            revised
+                .revise(&c, "R1C1", key, None, json!(6))
+                .and_then(|d| Binding::new(&d, &c, Purpose::Working))
+                .is_err()
+        );
+        let mut changed = after.clone();
+        changed.insert(
+            (Slot::cell(0, 0), Key::Numeric(key.into(), None)),
+            Raw::Number(0.6f32.to_bits()),
+        );
+        assert!(
+            Delta::new(
+                &after,
+                &changed,
+                &defaults,
+                &assigned,
+                &delta.projected,
+                None
+            )
+            .is_err()
+        );
+    }
+    for index in [5, 6] {
+        let mut grid = crate::qc::decode_binary(&delta.projected)?;
+        grid.chains[0].models[0].params[index]
+            .param_values
+            .fill(ParamValue::from_float(0.6));
+        assert!(assigned.inspect(&grid.encode_to_vec(), false).is_err());
+        let mut grid = crate::qc::decode_binary(&delta.projected)?;
+        grid.chains[0].models[0].params[index].scene_mode = true;
+        assert!(assigned.inspect(&grid.encode_to_vec(), false).is_err());
+    }
+    Ok(())
+}

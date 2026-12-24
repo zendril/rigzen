@@ -36,12 +36,19 @@ pub(super) fn position_warning(t: &Target, value: f32) -> Option<Value> {
     if end.value.to_bits() != value.to_bits() || checked_subdivision(t).is_none() {
         return None;
     }
+    let restore = definition::observed(t, t.current)
+        .ok()
+        .map(|setting| LiveRequest::Change {
+            changes: vec![setting],
+        });
     Some(json!({
         "side":t.side,"algorithm":t.algorithm,"control":t.control,
         "check":"measured_position_mismatch","requested":value,
         "position":position,"recalled_position":difference.recalled,
         "known_nonexact_recall":true,"recall_verified":false,"save_allowed":false,
-        "alternative_requests":[],"requires_new_audition":true
+        "alternative_requests":[],"requires_new_audition":true,
+        "automatic_substitution":false,
+        "restore_request":restore
     }))
 }
 
@@ -167,6 +174,15 @@ mod tests {
         assert_eq!(check["check"], "measured_position_mismatch");
         assert_eq!(check["save_allowed"], false);
         assert_eq!(check["known_nonexact_recall"], true);
+        assert_eq!(check["automatic_substitution"], false);
+        let LiveRequest::Change { changes } =
+            serde_json::from_value(check["restore_request"].clone())?
+        else {
+            panic!("expected an explicit change")
+        };
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].value, 1250.);
+        assert_eq!(changes[0].control, t.control);
         assert!(recall_checks::check_new_save(&t, 1316.).is_err());
         t.points = pair(1316., 0.375_f32.next_up())?;
         assert!(position_warning(&t, 1316.).is_none());

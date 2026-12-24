@@ -185,6 +185,33 @@ mod tests {
         let source = PortableProgram::from_native(&program, names)?;
         let report = source.report()?;
         assert!(PortableProgram::parse(&report["definition"])?.compile()? == program);
+        let knobs = &report["editable_controls"]["A"];
+        assert_eq!(knobs["Mod Depth"]["key"], "Depth-obj");
+        let edit = |control: &str| Adjustment {
+            at: "A".into(),
+            control: control.into(),
+            value: json!(42),
+            scene: None,
+        };
+        for protected in ["Mix", "LFO Rate", "Delay", "Depth-obj"] {
+            assert!(knobs.get(protected).is_none());
+            assert!(source.revised(&[edit(protected)]).is_err());
+        }
+        let next = source.revised(&[edit("Mod Depth")])?;
+        let mut expected = program.clone();
+        expected.effects[0].objects[3].properties[0].2 = 42_f32.to_bits();
+        assert!(next.compile()? == expected);
+        let changes = source.working_changes(&next)?;
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].control, "Mod Depth");
+        assert_eq!(changes[0].value, 42.);
+        assert!(next.working_changes(&next.revised(&changes)?)?.is_empty());
+        expected.effects[0].objects[4].properties[1].2 = 0.5_f32.to_bits();
+        assert!(
+            source
+                .working_changes(&PortableProgram::from_native(&expected, names)?)
+                .is_err()
+        );
         let stage = builder::offline_ids("stage");
         let saved = Ids {
             scope: stage.scope.clone(),

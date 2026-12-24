@@ -49,6 +49,7 @@ pub(super) struct Rules {
     pub asset_loaders: Vec<Loader>,
     external_io: Vec<ExternalIo>,
     pub cabinet: Cabinet,
+    pub cabinet_polarity: Option<CabinetPolarity>,
     pub parametric_eq: ParametricEq,
     pub looper_menus: [Menu; 8],
     pub multivoicer: Multivoicer,
@@ -61,6 +62,27 @@ pub(super) struct Effects {
     pub models: BTreeMap<u32, EffectModel>,
     pub shapes: Vec<EffectShape>,
     pub sync_groups: BTreeMap<u32, SyncGroup>,
+    #[serde(default)]
+    pub parent_switches: BTreeMap<u32, ParentSwitch>,
+    #[serde(default)]
+    pub fixed_parents: BTreeMap<u32, FixedParents>,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FixedParents {
+    pub count: usize,
+    pub package: Option<[u32; 2]>,
+    pub parents: BTreeMap<usize, FixedParent>,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FixedParent {
+    pub name: String,
+    pub steps: String,
+    pub initial: bool,
+    pub controls: BTreeMap<usize, String>,
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -82,6 +104,20 @@ pub(super) struct EffectShape {
     pub test: f64,
     #[serde(default)]
     pub decimal_skew: bool,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ParentSwitch {
+    pub count: usize,
+    pub index: usize,
+    pub name: String,
+    pub steps: String,
+    pub initial: String,
+    pub package: Option<[u32; 2]>,
+    #[serde(default)]
+    pub hidden_children: bool,
+    pub controls: BTreeMap<usize, PreservedField>,
 }
 
 // Name, native type, exact toggleOn and toggleOff declarations. These
@@ -150,6 +186,21 @@ pub(super) struct EqModel {
     pub id: u32,
     pub name: &'static str,
     pub bands: usize,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CabinetPolarity {
+    // Each allowed model maps to its complete set of inherited overrides.
+    pub models: BTreeMap<u32, Vec<usize>>,
+    pub parent: u32,
+    pub package: [u32; 2],
+    pub parameters: usize,
+    pub indices: [usize; 2],
+    pub fields: BTreeMap<String, String>,
+    pub room_switches: [usize; 2],
+    pub room_distances: [usize; 2],
+    pub mode: usize,
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -332,8 +383,20 @@ impl Rules {
             "unsupported QC catalog rules version or firmware"
         );
         ensure!(
-            self.effects == reviewed.effects,
-            "unreviewed QC effect or SYNC profile"
+            self.effects.models == reviewed.effects.models
+                && self.effects.shapes == reviewed.effects.shapes
+                && self.effects.sync_groups == reviewed.effects.sync_groups
+                && self
+                    .effects
+                    .parent_switches
+                    .iter()
+                    .all(|(id, rule)| reviewed.effects.parent_switches.get(id) == Some(rule))
+                && self.effects.fixed_parents.iter().all(|(id, rule)| reviewed
+                    .effects
+                    .fixed_parents
+                    .get(id)
+                    == Some(rule)),
+            "unreviewed QC effect, SYNC or parent switch profile"
         );
         // Offline profiles may restrict the catalog further. They cannot
         // turn a protected control or special category into a scalar edit.
@@ -375,6 +438,8 @@ impl Rules {
         );
         ensure!(
             self.cabinet == reviewed.cabinet
+                && (self.cabinet_polarity.is_none()
+                    || self.cabinet_polarity == reviewed.cabinet_polarity)
                 && self
                     .cabinet
                     .room_switches

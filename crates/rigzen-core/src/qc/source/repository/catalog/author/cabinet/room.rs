@@ -253,12 +253,6 @@ impl Catalog {
         trial.hidden_room = true;
         Ok(trial)
     }
-    pub(in crate::qc) fn record_room_trials(&mut self, trials: &[Trial]) {
-        self.6.hidden_rooms.extend(trials.iter().map(|t| t.id));
-    }
-    pub(in super::super) fn room_verified(&self, id: u32) -> bool {
-        self.6.hidden_rooms.contains(&id)
-    }
 }
 
 impl Trial {
@@ -332,8 +326,7 @@ impl Spec<'_> {
             .context("missing QC control count")?
             + self.room.len() as u64)
             .into();
-        row["hidden_room"] =
-            json!({"scope":"shared","measured_values_only":true,"audio_verified":false});
+        row["hidden_room"] = json!({"scope":if self.hidden_scenes {"shared_and_scenes"} else {"shared"},"measured_values_only":true,"audio_verified":false});
         if let Some(controls) = row["controls"].as_array_mut() {
             for setting in &self.room {
                 let field = &setting.field;
@@ -345,6 +338,7 @@ impl Spec<'_> {
                     .context("missing room endpoints")?;
                 item["hidden"] = true.into();
                 item["shared_write_observed"] = true.into();
+                item["scene_write_observed"] = self.hidden_scenes.into();
                 item["audio_verified"] = false.into();
                 item["declaration"] = item["domain"].take();
                 item["domain"] =

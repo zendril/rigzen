@@ -15,7 +15,7 @@ use std::{
 mod assistant;
 mod catalog_device;
 pub(crate) use catalog_device::{
-    SIDECHAIN_TRIAL, import_sidechain_trial, original_save, variation_save,
+    SIDECHAIN_TRIAL, import_sidechain_trial, original_save, variation_save, with_reopen,
 };
 mod catalog_save;
 mod device;
@@ -23,6 +23,7 @@ mod h90;
 pub(crate) use h90::{library as h90_library, target_observation};
 mod offline;
 mod revise;
+pub(crate) mod sound;
 use offline::{Offline, Recipe};
 
 #[derive(Subcommand)]
@@ -92,7 +93,8 @@ pub enum Action {
         /// Swap two registered effects only if every assignment can follow.
         #[arg(long)]
         swap: bool,
-        /// Edit a resolved file with a JSON list of registered knobs or routing.
+        /// Edit a resolved file with registered knobs, routing or a.assignments /
+        /// b.assignments changes. Supply both expected and set for each controller.
         #[arg(long,conflicts_with_all=["selection","swap","h90_library"])]
         changes: Option<String>,
         /// Write accepted YAML to a new private file outside any journals.
@@ -382,6 +384,13 @@ pub struct Iteration {
     /// Only for saving a reopened QC tone to a distinct, verified vacant position.
     #[arg(long, requires_all=["catalog","session","position"])]
     name: Option<String>,
+    /// QC variation only. Full private H90 target already on the preserved load PC.
+    #[arg(long,requires_all=["name","catalog","session","position"],conflicts_with="simulate")]
+    paired_h90: Option<PathBuf>,
+    /// QC Out reaches only this idle H90 on channel 1, PC 0 selects slot 1.
+    /// Both editors closed. Loading a preset can discard unsaved H90 changes.
+    #[arg(long,requires_all=["paired_h90","device","muted","approve"])]
+    confirm_h90_path: bool,
     /// Confirm muted monitoring for the authorized device operation.
     #[arg(long, requires = "device")]
     muted: bool,
@@ -565,6 +574,11 @@ impl Iteration {
         ensure!(
             task != Task::Discard || (self.catalog.is_some() && !self.simulate),
             "discard requires a verified QC catalog session"
+        );
+        ensure!(
+            self.paired_h90.is_none()
+                || (task == Task::Save && self.device == self.confirm_h90_path),
+            "live paired variation requires --confirm-h90-path after reviewing the H90 recall risk"
         );
         let bytes = read(&self.file)?;
         if self.trial_h90_pair {

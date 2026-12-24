@@ -13,8 +13,8 @@ pub use session::catalog::{
 };
 pub use session::catalog_save::{
     CatalogSaveChecks, CatalogSaveEvidence, CatalogSavePermit, CatalogSavePlan, CatalogSaveStep,
-    ReopenStep, VariationEvidence, VariationPlan, VariationStep, read_reopened, save_catalog_tone,
-    save_variation, update_reopened,
+    ReopenStep, VariationEvidence, VariationPlan, VariationRig, VariationStep, read_reopened,
+    save_catalog_tone, save_variation, update_reopened,
 };
 pub use session::read_asset_inventory;
 pub use session::read_created;

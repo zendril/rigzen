@@ -173,21 +173,17 @@ impl NativeLibrary {
         Ok((restore(values)?, thru_values))
     }
 
-    /// Accept no raw payloads from the caller. Reconstruct the original by
-    /// side, prove the complete saved file, then change only its name.
-    pub fn adopt(&self, slot: u8, name: &str) -> Result<Value> {
+    /// Reconstruct an existing file by side and bind its original name.
+    /// This supplies an ordinary selection reference, never a new setting.
+    pub(in crate::h90) fn saved_reference(&self, slot: u8) -> Result<NativeDraft> {
         let playlist = self
             .playlist
             .as_deref()
             .context("preload a verified H90 playlist as the private library")?;
-        ensure!(
-            playlist.available_name(name),
-            "reserved or existing H90 program name"
-        );
         let (raw, [a, b]) = playlist
             .adoption_source(slot)?
             .context("expected a unique rebuildable saved H90 program")?;
-        let mut saved = NativeProgram::decode(raw)?;
+        let saved = NativeProgram::decode(raw)?;
         let sha256 = digest(raw);
         let mut doc = json!({"format":draft::FORMAT,"version":1,"name":saved.name,"routing":saved.routing,
             "program":settings(&saved,slot,&sha256,b==BOOK.thru.name)?,"a":{"algorithm":a,"reference":pin(slot,'A',&sha256)}});
@@ -200,7 +196,22 @@ impl NativeLibrary {
             "unsupported saved H90 settings or controller data"
         );
         first.verify_saved_for(playlist, slot)?;
-        doc = first.report["definition"].clone();
+        Ok(first)
+    }
+
+    /// Accept no raw payloads from the caller. Reconstruct the original by
+    /// side, prove the complete saved file, then change only its name.
+    pub fn adopt(&self, slot: u8, name: &str) -> Result<Value> {
+        ensure!(
+            self.playlist
+                .as_deref()
+                .context("preload a verified H90 playlist as the private library")?
+                .available_name(name),
+            "reserved or existing H90 program name"
+        );
+        let first = self.saved_reference(slot)?;
+        let mut saved = first.program;
+        let mut doc = first.report["definition"].clone();
         doc["name"] = name.into();
         saved.name = name.to_owned();
         let named = self.compile(&serde_json::to_vec(&doc)?, None)?;

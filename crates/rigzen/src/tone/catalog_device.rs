@@ -27,7 +27,7 @@ pub(crate) use qualify::{DIR as SIDECHAIN_TRIAL, import_sidechain_trial};
 mod reopen;
 mod variation;
 pub(super) use reopen::reopen;
-pub(crate) use reopen::{original_save, variation_save};
+pub(crate) use reopen::{original_save, variation_save, with_reopen};
 mod transport;
 pub use adopt::Adopt;
 pub use chain::Chain;
@@ -193,7 +193,7 @@ pub(super) struct Editor {
     catalog: Arc<Catalog>,
     isolation: Isolation,
     permissions: Permissions,
-    expires: Instant,
+    pub(super) expires: Instant,
 }
 
 fn checkpoint(session: &Session) -> Result<String> {

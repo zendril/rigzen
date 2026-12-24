@@ -118,6 +118,94 @@ fn portable_legacy_profiles_rebuild_every_controller_and_link_without_a_library(
 }
 
 #[test]
+fn independent_legacy_knobs_use_native_labels_and_round_trip_into_working_changes() -> Result<()> {
+    use crate::h90::source::tone::native::tests::samples;
+    use crate::sound::session::{Format, Key, Library, Session, Stored};
+    struct File(Vec<u8>);
+    impl Library for File {
+        fn read(&self, _: &Key) -> Result<Option<Stored>> {
+            Ok(Some(Stored {
+                format: Format::Yaml,
+                bytes: self.0.clone(),
+            }))
+        }
+        fn publish(&self, _: &Key, _: Option<&Stored>, _: &Stored) -> Result<()> {
+            panic!("a revision must not publish a program")
+        }
+    }
+    let (library, _) = samples()?;
+    let mut draft = library.compile(
+        br#"{"format":"rigzen.h90.draft","version":1,
+        "name":"Synthetic","a":{"algorithm":"Room","reference":3}}"#,
+        None,
+    )?;
+    let edit = |control: &str, value: Value| Adjustment {
+        at: "A".into(),
+        control: control.into(),
+        value,
+        scene: None,
+    };
+    for (name, label, key, input, expected) in [
+        ("Band Delay", "Wet Mix", "mmix", json!(27), 27.),
+        ("Band Delay", "Mod Depth", "mdpt", json!(4), 4.),
+        ("Diatonic", "Mix", "mmix", json!(22), 22.),
+        ("Diatonic", "Quant", "Quant", json!("On"), 1.),
+        ("Mod Delay", "Filter", "fltr", json!(-17), -17.),
+    ] {
+        draft.program.effects[0] = example(name, &LAYOUTS[name])?;
+        draft.names[0] = name.into();
+        let original = draft.portable()?;
+        let resolved = draft.resolved_program()?;
+        let yaml = resolved["yaml"].as_str().unwrap();
+        let mut session = Session::new(File(yaml.as_bytes().to_vec()), 60, false, false)?;
+        let opened = session.open("example")?;
+        assert_eq!(opened["editable_controls"], resolved["editable_controls"]);
+        let info = &opened["editable_controls"]["A"][label];
+        assert_eq!(info["key"], key, "{name}.{label}");
+        assert_eq!(info["working_write"], false);
+        let change = edit(label, input);
+        session.adjust(std::slice::from_ref(&change))?;
+        let next = original.revised(std::slice::from_ref(&change))?;
+        let mut expected_program = draft.program.clone();
+        let raw = expected_program.effects[0].payload.as_mut().unwrap();
+        replace_number(raw, key, json!(expected))?;
+        let built = next.build()?;
+        assert!(
+            NativeProgram::decode(&built.files["h90-offline.pgm90"])? == expected_program,
+            "{name}.{label}"
+        );
+        let recovered = original.working_changes(&next)?;
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].at, "A");
+        assert_eq!(recovered[0].control, label);
+        assert_eq!(recovered[0].value, expected);
+        let repeat = next.revised(std::slice::from_ref(&change))?;
+        assert!(next.working_changes(&repeat)?.is_empty());
+        assert!(original.revised(&[change.clone(), change.clone()]).is_err());
+        assert!(original.revised(&[edit(label, json!(99999))]).is_err());
+        if name == "Band Delay" {
+            assert!(original.revised(&[edit(label, json!(2.25))]).is_err());
+            assert!(original.revised(&[edit("Feedback A", json!(30))]).is_err());
+            assert!(
+                original
+                    .revised(&[edit("mmix_start_exp", json!(0.25))])
+                    .is_err()
+            );
+            // A separately valid file can still contain hidden drift. The
+            // working projection must account for every byte of the sound.
+            draft.program = expected_program;
+            replace_number(
+                draft.program.effects[0].payload.as_mut().unwrap(),
+                "mmix_start_exp",
+                json!(0.25),
+            )?;
+            assert!(original.working_changes(&draft.portable()?).is_err());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn position_fields_require_the_whole_controller_layout_and_no_saved_mirrors() -> Result<()> {
     let name = "MicroPitch";
     let original = example(name, &LAYOUTS[name])?;
@@ -170,6 +258,49 @@ fn position_fields_require_the_whole_controller_layout_and_no_saved_mirrors() ->
             .position_fields("Digital Delay", 'A', &native)
             .is_none()
     );
+    Ok(())
+}
+
+#[test]
+fn synchronized_payload_exposes_only_pinned_grid_keys_with_tempo_mode_off() -> Result<()> {
+    for (name, side, expected) in [
+        ("Diatonic", 'A', &["key_", "scal"][..]),
+        (
+            "HarPeggiator",
+            'B',
+            &["arpa", "arpb", "efxa", "efxb", "rtma", "rtmb"][..],
+        ),
+    ] {
+        let original = example(name, &LAYOUTS[name])?;
+        let fields = |effect: &Effect| {
+            let data = Buffer::algorithm(effect.payload.as_deref().unwrap()).unwrap();
+            effect
+                .position_fields(name, side, &data)
+                .unwrap_or_default()
+        };
+        let eligible = fields(&original);
+        assert_eq!(eligible.keys().copied().collect::<Vec<_>>(), expected);
+        let key = expected[0];
+        let mut mapped = original.clone();
+        mapped.assignments[0].target = eligible[key].into();
+        assert!(fields(&mapped).is_empty());
+        let mut tempo = original.clone();
+        tempo.properties.get_mut(&4).unwrap().scalar = PropertyValue::Integer(1);
+        assert!(fields(&tempo).is_empty());
+        for (field, value) in [
+            ("tsyn".to_owned(), json!(false)),
+            ("slow_mode".to_owned(), json!(true)),
+            (eligible[key].to_owned(), json!(0.25)),
+            (format!("{}_extra", key.trim_end_matches('_')), json!(0.25)),
+            (key.to_owned(), json!(1)),
+        ] {
+            let mut altered = original.clone();
+            let mut data = Buffer::algorithm(original.payload.as_deref().unwrap())?;
+            data.insert(field.clone(), value);
+            altered.payload = Some(serde_json::to_vec(&data)?);
+            assert!(!fields(&altered).contains_key(key), "{name} {field}");
+        }
+    }
     Ok(())
 }
 
@@ -563,10 +694,9 @@ fn synced_effects_require_both_pinned_mode_flags_and_preserve_delays() -> Result
     Ok(())
 }
 
-#[test]
-fn taper_layouts_never_grant_an_importable_field() -> Result<()> {
-    let mut count = 0;
-    for (name, p) in LAYOUTS.iter().filter(|(_, p)| !p.test_only.is_empty()) {
+impl Effect {
+    pub(in crate::h90) fn synthetic_taper(name: &str) -> Result<Effect> {
+        let p = &LAYOUTS[name];
         let mut initial = example(name, p)?;
         let raw = initial.payload.as_mut().unwrap();
         let mut fields = Buffer::algorithm(raw)?;
@@ -583,6 +713,16 @@ fn taper_layouts_never_grant_an_importable_field() -> Result<()> {
             fields[key] = json!(f64::from(numeric_domain(name, index).unwrap().4));
         }
         *raw = serde_json::to_vec(&fields)?;
+        Ok(initial)
+    }
+}
+
+#[test]
+fn taper_layouts_never_grant_an_importable_field() -> Result<()> {
+    let mut count = 0;
+    for (name, p) in LAYOUTS.iter().filter(|(_, p)| !p.test_only.is_empty()) {
+        let initial = Effect::synthetic_taper(name)?;
+        let fields = Buffer::algorithm(initial.payload.as_deref().unwrap())?;
         assert!(
             payload_controls(name, p.side, &initial, initial.payload.as_deref().unwrap())
                 .unwrap()

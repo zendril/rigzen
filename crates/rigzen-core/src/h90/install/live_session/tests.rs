@@ -5,6 +5,8 @@ mod additional;
 mod assignments;
 #[path = "tests/rounded_time.rs"]
 mod rounded_time;
+#[path = "tests/sound.rs"]
+mod sound;
 use crate::h90::{
     builder::{
         self, Ids,
@@ -131,6 +133,53 @@ fn request(n: f64) -> LiveRequest {
     LiveRequest::Change {
         changes: vec![change("Mix", n)],
     }
+}
+
+#[test]
+fn sound_key_uses_fresh_program_and_preserves_manual_knobs() -> Result<()> {
+    use crate::source::Adjustment;
+    let rig = Rig::new()?;
+    let mut session = rig.session()?;
+    let source = rig.draft.portable()?;
+    let edit = |at: &str, control: &str, value: Value| Adjustment {
+        at: at.into(),
+        control: control.into(),
+        value,
+        scene: None,
+    };
+    let mix = |n| edit("A", "Mix", json!(n));
+    let target = source.revised(&[mix(21)])?;
+    let plan = |s: &LiveSession, desired: &crate::h90::tone::PortableProgram| -> Result<_> {
+        let (request, pending) = s.sound_request(&rig.library, desired)?;
+        Ok((s.plan(&request)?, pending))
+    };
+    assert!(plan(&session, &source)?.0.is_empty());
+    let other = source.revised(&[edit("layout", "routing", json!("parallel"))])?;
+    assert!(plan(&session, &other).is_err());
+    let hand = rig.marked(&[(SIZE, 32.)])?;
+    session.refresh(rig.read(&hand)?)?;
+    let conflicting = target.revised(&[edit("A", "Size", json!(31))])?;
+    assert!(plan(&session, &conflicting).is_err());
+    let (mut change, pending) = plan(&session, &target)?;
+    assert_eq!(pending[0]["control"], "Size");
+    assert_eq!(change.len(), 1);
+    let stale = change.review()["edit_id"].as_str().unwrap().to_owned();
+    assert!(change.authorize(&session, &stale, &rig.clean()?).is_err());
+    let (mut change, _) = plan(&session, &target)?;
+    change.authorize(&session, &stale, &rig.read(&hand)?)?;
+    let _ = change.next_write()?;
+    let both = rig.marked(&[(SIZE, 32.), (MIX, 21.)])?;
+    change.observe(&rig.events(MIX, 21), &both, None)?;
+    let receipt = change.finish(&mut session, rig.read(&both)?)?;
+    assert_eq!(receipt["verification"]["saved_programs_unchanged"], 99);
+    let (repeat, pending) = plan(&session, &target)?;
+    assert!(repeat.is_empty());
+    assert_eq!(pending[0]["working"], 32.);
+    let accepted = target.revised(&[edit("A", "Size", json!(32))])?;
+    let (repeat, pending) = plan(&session, &accepted)?;
+    assert!(repeat.is_empty());
+    assert_eq!(pending, json!([]));
+    Ok(())
 }
 
 #[test]
@@ -1007,6 +1056,34 @@ fn exercise_and_replay_bind_repeat_and_exact_reverse_to_same_receipt() -> Result
         reference.baseline.pop();
         reference.source["name"] = "Another".into();
         assert!(reference.inventory_reversals(prior).is_err());
+
+        // A rejected display in an otherwise exact reversal only suppresses
+        // the matching trial. Never infer permission to edit from that proof.
+        let mut row = json!({"address": MIX, "algorithm":"Effect","control":"Menu",
+            "side":"A","current":0.0,"position":0.0});
+        let mut rejected = row.clone();
+        rejected["position_trial_blocker"] = "unconfirmed_object_grid".into();
+        row["standalone_trial"] = true.into();
+        row["position_trial"] = json!({"value":0.75});
+        let mut report = json!({"read_only_controls":[row, row, row, row], "controls":[row]});
+        report["read_only_controls"][1]["side"] = "B".into();
+        report["read_only_controls"][2]["current"] = 1.into();
+        report["read_only_controls"][3]["position"] = 0.5.into();
+        let before = report.clone();
+        let mut empty = rig.session()?;
+        empty.read_only.push(rejected.clone());
+        empty.exclude_unconfirmed_inventory_trials(&mut report);
+        assert_eq!(report, before);
+        session.read_only.push(rejected.clone());
+        session.exclude_unconfirmed_inventory_trials(&mut report);
+        assert_eq!(report["read_only_controls"][0], rejected);
+        for index in 1..4 {
+            assert_eq!(
+                report["read_only_controls"][index],
+                before["read_only_controls"][index]
+            );
+        }
+        assert_eq!(report["controls"], before["controls"]);
         receipts.push(done);
     }
     assert_eq!(receipts[0], receipts[1]);
@@ -1183,6 +1260,21 @@ fn working_only_knob_is_reported_before_an_edit_and_until_exact_reversal() -> Re
     assert_eq!(
         revised["save_projection"],
         json!({"status":"native_roundtrip","net_changes":1})
+    );
+    // A separate unstored timing control must still be visible when a
+    // working-only edit already blocks native projection.
+    session.read_only.push(
+        json!({"side":"A","algorithm":"VocalShift","address":[0,6,14],
+        "control":"Delay C","tempo_sync":false,"linked":{},"comparison":"exact",
+        "saved":17.,"reason":"linked_time_or_rate"}),
+    );
+    let mixed = session
+        .plan(&change_size)?
+        .preview_with_saving(&session, &rig.library)?;
+    assert_eq!(mixed["save_projection"]["status"], "working_only");
+    assert_eq!(
+        mixed["save_projection"]["recall_checks"][0]["known_intermittent_recall"],
+        true
     );
     Ok(())
 }

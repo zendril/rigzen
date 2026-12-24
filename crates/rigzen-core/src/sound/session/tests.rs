@@ -1,6 +1,8 @@
 use super::*;
 use std::cell::{Cell, RefCell};
 
+mod attached;
+
 #[derive(Default)]
 struct Memory {
     file: RefCell<Option<Stored>>,
@@ -115,6 +117,72 @@ fn program(write: bool) -> Result<Conversation> {
     s.create("room", crate::h90::tone::EXAMPLE.as_bytes())?;
     assert!(s.status()["hardware_limitation"].is_string());
     Ok(s)
+}
+
+#[test]
+fn program_edit_and_restart_preserve_fractional_native_gains() -> Result<()> {
+    use crate::h90::tone::{EXAMPLE, resolve_program};
+    let example = EXAMPLE.replace(
+        "routing: series",
+        "routing: series\nprogram: {output_gain_db: -0.7}",
+    );
+    let full = resolve_program(example.as_bytes(), None, false)?;
+    let key = Key::parse("room")?;
+    let doc = Document::canonical(&key, full["yaml"].as_str().unwrap().as_bytes())?;
+    let revised = doc.adjust(&key, &[edit("A", "Mix", json!(25))])?;
+    assert!(!doc.same(&revised));
+    assert_eq!(doc.fields["program"], revised.fields["program"]);
+    for format in [Format::Json, Format::Yaml] {
+        let reopened = Document::canonical(&key, &revised.encode(format)?)?;
+        assert!(reopened.same(&revised));
+        assert_eq!(reopened.fields, revised.fields);
+        let restored = reopened.adjust(&key, &[edit("A", "Mix", json!(24))])?;
+        assert!(doc.same(&restored));
+    }
+    Ok(())
+}
+
+#[test]
+fn reopened_controller_assignments_are_inspectable_and_protected_in_sessions() -> Result<()> {
+    use crate::h90::tone::{EXAMPLE, resolve_program, resolve_revision};
+    let original = resolve_program(EXAMPLE.as_bytes(), None, false)?;
+    let edits = [edit(
+        "a.assignments",
+        "Mix",
+        json!({
+            "expected":"unassigned","set":{"midi_cc":21,"range":[1,0]}
+        }),
+    )];
+    let revised = resolve_revision(
+        original["yaml"].as_str().unwrap().as_bytes(),
+        None,
+        false,
+        Some(&edits),
+    )?;
+    let lib = Memory::default();
+    lib.file.replace(Some(Stored {
+        format: Format::Yaml,
+        bytes: revised["yaml"].as_str().unwrap().as_bytes().to_vec(),
+    }));
+    let mut session = Session::new(lib, 3600, true, true)?;
+    let opened = session.open("room")?;
+    assert_eq!(
+        opened["controller_assignments"],
+        revised["controller_assignments"]
+    );
+    let prior = opened["status"]["revision"].clone();
+    let denied = edit(
+        "a.assignments",
+        "Mix",
+        json!({
+            "expected":{"midi_cc":21,"range":[1,0]},"set":"unassigned"
+        }),
+    );
+    assert!(session.adjust(&[denied]).is_err());
+    assert!(session.adjust(&[edit("A", "Mix", json!(40))]).is_err());
+    assert_eq!(session.status()["revision"], prior);
+    assert_eq!(session.library.writes.get(), 0);
+    Ok(())
 }
 
 #[test]

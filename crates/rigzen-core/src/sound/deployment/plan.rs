@@ -82,6 +82,9 @@ fn resolution(state: Finding) -> &'static str {
             "Check vacancy and protected records again before a separate creation review."
         }
         Finding::Matching => "Keep the existing settings. Verify recall separately.",
+        Finding::RecalledUnchanged => {
+            "Leave this position untouched. The later working grid matches the audited recall. Independent QC saved bytes remain unverified."
+        }
         Finding::ModifiedManaged => {
             "Preserve the modified sound. Replacement requires verified support and separate approval."
         }
@@ -112,6 +115,7 @@ pub(super) fn build(
     dependencies: &recovery::Assessment,
     layout_sha256: String,
 ) -> Result<Plan> {
+    inventory.check_scope(items)?;
     let mut positions = Vec::with_capacity(items.len());
     let mut graph = Graph::default();
     let mut blockers = dependencies.blockers.clone();
@@ -119,6 +123,7 @@ pub(super) fn build(
     let mut conflicts = BTreeSet::new();
     let mut creates = BTreeSet::new();
     let mut skips = 0;
+    let mut recalled = 0;
     let mut names = BTreeSet::new();
     let mut placements = Vec::new();
     let mut pairings = Vec::new();
@@ -153,7 +158,7 @@ pub(super) fn build(
         } else {
             observed
         };
-        if !item.verify_only && state != Finding::Matching {
+        if !item.verify_only && !matches!(state, Finding::Matching | Finding::RecalledUnchanged) {
             inventory.installation_blockers(item, layout, &mut blockers)?;
         }
         let action = match state {
@@ -163,6 +168,10 @@ pub(super) fn build(
             }
             Finding::Matching => {
                 skips += 1;
+                Action::Skip
+            }
+            Finding::RecalledUnchanged => {
+                recalled += 1;
                 Action::Skip
             }
             Finding::ModifiedManaged if !item.verify_only => {
@@ -259,6 +268,10 @@ pub(super) fn build(
         "execution_allowed":false,"hardware_ready":false,"saved":false,"recall_verified":false,
         "requires_fresh_preflight":true,"automatic_retry":false
     });
+    if recalled > 0 {
+        result["summary"]["recalled_unchanged"] = json!(recalled);
+        result["summary"]["independent_qc_saved_bytes_verified"] = json!(false);
+    }
     result.sort_all_objects();
     let review_sha256 = fingerprint("deployment-review-v1", &result)?;
     result["review_sha256"] = json!(review_sha256);
