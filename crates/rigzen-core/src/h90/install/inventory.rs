@@ -33,43 +33,6 @@ fn observed_rotary_mix(diffs: &[comparison::Difference], controls: &[h90::sysex:
         })
 }
 
-#[cfg(test)]
-mod trial_accuracy {
-    use super::*;
-    #[test]
-    fn limited_rotary_recall_equivalence_never_hides_other_differences() {
-        let sample = |working: f32| comparison::Difference {
-            side: 'A',
-            key: "mmis",
-            unit: "%",
-            saved: 20.,
-            working,
-        };
-        let adjacent = 20.0f32.next_up();
-        let mut c = h90::sysex::Control {
-            address: [0, 6, 0],
-            object: "tjknobs-knob10".into(),
-            value: json!(adjacent),
-            label: Some("Mix".into()),
-            key: Some("mmis".into()),
-            display: Some("20".into()),
-            has_mapping: false,
-            midi_cc: None,
-        };
-        let test = |d: &[comparison::Difference], c: &h90::sysex::Control| {
-            observed_rotary_mix(d, std::slice::from_ref(c))
-        };
-        assert!(test(&[sample(adjacent)], &c));
-        assert!(!test(&[sample(adjacent), sample(adjacent)], &c));
-        assert!(!test(&[sample(adjacent.next_up())], &c));
-        assert!(!test(&[sample(20.0f32.next_down())], &c));
-        let mut wrong = sample(adjacent);
-        wrong.saved = 19.999;
-        assert!(!test(&[wrong], &c));
-        c.address[0] = 1;
-        assert!(!test(&[sample(adjacent)], &c));
-    }
-}
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Entry {
     pub raw: Arc<[u8]>,
@@ -608,5 +571,43 @@ impl Playlist {
             result["reference_source"] = "device_catalog_cross_checked_with_playlist".into();
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod trial_accuracy {
+    use super::*;
+    #[test]
+    fn limited_rotary_recall_equivalence_never_hides_other_differences() {
+        let sample = |working: f32| comparison::Difference {
+            side: 'A',
+            key: "mmis",
+            unit: "%",
+            saved: 20.,
+            working,
+        };
+        let adjacent = 20.0f32.next_up();
+        let mut c = h90::sysex::Control {
+            address: [0, 6, 0],
+            object: "tjknobs-knob10".into(),
+            value: json!(adjacent),
+            label: Some("Mix".into()),
+            key: Some("mmis".into()),
+            display: Some("20".into()),
+            has_mapping: false,
+            midi_cc: None,
+        };
+        let test = |d: &[comparison::Difference], c: &h90::sysex::Control| {
+            observed_rotary_mix(d, std::slice::from_ref(c))
+        };
+        assert!(test(&[sample(adjacent)], &c));
+        assert!(!test(&[sample(adjacent), sample(adjacent)], &c));
+        assert!(!test(&[sample(adjacent.next_up())], &c));
+        assert!(!test(&[sample(20.0f32.next_down())], &c));
+        let mut wrong = sample(adjacent);
+        wrong.saved = 19.999;
+        assert!(!test(&[wrong], &c));
+        c.address[0] = 1;
+        assert!(!test(&[sample(adjacent)], &c));
     }
 }
