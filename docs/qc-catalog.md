@@ -463,6 +463,12 @@ rigzen tone adjust sound.yaml --catalog private/catalog.json --evidence private/
 
 The reviewed layouts also include PING PONG with hidden stereo width, and selected two-position input, channel, wah and pitch switches. Assignment of a parent never establishes permission for any child, a different model, a plugin license, saved recall or an audible change.
 
+#### Vary switches under one fixed mode
+
+To turn off a Minivoicer voice in one scene, keep MIDI shared and Off. Supply its complete version 6 shared proof and the version 24 scene proof for model 18007. Look for `QUANTIZE`, `V1 ACTIVE` and `V2 ACTIVE` under `catalog_session.scene_dependent_keys`. Request a boolean value. A revision that also changes MIDI must fail.
+
+To preview the isolated test, use `--scene-batch fixed-parents --id 18007` with the shared proof. Expect `fixed_shared_parents` to be 1 and `shared_parent_writes` to be 0. Each child requires its own assignment, change and reversal. Keep this group separate from two-parent batches.
+
 #### Vary settings under two fixed switches
 
 For model 7025, a player can ask for different mix and rate settings on two scenes while SYNC stays off and OUT MODE stays mono. For model 6030 the eligible controls are the left note division and cross feed. For model 7046 they are pedal position and the heel and toe rates. These layouts have two independent switches. Each setting depends on just one of them.
@@ -519,7 +525,9 @@ The earlier Sync, cabinet and effects pass verified 5,765 of 6,273 shared contro
 
 A further 32 batches on the same firmware verified 465 additional scene settings across 93 models. These comprised 173 hidden effect controls, 260 hidden room settings, 21 switches with dependent controls held fixed, seven settings with two shared parents and four cabinet polarity switches. Each address had earlier shared evidence. The tests changed and restored A, checked B through H and verified a clean return to a vacant position with an unchanged directory. They did not save the presets or measure audio.
 
-This brings scene coverage to **6,230 of 6,273 shared control keys**. The 43 remaining shared-only settings include eight room settings with ambiguous dependencies, eleven Looper X controls and five external Return or loop mix settings. Count the 348 microphone selectors separately. A measured switch or pair of values does not establish every mode or step.
+Four more trials verified six settings on the same firmware. Glitch SYNC SOURCE, Dual Delay SYNC L and Misha Laser MODE changed while their dependent controls stayed shared. Minivoicer QUANTIZE, V1 ACTIVE and V2 ACTIVE changed individually with MIDI fixed at Off. Each trial restored A, preserved B through H and returned to the original vacant grid with an unchanged directory. None of these trials saved a preset or measured audio.
+
+This brings scene coverage to **6,236 of 6,273 shared control keys**. The 37 remaining shared-only settings include eight room settings with ambiguous dependencies, eleven Looper X controls and five external Return or loop mix settings. Count the 348 microphone selectors separately. A measured switch or pair of values does not establish every mode or step.
 
 ### Test switches and dependent controls
 

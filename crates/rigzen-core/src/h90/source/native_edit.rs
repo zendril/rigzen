@@ -15,6 +15,7 @@ use std::sync::LazyLock;
 pub(super) mod guarded;
 #[path = "native_legacy.rs"]
 mod legacy;
+pub(super) use legacy::SWITCH_KEYS;
 
 pub(super) fn known_controller(record: &Record) -> bool {
     legacy::source(record).is_some()
@@ -25,7 +26,8 @@ pub(super) fn local_controller(record: &Record) -> Option<u8> {
 }
 
 pub(super) fn portable_layout(name: &str, side: char, effect: &Effect, fields: &Payload) -> bool {
-    legacy::complete(name) && verified_layout(name, side, effect, fields)
+    (legacy::complete(name, fields) && verified_layout(name, side, effect, fields))
+        || complete_json::matches(name, side, effect, fields)
 }
 #[path = "native_measured.rs"]
 mod measured;
@@ -47,6 +49,9 @@ pub(super) fn verified_layout(
 mod tests;
 
 type Keys = BTreeMap<String, String>;
+
+#[path = "native_json.rs"]
+mod complete_json;
 
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
@@ -74,6 +79,7 @@ enum Profile {
         hot_switch_2: Keys,
         #[serde(default)]
         integer_tokens: BTreeSet<String>,
+        portable: Option<complete_json::Fields>,
     },
 }
 
@@ -164,7 +170,18 @@ pub(super) fn validate_profile(
                     expression,
                     hot_switch_2,
                     integer_tokens,
+                    portable,
                 } => {
+                    if let Some(schema) = portable {
+                        schema.validate(
+                            name,
+                            layout.controls.iter().filter_map(|k| k.saved.as_deref()),
+                            fields,
+                            integer_tokens,
+                            expression,
+                            hot_switch_2,
+                        )?;
+                    }
                     // Different saved revisions can share the same product and fields
                     // without having the working comparison's exact algorithm code.
                     ensure!(
@@ -775,6 +792,7 @@ fn payload_controls(name: &str, side: char, effect: &Effect, raw: &[u8]) -> Opti
             expression,
             hot_switch_2,
             integer_tokens,
+            ..
         } = PROFILES.get(name)?
         else {
             return None;

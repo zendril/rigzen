@@ -125,6 +125,21 @@ fn malformed_sections_and_dangling_cross_references_are_rejected() {
     reject("native_controls", |v| {
         v["Hall"]["expression"]["4"] = json!("hilv")
     });
+    reject("native_controls", |v| {
+        v["Hall"]["portable"]["decimal"][0] = json!("mmix")
+    });
+    reject("native_controls", |v| {
+        v["Looper"]["portable"]["integer"][2] = json!("other")
+    });
+    for bad in [
+        json!(["mmix", "taps"]),
+        json!(["mmix", "mmix", "sprd"]),
+        json!(["missing", "taps", "sprd"]),
+    ] {
+        reject("native_legacy", |v| {
+            v["UltraTap"]["switch_references"] = bad
+        });
+    }
     reject("native_legacy", |v| {
         v["MicroPitch"]["menus"]["shape"][0] = json!(1)
     });

@@ -18,6 +18,7 @@
     "test_only":{"mmix":0,"ldry":3,"dify":5,"lolv":6,"hilv":7,"cntr":8,"mod_":9}
   },
   "UltraTap": {
+    "switch_references":["mmix","taps","sprd"],
     "side":"A","code":6226185,
     "controllers":{},"preserved_expression":["lnth","rate"],"preserved_switch":["tone","slrm"],
     "independent":{"taps":2,"tone":7,"slrm":8},
@@ -57,6 +58,7 @@
     "fields":{"Depth Mod":"dmod","Speed Mod":"smod"}
   },
   "SpaceTime": {
+    "switch_references":["lmod","lvrb","ldly"],
     "side":"B","code":6226966,
     "preserved_expression":["colr"],
     "independent":{"colr":5},
@@ -106,6 +108,7 @@
     "fields":{"Vox Mix":"vmix","Wave Mix A":"wavs","Sweep B":"swep","Octave B":"octv","Verb Level":"verb","Verb Decay":"vdcy"}
   },
   "EQ Compressor": {
+    "switch_references":["bass","trbl","trim"],
     "side":"A","code":6226700,
     "independent":{"frq2":4,"gthr":10},
     "controllers":{"wid1":[0]},
@@ -148,6 +151,7 @@
     "fields":{"Delay Mix":"dmix","Feedback A":"fbka","Feedback B":"fbkb","Modulation Depth":"mdpt","Modulation Speed":"mspd","Filter":"fltr"}
   },
   "CrushStation": {
+    "switch_references":["drve","trbl","sstn"],
     "side":"B","code":6227458,
     "measured":{"octv":4},
     "independent":{"gthr":10},
@@ -168,6 +172,7 @@
     "fields":{"Mix":"mmis","Tone":"tone","Depth Mod":"dmod","Speed Mod":"smod"}
   },
   "TriceraChorus": {
+    "switch_references":["cmix","rate","dmin"],
     "side":"A","code":6228491,
     "controllers":{"alg-hotknob-obj":[2],"cmix":[3,5],"rate":[3,5],"dmin":[3],"ldep":[5],"cdep":[5,3],"rdep":[5,3],"dtmx":[0,3]},
     "preserved_expression":["dtmx"],"preserved_switch":["cmix","rate","dmin"],
@@ -238,12 +243,14 @@
     "independent":{"slur":6,"tapr":7,"sprd":8,"fltr":9}
   },
   "PitchFuzz": {
+    "switch_references":["fztn","lpit","ldly"],
     "side":"B","code":6227723,"tempo_mode":true,"payload_sync":true,
     "controllers":{"alg-out-gain-obj":[5],"fuzz":[4],"fztn":[4]},
     "preserved_expression":["fuzz","fztn"],"preserved_switch":["fuzz","fztn"],
     "independent":{"gthr":10}
   },
   "Resonator": {
+    "switch_references":["mmix","fdbk","resn"],
     "side":"A","code":6226450,"tempo_mode":true,"payload_sync":true,
     "controllers":{"alg-hotknob-obj":[2],"mmix":[0],"fdbk":[3,0],"resn":[0]},
     "preserved_expression":["mmix","resn"],"preserved_switch":["fdbk"],

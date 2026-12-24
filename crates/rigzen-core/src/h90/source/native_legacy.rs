@@ -21,6 +21,8 @@ struct Layout {
     #[serde(default)]
     payload_sync: bool,
     controllers: BTreeMap<String, Vec<u8>>,
+    /// Ordered X, Y and Z references. These are preserved, never editable.
+    switch_references: Option<[String; 3]>,
     #[serde(default)]
     preserved_expression: Vec<String>,
     #[serde(default)]
@@ -47,10 +49,25 @@ struct Layout {
 static LAYOUTS: LazyLock<BTreeMap<String, Layout>> =
     LazyLock::new(|| crate::h90::profile::active("native_legacy"));
 
-pub(super) fn complete(name: &str) -> bool {
-    LAYOUTS
-        .get(name)
-        .is_some_and(|layout| layout.test_only.is_empty())
+pub(in crate::h90) const SWITCH_KEYS: [&str; 3] = ["x_switch", "y_switch", "z_switch"];
+
+pub(super) fn complete(name: &str, fields: &Payload) -> bool {
+    let Some(layout) = LAYOUTS.get(name) else {
+        return false;
+    };
+    // The full native layout is checked separately. A reference can only
+    // name the profiled scalar at this exact switch and must survive edits.
+    layout.test_only.is_empty()
+        && SWITCH_KEYS
+            .iter()
+            .enumerate()
+            .all(|(i, &key)| match &layout.switch_references {
+                None => !fields.contains_key(key),
+                Some(keys) => {
+                    fields.get(key).and_then(Value::as_str) == Some(keys[i].as_str())
+                        && fields.get(&keys[i]).is_some_and(Value::is_number)
+                }
+            })
 }
 
 pub(super) fn validate_profile(
@@ -106,6 +123,16 @@ pub(super) fn validate_profile(
                 .iter()
                 .any(|r| r.kind == NativeKind::Float && r.saved.as_deref() == Some(key))
         };
+        if let Some(keys) = &p.switch_references {
+            ensure!(
+                p.test_only.is_empty()
+                    && keys.iter().collect::<BTreeSet<_>>().len() == keys.len()
+                    && keys
+                        .iter()
+                        .all(|k| float(k) && !SWITCH_KEYS.contains(&k.as_str())),
+                "invalid H90 switch references for {name}"
+            );
+        }
         for (key, ids) in &p.controllers {
             ensure!(
                 !ids.is_empty()

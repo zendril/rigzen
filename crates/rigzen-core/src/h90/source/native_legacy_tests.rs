@@ -25,6 +25,11 @@ fn example(name: &str, profile: &'static Layout) -> Result<Effect> {
             json!(0.5)
         };
     }
+    if let Some(refs) = &profile.switch_references {
+        for (key, target) in SWITCH_KEYS.into_iter().zip(refs) {
+            payload[key] = json!(target);
+        }
+    }
     for (key, value) in &profile.selectors {
         payload[key] = json!(f64::from(*value));
     }
@@ -82,6 +87,37 @@ fn example(name: &str, profile: &'static Layout) -> Result<Effect> {
     }
     source.assignments.reverse();
     Ok(source)
+}
+
+#[test]
+fn independent_switch_references_require_all_three_registered_targets() -> Result<()> {
+    for (name, layout) in LAYOUTS.iter() {
+        let Some(keys) = &layout.switch_references else {
+            continue;
+        };
+        let effect = example(name, layout)?;
+        let payload = Buffer::algorithm(effect.payload.as_deref().unwrap())?;
+        let matches = |fields: &Payload| portable_layout(name, layout.side, &effect, fields);
+        assert!(matches(&payload), "{name}");
+        for (i, key) in SWITCH_KEYS.iter().enumerate() {
+            let mut changed = payload.clone();
+            changed.remove(*key);
+            assert!(!matches(&changed));
+            for invalid in [
+                json!("unknown"),
+                json!(keys[(i + 1) % 3]),
+                json!(7),
+                Value::Null,
+            ] {
+                changed.insert(key.to_string(), invalid);
+                assert!(!matches(&changed));
+            }
+            let mut missing = payload.clone();
+            missing.remove(&keys[i]);
+            assert!(!matches(&missing));
+        }
+    }
+    Ok(())
 }
 
 #[test]

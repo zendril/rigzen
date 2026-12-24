@@ -30,7 +30,7 @@ impl Catalog {
         let params = index.layout(id, &mut vec![])?;
         ensure!(
             model.category == id / 1000
-                && model.metadata.is_empty()
+                && model.metadata == rule.metadata
                 && model.parent.is_none()
                 && model.plugin == rule.package.map(|x| x[0])
                 && model.sku == rule.package.map(|x| x[1])
@@ -210,6 +210,13 @@ impl Catalog {
         self.record_scene_trial(digest, device, trial.id, at)?;
         self.6.parent_scenes.insert(trial.id, parent.key.clone());
         Ok(())
+    }
+
+    /// A scene receipt alone does not prove a mode switch preserved its dependents.
+    pub(in crate::qc) fn scene_parent_verified(&self, id: u32, index: usize, key: &str) -> bool {
+        self.parent_layout(id)
+            .is_ok_and(|rule| rule.index == index && rule.name == key)
+            && matches!(self.parent_preserved(id), Ok(Some((name, _))) if name == key)
     }
 
     pub(super) fn parent_preserved(&self, id: u32) -> Result<Option<(String, Pins)>> {

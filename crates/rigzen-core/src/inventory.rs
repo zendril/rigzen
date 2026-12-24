@@ -206,6 +206,7 @@ impl Builder {
         for prior in history {
             prior.exclude_unconfirmed_inventory_trials(&mut report);
         }
+        session.inventory_program(library, &mut report)?;
         self.example(&report, pair, &proof)?;
         self.scopes.insert(
             format!("h90/{:02}", self.selections.len()),
@@ -286,6 +287,24 @@ impl Builder {
                     *methods.entry(method).or_insert(0usize) += 1;
                 }
             }
+            let programs = self.rows.iter().filter(|r| r.kind == "h90_program");
+            h90["independent_programs"] = json!(
+                programs
+                    .clone()
+                    .filter(|r| r.stages.author == Supported)
+                    .count()
+            );
+            h90["independent_controls"] = json!(
+                programs
+                    .filter_map(|r| r.evidence["file_controls"].as_u64())
+                    .sum::<u64>()
+            );
+            h90["independent_revisions"] = json!(
+                knobs
+                    .clone()
+                    .filter(|r| r.evidence["independent_revision"] == true)
+                    .count()
+            );
             h90["reversals_by_method"] = json!(methods);
             h90["editable_reversed"] = json!(
                 editable

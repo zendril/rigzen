@@ -345,6 +345,11 @@
     "version": "3",
     "expression": {"5":"hilv"},
     "hot_switch_2": {"8":"size"},
+    "portable": {
+      "decimal": ["bypa_normal","dcay","hdcy","hilv","hilv_end_exp","hilv_start_exp","in1_sens","in2_sens","killdry","ldcy","lolv","mdlv","mmix","mod_","out1_sens","out2_sens","pdly","preset_mix","size"],
+      "integer": ["bypt_normal","expression_pedal","size_hot_switch","tmpv"],
+      "flags": ["slow_mode","tsyn"]
+    },
     "fields": {
       "Mix":"mmix",
       "Decay":"dcay","Low Decay":"ldcy","High Decay":"hdcy","Pre Delay":"pdly",
@@ -356,6 +361,11 @@
     "product": "com.eventide.h9.looper",
     "version": "3",
     "integer_tokens": ["dcay","fltr"],
+    "portable": {
+      "decimal": ["bypa_normal","expression_pedal","mmix","mmix_end_exp","mmix_start_exp","preset_mix","rlen"],
+      "integer": ["bypt_normal","dbmd","dcay","fltr","plen","plmd","sped","sres","strt","tmpv"],
+      "flags": ["bypa","slow_mode","tsyn"]
+    },
     "expression": {"10":"mmix"},
     "fields": {"Loop Decay Rate":"dcay","Filter":"fltr"}
   },

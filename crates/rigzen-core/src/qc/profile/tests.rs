@@ -157,6 +157,13 @@ fn catalog_overrides_preserve_exclusions_and_special_addresses() {
     reject(|v| {
         v["effects"]["fixed_parents"]["6030"]["parents"]["8"]["controls"]["7"] = json!("MIX")
     });
+    reject(|v| {
+        v["effects"]["fixed_parents"]["18007"]["parents"]["15"]["controls"]["4"] = json!("MIDI CH")
+    });
+    reject(|v| {
+        v["effects"]["parent_switches"]["18018"]["metadata"]["secondary_stomp_parameter"] =
+            json!("1")
+    });
     reject(|v| v["effects"]["parent_switches"]["1136"]["index"] = json!(2));
     reject(|v| v["effects"]["parent_switches"]["6004"]["controls"]["14"][2] = json!("4"));
     reject(|v| v["multivoicer"]["interval_indices"][0] = json!(99));

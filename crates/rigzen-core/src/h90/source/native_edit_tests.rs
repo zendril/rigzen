@@ -242,6 +242,118 @@ fn looper_decay_and_filter_keep_integer_tokens_and_never_address_transport() -> 
 }
 
 #[test]
+fn independent_json_checks_all_scalar_types_and_every_controller_mirror() -> Result<()> {
+    for (name, code) in [("Hall", 6160654), ("Looper", 5966337)] {
+        let mut source = effect(code)?;
+        let Profile::Json {
+            product,
+            version,
+            expression,
+            hot_switch_2,
+            ..
+        } = &PROFILES[name]
+        else {
+            unreachable!()
+        };
+        let mut v = json!({"algorithm_name":name,"product_id":product,"version":version,
+            "preset_name":"Synthetic","tsyn":false,"slow_mode":false,"preset_mix":0.5,
+            "bypa_normal":0.0,"bypt_normal":0,"tmpv":120,"mmix":25.0});
+        if name == "Hall" {
+            v["expression_pedal"] = json!(0);
+            for key in [
+                "in1_sens",
+                "in2_sens",
+                "killdry",
+                "out1_sens",
+                "out2_sens",
+                "dcay",
+                "ldcy",
+                "hdcy",
+                "hilv",
+                "lolv",
+                "mdlv",
+                "mod_",
+                "pdly",
+                "size",
+            ] {
+                v[key] = json!(1.0);
+            }
+        } else {
+            v["bypa"] = json!(false);
+            v["expression_pedal"] = json!(0.0);
+            v["rlen"] = json!(1.0);
+            for key in [
+                "dbmd", "dcay", "fltr", "plen", "plmd", "sped", "sres", "strt",
+            ] {
+                v[key] = json!(0);
+            }
+        }
+        for (id, key) in expression {
+            v[format!("{key}_start_exp")] = json!(0.75);
+            v[format!("{key}_end_exp")] = json!(0.25);
+            source.assignments.push(Record::from_mapping(&Mapping {
+                knob: id.parse()?,
+                control: key.clone(),
+                kind: "expression".into(),
+                source_code: Some(0),
+                cc: None,
+                hot_switch: None,
+                start: Scalar::Float(0.75),
+                end: Scalar::Float(0.25),
+            })?);
+        }
+        for (id, key) in hot_switch_2 {
+            v[format!("{key}_hot_switch")] = json!(1);
+            source.assignments.push(Record::from_mapping(&Mapping {
+                knob: id.parse()?,
+                control: key.clone(),
+                kind: "hot_switch".into(),
+                source_code: None,
+                cc: None,
+                hot_switch: Some(2),
+                start: Scalar::Integer(0),
+                end: Scalar::Integer(1),
+            })?);
+        }
+        let check = |effect: &Effect, side, data: &Value| -> Result<bool> {
+            let mut target = effect.clone();
+            target.payload = Some(serde_json::to_vec(data)?);
+            Ok(portable_layout(
+                name,
+                side,
+                &target,
+                data.as_object().unwrap(),
+            ))
+        };
+        assert!(check(&source, 'A', &v)?, "{name}");
+        assert!(!check(&source, 'B', &v)?);
+        for (key, val) in [
+            ("mmix", json!(25)),
+            ("tsyn", json!(true)),
+            ("extra", json!(1.0)),
+            ("tmpv", json!(120.0)),
+            ("slow_mode", json!(true)),
+            ("version", json!("unknown")),
+        ] {
+            let mut bad = v.clone();
+            bad[key] = val;
+            assert!(!check(&source, 'A', &bad)?);
+        }
+        let mut bad = v.clone();
+        bad.as_object_mut().unwrap().remove("preset_mix");
+        assert!(!check(&source, 'A', &bad)?);
+        for i in 0..source.assignments.len() {
+            let mut mismatch = source.clone();
+            mismatch.assignments[i].data[28] ^= 1;
+            assert!(!check(&mismatch, 'A', &v)?);
+            mismatch.assignments.remove(i);
+            assert!(!check(&mismatch, 'A', &v)?);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn only_listed_decimal_controls_can_retain_whole_number_tokens() -> Result<()> {
     let mut delay = effect(5964801)?;
     let input = br#"{"algorithm_name":"Mod Delay","product_id":"com.eventide.h9.moddelay","version":"3","dlya":10,"dlyb":750,"mdpt":5.1}"#;

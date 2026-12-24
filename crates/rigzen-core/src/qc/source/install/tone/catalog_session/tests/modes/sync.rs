@@ -305,3 +305,46 @@ fn parent_switch_scene_keeps_children_shared_even_through_untouched_revisions() 
     }
     Ok(())
 }
+
+#[test]
+fn dual_delay_scene_requires_the_matching_parent_and_all_preserved_children() -> Result<()> {
+    use super::super::super::super::{Tone, simulation};
+    use crate::qc::source::repository::tests::example_xml;
+    let tone = Tone::parse(
+        b"format: rigzen.tone\nversion: 1\nname: Synthetic\nblocks:\n  R1C1: {id: 6012}\n",
+    )?;
+    let grid = simulation::placement(&tone)?.encode()?;
+    let xml=example_xml(&grid,"example",false,"",false)
+        .replace(r#"<Category id="1""#,r#"<Category id="6""#)
+        .replace(r#"<Parameter max="1" min="0" name="SYNC L" steps="2""#,
+            r#"<Parameter defaultValue="1" max="1" min="0" name="SYNC L" stepNames="Off,On" steps="2""#)
+        .replace(r#"toggleOn="1" type="comboBox""#,r#"toggleOn="1" type="rotarySwitch""#);
+    let mut c = measure_id(&synthetic_repo(&xml), 6012, None)?;
+    let base = draft(&c, json!({"R1C1":{"id":6012}}))?;
+    let revise =
+        |book: &Catalog, key: &str| base.revise(book, "R1C1", key, Some('A'), json!(false));
+    assert!(revise(&c, "SYNC L").is_err());
+    let hash = c.target_sha()?;
+    let device = digest(b"synthetic");
+    c.record_scene_trial(&hash, &device, 6012, 1)?;
+    assert!(revise(&c, "SYNC L").is_err());
+    let pins = [
+        (1, 1f32.to_bits()),
+        (2, 0.5f32.to_bits()),
+        (3, 0.5f32.to_bits()),
+    ];
+    c.record_parent_starts("proof", [(6012, pins.into())].into());
+    let mut trial = c.trial(6012)?;
+    trial.probes = c.parent_switch_probes(6012)?.0;
+    c.record_parent_scene(&hash, &device, &trial)?;
+    let assigned = revise(&c, "SYNC L")?;
+    assert!(revise(&c, "SYNC R").is_err());
+    assert!(
+        assigned
+            .revise(&c, "R1C1", "DELAY TIME L (ms)", None, json!(300))
+            .is_err()
+    );
+    let result = rehearse(&c, &base, &assigned)?;
+    assert_eq!(result["repeat_requests"], 0);
+    Ok(())
+}

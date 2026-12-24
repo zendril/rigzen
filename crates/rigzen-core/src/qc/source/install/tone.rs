@@ -317,8 +317,11 @@ fn verify_controls(
         let measured_switch = v.is_object()
             && c.build
             && c.condition.is_none()
-            && c.switch_edit(false)
-            && catalog_block.is_some_and(|book| book.scene_trial(id, index));
+            && catalog_block.is_some_and(|book| {
+                book.scene_trial(id, index)
+                    && (c.switch_edit(false)
+                        || (c.tone_gate && book.scene_parent_verified(id, index, key)))
+            });
         ensure!(
             supports(c, v.is_object()) || measured_switch,
             "protected or unsupported {at} control {key:?} for this scope"

@@ -67,6 +67,48 @@ fn example_stages_do_not_conflate_discovery_reversal_or_recall() -> Result<()> {
 }
 
 #[test]
+fn independent_files_and_revision_probes_leave_device_evidence_separate() -> Result<()> {
+    let mut builder = Builder::new(None)?;
+    builder.h90 = Some(json!({}));
+    let mut blocked = report();
+    blocked["independent_program"] = json!(false);
+    builder.example(&blocked, ["Example", "Thru"], &BTreeMap::new())?;
+    let mut ready = report();
+    ready["selection_id"] = json!("private-selection");
+    ready["independent_program"] = json!(true);
+    ready["independent_controls"] = json!(2);
+    ready["controls"][1]["draft_control"] = json!("Level");
+    ready["controls"][1]["independent_revision"] = json!(true);
+    builder.example(&ready, ["Example", "Thru"], &BTreeMap::new())?;
+    let result = builder.finish()?;
+    let h = &result.header["h90"];
+    assert_eq!(h["independent_programs"], 1);
+    assert_eq!(h["independent_controls"], 2);
+    assert_eq!(h["independent_revisions"], 1);
+    assert_eq!(h["save_probes_passed"], 2);
+    let counts = &result.header["totals"]["h90_program"];
+    assert_eq!(counts["author"], json!({"supported":1,"blocked":1}));
+    assert_eq!(counts["recall"], json!({"unverified":2}));
+    let page = result.query(Query {
+        kind: Some("h90_program"),
+        stage: Some("author"),
+        state: Some("blocked"),
+        ..Default::default()
+    })?;
+    assert_eq!(page["matches"], 1);
+    assert_eq!(page["rows"][0]["reason"], "requires_library_example");
+    assert!(page["rows"][0]["evidence"]["file_controls"].is_null());
+    let knobs = result.query(Query {
+        kind: Some("h90_knob"),
+        search: Some("Gain"),
+        ..Default::default()
+    })?;
+    assert_eq!(knobs["rows"][1]["evidence"]["file_control"], "Level");
+    assert!(!knobs.to_string().contains("private-selection"));
+    Ok(())
+}
+
+#[test]
 fn restricted_knobs_and_inactive_probes_do_not_authorize_full_domains() -> Result<()> {
     let mut b = Builder::new(None)?;
     b.h90 = Some(json!({}));

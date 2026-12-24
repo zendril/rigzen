@@ -42,9 +42,9 @@ impl Catalog {
         self.scene_dependents(id, true, None)
     }
 
-    /// Keep the legacy single-parent approval unchanged. A v24 trial must
-    /// account for every reviewed child of both parents, all active at
-    /// insertion and reversed under one complete v6 approval on this QC.
+    /// A v24 trial covers numeric or choice children under two fixed parents,
+    /// or a reviewed set of on/off switches under one fixed parent. Keep
+    /// all older dependent approvals byte-for-byte reproducible.
     pub(in crate::qc) fn fixed_parent_probes(
         &self,
         id: u32,
@@ -53,7 +53,7 @@ impl Catalog {
             .effects
             .fixed_parents
             .get(&id)
-            .context("no reviewed pair of fixed QC parents for this block")?;
+            .context("no reviewed fixed QC parents for this block")?;
         let index = &self.0.definitions;
         let model = index.models.get(&id).context("missing QC model")?;
         let params = index.layout(id, &mut vec![])?;
@@ -64,11 +64,12 @@ impl Catalog {
                 && model.plugin == rule.package.map(|p| p[0])
                 && model.sku == rule.package.map(|p| p[1])
                 && params.len() == rule.count
-                && rule.parents.len() == 2,
+                && matches!(rule.parents.len(), 1 | 2),
             "wrong QC fixed-parent layout or package"
         );
         let mut proof = None;
         let mut probes = Vec::new();
+        let switches = rule.parents.len() == 1;
         for (&at, parent) in &rule.parents {
             let switch = params[at];
             let (on, off) = if parent.initial {
@@ -95,18 +96,28 @@ impl Catalog {
                     "hidden or dynamic QC fixed-parent control"
                 );
             }
-            let (children, approval) = self.scene_dependents(id, false, Some(at))?;
+            let (children, approval) = if switches {
+                self.dependent_probes(id, false, Some(at), true)?
+            } else {
+                self.scene_dependents(id, false, Some(at))?
+            };
             ensure!(
                 proof.as_ref().is_none_or(|old| old == &approval)
                     && children.len() == parent.controls.len(),
-                "need both QC shared parents and every reviewed active child in the same complete v6 trial"
+                "need all QC shared parents and every reviewed active child in the same complete v6 trial"
             );
             for p in &children {
                 let child = params[p.index];
                 let gate = p.gate.as_ref().context("missing QC fixed parent")?;
                 ensure!(
                     parent.controls.get(&p.index) == Some(&p.key)
-                        && matches!(child.kind.as_str(), "float" | "rotarySwitch")
+                        && (if switches {
+                            child.kind == "switch"
+                                && child.fields.get("stepNames").is_some_and(|v| v == "Off,On")
+                                && matches!((p.expected, p.target), (0., 1.) | (1., 0.))
+                        } else {
+                            matches!(child.kind.as_str(), "float" | "rotarySwitch")
+                        })
                         && child.fields.get(on) == Some(&at.to_string())
                         && !child.fields.contains_key(off)
                         && p.second_gate.is_none()
@@ -130,6 +141,16 @@ impl Catalog {
         id: u32,
         activate: bool,
         only_parent: Option<usize>,
+    ) -> Result<(Vec<verification::Probe>, String)> {
+        self.dependent_probes(id, activate, only_parent, false)
+    }
+
+    fn dependent_probes(
+        &self,
+        id: u32,
+        activate: bool,
+        only_parent: Option<usize>,
+        switches: bool,
     ) -> Result<(Vec<verification::Probe>, String)> {
         let scope = self.session_controls(&self.trial(id)?)?;
         let params = self.0.definitions.layout(id, &mut vec![])?;
@@ -169,6 +190,7 @@ impl Catalog {
                 || !parents.contains(&gate.index)
                 || linked.contains(&gate.index)
                 || linked.contains(&p.index)
+                || (!activate && scale.binary_child() != switches)
                 || !scale.verified_dependent(parent, activate)
             {
                 continue;
@@ -200,6 +222,12 @@ impl Catalog {
 }
 
 impl Scale {
+    fn binary_child(&self) -> bool {
+        self.extended
+            .as_ref()
+            .is_some_and(|e| e.labels == [json!(false), json!(true)])
+    }
+
     fn verified_dependent(&self, parent: &Self, activate: bool) -> bool {
         let Some(gate) = &self.gate else { return false };
         self.verified_edit
@@ -219,7 +247,7 @@ impl Scale {
                 e.mode.as_ref() == Some(&gate.key)
                     && (e.labels.is_empty()
                         || (e.labels.len() >= 2 && e.labels.iter().all(Value::is_string))
-                        || (activate && e.labels == [json!(false), json!(true)]))
+                        || self.binary_child())
             })
     }
 

@@ -215,9 +215,11 @@ impl Part {
                         matches!(
                             key.as_str(),
                             "algorithm_name" | "product_id" | "version" | "preset_name"
-                        ) || BOOK
-                            .named(name)
-                            .is_some_and(|model| model.control_references.contains(&key.as_str())
+                        ) || (BOOK.named(name).is_none()
+                            && native_edit::SWITCH_KEYS.contains(&key.as_str()))
+                            || BOOK.named(name).is_some_and(|model| model
+                                .control_references
+                                .contains(&key.as_str())
                                 && model.controls.iter().any(|c| c.key == text)),
                         "unknown H90 text field {key}"
                     );

@@ -343,12 +343,32 @@ impl VerificationPlan {
             );
         } else if kind == "fixed-parents" {
             review["requires_shared_reversal"] = true.into();
-            review["fixed_shared_parents"] = 2.into();
+            let mut parents = None;
+            for trial in &plan.trials {
+                let count = trial
+                    .probes
+                    .iter()
+                    .filter_map(|p| p.gate.as_ref().map(|g| g.index))
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len();
+                ensure!(
+                    matches!(count, 1 | 2) && *parents.get_or_insert(count) == count,
+                    "review one fixed-parent layout type per batch"
+                );
+            }
+            let count = parents.context("missing fixed parent")?;
+            review["fixed_shared_parents"] = count.into();
             review["shared_parent_writes"] = 0.into();
             review["asset_selection"] = false.into();
-            review["method"] = json!(
-                "Require both shared parents and each active child from one complete v6 trial on this QC. Leave both parents shared at insertion. Assign each listed child, change A and reverse it exactly. Check every grid and return through the other blank."
-            );
+            review["method"] = if count == 1 {
+                json!(
+                    "Require the shared parent and every listed switch from one complete v6 trial on this QC. Keep the parent fixed. Assign each switch, invert A and reverse it exactly. Check every grid and return through the other blank."
+                )
+            } else {
+                json!(
+                    "Require both shared parents and each active child from one complete v6 trial on this QC. Leave both parents shared at insertion. Assign each listed child, change A and reverse it exactly. Check every grid and return through the other blank."
+                )
+            };
         } else if kind == "parent-switch" {
             review["requires_shared_reversal"] = true.into();
             review["shared_parent_writes"] = 0.into();

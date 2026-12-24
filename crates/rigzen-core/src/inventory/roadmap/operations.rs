@@ -353,6 +353,12 @@ const GROUPS: &[(&str, &[Operation])] = &[
                 FreeSlot,
             ),
             (
+                "Keep an independently editable program",
+                Rows("h90_program", Author),
+                "Checks the complete pair without its library. Knob rows separately check one file revision against the working planner.",
+                Offline,
+            ),
+            (
                 "Adjust a knob",
                 Rows("h90_knob", Live),
                 "A direct value, an allowed set and a measured position have different domains.",

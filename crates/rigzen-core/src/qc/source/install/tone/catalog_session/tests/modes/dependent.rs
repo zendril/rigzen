@@ -198,3 +198,81 @@ fn fixed_parents_must_share_one_approval_and_cannot_be_assigned_with_their_child
     }
     Ok(())
 }
+
+#[test]
+fn binary_children_with_a_fixed_parent_need_all_reversals_and_preserve_old_plans() -> Result<()> {
+    use crate::qc::source::repository::tests::synthetic_repo;
+    let unused = r#"<Parameter hidden="true" name="Unused" type="float"/>"#;
+    let mut xml = r#"<?xml version="1.0" ?><Models><Category id="18" name="Synthetic"><Model id="18007" name="Test">"#.to_owned();
+    for i in 0..25 {
+        let (name, default, gate) = match i {
+            4 => ("QUANTIZE", 0, true),
+            5 => ("V1 ACTIVE", 1, true),
+            9 => ("V2 ACTIVE", 1, true),
+            15 => ("MIDI", 0, false),
+            _ => {
+                xml.push_str(unused);
+                continue;
+            }
+        };
+        let attr = if gate { r#" toggleOff="15""# } else { "" };
+        xml.push_str(&format!(r#"<Parameter defaultValue="{default}" max="1" min="0" name="{name}" stepNames="Off,On" steps="2"{attr} type="switch"/>"#));
+    }
+    xml.push_str("</Model></Category></Models>");
+    let load = |text: &str, omit, proof| -> Result<Catalog> {
+        let mut c = measure_id(&synthetic_repo(text), 18007, omit)?;
+        c.record_active_pairs("one", vec![(18007, 15, 4), (18007, 15, 5)]);
+        c.record_active_pairs(proof, vec![(18007, 15, 9)]);
+        Ok(c)
+    };
+    for omitted in [4, 5, 9, 15] {
+        assert!(
+            load(&xml, Some(omitted), "one")
+                .and_then(|c| c.fixed_parent_probes(18007))
+                .is_err()
+        );
+    }
+    for drift in [
+        xml.replace("QUANTIZE", "OTHER"),
+        xml.replace("V1 ACTIVE", "V2 ACTIVE"),
+        xml.replace("Off,On", "False,True"),
+        xml.replace("toggleOff", "toggleOn"),
+        xml.replace(r#"name="Unused""#, r#"linkedSceneMode="5" name="Unused""#),
+        xml.replace(r#"name="Unused""#, r#"toggleOn="9" name="Unused""#),
+    ] {
+        assert!(
+            load(&drift, None, "one")
+                .and_then(|c| c.fixed_parent_probes(18007))
+                .is_err()
+        );
+    }
+    let mut c = load(&xml, None, "one")?;
+    assert!(load(&xml, None, "two")?.fixed_parent_probes(18007).is_err());
+    assert!(c.dependent_scene_probes(18007).is_err());
+    let (probes, proof) = c.fixed_parent_probes(18007)?;
+    assert_eq!(proof, "one");
+    assert_eq!(
+        probes.iter().map(|p| p.index).collect::<Vec<_>>(),
+        [4, 5, 9]
+    );
+    let base = draft(&c, json!({"R1C1":{"id":18007}}))?;
+    assert!(
+        base.revise(&c, "R1C1", "QUANTIZE", Some('A'), json!(true))
+            .is_err()
+    );
+    for p in probes {
+        c.record_scene_trial(&c.target_sha()?, &digest(b"synthetic"), 18007, p.index)?;
+    }
+    let next = base
+        .revise(&c, "R1C1", "QUANTIZE", Some('A'), json!(true))?
+        .revise(&c, "R1C1", "V1 ACTIVE", Some('B'), json!(false))?
+        .revise(&c, "R1C1", "V2 ACTIVE", Some('C'), json!(false))?;
+    let result = rehearse(&c, &base, &next)?;
+    assert_eq!(result["repeat_requests"], 0);
+    assert!(
+        next.revise(&c, "R1C1", "MIDI", None, json!(true))
+            .and_then(|v| Binding::new(&v, &c, Purpose::Working))
+            .is_err()
+    );
+    Ok(())
+}

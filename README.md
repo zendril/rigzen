@@ -16,7 +16,7 @@ For the H90, [build a program from a private library](docs/h90-native.md). Rigze
 
 After recall, [refine the working sound](docs/h90-native.md#refine-a-recalled-sound) through the CLI or an attached MCP session. [Live checks](docs/h90-native.md#working-control-results) covered all 75 algorithms, including an effect-specific knob on 74 and gain and bypass on Mute. Check which controls are available on each side, adjust several together, preserve manual edits and keep the accepted settings in one private YAML file. Live changes leave the saved program untouched.
 
-To keep an audition, [save the accepted H90 definition](docs/h90-live-save.md) to a verified free slot and recall it with separate approval. Windows tests covered all 75 algorithms. The [save and recall results](docs/h90-live-save.md#broader-live-save-trials) distinguish exact matches from two working differences.
+To keep an audition, [save the accepted H90 definition](docs/h90-live-save.md) to a verified free slot and recall it with separate approval. Windows tests covered all 75 algorithms. The [save and recall results](docs/h90-live-save.md#broader-live-save-trials) show 39 exact first recalls across 42 saves. Three recalls differed from the auditioned settings.
 
 For a paired rig, [map QC scenes to saved H90 programs](docs/scene-map.md). Rigzen can select both from the computer, verify each device and skip selections that already match. Neither device needs a permanent MIDI configuration change.
 

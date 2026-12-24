@@ -11,6 +11,8 @@ use crate::h90::{
 
 #[path = "coverage.rs"]
 mod coverage;
+#[path = "independent.rs"]
+mod independent;
 #[path = "save_position.rs"]
 mod measured;
 #[path = "recall_checks.rs"]
@@ -128,9 +130,18 @@ impl LiveSession {
     ) -> Result<(LiveRequest, Value)> {
         let live = LiveTone::parse(&serde_json::to_vec(&self.tone()?["definition"])?)?;
         let (draft, _) = self.reviewed_draft(library, &live)?;
+        self.program_request(&live, &draft.portable()?, desired)
+    }
+
+    fn program_request(
+        &self,
+        live: &LiveTone,
+        original: &crate::h90::tone::PortableProgram,
+        desired: &crate::h90::tone::PortableProgram,
+    ) -> Result<(LiveRequest, Value)> {
         let mut changes = Vec::new();
         let mut pending = Vec::new();
-        for edit in draft.portable()?.working_changes(desired)? {
+        for edit in original.working_changes(desired)? {
             let side: char = edit.at.parse()?;
             let mut hits = self
                 .targets
@@ -157,7 +168,7 @@ impl LiveSession {
             changes.push(definition::observed(target, next)?);
         }
         let request = if changes.is_empty() {
-            let repeat = self.tone_request(&live)?;
+            let repeat = self.tone_request(live)?;
             ensure!(
                 self.plan(&repeat)?.is_empty(),
                 "expected a matching H90 readback"

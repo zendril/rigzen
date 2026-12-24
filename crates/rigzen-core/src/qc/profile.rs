@@ -109,6 +109,8 @@ pub(super) struct EffectShape {
 #[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ParentSwitch {
+    #[serde(default)]
+    pub metadata: BTreeMap<String, String>,
     pub count: usize,
     pub index: usize,
     pub name: String,

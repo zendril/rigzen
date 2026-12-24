@@ -467,6 +467,12 @@ impl Builder {
                         "save_probe":row["save_probe"],"position_trial":row["position_trial"].is_object(),"exercise_replayed":proof.is_some(),
                         "reversal_method":proof.map(|p|p.0),"additional_history":proof.map(|p|p.1)}),
                 );
+                if let Some(passed) = row["independent_revision"].as_bool() {
+                    control_row.evidence["independent_revision"] = passed.into();
+                    if passed {
+                        control_row.evidence["file_control"] = row["draft_control"].clone();
+                    }
+                }
                 if row["position_trial"].is_object() && row["standalone_trial"] == true {
                     control_row.evidence["standalone_trial"] = true.into();
                 }
@@ -524,6 +530,31 @@ impl Builder {
                 },
                 "original_recall_only",
                 json!({"example":n,"side":label,"pair":pair,"editable":available,"observed":total}),
+            ));
+        }
+        if let Some(independent) = report["independent_program"].as_bool() {
+            let passed = rows
+                .iter()
+                .filter(|r| r.evidence["independent_revision"] == true)
+                .count();
+            rows.push(Row::new(
+                format!("h90/{n:02}/program"),
+                "h90_program",
+                &pair.join(" + "),
+                "Independent file",
+                Stages {
+                    understand: Supported,
+                    author: if independent { Supported } else { Blocked },
+                    scene: NotApplicable,
+                    ..Stages::default()
+                },
+                if independent {
+                    "independent_roundtrip"
+                } else {
+                    "requires_library_example"
+                },
+                json!({"example":n,"pair":pair,"file_controls":report["independent_controls"],
+                    "independent_revisions":passed,"file_only":true}),
             ));
         }
         self.selections.insert(selection.to_owned());

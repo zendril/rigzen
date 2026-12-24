@@ -95,6 +95,26 @@ impl Editor for Pedal {
 }
 
 #[test]
+fn independent_inventory_maps_a_single_revision_without_granting_a_save() -> Result<()> {
+    let rig = Rig::new()?;
+    let session = rig.session()?;
+    let mut report = session.controls_with_saving(&rig.library)?;
+    session.inventory_program(&rig.library, &mut report)?;
+    assert_eq!(report["independent_program"], true);
+    assert!(report["independent_controls"].as_u64().unwrap() > 0);
+    let mix = report["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["control"] == "Mix" && r["side"] == "A")
+        .unwrap();
+    assert_eq!(mix["independent_revision"], true);
+    assert_eq!(report["device_writes"], 0);
+    assert!(report.get("definition").is_none());
+    Ok(())
+}
+
+#[test]
 fn sound_key_uses_fresh_program_again_for_h90_acceptance() -> Result<()> {
     for drift in [false, true] {
         let rig = Rig::new()?;
